@@ -130,7 +130,7 @@ function askOneInputSchema() {
     required: ["provider", "prompt"],
     properties: {
       fanoutId:{type:"string",description:"Ephemeral group ID from panel. Rejects invalid, duplicate or expired joins."},
-      provider: { type: "string", description: 'A name from `panel` (e.g. "codex", "gemini", "grok", "openrouter:<alias>").' },
+      provider: { type: "string", description: 'A name from `panel` (e.g. "codex", "codex:<alias>", "gemini", "grok", "openrouter:<alias>").' },
       prompt: { type: "string", description: PROP_DESC.prompt },
       expert: { type: "string", description: PROP_DESC.expert },
       developerInstructions: { type: "string", description: PROP_DESC.developerInstructions },
@@ -1749,7 +1749,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         unavailable: picked.unavailable,
         // Panel members with no login yet: run `codex-login` BEFORE dispatching so they answer
         // from the first call. Stat-only - panel itself never starts a login.
-        needsLogin: names.filter((n) => needsLogin.has(n)),
+        needsLogin: names.filter((n) => needsLogin.has(n) || needsLogin.has(n.split(":")[0])),
       });
     }
     if (name === "ask-one") {
@@ -1897,7 +1897,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       if (name === "ask-openrouter") {
         const or = dispatchConfig().openrouter || {};
         const dm = or.defaultModel;
-        const matched = (or.models || []).find((/** @type {any} */ m) => m.alias === dm);
+        const matched = (or.models || []).find((/** @type {any} */ m) => m.alias === dm && (m.provider || "openrouter") === "openrouter");
         if (matched) {
           if (!req.model) req.model = matched.model;
           if (!req.preset && matched.preset) req.preset = matched.preset;

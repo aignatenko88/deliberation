@@ -366,6 +366,25 @@ before it reaches argv, so a value starting with `-` or carrying a quote is drop
 becomes a flag or a TOML injection. Results report the pinned model and effort (`"default"` /
 `null` when unpinned). See [SETUP.md](SETUP.md#openrouter-config).
 
+**Codex argv.** An advisory call is `codex exec --sandbox read-only --skip-git-repo-check
+--ephemeral -c approval_policy="never"`, then the pins. `--ephemeral` keeps review runs out
+of `codex resume`; the approval policy is the one `codex exec` applies anyway (it cannot
+ask), set so the CLI does not print a warning on every run. The sandbox still decides what
+the run may touch. When `codex exec` ends its stderr with a `tokens used` trailer, the
+result carries it as `usage.totalTokens`; codex reports no prompt/completion split.
+
+**Codex model records.** A `models` record with `provider: "codex"` is one more GPT voice
+on the same CLI and login, named `codex:<record id>`. There is one codex provider object:
+`pinAlias` (`core/registry.js`) wraps it per record and passes the record's `model`, effort
+and `timeout` in the request, and the provider uses a per-call `model` over its own pin
+after the same closed-shape check. A record's efforts fall back to `providers.codex`, then
+`providers.defaults`, then the CLI. `validateConfig` drops a codex record with a malformed
+`model` or effort, or with a `preset`, into `invalidModels`, and warns about `temperature`,
+`maxTokens`, `apiBase` and `apiKeyEnv`, which `codex exec` cannot take. Health and login
+are the codex provider's: an unhealthy codex moves every record to `unavailable` with the
+same reason, and `panel.needsLogin` lists the records with it. `core/codex-panel.js` holds
+the panel that `init`, the setup guidance and `config/config.default.json` share.
+
 **Codex per-call timeout.** The `core` Codex provider caps each `codex exec` invocation to
 `CODEX_DEFAULT_TIMEOUT_MS` (600 000 ms, 10 min) by default, so a stalled Codex process cannot
 block a consensus round indefinitely. Raise or lower it with `providers.codex.timeout` (or
@@ -658,6 +677,7 @@ command adds one shell step: it prints the session dir the shell resolves and pa
 | `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000 or not a number |
 | `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version` and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config |
 | `gemini-agy-terms` | Gemini enabled, its provider is the Antigravity CLI (`transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
+| `codex-voices` | codex usable: `providers.codex` and the `provider: "codex"` records, checked against the model list the CLI caches in `$CODEX_HOME/models_cache.json` | `info` the voices with model and efforts; `warn` built-in voice not pinned, saved `providers.codex` values that differ from the ones the server started with, model not in the list, or effort not listed for the model. No cache file, no list check |
 | `provider:ollama` / `lmstudio` | model records with that provider | `info`; endpoints are not probed |
 | `provider:bedrock` | model records with that provider, and `AWS_BEARER_TOKEN_BEDROCK` (or `apiKeyEnv`) | `ok` key set, `warn` key unset; the endpoint is not probed |
 | `sessions-dir` | the session store dir this server resolved | `warn` when missing |
@@ -1027,8 +1047,8 @@ there is no config file at all.
   The starter config that `/setup` writes and `config/config.default.json` both set
   `enabled: false`, so a user with that file opts in by setting it to `true`.
 - **Replaced, not merged.** One valid `models` record with `provider: "openrouter"` (or no
-  `provider`) removes all three built-in records. Records for `ollama` / `lmstudio` do not
-  count and are listed before the built-in records, so in `ask-all` they take
+  `provider`) removes all three built-in records. Records for `ollama` / `lmstudio` / `codex`
+  do not count and are listed before the built-in records, so in `ask-all` they take
   `routing.maxFanout` slots first: with the default of 3, one local record leaves room for
   two built-in records. Raise `routing.maxFanout` to keep all three. `consensus` is not
   capped, so all three built-in records still vote there.
@@ -1153,16 +1173,16 @@ the reserved `openrouter-default`):
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `provider` | string | required | Supported: `"openrouter"`, `"ollama"`, `"lmstudio"`, `"bedrock"` |
-| `model` | string | required | Provider model slug (e.g. `openai/gpt-4.1`, `llama3.3:70b`) |
+| `provider` | string | required | Supported: `"openrouter"`, `"ollama"`, `"lmstudio"`, `"bedrock"`, `"codex"` |
+| `model` | string | required | Provider model slug (e.g. `openai/gpt-4.1`, `llama3.3:70b`; for `codex`, a model the Codex CLI lists) |
 | `experts` | array or absent | absent = all 8 | `[]` = none / explicit-only; array = subset of the 8 expert keys |
 | `askAll` | boolean | `true` | Include this record in `/ask-all` fan-out when eligible |
 | `consensus` | boolean | `false` | Include this record in `/consensus` voting |
-| `reasoningEffort` | string | from `defaults` | Per-record override for ask calls (maps to wire `reasoning_effort`) |
+| `reasoningEffort` | string | from `defaults` | Per-record override for ask calls (maps to wire `reasoning_effort`). A `codex` record takes the Codex values and falls back to `providers.codex` |
 | `consensusReasoningEffort` | string | from `defaults` | Per-record override for consensus calls |
 | `timeout` | number (ms) | from `defaults` | Per-record override |
-| `temperature` | number | from `defaults` | Per-record override |
-| `maxTokens` | positive integer | absent (endpoint default) | Output limit: `max_tokens` on OpenRouter, Ollama and LM Studio, `max_completion_tokens` on Bedrock. A bad value rejects only this record |
+| `temperature` | number | from `defaults` | Per-record override. Ignored on a `codex` record |
+| `maxTokens` | positive integer | absent (endpoint default) | Output limit: `max_tokens` on OpenRouter, Ollama and LM Studio, `max_completion_tokens` on Bedrock. A bad value rejects only this record. Ignored on a `codex` record |
 | `apiBase` | string | from `provider` | Standalone bridge only; ignored by unified server |
 | `apiKeyEnv` | string | from `provider` | Standalone bridge only; ignored by unified server |
 

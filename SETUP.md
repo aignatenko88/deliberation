@@ -25,15 +25,23 @@ In order, it:
 1. Finds the credentials you already have: a logged-in `codex` CLI, `agy` on `PATH`,
    `XAI_API_KEY` and `OPENROUTER_API_KEY`. `GEMINI_API_KEY` / `GOOGLE_API_KEY` are reported
    but not used yet. Key values are never printed.
-2. Writes the config at the normal path (`DELIBERATION_CONFIG` wins). A new file enables each
-   provider it found and has no model records, so `OPENROUTER_API_KEY` alone gives the
-   [built-in panel](#one-key-quickstart). An existing file only gains the missing
-   `providers.<name>.enabled: true` flags; init shows them as a diff, asks on a terminal, and
-   applies them without asking only with `--yes`. An `enabled: false` you set is kept.
-3. Pings each enabled provider with one tiny prompt and prints `OK` or `FAIL <errorKind>`.
+2. Writes the config at the normal path (`DELIBERATION_CONFIG` wins). With a logged-in
+   `codex`, a new file holds the [GPT panel](#more-gpt-voices-on-one-codex-login) and nothing
+   else: `providers.codex.model` with its efforts, one `provider: "codex"` model record, and
+   `enabled: false` for Gemini, Grok and OpenRouter, found or not. init names the ones it
+   found and left off; set `providers.<name>.enabled` to `true` to seat one. Without `codex`,
+   a new file enables each provider it found and has no model records, so
+   `OPENROUTER_API_KEY` alone gives the [built-in panel](#one-key-quickstart). An existing file
+   only gains the missing `providers.<name>.enabled: true` flags; init shows them as a diff,
+   asks on a terminal, and applies them without asking only with `--yes`. An `enabled: false`
+   is kept, and so are your model pins.
+3. Pings each enabled provider, and each `provider: "codex"` record, with one tiny prompt and
+   prints `OK` or `FAIL <errorKind>`. A GPT voice is pinged at its own ask effort, so a model
+   that rejects the configured effort fails here and not on the first real call.
 4. Runs one short demo consensus (one round, low effort) and prints the verdict and the
    voices that answered. `--no-demo` skips it.
 5. Prints the install line for your host, or a short table when it cannot tell the host.
+   Run from a git checkout, the lines name that checkout's own path.
 
 Run it again any time: a second run changes nothing and says so. When Deliberation was used
 here before (a config file or saved sessions exist), the output is shorter and the demo is
@@ -64,12 +72,15 @@ Deliberation uses a built-in panel of three models from three vendors:
 
 - Add any OpenRouter record under `models` and your records replace the built-in panel
   (the two sets are not merged).
-- Local `ollama` / `lmstudio` records keep the panel but come first in `ask-all`, so they
-  use `routing.maxFanout` slots (default 3) before it; raise `maxFanout` to keep all three.
+- Local `ollama` / `lmstudio` records and `codex` records keep the panel but come first in
+  `ask-all`, so they use `routing.maxFanout` slots (default 3) before it; raise `maxFanout`
+  to keep all three.
 - Set `providers.openrouter.enabled: false` to turn OpenRouter off.
 - `init` (and `/setup`, which runs it first) writes `providers.openrouter.enabled: true` when
-  the key is set. An older starter file from `/setup` has `enabled: false`; init keeps that
-  choice and tells you, so set it to `true` yourself to use the panel with that file.
+  the key is set and no logged-in `codex` is found. With `codex` it writes the GPT panel and
+  `providers.openrouter.enabled: false`. An older starter file from `/setup` has
+  `enabled: false`; init keeps that choice and tells you, so set it to `true` yourself to use
+  the panel with that file.
 
 Details: [TECHNICAL.md - Built-in panel](TECHNICAL.md#built-in-panel-key-only).
 
@@ -90,7 +101,7 @@ Minimal example:
   "version": 1,
   "providers": {
     "defaults": { "timeout": 600000 },
-    "codex":  { "enabled": true },
+    "codex":  { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high" },
     "gemini": { "enabled": true, "transport": "auto", "apiModel": "gemini-flash-latest", "model": "auto-gemini-3" },
     "grok":   { "enabled": true, "apiKeyEnv": "XAI_API_KEY", "model": "grok-4.6", "reasoningEffort": "high" },
     "openrouter": {
@@ -272,8 +283,9 @@ Specify presets in `config.json` at provider or model level:
 - **Provider failover**: Preconfigure fallback cascades in OpenRouter without modifying local client configs.
 
 Browse model slugs at [openrouter.ai/models](https://openrouter.ai/models?input_modalities=text);
-the `model` field takes any slug listed there. Each record's `provider` must be
-`"openrouter"` in v1 (codex / gemini / grok are managed by their own CLI / API).
+the `model` field takes any slug listed there. An OpenRouter record's `provider` is
+`"openrouter"`. Gemini and Grok are set under `providers`; GPT is set under
+`providers.codex`, with [more GPT voices](#more-gpt-voices-on-one-codex-login) as records.
 
 ### Gemini: API key (default) or agy (opt-in)
 
@@ -355,8 +367,62 @@ falling back. A malformed value is ignored with one stderr warning at startup. T
 startup; reasoning effort can also be overridden per call or tuned for debates via `consensusReasoningEffort`.
 
 ```json
-"codex": { "enabled": true, "model": "gpt-5.5", "reasoningEffort": "high" }
+"codex": { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high" }
 ```
+
+Pin both. An unpinned call runs the CLI's own default model at that model's default effort,
+which `codex` sets to `low` for its current models, and both change when the CLI updates.
+
+### More GPT voices on one Codex login
+
+A model record with `provider: "codex"` is one more GPT voice. It runs through the same
+`codex exec` and the same login as the built-in `codex` voice, on its own model and effort.
+`panel`, `ask-all`, `consensus` and `ask-one` name it `codex:<record id>`.
+
+```json
+{
+  "providers": {
+    "codex": { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high" }
+  },
+  "models": {
+    "sol": { "provider": "codex", "model": "gpt-6.2-sol", "reasoningEffort": "high", "consensusReasoningEffort": "high", "askAll": true, "consensus": true }
+  }
+}
+```
+
+This is the panel that `init`, `/deliberation:setup` and `config/config.default.json` write:
+the built-in voice `codex` on `gpt-6.2-astra` and the record `codex:sol` on `gpt-6.2-sol`.
+All three turn Gemini, Grok and OpenRouter off, so a key or a CLI login that happens to be on
+the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to seat one.
+
+- **`model`** is required and has the same shape as `providers.codex.model`. A record with a
+  malformed model or effort, or with a `preset`, is dropped and reported in `doctor`.
+- **Effort.** `reasoningEffort` and `consensusReasoningEffort` take the Codex values
+  (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`). A record without one uses
+  `providers.codex`, then `providers.defaults`, then `~/.codex/config.toml`. A per-call
+  `reasoningEffort` wins over all of them.
+- **Other keys.** `enabled`, `askAll`, `consensus`, `experts` and `timeout` work as on any
+  record, and a codex record counts toward `routing.maxFanout` in `ask-all` like any other.
+  `default: true` names the model of a bare `ask-openrouter` call, so it is ignored, with a
+  warning, on any record that is not an OpenRouter one.
+  `temperature`, `maxTokens`, `apiBase` and `apiKeyEnv` have no `codex exec` option: they are
+  ignored with a warning.
+- **On and off.** `providers.codex.enabled: false` turns off the built-in voice and every
+  record. A record's own `enabled: false` turns off that voice only. Records hot-reload;
+  the `providers.codex` block is read when the server starts.
+- **Check.** `doctor` lists the voices with their models and efforts. It compares them with
+  the model list the CLI caches in `~/.codex/models_cache.json` and warns about a model or an
+  effort that is not there, and about `providers.codex` values saved after the server started
+  (restart to apply them). To see the list yourself, run `codex` and type `/model`.
+- **Arbiter.** In Claude Code's `/consensus` the host model is the arbiter and every GPT
+  voice reviews. The `consensus` tool with `consensus.arbiter: "auto"` has no host model: it
+  takes the first voice as the arbiter and the rest review, so a two-voice panel has one
+  reviewer. Add a third record, or set `consensus.blindVote: true`, when you rely on that
+  path.
+- **Limits.** Every voice is its own `codex exec` run on the same account, so a panel of two
+  uses the plan's limits twice as fast. All GPT voices come from one vendor and share its
+  blind spots: a GPT-only panel is a second opinion for a host model from another vendor,
+  not a cross-vendor panel on its own.
 
 ### Windows: the CLI providers
 

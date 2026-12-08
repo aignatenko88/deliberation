@@ -442,6 +442,9 @@ function leverFor(provider) {
   if (provider.startsWith("bedrock:") && provider.length > "bedrock:".length) {
     return { kind: "local", alias: provider.slice("bedrock:".length) };
   }
+  if (provider.startsWith("codex:") && provider.length > "codex:".length) {
+    return { kind: "local", alias: provider.slice("codex:".length) };
+  }
   if (provider === "codex") return { kind: "codex" };
   if (provider === "gemini") return { kind: "external" };
   if (provider === "grok") return { kind: "grok" };

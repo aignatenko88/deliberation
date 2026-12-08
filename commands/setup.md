@@ -18,8 +18,9 @@ call with an AskUserQuestion, and do not split the main block.
 ## Step 0: Run init first
 
 Run this as ONE Bash call with the sandbox DISABLED and a 600000 ms timeout. It finds the
-credentials already on this machine, writes or merges the config (OpenRouter on when
-`OPENROUTER_API_KEY` is set), pings each provider, and runs one short demo consensus. Report its
+credentials already on this machine, writes or merges the config (with a logged-in `codex`, a
+new file is a two-voice GPT panel with every other provider off; without it, OpenRouter is on
+when `OPENROUTER_API_KEY` is set), pings each provider, and runs one short demo consensus. Report its
 output, then go on to Step 1 whatever its exit code; Step 1 keeps the config init wrote. On
 another host, `npx -y @antonbabenko/deliberation-mcp init` does the same.
 
@@ -59,6 +60,9 @@ After it runs, report the printed status to the user.
   in `~/.config/deliberation/config.json`. They
   win over `~/.codex/config.toml`; leave them out and codex uses that file. No per-call override;
   a change needs an MCP restart.
+- **More GPT voices:** a `models` record with `provider: "codex"` and a `model` is one more GPT
+  voice on the same Codex login (`codex:<id>` in the panel). init writes one when it finds a
+  logged-in `codex`. Records hot-reload.
 - **Grok key (env vs manifest):** the `deliberation-grok` manifest entry sets no `env`, so the
   bridge inherits `XAI_API_KEY` from Claude Code's launch environment (export it in your shell
   profile - no secret in any committed file). To pin it on the server instead, add an `"env":

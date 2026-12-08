@@ -148,8 +148,8 @@ test("C4a: every persona is a valid expert key in both the validator and the sch
   assert.deepEqual(resolved.openrouter.invalidModels, []);
 });
 
-test("C4b: non-openrouter provider model entry is rejected with a clear reason, valid kept", () => {
-  for (const bad of ["codex", "gemini", "grok"]) {
+test("C4b: a model entry for a singleton built-in is rejected with a clear reason, valid kept", () => {
+  for (const bad of ["gemini", "grok"]) {
     const c = base();
     c.models.gpt55.provider = bad;
     const { ok, resolved } = validateConfig(c);

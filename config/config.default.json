@@ -6,16 +6,19 @@
       "timeout": 600000
     },
     "codex": {
-      "enabled": true
+      "enabled": true,
+      "model": "gpt-6.2-astra",
+      "reasoningEffort": "high",
+      "consensusReasoningEffort": "high"
     },
     "gemini": {
-      "enabled": true,
+      "enabled": false,
       "transport": "auto",
       "apiModel": "gemini-flash-latest",
       "model": "auto-gemini-3"
     },
     "grok": {
-      "enabled": true,
+      "enabled": false,
       "apiKeyEnv": "XAI_API_KEY",
       "model": "grok-4.6",
       "reasoningEffort": "high"
@@ -42,6 +45,14 @@
     }
   },
   "models": {
+    "sol": {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoningEffort": "high",
+      "consensusReasoningEffort": "high",
+      "askAll": true,
+      "consensus": true
+    },
     "deepseek-v4-pro": {
       "provider": "openrouter",
       "model": "deepseek/deepseek-v4-pro",

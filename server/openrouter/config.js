@@ -2,6 +2,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const { CODEX_EFFORTS, codexModel, codexEffort } = require("../../core/codex-shape.js");
 
 const EXPERT_KEYS = new Set([
   "architect", "plan-reviewer", "scope-analyst", "code-reviewer",
@@ -34,8 +35,7 @@ const DEFAULT_DASHBOARD_PORT = 7717;
 const DEFAULT_DASHBOARD_MAX_RUNS = 200;
 const DEFAULT_DASHBOARD_MAX_AGE_DAYS = 30;
 const BUILTIN_ARBITERS = new Set(["codex", "gemini", "grok"]);
-// The only provider a `models` entry may target in v1. codex/gemini/grok are
-// CLI-managed or singleton built-ins and are out of scope for named model records.
+// The provider a `models` entry targets when it names none, and the one the built-in panel uses.
 const MODEL_PROVIDER = "openrouter";
 // Built-in OpenRouter panel: three vendors, used only when the API key is set and the
 // config defines no OpenRouter model record (user records replace it, never merge).
@@ -164,13 +164,24 @@ function validateConfig(raw, env = {}) {
 
   const modelsWarnings = [];
   for (const m of parsed.models) {
+    if (m.provider === "codex") {
+      const unused = ["temperature", "maxTokens", "apiBase", "apiKeyEnv"].filter((k) => m[k] !== undefined);
+      if (unused.length) modelsWarnings.push(`models["${m.alias}"] sets ${unused.join("/")}; \`codex exec\` has no such option, ignored`);
+      continue;
+    }
     if (m.apiBase || m.apiKeyEnv) {
       modelsWarnings.push(`models["${m.alias}"] sets ${[m.apiBase ? "apiBase" : null, m.apiKeyEnv ? "apiKeyEnv" : null].filter(Boolean).join("/")}; ignored by unified server (standalone bridge only)`);
     }
   }
 
-  const defaultEntries = userModels.filter((m) => m.default);
+  // `default` picks the model of a bare ask-openrouter call, so only an OpenRouter record can hold it.
+  const isOpenRouterRecord = (/** @type {any} */ m) => (m.provider || MODEL_PROVIDER) === MODEL_PROVIDER;
+  const defaultEntries = userModels.filter((m) => m.default && isOpenRouterRecord(m));
   const defaultWarnings = [];
+  const strayDefaults = userModels.filter((m) => m.default && !isOpenRouterRecord(m));
+  if (strayDefaults.length) {
+    defaultWarnings.push(`default: true applies to OpenRouter records only; ignored on ${strayDefaults.map((m) => `"${m.alias}" (${m.provider})`).join(", ")}`);
+  }
   if (defaultEntries.length > 1) {
     defaultWarnings.push(
       `multiple models marked with default: true (${defaultEntries.map((m) => `"${m.alias}"`).join(", ")}); using "${defaultEntries[0].alias}"`
@@ -182,7 +193,7 @@ function validateConfig(raw, env = {}) {
   // A configured default (record or provider block) wins over the built-in one.
   const defaultModel = defaultModelFromRecord || defaultModelFromProvider || (builtinActive ? builtinModels[0].alias : null);
   const models = [
-    ...userModels,
+    ...userModels.map((m) => (m.default && !isOpenRouterRecord(m) ? { ...m, default: false } : m)),
     ...builtinModels.map((m) => (m.alias === defaultModel ? { ...m, default: true } : m)),
   ];
 
@@ -522,12 +533,12 @@ function resolveModels(modelsRaw) {
       addInvalid(i, id, `models["${id}"] must be an object (got ${JSON.stringify(m)})`);
       continue;
     }
-    const ALLOWED_MODEL_PROVIDERS = new Set(["openrouter", "ollama", "lmstudio", "bedrock"]);
+    const ALLOWED_MODEL_PROVIDERS = new Set(["openrouter", "ollama", "lmstudio", "bedrock", "codex"]);
     if (typeof m.provider !== "string" || !m.provider.trim()) {
       addInvalid(i, id, `models["${id}"] needs a provider (must be one of: ${[...ALLOWED_MODEL_PROVIDERS].join(", ")})`); continue;
     }
     if (!ALLOWED_MODEL_PROVIDERS.has(m.provider)) {
-      addInvalid(i, id, `models["${id}"] provider "${m.provider}" is not supported; codex/gemini/grok are CLI-managed / singleton built-ins, out of scope (supported: ${[...ALLOWED_MODEL_PROVIDERS].join(", ")})`);
+      addInvalid(i, id, `models["${id}"] provider "${m.provider}" is not supported; gemini/grok are singleton built-ins, out of scope (supported: ${[...ALLOWED_MODEL_PROVIDERS].join(", ")})`);
       continue;
     }
     if (m.preset !== undefined && !(typeof m.preset === "string" && m.preset.trim())) {
@@ -537,6 +548,17 @@ function resolveModels(modelsRaw) {
     const hasPreset = typeof m.preset === "string" && m.preset.trim().length > 0;
     if (!hasModel && !hasPreset) {
       addInvalid(i, id, `models["${id}"] needs a non-empty model slug or preset`); continue;
+    }
+    // A codex record's model and efforts go straight into `codex exec` argv.
+    if (m.provider === "codex") {
+      if (hasPreset) { addInvalid(i, id, `models["${id}"] preset is OpenRouter-only; a codex record takes a model`); continue; }
+      if (!codexModel(m.model.trim())) {
+        addInvalid(i, id, `models["${id}"] model "${m.model}" is not a Codex model id (letters, digits and . _ : / - only)`); continue;
+      }
+      const badEffort = ["reasoningEffort", "consensusReasoningEffort"].find((k) => typeof m[k] === "string" && !codexEffort(m[k].trim()));
+      if (badEffort) {
+        addInvalid(i, id, `models["${id}"] ${badEffort} "${m[badEffort]}" is not a Codex effort (${CODEX_EFFORTS.join(", ")})`); continue;
+      }
     }
     let experts = null;
     if (m.experts !== undefined) {

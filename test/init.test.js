@@ -36,7 +36,7 @@ function setup(home, providers, extraEnv = {}) {
   const reader = makeConfigReader(file, env);
   const lines = [];
   const deps = {
-    env, home, isTTY: false,
+    env, home, isTTY: false, root: home,
     out: (l) => lines.push(l),
     makeRuntime: () => ({ providers, getConfig: () => reader.get().resolved }),
     buildServer, probeHealth,

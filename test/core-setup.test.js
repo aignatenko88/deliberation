@@ -165,7 +165,9 @@ test("SU8: STARTER_CONFIG validates under validateConfig", () => {
   // openrouter ships disabled in the starter; consensus arbiter is the auto shorthand.
   assert.equal(resolved.openrouter.enabled, false);
   assert.deepEqual(resolved.consensus, { arbiter: "auto", arbiterDefaulted: false, blindVote: false, maxWallMs: 1800000, quorumFloor: 2 });
-  assert.deepEqual(resolved.openrouter.models, []);
+  // The only records are the GPT voices that run through codex; no OpenRouter record.
+  assert.deepEqual(resolved.openrouter.models.map((m) => m.provider), ["codex"]);
+  assert.deepEqual(resolved.openrouter.invalidModels, []);
   assert.equal(resolved.openrouter.maxFanout, 3);
 });
 

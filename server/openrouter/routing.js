@@ -40,7 +40,7 @@ function resolveAlias(or, alias) {
   if (alias === RESERVED_ALIAS) {
     if (!or.defaultModel && !or.preset) return null;
     if (or.defaultModel) {
-      const matched = (or.models || []).find((m) => m.alias === or.defaultModel);
+      const matched = (or.models || []).find((m) => m.alias === or.defaultModel && (m.provider || "openrouter") === "openrouter");
       if (matched) {
         return { ...matched, alias: RESERVED_ALIAS, preset: matched.preset || or.preset || (or.defaults && or.defaults.preset) };
       }

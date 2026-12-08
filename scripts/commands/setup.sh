@@ -45,13 +45,15 @@ else
 fi
 
 # --- seed a default config on first run (never clobber an existing file) ---
-# Codex/Gemini/Grok enabled; OpenRouter disabled with two example model records
-# (also disabled). Edit $CFG to turn OpenRouter / the models on, then re-run setup.
+# Two GPT voices through codex; Gemini, Grok and OpenRouter disabled, with two disabled
+# OpenRouter example records. Edit $CFG to turn a provider or the models on, then re-run setup.
 CONFIG_CREATED=0
 if [ ! -f "$CFG" ]; then
   mkdir -p "$(dirname "$CFG")"
   if cp "$PLUGIN_ROOT/config/config.default.json" "$CFG" 2>/dev/null; then
     CONFIG_CREATED=1
+    # Point $schema at this install's own schema file, so an editor accepts what this server does.
+    node -e 'const fs=require("fs");const a=process.argv;const j=JSON.parse(fs.readFileSync(a[1],"utf8"));j["$schema"]=require(a[2]+"/core/schema-ref.js").schemaRef();fs.writeFileSync(a[1],JSON.stringify(j,null,2)+"\n")' "$CFG" "$PLUGIN_ROOT" 2>/dev/null || true
   else
     echo "WARN: could not seed default config at $CFG"
   fi
@@ -150,8 +152,8 @@ if command -v agy >/dev/null 2>&1; then
   echo "                 Gemini CLI accounts\". deliberation drives agy as third-party software; use it at your own risk."
 fi
 echo "Config file:     $CFG"
-[ "$CONFIG_CREATED" = "1" ] && echo "                 (created from default - codex/gemini/grok on, OpenRouter off, 2 example models off)"
-echo "                 Edit it to enable OpenRouter and the example models, then re-run /deliberation:setup."
+[ "$CONFIG_CREATED" = "1" ] && echo "                 (created from default - two GPT voices through codex on; Gemini, Grok and OpenRouter off, 2 example models off)"
+echo "                 Edit it to enable another provider or the example models, then re-run /deliberation:setup."
 SESS="$(sessions_summary)"; SESS_STATE="${SESS%%|*}"; SESS_REST="${SESS#*|}"; SESS_RECS="${SESS_REST%%|*}"; SESS_AGE="${SESS_REST#*|}"
 echo "Sessions:        persistence $SESS_STATE (opt-in; default OFF)"
 [ "$SESS_STATE" = "OFF" ] && echo "                 turn on: set \"sessions\": { \"persist\": true } in $CFG"

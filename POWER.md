@@ -113,7 +113,7 @@ Fan-out and single-provider:
   skip a GPT call because GPT looks logged out: with no login, `ask-gpt` / `ask-one codex`
   start the same login and return the same code.
 - `ask-one { provider, prompt }` - one question to ONE provider named by `panel`
-  (e.g. `codex`, `grok`, `openrouter:<alias>`). The progress pattern: call `panel`, then
+  (e.g. `codex`, `codex:<id>`, `grok`, `openrouter:<alias>`). The progress pattern: call `panel`, then
   issue one `ask-one` per name **in a single turn** so they run concurrently and each
   result lands independently as it finishes - visible per-provider progress with parallel
   wall-time, instead of the one opaque `ask-all` call. (The single-call `ask-all` still
@@ -146,7 +146,8 @@ Fan-out and single-provider:
 
 Every result carries `provider`, `model`, `text`, `ms` (wall time), and the effective
 `reasoningEffort` (real value for HTTP providers; `null` for the Codex CLI and Gemini on
-`agy`). HTTP providers (Gemini on the API key, Grok, OpenRouter) also include token `usage`.
+`agy`). HTTP providers (Gemini on the API key, Grok, OpenRouter) also include token `usage`;
+the Codex CLI reports a total only.
 
 Expert personas (pass as the tool, or via the `expert` argument on the fan-out
 tools to apply one persona to every delegate):

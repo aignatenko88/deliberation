@@ -25,23 +25,23 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { resolveConfigPath } = require("../../core/paths.js");
-
-/** The JSON Schema URL the starter config points its `$schema` at (editor validation). */
-const SCHEMA_URL = "https://raw.githubusercontent.com/antonbabenko/deliberation/master/config/config.schema.json";
+const { codexPanel } = require("../../core/codex-panel.js");
+const { schemaRef } = require("../../core/schema-ref.js");
 
 /**
  * Starter config written when none exists. Unified v1 shape: providers carry
  * connection config only; models is a named-record map; routing holds fan-out;
- * consensus.arbiter defaults to the "auto" shorthand. OpenRouter ships disabled
- * with an empty models map so the user opts in by enabling it and adding records.
+ * consensus.arbiter defaults to the "auto" shorthand. GPT runs the panel of
+ * core/codex-panel.js. OpenRouter ships disabled with no records, so the user opts in by
+ * enabling it and adding some.
  */
 const STARTER_CONFIG = {
-  $schema: SCHEMA_URL,
+  $schema: schemaRef(),
   version: 1,
   providers: {
-    codex: { enabled: true },
-    gemini: { enabled: true, transport: "auto", apiModel: "gemini-flash-latest", model: "auto-gemini-3" },
-    grok: { enabled: true, apiKeyEnv: "XAI_API_KEY", model: "grok-4.6", reasoningEffort: "high" },
+    codex: codexPanel().provider,
+    gemini: { enabled: false, transport: "auto", apiModel: "gemini-flash-latest", model: "auto-gemini-3" },
+    grok: { enabled: false, apiKeyEnv: "XAI_API_KEY", model: "grok-4.6", reasoningEffort: "high" },
     openrouter: {
       enabled: false,
       apiKeyEnv: "OPENROUTER_API_KEY",
@@ -51,7 +51,7 @@ const STARTER_CONFIG = {
       defaults: { reasoningEffort: "high", temperature: 0.2, timeout: 120000 },
     },
   },
-  models: {},
+  models: codexPanel().models,
   routing: { maxFanout: 3 },
   consensus: { arbiter: "auto" },
 };
@@ -86,15 +86,31 @@ function providerGuidanceLines() {
   return [
     "Provider setup:",
     "  GPT (Codex)   - install the Codex CLI and run `codex login` (`codex login --device-auth` on a remote machine),",
-    "                  or set CODEX_ACCESS_TOKEN (ChatGPT Business/Enterprise).",
-    "  Gemini        - install Antigravity and run `agy` once to sign in (no env key).",
-    "  Grok (xAI)    - set XAI_API_KEY in the server env.",
+    "                  or set CODEX_ACCESS_TOKEN (ChatGPT Business/Enterprise). The starter pins two GPT voices",
+    "                  (providers.codex.model and models.sol); the `doctor` tool checks them against your login.",
+    "  Gemini        - off in the starter: set providers.gemini.enabled to true and GEMINI_API_KEY",
+    "                  (or install Antigravity and run `agy` once to sign in).",
+    "  Grok (xAI)    - off in the starter: set providers.grok.enabled to true and XAI_API_KEY in the server env.",
     "  OpenRouter    - set OPENROUTER_API_KEY and declare models in the config.",
     "",
     "Recommended cross-host arbiter: a dedicated Claude model record (an out-of-panel",
     "model), so consensus is adjudicated by a model that is not one of the voting",
     'providers. Set it with consensus.arbiter = { "model": "<your-record-id>" }.',
   ];
+}
+
+/**
+ * The command that starts this copy of the server: its own entry file when it runs from a
+ * checkout or a plugin folder, the published package otherwise.
+ * @param {string} [root]  the folder that holds `server/`
+ * @returns {string}
+ */
+function serverCommand(root = path.join(__dirname, "..", "..")) {
+  const entry = path.join(root, "server", "mcp", "index.js");
+  try {
+    if (fs.statSync(path.join(root, ".claude-plugin", "plugin.json")).isFile() && fs.statSync(entry).isFile()) return `node ${/\s/.test(entry) ? `"${entry}"` : entry}`;
+  } catch { /* the npm bundle */ }
+  return "npx -y @antonbabenko/deliberation-mcp";
 }
 
 /**
@@ -223,11 +239,11 @@ function runSetup(deps) {
   print(providerGuidanceLines());
   out("");
   out("Next: set the env keys for the providers you use, then point your MCP");
-  out("host at the Deliberation server (npx -y @antonbabenko/deliberation-mcp).");
+  out(`host at the Deliberation server (${serverCommand()}).`);
   return 0;
 }
 
-module.exports = { runSetup, starterConfigText, STARTER_CONFIG };
+module.exports = { runSetup, starterConfigText, serverCommand, STARTER_CONFIG };
 
 // CLI entry: only run when invoked directly, not when required by a test.
 if (require.main === module) {

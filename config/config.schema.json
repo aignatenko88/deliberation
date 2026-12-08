@@ -76,7 +76,7 @@
     },
     "models": {
       "type": "object",
-      "description": "Named model records, keyed by id (^[a-z0-9-]+$, excluding the reserved \"openrouter-default\"). Each record names its provider and model slug. Supported providers: openrouter, ollama, lmstudio, bedrock.",
+      "description": "Named model records, keyed by id (^[a-z0-9-]+$, excluding the reserved \"openrouter-default\"). Each record names its provider and model slug. Supported providers: openrouter, ollama, lmstudio, bedrock, codex.",
       "additionalProperties": false,
       "propertyNames": {
         "pattern": "^(?!openrouter-default$)[a-z0-9-]+$",
@@ -328,7 +328,7 @@
   "$defs": {
     "codexProvider": {
       "type": "object",
-      "description": "GPT via the Codex CLI. Connection is handled by codex (codex login / CODEX_API_KEY); the model and reasoning effort can be pinned here, otherwise codex uses ~/.codex/config.toml.",
+      "description": "GPT via the Codex CLI. Connection is handled by codex (codex login / CODEX_API_KEY); the model and reasoning effort can be pinned here, otherwise codex uses ~/.codex/config.toml. This block is the built-in `codex` voice; each `models` record with provider \"codex\" adds one more GPT voice (`codex:<id>`) through the same login.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
@@ -340,7 +340,7 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
           "examples": [
-            "gpt-5.5"
+            "gpt-6.2-astra"
           ],
           "description": "Codex model id, passed to `codex exec --model` so it wins over the `model` key in ~/.codex/config.toml. Which ids work depends on the codex login (a ChatGPT plan or an API key). A value that does not match the pattern is ignored. Read once at MCP startup, so a change needs a restart."
         },
@@ -670,14 +670,15 @@
             "openrouter",
             "ollama",
             "lmstudio",
-            "bedrock"
+            "bedrock",
+            "codex"
           ],
-          "description": "Transport for this record (supported: openrouter, ollama, lmstudio, bedrock)."
+          "description": "Transport for this record (supported: openrouter, ollama, lmstudio, bedrock, codex). A codex record is one more GPT voice, run by `codex exec` on the same login as the built-in `codex` voice; providers.codex.enabled: false turns every codex record off too."
         },
         "model": {
           "type": "string",
           "minLength": 1,
-          "description": "Model slug.",
+          "description": "Model slug. For a codex record: a Codex model id, passed to `codex exec --model` (which ids work depends on the codex login).",
           "examples": [
             "anthropic/claude-3.7-sonnet"
           ]
@@ -721,20 +722,22 @@
           "type": "string",
           "examples": [
             "high"
-          ]
+          ],
+          "description": "Reasoning effort for this record. A codex record takes one of codex's own values (none, minimal, low, medium, high, xhigh, max, ultra) and falls back to providers.codex.reasoningEffort when unset."
         },
         "consensusReasoningEffort": {
           "type": "string",
           "examples": [
             "low"
           ],
-          "description": "Reasoning effort when participating in consensus loops. Falls back to reasoningEffort when unset."
+          "description": "Reasoning effort when participating in consensus loops. Falls back to reasoningEffort when unset; a codex record tries providers.codex.consensusReasoningEffort first."
         },
         "temperature": {
           "type": "number",
           "examples": [
             0.2
-          ]
+          ],
+          "description": "Sampling temperature. Ignored by a codex record (`codex exec` has no such option)."
         },
         "maxTokens": {
           "type": "integer",
@@ -742,7 +745,7 @@
           "examples": [
             16384
           ],
-          "description": "Output limit for this record: sent as max_tokens (OpenRouter, Ollama, LM Studio) or max_completion_tokens (Bedrock). Absent: the endpoint's default. Reasoning models spend part of it on reasoning; Amazon Ergo-1.0 needs at least 8192. Cost note: each Bedrock request reserves its full limit against the account quota."
+          "description": "Output limit for this record: sent as max_tokens (OpenRouter, Ollama, LM Studio) or max_completion_tokens (Bedrock). Absent: the endpoint's default. Reasoning models spend part of it on reasoning; Amazon Ergo-1.0 needs at least 8192. Cost note: each Bedrock request reserves its full limit against the account quota. Ignored by a codex record."
         },
         "timeout": {
           "type": "integer",
@@ -764,7 +767,56 @@
           "default": false,
           "description": "Mark this model as the default for /deliberation:ask-openrouter. At most one model may be marked default."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "codex"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+              },
+              "reasoningEffort": {
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              "consensusReasoningEffort": {
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              "preset": false
+            }
+          }
+        }
+      ]
     }
   },
   "examples": [
@@ -773,7 +825,10 @@
       "version": 1,
       "providers": {
         "codex": {
-          "enabled": true
+          "enabled": true,
+          "model": "gpt-6.2-astra",
+          "reasoningEffort": "high",
+          "consensusReasoningEffort": "high"
         },
         "gemini": {
           "enabled": true
@@ -796,6 +851,14 @@
         }
       },
       "models": {
+        "sol": {
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
+          "reasoningEffort": "high",
+          "consensusReasoningEffort": "high",
+          "askAll": true,
+          "consensus": true
+        },
         "claude-arb": {
           "provider": "openrouter",
           "model": "anthropic/claude-3.7-sonnet",

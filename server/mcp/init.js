@@ -18,8 +18,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const paths = require("../../core/paths.js");
+const { codexPanel } = require("../../core/codex-panel.js");
+const { schemaRef } = require("../../core/schema-ref.js");
 
-const SCHEMA_URL = "https://raw.githubusercontent.com/antonbabenko/deliberation/master/config/config.schema.json";
 const CORE = /** @type {const} */ (["codex", "gemini", "grok", "openrouter"]);
 /** @type {Record<string,string>} */
 const LABEL = { codex: "GPT (codex)", gemini: "Gemini", grok: "Grok (xAI)", openrouter: "OpenRouter" };
@@ -40,6 +41,28 @@ const INSTALL = [
   ["Gemini CLI", "gemini extensions install https://github.com/antonbabenko/deliberation"],
   ["Any MCP host", "register the server command: npx -y @antonbabenko/deliberation-mcp"],
 ];
+
+/**
+ * Install lines for the copy that is running. A git checkout names its own path: the published
+ * lines would install another copy, whose config rules may differ. A plugin folder a host
+ * installed has nothing left to install. The npm bundle gets the published lines.
+ * @param {string} root  the folder that holds `server/`
+ * @returns {string[][]|null} rows of [host, line]; null for an installed plugin folder
+ */
+function installRows(root) {
+  const read = (/** @type {string} */ f) => { try { return fs.readFileSync(path.join(root, f), "utf8"); } catch { return null; } };
+  const has = (/** @type {string} */ f) => { try { fs.statSync(path.join(root, f)); return true; } catch { return false; } };
+  const manifest = read(path.join(".claude-plugin", "marketplace.json"));
+  if (manifest == null) return INSTALL;
+  if (!has(".git")) return null;
+  let market = "";
+  try { market = String(JSON.parse(manifest).name || ""); } catch { /* the Any MCP host line still holds */ }
+  const arg = (/** @type {string} */ p) => (/\s/.test(p) ? `"${p}"` : p);
+  return [
+    ...(market ? [["Claude Code", `claude plugin marketplace add ${arg(root)} && claude plugin install deliberation@${market}`]] : []),
+    ["Any MCP host", `register the server command: node ${arg(path.join(root, "server", "mcp", "index.js"))}`],
+  ];
+}
 
 /**
  * The host this runs inside, from env vars the hosts set for their child processes.
@@ -74,8 +97,11 @@ function parseArgs(argv) {
 
 /**
  * The config init would write. Pure: never touches the input object.
- * - No existing config: a minimal file enabling every provider found. No model records, so
- *   OPENROUTER_API_KEY alone gets the built-in OpenRouter panel.
+ * - No existing config, codex found: the GPT panel of core/codex-panel.js (a pinned model and
+ *   a second GPT voice) is the whole panel. Every other provider is written `enabled: false`,
+ *   found or not, so a credential that happens to be on the machine never seats a voice.
+ * - No existing config, no codex: a minimal file enabling every provider found. No model
+ *   records, so OPENROUTER_API_KEY alone gets the built-in OpenRouter panel.
  * - Existing config: only providers.<name>.enabled is added, and only where it is absent.
  *   An explicit `enabled: false` is the user's choice and is kept (reported in `kept`).
  * @param {any} existing parsed config object, or null when there is no file
@@ -84,9 +110,23 @@ function parseArgs(argv) {
  */
 function planConfig(existing, found) {
   if (existing == null) {
-    const providers = Object.fromEntries(found.map((n) => [n, { enabled: true }]));
-    const next = { $schema: SCHEMA_URL, version: 1, providers, consensus: { arbiter: "auto" } };
-    return { next, changes: found.map((n) => `providers.${n}.enabled: true`), kept: [] };
+    const panel = found.includes("codex") ? codexPanel() : null;
+    const on = panel ? ["codex"] : found;
+    /** @type {Record<string, any>} */
+    const providers = Object.fromEntries(on.map((n) => [n, { enabled: true }]));
+    const changes = on.map((n) => `providers.${n}.enabled: true`);
+    if (panel) {
+      providers.codex = panel.provider;
+      changes.push(`providers.codex.model: ${panel.provider.model} (effort ${panel.provider.reasoningEffort})`);
+      for (const [id, m] of Object.entries(panel.models)) changes.push(`models.${id}: ${m.model} through codex (effort ${m.reasoningEffort})`);
+      for (const n of CORE) {
+        if (n === "codex") continue;
+        providers[n] = { enabled: false };
+        changes.push(`providers.${n}.enabled: false${found.includes(n) ? ` (${LABEL[n]} found; set it to true to seat it)` : ""}`);
+      }
+    }
+    const next = { $schema: schemaRef(), version: 1, providers, ...(panel ? { models: panel.models } : {}), consensus: { arbiter: "auto" } };
+    return { next, changes, kept: [] };
   }
   const next = structuredClone(existing);
   /** @type {string[]} */ const changes = [];
@@ -179,6 +219,7 @@ function askYesNo(q) {
  * @param {boolean} [deps.isTTY]
  * @param {(q:string) => Promise<boolean>} [deps.confirm]
  * @param {() => number} [deps.now]
+ * @param {string} [deps.root]  the folder that holds `server/`; decides the install lines
  * @returns {Promise<number>} exit code
  */
 async function runInit(argv, deps) {
@@ -187,6 +228,7 @@ async function runInit(argv, deps) {
   const now = deps.now || Date.now;
   const isTTY = deps.isTTY !== undefined ? deps.isTTY : !!(process.stdin.isTTY && process.stdout.isTTY);
   const confirm = deps.confirm || askYesNo;
+  const root = deps.root || path.join(__dirname, "..", "..");
   const started = now();
 
   const args = parseArgs(argv);
@@ -205,8 +247,8 @@ async function runInit(argv, deps) {
   out(returning ? "deliberation init (existing setup)" : "deliberation init");
 
   // 1. Detect. Health checks are stat/env only: nothing is spawned and no key is read out.
-  const rt = deps.makeRuntime();
-  const core = rt.providers.filter((p) => /** @type {readonly string[]} */ (CORE).includes(p.name));
+  let rt = deps.makeRuntime();
+  let core = rt.providers.filter((p) => /** @type {readonly string[]} */ (CORE).includes(p.name));
   const { unhealthy, needsLogin } = await deps.probeHealth(core);
   /** @type {string[]} */ const found = [];
   /** @type {string[]} */ const notes = [];
@@ -224,7 +266,7 @@ async function runInit(argv, deps) {
   if (!found.length) {
     out("No provider credential found. Set OPENROUTER_API_KEY, GEMINI_API_KEY or XAI_API_KEY, or log in to");
     out("the codex or agy CLI, then rerun init.");
-    printInstall(out, env, returning);
+    printInstall(out, env, returning, root);
     return 1;
   }
 
@@ -248,6 +290,9 @@ async function runInit(argv, deps) {
         return 1;
       }
       out("config: saved");
+      // Provider pins are read once per runtime: rebuild it so the ping and the demo run on them.
+      rt = deps.makeRuntime();
+      core = rt.providers.filter((p) => /** @type {readonly string[]} */ (CORE).includes(p.name));
     }
   }
 
@@ -258,26 +303,39 @@ async function runInit(argv, deps) {
   if (!enabled.length) {
     out(`All providers found are turned off in ${configFile}.`);
     out(`Set ${found.map((n) => `providers.${n}.enabled`).join(", ")} to true to use them, then rerun init.`);
-    printInstall(out, env, returning);
+    printInstall(out, env, returning, root);
     return 1;
   }
-  const pings = await Promise.all(enabled.map(async (n) => {
+  // Each codex record is pinged too: which model ids answer depends on the codex login.
+  const codexRecords = enabled.includes("codex")
+    ? ((cfg.openrouter && cfg.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "codex")
+    : [];
+  /** @type {{n: string, voice?: string, model?: string, effort?: string}[]} */
+  const targets = [
+    ...enabled.map((n) => ({ n })),
+    ...codexRecords.map((/** @type {any} */ m) => ({ n: "codex", voice: `codex:${m.alias}`, model: m.model, effort: m.reasoning_effort })),
+  ];
+  const pings = await Promise.all(targets.map(async ({ n, voice, model, effort }) => {
     const p = core.find((x) => x.name === n);
+    // A GPT voice is pinged at its own effort: a model that rejects it would pass a `low` ping.
+    const pingEffort = n === "codex" ? effort : "low";
     let r;
-    try { r = await p.ask({ prompt: PING_PROMPT, reasoningEffort: "low", timeoutMs: PING_TIMEOUT_MS }); } catch (e) {
+    try { r = await p.ask({ prompt: PING_PROMPT, timeoutMs: PING_TIMEOUT_MS, ...(pingEffort ? { reasoningEffort: pingEffort } : {}), ...(model ? { model } : {}) }); } catch (e) {
       r = { isError: true, errorKind: "internal", message: String(/** @type {any} */ (e).message || e) };
     }
-    return { n, r };
+    return { n, voice, model, r };
   }));
   let okCount = 0;
-  for (const { n, r } of pings) {
+  for (const { n, voice, model, r } of pings) {
     if (r && !r.isError) okCount++;
     const secs = r && typeof r.ms === "number" ? ` ${(r.ms / 1000).toFixed(1)}s` : "";
-    out(`ping ${LABEL[n]}: ${r && !r.isError ? "OK" : `FAIL ${(r && r.errorKind) || "unknown"}`}${secs}`);
+    const ran = model || (n === "codex" && r && r.model && r.model !== "default" ? r.model : "");
+    const label = voice ? `GPT (${voice})` : LABEL[n];
+    out(`ping ${label}${ran ? ` ${ran}` : ""}: ${r && !r.isError ? "OK" : `FAIL ${(r && r.errorKind) || "unknown"}`}${secs}`);
   }
   if (!okCount) {
     out("No provider answered. Check the keys and logins above, then rerun init.");
-    printInstall(out, env, returning);
+    printInstall(out, env, returning, root);
     return 1;
   }
 
@@ -299,7 +357,7 @@ async function runInit(argv, deps) {
     printDemo(out, res);
   }
 
-  printInstall(out, env, returning);
+  printInstall(out, env, returning, root);
   out(`done in ${((now() - started) / 1000).toFixed(1)}s`);
   return 0;
 }
@@ -323,14 +381,17 @@ function printDemo(out, res) {
  * @param {(l:string)=>void} out
  * @param {Record<string,string|undefined>} env
  * @param {boolean} short
+ * @param {string} root
  */
-function printInstall(out, env, short) {
+function printInstall(out, env, short, root) {
+  const rows = installRows(root);
+  if (!rows) { out(`install: nothing to do, this is an installed plugin (${root})`); return; }
   const host = detectHost(env);
-  const row = host && INSTALL.find((r) => r[0] === host);
+  const row = host && rows.find((r) => r[0] === host);
   if (row) { out(`install (${row[0]}): ${row[1]}`); return; }
-  if (short) { out("install: see https://github.com/antonbabenko/deliberation#install"); return; }
+  if (short) { out(rows === INSTALL ? "install: see https://github.com/antonbabenko/deliberation#install" : `install: ${rows[rows.length - 1][1]}`); return; }
   out("install for your host:");
-  for (const [h, line] of INSTALL) out(`  ${h.padEnd(12)} ${line}`);
+  for (const [h, line] of rows) out(`  ${h.padEnd(12)} ${line}`);
 }
 
-module.exports = { runInit, planConfig, parseArgs, detectHost, readExisting, INSTALL, DEMO_PROMPT };
+module.exports = { runInit, planConfig, parseArgs, detectHost, installRows, readExisting, INSTALL, DEMO_PROMPT };

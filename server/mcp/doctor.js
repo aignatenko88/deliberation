@@ -1,9 +1,10 @@
 "use strict";
 /**
  * The `doctor` health check: config, provider CLIs and keys, sessions/debug, path drift and
- * stale registrations, as a list of findings. Read-only: it reads files, env and stat-only
- * provider probes, runs `codex --version` (a local CLI, no login), writes nothing and calls no
- * provider API. `/deliberation:doctor` renders these findings; any MCP host can call the tool.
+ * stale registrations, as a list of findings. Read-only: it reads files (the Codex CLI's model
+ * catalog cache among them), env and stat-only provider probes, runs `codex --version` (a local
+ * CLI, no login), writes nothing and calls no provider API. `/deliberation:doctor` renders
+ * these findings; any MCP host can call the tool.
  */
 /** @typedef {import("../../core/types.js").Provider} Provider */
 
@@ -11,6 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { codexModel, codexEffort } = require("../../core/codex-shape.js");
 
 /** @typedef {"ok"|"warn"|"fail"|"info"} Status */
 /** @typedef {{check: string, status: Status, message: string, fix?: string}} Finding */
@@ -121,6 +123,76 @@ function codexDetail(env, home) {
 }
 
 /**
+ * The Codex CLI's own model catalog cache: model id -> the efforts it lists, and whether the
+ * CLI's picker shows it. Null when the file is absent or has another shape (it is the CLI's
+ * private cache, not an API).
+ * @param {Record<string,string|undefined>} env
+ * @param {string} home
+ * @returns {Map<string, {efforts: string[], listed: boolean}>|null}
+ */
+function codexCatalog(env, home) {
+  try {
+    const file = path.join(env.CODEX_HOME || path.join(home, ".codex"), "models_cache.json");
+    const models = JSON.parse(fs.readFileSync(file, "utf8")).models;
+    /** @type {Map<string, {efforts: string[], listed: boolean}>} */ const out = new Map();
+    for (const m of Array.isArray(models) ? models : []) {
+      if (!m || typeof m.slug !== "string" || !m.slug) continue;
+      const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : [];
+      const efforts = levels.map((/** @type {any} */ l) => l && l.effort).filter((/** @type {any} */ e) => typeof e === "string");
+      out.set(m.slug, { efforts, listed: m.visibility !== "hide" });
+    }
+    return out.size ? out : null;
+  } catch { return null; }
+}
+
+/**
+ * The GPT voices this config runs through the Codex CLI (the built-in one plus every
+ * `provider: "codex"` record), each checked against the CLI's model catalog when it is cached.
+ * @param {any} config
+ * @param {{env: Record<string,string|undefined>, home: string}} ctx
+ * @param {Finding[]} out
+ * @param {Provider} [provider]  the running codex provider, to tell saved pins from the ones in use
+ */
+function checkCodexVoices(config, ctx, out, provider) {
+  const pin = (config.providers || {}).codex || {};
+  const records = ((config.openrouter && config.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "codex");
+  /** @type {{key: string, name: string, model?: string, efforts: (string|undefined)[]}[]} */
+  const voices = [
+    { key: "providers.codex", name: "codex", model: pin.model, efforts: [pin.reasoningEffort, pin.consensusReasoningEffort] },
+    ...records.map((/** @type {any} */ m) => ({ key: `models.${m.alias}`, name: `codex:${m.alias}`, model: m.model, efforts: [m.reasoning_effort ?? pin.reasoningEffort, m.consensus_reasoning_effort ?? pin.consensusReasoningEffort] })),
+  ];
+  const describe = (/** @type {typeof voices[number]} */ v) => `${v.name} = ${v.model || "the CLI default model"} (ask ${v.efforts[0] || "CLI default"}, consensus ${v.efforts[1] || v.efforts[0] || "CLI default"})`;
+  out.push({ check: "codex-voices", status: "info", message: `GPT voices: ${voices.map(describe).join("; ")}` });
+  if (!pin.model) {
+    out.push({ check: "codex-voices", status: "warn", message: "providers.codex.model is not set: the built-in GPT voice runs on whatever model and effort the Codex CLI defaults to", fix: "set providers.codex.model and providers.codex.reasoningEffort (SETUP.md, \"GPT model and effort\"), then restart the server" });
+  }
+  // providers.codex is read when the server starts; the file may have moved on since.
+  const live = provider && typeof provider.resolveSettings === "function" ? provider.resolveSettings({ prompt: "" }) : null;
+  if (live) {
+    const known = (/** @type {unknown} */ v) => (typeof v === "string" && !v.includes("inherited / unknown") ? v : undefined);
+    const saved = [codexModel(pin.model), codexEffort(pin.reasoningEffort), codexEffort(pin.consensusReasoningEffort) ?? codexEffort(pin.reasoningEffort)];
+    const running = [known(live.model), known(live.askEffort), known(live.consensusEffort)];
+    if (saved.some((v, i) => v !== running[i])) {
+      const show = (/** @type {(string|undefined)[]} */ v) => `model ${v[0] || "CLI default"}, ask ${v[1] || "CLI default"}, consensus ${v[2] || "CLI default"}`;
+      out.push({ check: "codex-voices", status: "warn", message: `providers.codex in the config file (${show(saved)}) is not what this server started with (${show(running)})`, fix: "restart the MCP server to apply the saved providers.codex values" });
+    }
+  }
+  const catalog = codexCatalog(ctx.env, ctx.home);
+  if (!catalog) return;
+  for (const v of voices) {
+    if (!v.model) continue;
+    const entry = catalog.get(v.model);
+    if (!entry) {
+      const listed = [...catalog].filter(([, e]) => e.listed).map(([slug]) => slug);
+      out.push({ check: "codex-voices", status: "warn", message: `${v.key}.model "${v.model}" is not in the Codex CLI's model catalog for this login`, fix: `use one of: ${listed.join(", ")}` });
+      continue;
+    }
+    const bad = [...new Set(v.efforts.filter((e) => e && entry.efforts.length && !entry.efforts.includes(e)))];
+    if (bad.length) out.push({ check: "codex-voices", status: "warn", message: `${v.key}: ${v.model} does not list reasoning effort ${bad.join(", ")}`, fix: `use one of: ${entry.efforts.join(", ")}` });
+  }
+}
+
+/**
  * Provider CLIs and keys, from the same stat-only probes `panel` uses.
  * @param {Provider[]} providers
  * @param {any} config
@@ -157,6 +229,7 @@ async function checkProviders(providers, config, ctx, out) {
       } else {
         out.push({ check: "provider:codex", status: "ok", message: `codex CLI on PATH${d.version ? ` (${d.version})` : ""}, credential: ${d.cred || "present"}` });
       }
+      checkCodexVoices(config, ctx, out, p);
     } else {
       out.push({ check: `provider:${name}`, status: "ok", message: name === "gemini" ? "agy CLI on PATH (Gemini)" : `${label} key set` });
     }
@@ -255,4 +328,4 @@ async function runDoctor(o) {
   return { findings, summary, paths: { config: o.configPath, sessions: o.sessionsDir } };
 }
 
-module.exports = { runDoctor, geminiUsesAgy, AGY_TERMS_WARNING };
+module.exports = { runDoctor, geminiUsesAgy, codexCatalog, AGY_TERMS_WARNING };
