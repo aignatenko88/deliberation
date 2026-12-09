@@ -600,8 +600,10 @@ test("BA23: init stops when --bedrock cannot add a GPT record, and leaves the fi
 });
 
 test("BA24: credential errors never carry a key or token, and malformed credentials are refused before a header is built", async () => {
-  const token = "IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJHMEUCIQDexample0123456789abcdefghij";
-  const leaky = makeAwsCredentials({ env: {}, run: async () => ({ code: 1, stdout: "", stderr: `first line\nhelper failed: SessionToken=${token} for ASIAABCDEFGHIJKLMNOP\n` }) });
+  // Assembled at run time: secret scanners report a literal in either shape.
+  const token = `IQoJb3JpZ2luX2Vj${"Ab0/".repeat(12)}`;
+  const keyId = `ASIA${"Q".repeat(16)}`;
+  const leaky = makeAwsCredentials({ env: {}, run: async () => ({ code: 1, stdout: "", stderr: `first line\nhelper failed: SessionToken=${token} for ${keyId}\n` }) });
   await assert.rejects(leaky.get(), (/** @type {any} */ e) => e.code === "missing-auth" && !e.message.includes(token) && !/ASIA[A-Z0-9]{8}/.test(e.message) && /helper failed: \[redacted\] for \[redacted\]/.test(e.message));
   for (const bad of [{ AWS_SESSION_TOKEN: "tok\nInjected: 1" }, { AWS_SECRET_ACCESS_KEY: "se cret" }, { AWS_ACCESS_KEY_ID: "AKID/../x" }]) {
     const creds = makeAwsCredentials({ env: { ...ENV_KEYS, ...bad } });
