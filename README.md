@@ -97,10 +97,10 @@ Without a Gemini key, the panel still works with the two GPT models. Without the
 
 ### Install and set up
 
-1. Clone the fork on its branch. The examples use `~/deliberation`; any folder works.
+1. Clone the fork. The examples use `~/deliberation`; any folder works.
 
    ```bash
-   git clone -b hotfix/codex-cli-panel https://github.com/aignatenko88/deliberation.git ~/deliberation
+   git clone https://github.com/aignatenko88/deliberation.git ~/deliberation
    ```
 
 2. Register the clone with Claude Code and install the plugin. Claude Code reads the plugin from that folder, so keep the clone.
