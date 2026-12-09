@@ -197,18 +197,6 @@ Keep the rule to risky work. A consensus run takes minutes and uses many Claude 
 
 The Gemini prices are Google's list prices read on 2026-12-08 ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking tokens count as output, and the model always thinks. With a Gemini key, `/ask-all` makes three model calls. Without a key, it makes two. In each `/consensus` round, Claude asks one other model by default, or each model in the panel if you request it.
 
-#### What a consensus run costs
-
-In each round, Claude writes its own verdict, considers the review and rewrites the plan. Each model Claude asks answers once. The table shows Claude's part of the cost. The runs were measured on 2026-12-09 in fresh Claude Code sessions using Claude Fable 5.1. Every run reviewed the same five-line plan to rename a config key.
-
-| Who reviewed | Rounds | Time | Claude side |
-| --- | --- | --- | --- |
-| Claude and `gpt-6.2-sol` | 2 | 226 s | $3.51 |
-| Claude and three models | 2 | 202 s | $3.79 |
-| Claude and three models | 3 | 287 s | $4.00 |
-
-Each dollar figure is Claude Code's estimate of the Claude token cost at API list prices. With a Claude subscription, those tokens count against your usage limits instead. The GPT calls count against the ChatGPT plan, and the Gemini calls are billed per token on top. The measurements exclude both. Asking one model instead of three removes two of those calls in every round; Claude's part stayed about the same. Each row shows one run, so use the figures as a rough guide. A longer plan, attached files or more rounds make a run cost more.
-
 What leaves your machine:
 
 - To OpenAI: your request. Codex works in the current folder and can read the files there.
@@ -216,6 +204,24 @@ What leaves your machine:
 - Deliberation itself sends no telemetry. [PRIVACY.md](PRIVACY.md) has the details.
 
 Do not run it in a folder that holds secrets in plain files, and keep secrets out of your questions.
+
+#### What a consensus run costs
+
+In each round, Claude writes its own verdict, considers the review and rewrites the plan. Each model Claude asks answers once. The table shows Claude's part of the cost.
+
+The runs were measured on 2026-12-09 in fresh Claude Code sessions using Claude Fable 5.1. Every run reviewed the same five-line plan to rename a config key.
+
+| Who reviewed | Rounds | Time | Claude side |
+| --- | --- | --- | --- |
+| Claude and `gpt-6.2-sol` | 2 | 226 s | $3.51 |
+| Claude and three models | 2 | 202 s | $3.79 |
+| Claude and three models | 3 | 287 s | $4.00 |
+
+Each dollar figure is Claude Code's estimate of the Claude token cost at API list prices. With a Claude subscription, those tokens count against your usage limits instead.
+
+The GPT calls count against the ChatGPT plan, and the Gemini calls are billed per token on top. The measurements exclude both. Asking one model instead of three removes two of those calls in every round; Claude's part stayed about the same.
+
+Each row shows one run, so use the figures as a rough guide. A longer plan, attached files or more rounds make a run cost more.
 
 ### When something goes wrong
 
