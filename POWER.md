@@ -65,6 +65,11 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  `init` takes an optional `voices` (names from `panel` with `for: "consensus"`): the loop
+  then dispatches only those, and the quorum floor is capped at their count. A name that
+  is not in the panel fails `init` with `voices-unavailable` (it lists `available`).
+  `/consensus` uses it to run Claude plus one voice: a GPT model picked by task difficulty,
+  otherwise Gemini.
   `dispatch_peers` may report `droppedProviders[]` - peers the circuit breaker removed
   after 2 consecutive failed rounds, so they are no longer dispatched or billed; print
   them once, and stop listing them as errored. It can also return a TERMINAL
@@ -104,7 +109,8 @@ Fan-out and single-provider:
   fan-out, so report them once rather than treating them as errors. `needsLogin[]` names
   panel members that have no login yet but stay on the panel (codex on a fresh machine):
   run `codex-login` and let the user approve BEFORE dispatching, so GPT answers from the first
-  call. Pass `for: "consensus"` for the consensus panel. No provider calls and never starts
+  call. `models{}` maps each name to the model it runs (`null` when only the CLI knows it),
+  so a host can pick voices by model. Pass `for: "consensus"` for the consensus panel. No provider calls and never starts
   a login; the only write is one local dashboard journal line, and only when that journal is on.
   When the local dashboard journal is on (`dashboard.enabled`), it also returns a `runId`
   (the ask-all panel only): pass it to every `ask-one` of that fan-out so the dashboard

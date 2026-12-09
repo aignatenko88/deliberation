@@ -95,3 +95,12 @@ test("P7: panel for:consensus returns the consensus panel (uncapped delegates) w
   assert.deepEqual(payload.needsLogin, ["codex"]);
   assert.deepEqual(payload.omitted, [], "consensus is uncapped: nothing is omitted");
 });
+
+test("P8: panel maps each voice to the model config names, and null when only the CLI knows it", async () => {
+  const pinned = { ...fakeProvider("gemini"), resolveSettings: () => ({ model: "gemini-x" }) };
+  const srv = buildServer({ providers: [fakeProvider("codex"), pinned], getConfig: () => config });
+  for (const args of [{}, { for: "consensus" }]) {
+    const res = await srv.handle({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "panel", arguments: args } });
+    assert.deepEqual(JSON.parse(res.result.content[0].text).models, { codex: null, gemini: "gemini-x" });
+  }
+});

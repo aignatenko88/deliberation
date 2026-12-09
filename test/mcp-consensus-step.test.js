@@ -544,3 +544,87 @@ test("CS-QF1: dropping below quorumFloor terminates consensus-step with stopReas
   assert.deepEqual(out.droppedProviders, ["grok"]);
   assert.match(out.finalReport, /UNRESOLVED after 2 round/);
 });
+
+/** An approving peer that counts how often it was asked. */
+function countingPeer(name, reply = () => "**Verdict**: APPROVE") {
+  const p = peer(name, reply);
+  const ask = p.ask;
+  return Object.assign(p, { calls: 0, async ask(req) { p.calls++; return ask(req); } });
+}
+
+test("CS-V1: init voices limits the loop to that subset and caps the quorum floor at its size", async () => {
+  const codex = countingPeer("codex");
+  const grok = countingPeer("grok");
+  const gemini = countingPeer("gemini", (p) => (p.includes("REVISED") ? "**Verdict**: APPROVE" : "**Verdict**: REQUEST_CHANGES\n- [scope] thin"));
+  const cfg = { ...config, consensus: { quorumFloor: 2 } };
+  const srv = buildServer({ providers: [codex, gemini, grok], getConfig: () => cfg });
+  const init = await step(srv, { action: "init", prompt: "ship it", voices: ["gemini"] }, 1300);
+  assert.deepEqual(init.voices, ["gemini"]);
+  const sid = init.sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1301);
+  const r1 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1302);
+  assert.deepEqual(r1.opinions.map((o) => o.source), ["gemini"]);
+  const a1 = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "gemini", category: "scope", description: "thin", action: "accept", reason: "real" }] }, 1303);
+  assert.equal(a1.status, "await_revision");
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "REVISED plan", diffSummary: "more detail" }, 1304);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1305);
+  const r2 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1306);
+  assert.deepEqual(r2.opinions.map((o) => o.source), ["gemini"]);
+  const a2 = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] }, 1307);
+  assert.equal(a2.converged, true, "one approving voice meets a floor capped at the subset size");
+  assert.equal(gemini.calls, 2);
+  assert.equal(codex.calls + grok.calls, 0, "voices outside the subset are never called");
+});
+
+test("CS-V2: a voice outside the panel, or a malformed list, fails init", async () => {
+  const srv = buildServer({ providers: [approve("codex"), approve("gemini")], getConfig: () => config });
+  const gone = await step(srv, { action: "init", prompt: "x", voices: ["codex", "grok"] }, 1310);
+  assert.equal(gone.error, "voices-unavailable");
+  assert.deepEqual(gone.missing, ["grok"]);
+  assert.deepEqual(gone.available, ["codex", "gemini"]);
+  assert.equal(gone.sessionId, undefined);
+  for (const bad of [[], "codex", [""], [7]]) {
+    assert.equal((await step(srv, { action: "init", prompt: "x", voices: bad }, 1311)).error, "voices-invalid");
+  }
+});
+
+test("CS-V3: voices cannot change after init", async () => {
+  const codex = countingPeer("codex");
+  const srv = buildServer({ providers: [codex, approve("gemini")], getConfig: () => config });
+  const sid = (await step(srv, { action: "init", prompt: "x", voices: ["codex"] }, 1320)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1321);
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid, voices: ["gemini"] }, 1322);
+  assert.equal(out.error, "voices-init-only");
+  assert.equal(codex.calls, 0);
+});
+
+test("CS-V4: a subset loop neither dispatches nor reports the rest of the panel, and its lone voice must answer", async () => {
+  const down = { ...approve("gemini"), async health() { return { ok: false, reason: "no key" }; } };
+  const dead = deadPeer("codex");
+  const srv = buildServer({ providers: [dead, down, approve("grok")], getConfig: () => config });
+  const whole = (await step(srv, { action: "init", prompt: "x" }, 1330)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: whole, blindVerdict: "APPROVE" }, 1331);
+  const all = await step(srv, { action: "dispatch_peers", sessionId: whole }, 1332);
+  assert.deepEqual(all.unavailableProviders, [{ name: "gemini", reason: "no key" }]);
+
+  const sid = (await step(srv, { action: "init", prompt: "x", voices: ["codex"] }, 1333)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1334);
+  const one = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1335);
+  assert.deepEqual(one.opinions.map((o) => o.source), ["codex"]);
+  assert.equal(one.unavailableProviders, undefined);
+  const adj = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] }, 1336);
+  assert.notEqual(adj.converged, true, "an errored lone voice is no approval");
+});
+
+test("CS-V5: a lone voice that stops answering after init ends the loop naming it, not as an empty config", async () => {
+  let up = true;
+  const gemini = { ...approve("gemini"), async health() { return up ? { ok: true } : { ok: false, reason: "no key" }; } };
+  const srv = buildServer({ providers: [approve("codex"), gemini], getConfig: () => config });
+  const sid = (await step(srv, { action: "init", prompt: "x", voices: ["gemini"] }, 1340)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1341);
+  up = false;
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1342);
+  assert.equal(out.status, "unresolved");
+  assert.equal(out.stopReason, "no-providers");
+  assert.deepEqual(out.unavailableProviders, [{ name: "gemini", reason: "no key" }]);
+});

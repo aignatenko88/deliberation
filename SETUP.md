@@ -573,8 +573,10 @@ the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to s
   the model list the CLI caches in `~/.codex/models_cache.json` and warns about a model or an
   effort that is not there, and about `providers.codex` values saved after the server started
   (restart to apply them). To see the list yourself, run `codex` and type `/model`.
-- **Arbiter.** In Claude Code's `/consensus` the host model is the arbiter and every GPT
-  voice reviews. The `consensus` tool with `consensus.arbiter: "auto"` has no host model: it
+- **Arbiter.** In Claude Code's `/consensus` the host model is the arbiter and one voice
+  reviews: a GPT voice picked by how hard the task is (the most capable model for complex
+  work, the fast one for routine work), or Gemini when no GPT voice can answer. Ask for
+  "all models" and every voice reviews. The `consensus` tool with `consensus.arbiter: "auto"` has no host model: it
   takes the first voice as the arbiter and the rest review, so a two-voice panel has one
   reviewer. Add a third record, or set `consensus.blindVote: true`, when you rely on that
   path.

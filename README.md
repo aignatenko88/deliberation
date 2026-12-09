@@ -131,7 +131,11 @@ Without a Gemini key, the panel still works with the two GPT models. Without the
 
 Wherever these docs say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/deliberation/server/mcp/index.js ...` instead. The `npx` form downloads the upstream package, which has none of this fork's changes.
 
-To update later, run `git -C ~/deliberation pull` and restart Claude Code.
+To update later, run `git -C ~/deliberation pull` and restart Claude Code. The short command names are copies in `~/.claude/commands/`. If you set up the short names, run this after an update to refresh them:
+
+```bash
+bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus
+```
 
 ### Check that it works
 
@@ -157,7 +161,7 @@ The installed rules tell Claude to call a model automatically for an architectur
 | `/ask-gpt <question>` | `gpt-6.2-astra` answers once | You want a quick second opinion |
 | `/ask-gemini <question>` | Gemini 4 Neon answers once | You want a view from outside OpenAI |
 | `/ask-all <question>` | All three models answer separately and Claude compares them | A decision where disagreement matters |
-| `/consensus <plan, diff or files>` | Claude records its own verdict first, the three models review, Claude revises. It repeats until every model approves, for up to five rounds by default | Before you ship a plan or a risky change |
+| `/consensus <plan, diff or files>` | Claude records its own verdict first. One model reviews the plan, then Claude revises it. The run stops when that model approves, or after five rounds by default | Before you ship a plan or a risky change |
 | `/deliberation:help` | Prints prompts you can paste | You are starting out |
 
 ```
@@ -168,12 +172,13 @@ The installed rules tell Claude to call a model automatically for an architectur
 
 - A single ask usually takes 30 to 60 seconds. `/consensus` takes several times longer and stops after 30 minutes at most. If the models still disagree at the limit, the result is `unresolved`.
 - GPT reads the repo itself, read-only, from the folder Claude Code runs in. Gemini cannot read your files: it sees only what Claude puts into the request, so name the files that matter.
-- Without a Gemini key, `/ask-all` and `/consensus` use the two GPT models, and `/ask-gemini` has no model to call.
+- `/consensus` asks one model besides Claude. Claude picks `gpt-6.2-astra` for complex or risky work and `gpt-6.2-sol` for routine work. It prints which model it picked and why. When GPT cannot answer, Claude asks Gemini 4 Neon. Add "with all models" to the request to run both GPT models, and Gemini 4 Neon if you have a Gemini key.
+- Without a Gemini key, `/ask-all` uses the two GPT models. If GPT cannot answer, `/consensus` has no other model to ask. `/ask-gemini` has no model to call.
 - Claude weighs the model answers and writes the final reply. Agreement among all three models is still advice.
 
 #### Without commands
 
-You do not need the commands. Say "get consensus" when a plan or a diff matters, and Claude runs the full review with every model.
+You do not need the commands. Say "get consensus" when a plan or a diff matters. Claude picks one model by the rules above. Say "get consensus with all models" for the whole panel.
 
 To make Claude run the review on its own for risky work, add this line to `~/.claude/CLAUDE.md`. Create the file if it does not exist.
 
@@ -181,7 +186,7 @@ To make Claude run the review on its own for risky work, add this line to `~/.cl
 Before you report a risky change or plan as done (infrastructure, auth, data migrations), run /consensus on it and include the verdict.
 ```
 
-Keep the rule to risky work. A consensus run takes minutes, and each round is three model calls, with Gemini billed per token.
+Keep the rule to risky work. A consensus run takes minutes and uses many Claude tokens. See [What a consensus run costs](#what-a-consensus-run-costs).
 
 ### Cost and data
 
@@ -190,7 +195,7 @@ Keep the rule to risky work. A consensus run takes minutes, and each round is th
 | The two GPT models | Your ChatGPT plan. Calls count against its Codex usage limits; there is no per-token bill |
 | Gemini 4 Neon | The Google project of the key, per token: $3.00 per 1M input, $15.00 per 1M output, $0.15 per 1M cached input |
 
-The Gemini prices are Google's list prices read on 2026-12-08 ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking tokens count as output, and the model always thinks. With Gemini, one `/ask-all` is three model calls, and so is one `/consensus` round. Without it, each is two calls.
+The Gemini prices are Google's list prices read on 2026-12-08 ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking tokens count as output, and the model always thinks. With a Gemini key, `/ask-all` makes three model calls. Without a key, it makes two. In each `/consensus` round, Claude asks one other model by default, or each model in the panel if you request it.
 
 What leaves your machine:
 
@@ -199,6 +204,24 @@ What leaves your machine:
 - Deliberation itself sends no telemetry. [PRIVACY.md](PRIVACY.md) has the details.
 
 Do not run it in a folder that holds secrets in plain files, and keep secrets out of your questions.
+
+#### What a consensus run costs
+
+In each round, Claude writes its own verdict, considers the review and rewrites the plan. Each model Claude asks answers once. The table shows Claude's part of the cost.
+
+The runs were measured on 2026-12-09 in fresh Claude Code sessions using Claude Fable 5.1. Every run reviewed the same five-line plan to rename a config key.
+
+| Who reviewed | Rounds | Time | Claude side |
+| --- | --- | --- | --- |
+| Claude and `gpt-6.2-sol` | 2 | 226 s | $3.51 |
+| Claude and three models | 2 | 202 s | $3.79 |
+| Claude and three models | 3 | 287 s | $4.00 |
+
+Each dollar figure is Claude Code's estimate of the Claude token cost at API list prices. With a Claude subscription, those tokens count against your usage limits instead.
+
+The GPT calls count against the ChatGPT plan, and the Gemini calls are billed per token on top. The measurements exclude both. Asking one model instead of three removes two of those calls in every round; Claude's part stayed about the same.
+
+Each row shows one run, so use the figures as a rough guide. A longer plan, attached files or more rounds make a run cost more.
 
 ### When something goes wrong
 
@@ -454,7 +477,7 @@ Bundled with the Claude Code plugin (available once installed; OpenCode gets the
 | `/deliberation:doctor` | Health check (config, provider CLIs, sessions/debug, path drift) with fixes; read-only. Other hosts call the `doctor` MCP tool |
 | `/deliberation:dashboard` | Start the local read-only dashboard (runs as live state graphs, history, config, health, stats, analyzer) and print its URL; `restart` stops it and prints a fresh URL. Needs `dashboard.enabled` and a browser on the same machine |
 | `/deliberation:codex-login` | Log GPT (Codex) in on this machine with a ChatGPT device login - shows a link + code; for web and headless sessions |
-| `/deliberation:consensus` | 🔥🔥🔥 Arbiter-mediated GPT + Gemini + Grok + Claude convergence loop |
+| `/deliberation:consensus` | 🔥🔥🔥 Arbiter-mediated convergence loop: Claude plus one external model, or the whole panel on request |
 | `/deliberation:ask-all` | 🔥 GPT + Gemini + Grok (+ configured OpenRouter models) in parallel, synthesized |
 | `/deliberation:ask-gpt` | One-shot GPT (Codex) second opinion |
 | `/deliberation:ask-gemini` | One-shot Gemini second opinion |
@@ -581,6 +604,8 @@ Or invoke the slash commands directly - see Commands above.
 This section uses the Claude Code command names, and "Claude" means the host agent that orchestrates the run. On other hosts your own agent plays that role through the `consensus-step` tool (or the server plays it with `consensus`), under the same rules.
 
 `/ask-gpt`, `/ask-gemini`, `/ask-grok`, and `/ask-all` are the quick commands: each dispatches one or three external models, Claude reads the output, and you get one synthesized answer. Single shot, no loop, no peer round.
+
+In this fork `/consensus` asks one external model unless you ask for the whole panel ([Using this fork](#using-this-fork)). The rest of this section describes a whole-panel run.
 
 `/consensus` is the heavy one. Same parallel dispatch, but with a peer-review round and a multi-round loop that stops only when the models agree. The cost: the orchestrator (Claude) writes the review prompt, casts a vote, decides which objections are real, and runs the loop. Left alone, that setup can quietly rubber-stamp its own plan. Four guards stop that.
 

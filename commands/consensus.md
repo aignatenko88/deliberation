@@ -1,6 +1,6 @@
 ---
 name: consensus
-description: Arbiter-mediated consensus - GPT + Gemini + Grok (plus any configured OpenRouter delegates) review while Claude commits a blind verdict, adjudicates, and synthesizes. Converges only with cross-model agreement. Driven by the consensus-step engine.
+description: Arbiter-mediated consensus - Claude commits a blind verdict, one external model reviews (GPT when it can answer, otherwise Gemini; the whole panel on request), then Claude adjudicates and revises. Converges only with cross-model agreement. Driven by the consensus-step engine.
 allowed-tools: mcp__deliberation__consensus-step, mcp__deliberation__panel, mcp__deliberation__codex-login, AskUserQuestion
 timeout: 900000
 ---
@@ -19,6 +19,10 @@ This is **arbiter-mediated consensus, not pure democracy**: the external models 
 independently (the server fans out to them in `dispatch_peers`), but Claude commits its
 blind verdict first, cannot converge on its own vote alone (the engine requires a
 responding peer to APPROVE), and must show a reason for every dismissed issue.
+
+A run is Claude plus ONE external voice: a GPT model when one can answer, otherwise Gemini
+(Setup step 4 picks it). The whole configured panel runs when the user asks for it, or when
+neither of the two can answer.
 
 ## Input
 
@@ -45,7 +49,7 @@ the next action:
 
 | Action | You supply | Engine returns | Next |
 |--------|-----------|----------------|------|
-| `init` | `prompt` (the plan), `expert`, `cwd`, optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them) | `sessionId`, `status: await_blind`, `round`, `blindPrompt` | write blind, `record_blind` |
+| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them) | `sessionId`, `status: await_blind`, `round`, `blindPrompt` | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
 | `dispatch_peers` | `sessionId` | `status: await_adjudication`, `opinions[]` (per-voice `{source, isError, message?, verdict, criticalIssues, sawFiles, fileNotes?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential); or a terminal `status: unresolved` + `stopReason` | adjudicate, `submit_adjudication` |
 | `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` | `converged: true` + `finalReport` + `confidence`, OR `status: await_revision` | done, OR revise |
@@ -79,8 +83,8 @@ label. Do NOT re-implement any of that here.
    peers run, and with `files` it must be the same directory as on `init`. The other
    actions do not need it.
 3. **Log GPT in first.** Call `mcp__deliberation__panel({ for: "consensus", expert: "[expert]", cwd: "[cwd]" })`
-   and read only its `needsLogin`. If it contains `codex`, GPT has no ChatGPT login on this
-   machine yet. Log it in now, before `init`, so GPT votes from round 1 (a codex voice that
+   and check its `needsLogin` (step 4 reads `providers` and `models` from the same result).
+   If it contains `codex`, GPT has no ChatGPT login on this machine yet. Log it in now, before `init`, so GPT votes from round 1 (a codex voice that
    errors every round is dropped by the circuit breaker):
    1. Call `mcp__deliberation__codex-login({})` and print its `message` as-is EVERY time you
       call it (the link and the code each stay on their own line). Then act on `status`:
@@ -98,12 +102,41 @@ label. Do NOT re-implement any of that here.
       still `pending`, continue without waiting for GPT and say GPT answers from the next run once the login lands.
    Caps for the whole gate: at most 3 `starting` results in a row and at most 2 questions;
    past either, continue without waiting for GPT.
-   Without GPT, the server still dispatches codex (`consensus-step` has no per-run exclude),
-   so its voice errors with the same code. That is harmless: an errored voice does not count
-   toward convergence, costs about a second, and the circuit breaker drops it after 2 failed
-   rounds. `panel` only reads a flag; the login starts here, after the user asked for a
-   consensus run, so the 15-minute code is spent on this run.
-4. Print:
+   Without GPT, step 4 treats `codex` and every `codex:<id>` voice as unavailable. Only a
+   whole-panel run still dispatches codex then, and its voice errors with the same code.
+   That is harmless: an errored voice does not count toward convergence, costs about a
+   second, and the circuit breaker drops it after 2 failed rounds. `panel` only reads a
+   flag; the login starts here, after the user asked for a consensus run, so the 15-minute
+   code is spent on this run.
+4. **Pick the voice.** Unless the user asked for the whole panel ("all models", "full
+   panel", "every model"), the run is Claude plus ONE external voice. Choose it from the
+   `providers` and `models` of the step 3 `panel` result (`models` maps each name to its
+   model id; `null` is the CLI's own default):
+   1. **GPT first.** A GPT voice is `codex`, a `codex:<id>` record, or any other voice
+      whose model id names an OpenAI model (`openai.` or `openai/` in the id, as in a
+      `bedrock:<id>` or `openrouter:<alias>` record). GPT is available when one of them is
+      in `providers`; a step 3 that ended without a login rules out only `codex` and
+      `codex:<id>`. Pick exactly ONE by how hard the task is:
+      - **Complex -> the most capable GPT model** (`gpt-6.2-astra` in the default panel,
+        the built-in `codex` voice): architecture or design tradeoffs, security or auth,
+        data migrations, infrastructure or production changes, concurrency, a plan with
+        steps that are hard to undo, a diff over about 300 lines or 5 files, or any case
+        where a wrong answer is expensive.
+      - **Routine -> the fast GPT model** (`gpt-6.2-sol` in the default panel, `codex:sol`):
+        a small reversible change in one component, config, docs or prose, a rename, a
+        small diff, a narrow question.
+      - Unsure which it is, or only one GPT voice in `providers`: take the most capable
+        one there. With other model ids, judge by the ids; when they do not tell, the
+        built-in `codex` voice is the capable one.
+   2. **Otherwise Gemini.** No GPT voice available and `gemini` in `providers`: pick `gemini`.
+   3. **Neither.** Send no `voices`; the loop runs on the panel as configured.
+
+   Pass the choice as `voices: ["<name>"]` on `init`. For the whole panel, send no `voices`.
+   Print the choice with its model and a reason of a few words:
+   ```
+   /consensus: panel = Claude + codex (gpt-6.2-astra) - complex: data migration
+   ```
+5. Print:
    ```
    /consensus: starting consensus loop (engine-driven, expert=[expert])
    ```
@@ -112,8 +145,11 @@ label. Do NOT re-implement any of that here.
 
 Call `consensus-step` with `action: "init"`:
 ```
-mcp__deliberation__consensus-step({ action: "init", prompt: "$ARGUMENTS", expert: "[expert]", cwd: "[cwd]", files: [{ path: "docs/plan.md" }, { path: "src/server.js" }] })
+mcp__deliberation__consensus-step({ action: "init", prompt: "$ARGUMENTS", expert: "[expert]", cwd: "[cwd]", voices: ["[voice]"], files: [{ path: "docs/plan.md" }, { path: "src/server.js" }] })
 ```
+`voices` is the one name from Setup step 4; leave it out only for a whole-panel run. An
+`error` of `voices-unavailable` lists the names that can answer in `available`: pick again
+from those by the step 4 rule and call `init` once more.
 `files` is optional: pass the artifact under review and its sources (see "Files under
 review" below); leave it out for a purely conceptual question.
 It returns `sessionId`, `status: "await_blind"`, `round: 1`, and `blindPrompt`. Carry the
@@ -174,8 +210,9 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    ```
    mcp__deliberation__consensus-step({ action: "dispatch_peers", sessionId: "[sid]", cwd: "[cwd]" })
    ```
-   The server selects the voting panel (enabled built-ins + eligible OpenRouter delegates,
-   from the live hot-reloaded config) and fans out in parallel, then parses each reply.
+   The server dispatches the voices this loop started with: the one from Setup step 4, or
+   for a whole-panel run the enabled built-ins + eligible OpenRouter delegates. It fans
+   out in parallel, then parses each reply.
    It returns `opinions[]`: one
    `{ source, isError, errorKind?, message?, verdict, criticalIssues, excerpt?, model, reasoningEffort, ms }`
    per voice (`message` only on an errored voice, bounded plain text; `excerpt` only on a
@@ -205,6 +242,16 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      This is the fallback for a login that Setup step 3 cannot see (a spent `auth.json`).
      Never skip or work around the codex voice because it looks logged out; the dispatch is
      what starts the login and returns the code (`/deliberation:codex-login` does only the login).
+   - **A lone voice that ERRORED on round 1:** a one-voice run has no second reviewer, so
+     after its status line (and login message, if any) start over ONCE with a DIFFERENT
+     voice from `providers`, by the order of Setup step 4: another GPT voice (not a
+     `codex` one when the error is a missing login), otherwise `gemini`. Print
+     `Switching to <name>: <first voice> did not answer.`, call `init` again with the same
+     `prompt`, `expert`, `cwd` and `files` and the new `voices`, record the SAME blind
+     verdict (you have seen no review), and dispatch. Do NOT start over when
+     `workspaceMutated[]` names the errored voice: the files may have changed under your
+     blind verdict, so report it and stop. With no different voice to switch to, or when
+     the second voice errors too, stay in the loop you have; the engine ends it.
    - Use `or:<alias>` for human labels and canonical IDs in tool arguments. Round
      durations >=1s to whole seconds with minute/hour carry; retain ms below 1s.
    - After the per-voice lines, print a one-line round time footer from the voices' `ms`
@@ -230,7 +277,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      ```
    - The reply can also be TERMINAL without an adjudication: `status: "unresolved"` with
      a `stopReason` of `all-providers-circuit-broken` (every voice was dropped),
-     `no-providers` (none configured), or `budget-exhausted` (`consensus.maxWallMs`
+     `no-providers` (none configured, or none can answer: `unavailableProviders[]` names
+     them with the reason), or `budget-exhausted` (`consensus.maxWallMs`
      spent). Report the reason and the `finalReport`, then STOP - there is no session
      left to step.
 
@@ -348,6 +396,9 @@ reviewer text.
 - **Blind pre-commitment is visible** - emit the blind verdict in a message BEFORE the
   `record_blind` call. The engine gates the panel reveal on `record_blind`, so peers
   cannot be dispatched until the blind verdict is in.
+- **One external voice by default** - Setup step 4 picks it (a GPT model by task
+  difficulty, otherwise Gemini) and `init` `voices` fixes it for the whole loop. The
+  configured panel runs in full when the user asks for it, or when neither can answer.
 - **Claude cannot self-approve into consensus** - the engine requires a responding peer to
   APPROVE (and none to REJECT, and zero accepted critical issues) on top of your APPROVE.
 - **No silent dismissal** - every `dismiss`/`defer` decision carries a `reason` or the
