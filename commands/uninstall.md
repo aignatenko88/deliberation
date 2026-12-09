@@ -45,7 +45,8 @@ only cleans up the user-scope MCP registrations, rules, cache, and copied aliase
 
 ## Notes
 
-- Grok remote uploads: if you still have `XAI_API_KEY` and want to drain xAI-side uploads before
+- Grok remote uploads (only when the Grok bridge was in use, with `"surface": "all"`): if you
+  still have `XAI_API_KEY` and want to drain xAI-side uploads before
   uninstalling, run `/grok-files prune --older-than 0s --yes` (or `/grok-files gc` to see what is
   already gone) BEFORE Step 2.
 - Config is left in place - it holds your OpenRouter model setup and API-key env names. Remove it

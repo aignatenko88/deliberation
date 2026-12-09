@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const { CODEX_EFFORTS, codexModel, codexEffort } = require("../../core/codex-shape.js");
+const { isSurface } = require("../../core/surface.js");
 
 const EXPERT_KEYS = new Set([
   "architect", "plan-reviewer", "scope-analyst", "code-reviewer",
@@ -201,12 +202,14 @@ function validateConfig(raw, env = {}) {
   const { sessions, warnings: sessionsWarnings } = resolveSessions(raw.sessions);
   const { debug, warnings: debugWarnings } = resolveDebug(raw.debug);
   const { dashboard, warnings: dashboardWarnings } = resolveDashboard(raw.dashboard);
+  const surfaceWarnings = raw.surface === undefined || isSurface(raw.surface) ? [] : [`surface must be "all" or "consensus" (got ${JSON.stringify(raw.surface)}); ignored`];
 
   return {
     ok: true,
     error: null,
     resolved: {
       version,
+      ...(isSurface(raw.surface) ? { surface: raw.surface } : {}),
       timeoutPolicy,
       orientation: resolveOrientation(raw.orientation),
       providers: resolveProviders(providersRaw),
@@ -218,7 +221,7 @@ function validateConfig(raw, env = {}) {
       // Defaults-, sessions-, debug-, dashboard-, and models-validation warnings ride the same
       // consensusWarnings channel the bridge already surfaces, so a dropped/degraded
       // value is visible, not silent.
-      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...defaultWarnings, ...modelsWarnings],
+      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings],
     },
   };
 }

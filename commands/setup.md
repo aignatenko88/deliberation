@@ -61,7 +61,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/commands/setup.sh"
 If your host does not set `CLAUDE_PLUGIN_ROOT` (see [docs/hosts/](../docs/hosts/)),
 pass the plugin directory instead: `bash <plugin-root>/scripts/commands/setup.sh`.
 
-After it runs, report the printed status to the user.
+After it runs, report the printed status to the user. The `Surface` line says which tools
+this install lists. `Short names` lines name command files of turned-off commands that setup
+removed, moved to a backup folder or left in place: pass them on as printed.
 
 ### Optional provider tuning (no extra setup calls needed)
 
@@ -86,13 +88,16 @@ After it runs, report the printed status to the user.
 
 ## Step 2: Optional short command names
 
-The commands are always available namespaced (`/deliberation:ask-gpt`, `:ask-all`, `:consensus`,
-...). The short aliases (`/ask-gpt` etc.) are an opt-in copy into `~/.claude/commands/`.
+The commands are always available namespaced (`/deliberation:consensus`, `:doctor`, ...).
+The short name `/consensus` is an opt-in copy into `~/.claude/commands/`. With
+`"surface": "all"` in the config the same step also installs `/ask-gpt`, `/ask-gemini`,
+`/ask-grok`, `/ask-openrouter`, `/ask-all` and `/grok-files` from `extras/commands/`;
+those have no namespaced form.
 `analyze` is NOT among them - `/analyze` is a common name and a bare copy collides with any
 other plugin that ships one.
 
-Ask with `AskUserQuestion` (this turn has NO Bash call): "Also install short command names
-(/ask-gpt etc.) into ~/.claude/commands?" Options: "Yes (recommended)" / "No, keep namespaced
+Ask with `AskUserQuestion` (this turn has NO Bash call): "Also install the short command
+name /consensus into ~/.claude/commands?" Options: "Yes (recommended)" / "No, keep namespaced
 only".
 
 **If yes**, run this as ONE isolated Bash call (installs only missing aliases; collects collisions):
@@ -140,10 +145,12 @@ Print only the reminders relevant to what the Step-1 status showed as missing:
 - Grok: `export XAI_API_KEY=xai-...` (https://console.x.ai) in your shell profile, then restart
 - OpenRouter: export the key named by `apiKeyEnv` (default `OPENROUTER_API_KEY`)
 
-Eight experts are available when you ask for a model ("Ask GPT to...", "Ask
-Gemini to...", "Ask Grok to..."); the expert is picked from the request. Each is able to advise (read-only) or implement (write; Grok and
-OpenRouter advisory-only): Architect, Plan Reviewer, Scope Analyst, Code Reviewer, Security
-Analyst, Researcher, Debugger, Writing Editor.
+With the consensus surface (the default in this plugin) the one way to consult another
+model is a consensus run: `/consensus`, or "get consensus" in plain words, and only when
+the user asks. The reviewer takes one of eight expert lenses, picked from the request:
+Architect, Plan Reviewer, Scope Analyst, Code Reviewer, Security Analyst, Researcher,
+Debugger, Writing Editor. With `"surface": "all"` the single-shot commands and the expert
+tools are back; see `extras/README.md`.
 
 ## Step 4: Ask about starring
 

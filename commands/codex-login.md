@@ -39,7 +39,7 @@ in a Claude Code web session.
 
 - **The user's action, not an answer** - the link and code are for the user to act on.
   Present them plainly; do not summarize them away.
-- **One login per session** - calling this again, or calling `/ask-gpt` meanwhile, joins
+- **One login per session** - calling this again, or starting `/consensus` meanwhile, joins
   the same login and shows the same code until it expires (15 minutes).
 - **Never copy credentials** - the login is this machine's own. Never suggest copying
   `auth.json` from another machine: a ChatGPT refresh token works once, so a shared copy

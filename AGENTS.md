@@ -61,8 +61,8 @@ and commit both:
 
 - `scripts/sync-prompts.js`: `prompts/*.md` -> `core/prompts/index.js`
 - `scripts/sync-fallbacks.js`: `prompts/*.md` -> the fallback block at the end of
-  `commands/ask-*.md` (everything else in those commands is hand-written)
-- `scripts/sync-hosts.js`: `docs/tool-guide.md`, `prompts/`, `rules/`, `examples/` ->
+  `extras/commands/ask-*.md` (everything else in those commands is hand-written)
+- `scripts/sync-hosts.js`: `docs/tool-guide.md`, `prompts/`, `extras/rules/`, `examples/` ->
   `POWER.md`, `steering/`, `.cursor/rules/`, `plugins/deliberation/` (skills,
   `.codex-plugin/`, `.mcp.json`), `.agents/`, `.gemini/`, `.opencode/`, `gemini-extension.json`, `plugin.json`, `mcp.json`, `.mcp.json`
 

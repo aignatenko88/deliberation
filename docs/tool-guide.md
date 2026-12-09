@@ -182,6 +182,15 @@ Every fan-out, single-provider, and expert tool takes a `prompt`. Give it full c
 or paths, and any prior attempts. The experts do not share your session, so a
 self-contained prompt gets a better answer.
 
+### Tool surface
+
+The config key `surface` (or `DELIBERATION_SURFACE` in the server's environment; the config
+key wins) decides which tools the server lists. `all`, the default, lists everything above.
+`consensus` lists only `consensus`, `consensus-step`, `panel`, `codex-login`, `analyze`,
+`doctor` and the session tools; a call to any other tool returns an error that names the
+setting. When a tool this guide describes is not in your tool list, the surface is
+`consensus`: use `consensus` or `consensus-step` and do not look for the others.
+
 ## Performance + debugging (optional)
 
 These apply to every MCP host, not just Claude Code:

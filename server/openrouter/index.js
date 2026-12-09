@@ -17,6 +17,7 @@ const MAX_MS = 600_000;
 const { parseRetryAfterMs, fetchFailureError } = require("../../core/provider.js");
 const { clampToHostBudget, annotateTimeout } = require("../../core/host-budget.js");
 const { groundingNote } = require("../../core/grounding.js");
+const { readSurface, hiddenToolMessage } = require("../../core/surface.js");
 
 function isNonEmptyString(v) { return typeof v === "string" && v.trim().length > 0; }
 function truncate(s, n) { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n) + "..." : s; }
@@ -310,6 +311,7 @@ const handlers = {
   "notifications/initialized": () => {},
   "tools/list": (id, _p, respond) => {
     if (!respond) return;
+    if (readSurface() === "consensus") { sendResponse(id, { tools: [] }); return; }
     sendResponse(id, { tools: [
       { name: "openrouter", description: "Start an OpenRouter expert session (advisory only). Pick a configured `alias`.", inputSchema: { type: "object", properties: TOOL_PROPS, required: ["prompt"] } },
       { name: "openrouter-reply", description: "Continue an OpenRouter session by threadId (in-memory; lost on restart).", inputSchema: { type: "object", properties: { threadId: { type: "string" }, prompt: { type: "string" }, files: TOOL_PROPS.files, roots: TOOL_PROPS.roots, alias: TOOL_PROPS.alias, model: TOOL_PROPS.model, preset: TOOL_PROPS.preset, reasoning_effort: TOOL_PROPS.reasoning_effort, temperature: TOOL_PROPS.temperature, timeout: TOOL_PROPS.timeout, cwd: TOOL_PROPS.cwd }, required: ["threadId", "prompt"] } },
@@ -321,6 +323,7 @@ const handlers = {
     if (!isObject(params) || !isNonEmptyString(params.name)) { if (respond) sendError(id, -32602, "Invalid params"); return; }
     const { name, arguments: args } = params;
     if (!isObject(args)) { if (respond) sendError(id, -32602, "Invalid params: arguments must be an object"); return; }
+    if (readSurface() === "consensus") { if (respond) sendError(id, -32602, hiddenToolMessage(name)); return; }
 
     const cfg = configReader.get();
     if (!cfg.ok) {

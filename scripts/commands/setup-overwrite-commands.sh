@@ -22,5 +22,5 @@ PLUGIN_ROOT="$(resolve_plugin_root)" || {
 }
 
 for c in "$@"; do
-  cp -f "$PLUGIN_ROOT/commands/$c.md" "$HOME/.claude/commands/$c.md" && echo "overwrote /$c"
+  cp -f "$(bundled_command "$PLUGIN_ROOT" "$c")" "$HOME/.claude/commands/$c.md" && echo "overwrote /$c"
 done

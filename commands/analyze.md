@@ -14,7 +14,7 @@ writes nothing - every config change is yours to apply.
 
 ## Why this exists
 
-In a parallel fan-out (`/ask-all`), wall-time is the SLOWEST model, not the
+In a parallel fan-out (a whole-panel `/consensus` round, or `/ask-all` when it is turned on), wall-time is the SLOWEST model, not the
 average - so one slow model that rarely says anything the others didn't sets the
 clock for the whole command. This surfaces those, plus error-prone and
 low-agreement models, from real measured data instead of guesswork.
@@ -63,7 +63,7 @@ correlated by timestamp:
    ```
    No timing data yet. Enable it in ~/.config/deliberation/config.json:
      "debug": { "enabled": true }
-   then run a few /ask-all or /consensus calls and re-run /deliberation:analyze.
+   then run a few /consensus calls and re-run /deliberation:analyze.
    ```
    (Agreement (Lens B) additionally needs `sessions.persist: true`.)
 

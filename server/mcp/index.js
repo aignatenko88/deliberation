@@ -15,6 +15,7 @@ const { PROMPTS } = require("../../core/prompts/index.js");
 const analyzeCore = require("../../core/analyze.js");
 const { fitToHostBudget } = require("../../core/host-budget.js");
 const { createJournal, NULL_JOURNAL, isSafeId } = require("../../core/journal.js");
+const { resolveSurface, isToolVisible, hiddenToolMessage } = require("../../core/surface.js");
 
 // MCP tool annotations. readOnlyHint reflects each tool's PRIMARY CONTRACT, not
 // whether some opt-in mode can ever write: ask-all/consensus stay read-only (their
@@ -228,7 +229,10 @@ function consensusStepInputSchema() {
   };
 }
 
-function toolList() {
+const CONSENSUS_PANEL_DESCRIPTION = "Return the names of the providers in the consensus panel for the current config + expert, WITHOUT calling them. `needsLogin` lists panel members with no login yet (codex on a fresh machine): run `codex-login` and let the user approve BEFORE the consensus run, so they answer from the first round. No provider calls and never starts a login. Returns a text-wrapped JSON envelope { providers[], models{}, omitted[], unavailable[], needsLogin[] }; `models` maps each name to its model id (null when only the CLI knows it).";
+
+/** @param {"all"|"consensus"} [surface] */
+function toolList(surface = "all") {
   /** @type {any[]} */
   const tools = [
     { name: "ask-all", description: "Fan out one question to GPT, Gemini, Grok, and any configured OpenRouter models in parallel for independent second opinions, then return all results (advisory, no cross-contamination). Pass `expert` to apply a persona to every delegate. Calls external LLM providers (each needs its key/CLI; provider rate limits apply); returns a text-wrapped JSON envelope { results[], omitted[] } and persists a session record only when sessions.persist is enabled (default off).", inputSchema: inputSchema(), annotations: EXT_RO },
@@ -254,7 +258,10 @@ function toolList() {
   tools.push({ name: "session-get", description: "Fetch a persisted consensus/ask-all session record by id (opinions, verdict, arbiter, annotations). Requires sessions.persist; local and read-only (no provider calls). Returns a text-wrapped JSON envelope { session }, or { error } when persistence is off or the id is unknown.", inputSchema: sessionGetInputSchema(), annotations: LOCAL_RO });
   tools.push({ name: "session-revisit", description: "Re-run a persisted session's ORIGINAL question with the CURRENT providers/config, linking the new run to its source by parentId. Requires sessions.persist; re-runs through the original tool path (which dispatches external providers) and persists a linked child record on success. Returns a text-wrapped JSON envelope (the re-run payload + parentId), or { error } when persistence is off or the id is unknown.", inputSchema: sessionGetInputSchema(), annotations: EXT_RW });
   tools.push({ name: "session-annotate", description: "Append a freeform note to a persisted session's audit trail - an additive local write, no provider calls. Requires sessions.persist. Returns a text-wrapped JSON envelope { session } (the updated record), or { error } when persistence is off or the id is unknown.", inputSchema: sessionAnnotateInputSchema(), annotations: LOCAL_RW });
-  return tools;
+  if (surface !== "consensus") return tools;
+  return tools
+    .filter((t) => isToolVisible(t.name, surface))
+    .map((t) => (t.name === "panel" ? { ...t, description: CONSENSUS_PANEL_DESCRIPTION } : t));
 }
 
 /** @typedef {{ mode: "host"|"server", provider: (Provider|null), warning?: string }} ArbiterResolution */
@@ -391,9 +398,11 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {(method:string, params:any) => void} [deps.notify]  // server->client JSON-RPC notification sender (Phase 4); no-op if omitted
  * @param {(msg:any) => void} [deps.write]  // raw server->client JSON-RPC writer, for requests the server makes (elicitation); none -> no dialogs
  * @param {import("../../core/journal.js").Journal} [deps.journal]  // dashboard run journal; default NULL_JOURNAL (writes nothing)
+ * @param {Record<string, string|undefined>} [deps.env]  // read for DELIBERATION_SURFACE only; default process.env
  */
-function buildServer({ providers, getConfig, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL }) {
+function buildServer({ providers, getConfig, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env }) {
   const registry = makeRegistry(providers);
+  const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
   const {resolveSettings,effectiveConfig} = require('../../core/settings.js');
   const activeConfig = () => effectiveConfig(getConfig() || {}, startupConfig);
@@ -1714,6 +1723,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    * @param {any} args  // untrusted JSON-RPC tool arguments
    */
   async function call(name, args) {
+    if (!isToolVisible(name, surface())) throw new Error(hiddenToolMessage(name));
     // The clock the host's per-tool-call cap (MCP_TOOL_TIMEOUT) runs on. Taken at entry,
     // BEFORE the health probes and selection, so sequential legs are fitted against the
     // host's own view of elapsed time, not an optimistic later one.
@@ -1756,7 +1766,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       // `for: "consensus"` echoes the consensus panel instead (uncapped, consensus delegates).
       const { unhealthy, needsLogin } = await probeHealth(providers);
       const sel = { config: dispatchConfig(), expert: expert || "", unhealthy };
-      const forConsensus = args.for === "consensus";
+      const forConsensus = args.for === "consensus" || surface() === "consensus";
       const picked = forConsensus ? { ...registry.selectForConsensus(sel), omitted: [] } : registry.selectForAskAll(sel);
       // What each voice runs, read from the same settings snapshot the pin uses (null: the CLI's own default).
       /** @type {Record<string, string|null>} */ const models = {};
@@ -1999,7 +2009,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         if (!setLogLevel(level)) return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: `invalid log level: ${String(level)}` } };
         return { jsonrpc: "2.0", id: msg.id, result: {} };
       }
-      if (msg.method === "tools/list") return { jsonrpc: "2.0", id: msg.id, result: { tools: toolList() } };
+      if (msg.method === "tools/list") return { jsonrpc: "2.0", id: msg.id, result: { tools: toolList(surface()) } };
       if (msg.method === "tools/call") {
         const controller=new AbortController();activeRequests.set(String(msg.id),controller);
         try {
@@ -2014,7 +2024,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     }
   }
 
-  return { handle, toolList, confirmLogin, close:()=>{for(const c of activeRequests.values())c.abort();activeRequests.clear();groups.close();history.close();}, history, activeConfig };
+  return { handle, toolList: () => toolList(surface()), confirmLogin, close:()=>{for(const c of activeRequests.values())c.abort();activeRequests.clear();groups.close();history.close();}, history, activeConfig };
 }
 
 /**

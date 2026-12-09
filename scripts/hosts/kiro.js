@@ -133,7 +133,7 @@ function expertsSteering() {
 }
 
 /**
- * Strip Claude-Code-only regions from rules/triggers.md so the Kiro steering copy
+ * Strip Claude-Code-only regions from extras/rules/triggers.md so the Kiro steering copy
  * is host-neutral: the "When a trigger matches" workflow (carries `${CLAUDE_PLUGIN_ROOT}`
  * + a `rules/orchestration.md` path that do not exist off Claude Code) and the fenced
  * examples that call the Claude bridge MCP tool names (`mcp__deliberation-<provider>__*`).
@@ -206,7 +206,7 @@ function build(ctx) {
 
   // Steering: an "always" routing summary, plus the verbatim trigger catalogue.
   out["steering/deliberation.md"] = steeringDoc(expertsSteering());
-  out["steering/deliberation-triggers.md"] = steeringDoc(hostNeutralTriggers(S.readText(ctx.repoRoot, "rules/triggers.md")));
+  out["steering/deliberation-triggers.md"] = steeringDoc(hostNeutralTriggers(S.readText(ctx.repoRoot, "extras/rules/triggers.md")));
 
   return out;
 }

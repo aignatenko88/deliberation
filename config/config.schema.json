@@ -323,6 +323,10 @@
           "description": "Absolute path to the JSONL debug log file. When omitted, defaults to <cache>/deliberation/debug.jsonl (override via DELIBERATION_DEBUG_LOG)."
         }
       }
+    },
+    "surface": {
+      "enum": ["all", "consensus"],
+      "description": "Which MCP tools the servers list and answer. `all`: every tool. `consensus`: the consensus loop and its helpers only (consensus, consensus-step, panel, codex-login, analyze, doctor, session-*); the Gemini, Grok and OpenRouter bridges list no tools. Wins over the DELIBERATION_SURFACE environment variable, which the Claude Code plugin manifest sets to `consensus`. With neither set the surface is `all`. The host reads the tool list at start, so restart the MCP servers after a change."
     }
   },
   "$defs": {

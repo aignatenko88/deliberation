@@ -43,7 +43,7 @@ removed=""; kept=""
 # longer installed, but older installs still have them and should still be cleaned up.
 for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files analyze; do
   dest="$HOME/.claude/commands/$c.md"
-  src="$PLUGIN_ROOT/commands/$c.md"
+  src="$(bundled_command "$PLUGIN_ROOT" "$c")"
   [ ! -e "$dest" ] && continue
   if [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest"; then
     rm -f "$dest" && removed="$removed /$c"
