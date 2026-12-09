@@ -128,10 +128,41 @@ if [ "$(openrouter_enabled)" = "1" ]; then
   KEYENV="$(or_key_env)"; [ -z "$(printenv "$KEYENV" 2>/dev/null)" ] && echo "Note: \$$KEYENV is empty; OpenRouter calls return auth errors until you export it."
 fi
 
-# --- install orchestration rules (copy only; never deletes) ---
-mkdir -p "$HOME/.claude/rules/deliberation"
-cp "$PLUGIN_ROOT"/rules/*.md "$HOME/.claude/rules/deliberation/" 2>/dev/null || true
-RULE_COUNT=$(find "$HOME/.claude/rules/deliberation" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
+# --- install the rules for the surface in use ---
+# rules/ serves the consensus surface and extras/rules/ the full one. The other set is
+# removed: it would tell the agent to call tools the servers do not list, or that the
+# tools they do list are off.
+SURFACE="$(resolve_surface "$PLUGIN_ROOT")"
+RULES_DIR="$HOME/.claude/rules/deliberation"
+if [ "$SURFACE" = "all" ]; then RULES_ON="$PLUGIN_ROOT/extras/rules"; RULES_OFF="$PLUGIN_ROOT/rules"
+else RULES_ON="$PLUGIN_ROOT/rules"; RULES_OFF="$PLUGIN_ROOT/extras/rules"; fi
+mkdir -p "$RULES_DIR"
+for f in "$RULES_OFF"/*.md; do
+  [ -e "$f" ] && rm -f "$RULES_DIR/$(basename "$f")"
+done
+cp "$RULES_ON"/*.md "$RULES_DIR/" 2>/dev/null || true
+RULE_COUNT=$(find "$RULES_DIR" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
+
+# --- short names of the commands that are turned off ---
+# A copy equal to the bundled file is deleted. An older or edited copy of a bundled command
+# moves to a backup folder, so nothing of the user's is lost. Any other file stays.
+ALIASES_OFF=""; ALIASES_MOVED=""; ALIASES_KEPT=""
+ALIAS_BACKUP="$HOME/.claude/deliberation-off/commands"
+if [ "$SURFACE" != "all" ]; then
+  for f in "$PLUGIN_ROOT"/extras/commands/*.md; do
+    [ -e "$f" ] || continue
+    c="$(basename "$f" .md)"
+    dest="$HOME/.claude/commands/$c.md"
+    [ -e "$dest" ] || continue
+    if cmp -s "$f" "$dest"; then
+      rm -f "$dest" && ALIASES_OFF="$ALIASES_OFF /$c"
+    elif grep -q "^name: $c\$" "$dest" 2>/dev/null && grep -q "mcp__deliberation" "$dest" 2>/dev/null; then
+      mkdir -p "$ALIAS_BACKUP" && mv -f "$dest" "$ALIAS_BACKUP/$c.md" && ALIASES_MOVED="$ALIASES_MOVED /$c"
+    else
+      ALIASES_KEPT="$ALIASES_KEPT /$c"
+    fi
+  done
+fi
 
 # --- confirm no user-scope entry shadows the manifest (catches a sandbox-blocked write) ---
 # A sandbox blocks the WRITE to ~/.claude.json, so a user-scope entry can survive the removal
@@ -158,7 +189,11 @@ SESS="$(sessions_summary)"; SESS_STATE="${SESS%%|*}"; SESS_REST="${SESS#*|}"; SE
 echo "Sessions:        persistence $SESS_STATE (opt-in; default OFF)"
 [ "$SESS_STATE" = "OFF" ] && echo "                 turn on: set \"sessions\": { \"persist\": true } in $CFG"
 echo "                 store: $SESSIONS_DIR (max records: $SESS_RECS, max age: $SESS_AGE; -1 = unlimited)"
+echo "Surface:         $SURFACE$([ "$SURFACE" = "all" ] && echo " (every tool)" || echo " (consensus only; \"surface\": \"all\" in the config brings the other tools back)")"
 echo "Rules:           $RULE_COUNT files in ~/.claude/rules/deliberation/"
+[ -n "$ALIASES_OFF" ] && echo "Short names:     removed$ALIASES_OFF (their tools are turned off)"
+[ -n "$ALIASES_MOVED" ] && echo "Short names:     moved$ALIASES_MOVED to $ALIAS_BACKUP (older or edited copies)"
+[ -n "$ALIASES_KEPT" ] && echo "Short names:     left$ALIASES_KEPT in ~/.claude/commands (not bundled files; their tools are turned off)"
 echo "Grok auth:       $([ -n "${XAI_API_KEY:-}" ] && echo "XAI_API_KEY set" || echo "XAI_API_KEY not set (calls return missing-auth)")"
 echo "OpenRouter auth: $([ -n "${OPENROUTER_API_KEY:-}" ] && echo set || echo "not set")"
 if [ -n "$USERSCOPE_LEFT" ]; then

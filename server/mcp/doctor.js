@@ -15,6 +15,7 @@ const { spawnSync } = require("node:child_process");
 const { codexModel, codexEffort } = require("../../core/codex-shape.js");
 const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
 const { useGeminiApi } = require("../../core/providers/gemini.js");
+const { resolveSurface } = require("../../core/surface.js");
 
 /** @typedef {"ok"|"warn"|"fail"|"info"} Status */
 /** @typedef {{check: string, status: Status, message: string, fix?: string}} Finding */
@@ -341,6 +342,9 @@ async function runDoctor(o) {
   findings.push({ check: "server", status: "ok", message: plugin ? `plugin found (${pluginRoot}, v${version})` : `standalone server v${version} (${serverDir})` });
   const config = checkConfig(o.configPath, findings);
   findings.push(checkHostCap(env));
+  findings.push(resolveSurface(config, env) === "consensus"
+    ? { check: "surface", status: "info", message: "surface: consensus (only the consensus tools are listed)", fix: 'set "surface": "all" in the config and restart the MCP servers to list every tool' }
+    : { check: "surface", status: "info", message: "surface: all (every tool is listed)" });
   try {
     await checkProviders(o.providers, config, { env, home }, findings);
   } catch (e) {

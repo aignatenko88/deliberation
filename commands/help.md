@@ -7,10 +7,10 @@ timeout: 15000
 
 # Help
 
-Deliberation gives you a second opinion from GPT, Gemini, Grok, and OpenRouter,
-without leaving your editor. You ask; they answer independently; Claude reads the
-answers back to you. The experts advise by default - GPT and Gemini can also make
-changes when you ask them to.
+Deliberation gets a plan, a change or a decision checked by a second model without
+leaving your editor. You ask for consensus; Claude commits a verdict first, one external
+model (GPT, or Gemini when GPT cannot answer) reviews the same material, and the run ends
+when both agree. The reviewer advises only - it never edits your files.
 
 ## Step 1: One quick look at your setup (ONE Bash call)
 
@@ -30,9 +30,7 @@ Render the sections below. Keep it tight - this is a cheat sheet, not a manual.
 
 | Command | Use it when |
 |---------|-------------|
-| `/ask-gpt`, `/ask-gemini`, `/ask-grok`, `/ask-openrouter` | You want one model's take on something. |
-| `/ask-all` | You want several models in parallel and a side-by-side read. |
-| `/consensus` | The decision matters and you want the models to argue to one verdict. |
+| `/consensus` | You want a second model to check a plan, a change or a decision before you act on it. |
 | `/deliberation:analyze` | You want to see which models are slow or rarely add anything. |
 | `/deliberation:doctor` | Something looks broken - commands missing, providers failing, empty analyze. |
 | `/deliberation:dashboard` | You want to watch runs live in a browser as state graphs, with history, config, health and stats. Local machine only; turn on `dashboard.enabled` first. |
@@ -40,26 +38,30 @@ Render the sections below. Keep it tight - this is a cheat sheet, not a manual.
 | `/deliberation:reload-mcp` | You updated Deliberation and want to cycle the dashboard daemon and audit MCP workers. |
 | `/deliberation:setup` | First install, or to repair the install. |
 
+The single-shot commands (`/ask-gpt`, `/ask-gemini`, `/ask-grok`, `/ask-openrouter`,
+`/ask-all`) are turned off in this install. `extras/README.md` in the plugin folder says
+how to bring them back.
+
 ### Prompts you can paste right now
 
 ```text
-# Quick second opinion on what you're doing
-/ask-gpt Is the token-expiry check in my auth middleware off-by-one? It uses < not <=.
+# Check a plan before you run it
+/consensus Review the migration plan in docs/plan.md. What breaks on rollback?
 
-# Several models at once, then compare
-/ask-all Review the current diff for real bugs, security issues, and missing tests.
+# Review the change in hand
+/consensus Review the current diff for real bugs, security issues, and missing tests.
 
-# Make a hard call with the models cross-checking each other
+# Make a hard call
 /consensus Should this be a config migration or a backward-compatible fallback? Tradeoffs: <paste them>
 
 # Hand a stubborn bug to the debugger
-/ask-gemini Debug why this test fails intermittently, ranked by likelihood: <paste the error>
+/consensus As the debugger: why does this test fail intermittently? <paste the error>
 
-# Weigh an architecture choice
-/ask-gpt Keep provider routing in one module or split it per provider? Weigh maintainability vs testability.
+# Use every configured model for a decision that is expensive to get wrong
+/consensus with all models: keep provider routing in one module or split it per provider?
 
-# Research without leaving your editor
-/ask-grok Best way to validate Node CLI auth state without mutating the user's config?
+# Plain words work too
+get consensus on the retry design in src/queue.js
 ```
 
 ### Tips
@@ -67,7 +69,8 @@ Render the sections below. Keep it tight - this is a cheat sheet, not a manual.
 - Add an expert by name to sharpen the answer: "as the security-analyst, ..." or
   "have the code-reviewer ...". The eight experts: architect, plan-reviewer,
   scope-analyst, code-reviewer, security-analyst, researcher, debugger, writing-editor.
-- Point at files in your prompt - the local experts (GPT, Gemini) can read them.
+- Point at files in your prompt - the reviewer reads them.
+- A run takes a few minutes. It starts only when you ask for it.
 - Stuck? Run `/deliberation:doctor`. Curious which models earn their slot? `/deliberation:analyze`.
 
 ## Rules

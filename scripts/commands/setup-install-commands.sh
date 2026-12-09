@@ -12,10 +12,14 @@ set -u
 PLUGIN_ROOT="$(resolve_plugin_root)" || { echo "Error: cannot locate the Deliberation plugin root."; exit 1; }
 mkdir -p "$HOME/.claude/commands"
 collisions=""
-for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus; do
+names="consensus"
+# The single-shot commands live in extras/ and have no /deliberation: form, so with every
+# tool listed their short names are the only way to reach them.
+[ "$(resolve_surface "$PLUGIN_ROOT")" = "all" ] && names="ask-gpt ask-gemini ask-grok ask-openrouter ask-all grok-files consensus"
+for c in $names; do
   dest="$HOME/.claude/commands/$c.md"
   if [ -e "$dest" ]; then collisions="$collisions $c"
-  else cp "$PLUGIN_ROOT/commands/$c.md" "$dest" && echo "installed /$c"; fi
+  else cp "$(bundled_command "$PLUGIN_ROOT" "$c")" "$dest" && echo "installed /$c"; fi
 done
 echo "COLLISIONS:${collisions:- none}"
 [ -e "$HOME/.claude/commands/analyze.md" ] && echo "LEGACY_ANALYZE:$HOME/.claude/commands/analyze.md"

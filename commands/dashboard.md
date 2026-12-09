@@ -9,7 +9,7 @@ timeout: 30000
 # Dashboard
 
 Starts the local dashboard: a read-only web page on `127.0.0.1` that draws each
-`/consensus`, `/ask-all` and `/ask-*` run as a state graph while it runs, plus run
+`/consensus` run (and each `/ask-*` run, when those commands are turned on) as a state graph while it runs, plus run
 history, the effective config, provider health, usage stats, and an analyzer (which models
 agree more than they add, per-project failures and latency, request size vs timeouts). It
 never changes Deliberation state. Nothing is recorded until `dashboard.enabled` is `true` in the config.

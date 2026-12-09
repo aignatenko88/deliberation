@@ -2,7 +2,7 @@
 "use strict";
 /**
  * Dev-only generator. Single-sources the "inlined fallback" persona copies that
- * live at the TAIL of the Claude Code command files (commands/ask-*.md) from the
+ * live at the TAIL of the Claude Code command files (extras/commands/ask-*.md) from the
  * canonical personas at prompts/*.md.
  *
  * The fallbacks are what /ask-* uses when the plugin cache is missing (the prompt
@@ -58,7 +58,7 @@ const MARKER =
 const MARKER_RE = /^<!--[^\n]*fallback[^\n]*-->$/m;
 
 /** The command files that carry the fallback block. */
-const TARGET_FILES = ["commands/ask-all.md", "commands/ask-gpt.md", "commands/ask-gemini.md", "commands/ask-grok.md"];
+const TARGET_FILES = ["extras/commands/ask-all.md", "extras/commands/ask-gpt.md", "extras/commands/ask-gemini.md", "extras/commands/ask-grok.md"];
 
 /**
  * Build one `## Inlined fallback - <Name>` section for an expert: heading, optional

@@ -31,6 +31,18 @@ resolve_plugin_root() {
   return 1
 }
 
+# "consensus" or "all" for the plugin at $1: the config key `surface`, else the default the
+# plugin manifest sets for its MCP servers.
+resolve_surface() {
+  node "$1/core/surface.js" "$1" 2>/dev/null || printf 'all\n'
+}
+
+# Path of the bundled command file $2 in the plugin at $1: commands/, else extras/commands/.
+bundled_command() {
+  if [ -f "$1/commands/$2.md" ]; then printf '%s' "$1/commands/$2.md"
+  else printf '%s' "$1/extras/commands/$2.md"; fi
+}
+
 # The report's three line prefixes, used by setup and uninstall (same tags as the doctor report).
 ok() { printf '[OK]   %s\n' "$1"; }
 warn() { printf '[WARN] %s\n' "$1"; }

@@ -22,6 +22,7 @@ const { resolveCommand, commandOnPath, shimMessage } = require("../../core/resol
 const { clampToHostBudget, annotateTimeout, graceWithinHostBudget, seedHostBudget } = require("../../core/host-budget.js");
 const { stubReason, readMinAnswerChars } = require("../../core/answer-floor.js");
 const { groundingNote } = require("../../core/grounding.js");
+const { readSurface, hiddenToolMessage } = require("../../core/surface.js");
 
 const AGY_BIN = process.env.AGY_BIN || "agy";
 // Windows installs a CLI as a `.cmd` shim that Node's spawn cannot execute (issue #170), so
@@ -925,6 +926,7 @@ const handlers = {
 
   "tools/list": (id, _params, shouldRespond) => {
     if (!shouldRespond) return;
+    if (readSurface() === "consensus") { sendResponse(id, { tools: [] }); return; }
     sendResponse(id, {
       tools: [
         {
@@ -983,6 +985,10 @@ const handlers = {
     const { name, arguments: args } = params;
     if (!isNonEmptyString(name)) {
       if (shouldRespond) sendError(id, -32602, "Invalid params: 'name' must be a non-empty string");
+      return;
+    }
+    if (readSurface() === "consensus") {
+      if (shouldRespond) sendError(id, -32602, hiddenToolMessage(name));
       return;
     }
     if (!isObject(args)) {

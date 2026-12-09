@@ -37,8 +37,8 @@ Plan, design, spec, or proposal to refine: $ARGUMENTS
 
 ## When NOT to use
 
-- One-off lookup or fact check (use `/ask-gpt` or `/ask-gemini`)
-- You only want parallel one-shot opinions without the convergence loop (use `/ask-all`)
+- One-off lookup or fact check - a run costs minutes; answer it yourself unless the user
+  asked for another model
 - Time-sensitive work - this loop can take several minutes
 
 ## How the engine maps to this command
@@ -111,7 +111,10 @@ label. Do NOT re-implement any of that here.
 4. **Pick the voice.** Unless the user asked for the whole panel ("all models", "full
    panel", "every model"), the run is Claude plus ONE external voice. Choose it from the
    `providers` and `models` of the step 3 `panel` result (`models` maps each name to its
-   model id; `null` is the CLI's own default):
+   model id; `null` is the CLI's own default).
+   When the user named the reviewer ("ask Gemini", "with gpt-6.2-sol"), take the voice in
+   `providers` that matches the name; a plain "GPT" leaves the choice between the GPT voices
+   to rule 1. When none matches, say so and pick by the rule below. Otherwise:
    1. **GPT first.** A GPT voice is `codex`, a `codex:<id>` record, or any other voice
       whose model id names an OpenAI model (`openai.` or `openai/` in the id, as in a
       `bedrock:<id>` or `openrouter:<alias>` record). GPT is available when one of them is

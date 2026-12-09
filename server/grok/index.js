@@ -43,6 +43,7 @@ const DEFAULT_MODEL = process.env.GROK_DEFAULT_MODEL || "grok-4.6";
 /** @type {any} */
 let configReader;
 const { providerEnabled, disabledMessage } = require("../../core/provider.js");
+const { readSurface, hiddenToolMessage } = require("../../core/surface.js");
 /** @returns {{model?:string, reasoningEffort?:string}} */
 function grokConfigBlock() {
   try {
@@ -1141,6 +1142,7 @@ const handlers = {
 
   "tools/list": (id, _params, shouldRespond) => {
     if (!shouldRespond) return;
+    if (readSurface() === "consensus") { sendResponse(id, { tools: [] }); return; }
     sendResponse(id, {
       tools: [
         {
@@ -1179,6 +1181,10 @@ const handlers = {
     const { name, arguments: args } = params;
     if (!isNonEmptyString(name)) {
       if (shouldRespond) sendError(id, -32602, "Invalid params: 'name' must be a non-empty string");
+      return;
+    }
+    if (readSurface() === "consensus") {
+      if (shouldRespond) sendError(id, -32602, hiddenToolMessage(name));
       return;
     }
     if (!isObject(args)) {
