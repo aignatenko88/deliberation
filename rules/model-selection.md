@@ -291,9 +291,10 @@ Returns configured model aliases with their `askAll`, `consensus`, and `experts`
 
 ## When NOT to Delegate
 
+- The user has not asked for a model in this session (see `triggers.md`)
 - Simple questions you can answer
 - First attempt at any fix
 - Trivial decisions
-- Research tasks (use other tools). Writing, reviewing, or updating prose published under a person's name still goes to the Writing Editor
+- Research tasks (use other tools)
 - When user just wants quick info
 - Implementation or file-editing tasks (route to Gemini - GPT, Grok, and OpenRouter are advisory-only)

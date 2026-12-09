@@ -267,13 +267,17 @@ These apply to every MCP host, not just Claude Code:
 
 ## When to delegate
 
+Delegate only when the user asks for it in the current session: they run a
+Deliberation command, name a model or provider, or ask for a second opinion or
+consensus. Do not call these tools on your own because a task looks like it would
+benefit. Once the user has asked, typical uses are:
+
 - Reviewing a plan or an architecture decision before you commit to it.
 - A security review of auth, untrusted input, or a new endpoint.
-- A second opinion when you are unsure, or after a fix has failed twice.
+- A second opinion on a question, or on a fix that has failed twice.
 - Cross-model consensus on a high-stakes or contested call.
 
-Skip delegation for simple edits, the first attempt at a fix, and trivial
-questions you can answer directly.
+Without an ask from the user, do the work yourself.
 
 **Time-sensitive questions.** Every delegate prompt already carries today's UTC
 date and a rule not to call an unrecognized model, tool, or version

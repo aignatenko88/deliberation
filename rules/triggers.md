@@ -1,14 +1,17 @@
 # Delegation Triggers
 
-This file defines when to delegate to GPT experts via Codex.
+This file defines when to delegate to an external model (GPT via Codex, Gemini, Grok, OpenRouter) and which expert to use.
 
-## IMPORTANT: Check These Triggers on EVERY Message
+## IMPORTANT: Delegate Only When the User Asks
 
-You MUST scan incoming messages for delegation triggers. This is NOT optional.
+Delegate ONLY when the user asks for it in the current session. Never delegate on your own.
 
-**Behavior:**
-1. **PROACTIVE**: On every user message, check if semantic triggers match → delegate automatically
-2. **REACTIVE**: If user explicitly mentions GPT/Codex, Gemini, Grok, or an OpenRouter alias → delegate immediately
+**An ask is one of:**
+1. **A Deliberation command**: `/ask-gpt`, `/ask-gemini`, `/ask-grok`, `/ask-openrouter`, `/ask-all`, `/consensus`
+2. **A named model or provider**: the user mentions GPT/Codex, Gemini, Grok, or an OpenRouter alias
+3. **A request for another model's view**: a second opinion, a cross-model review, or consensus ("get consensus")
+
+A task that an expert could help with is NOT an ask. Architecture decisions, code and security reviews, repeated failed fixes, vague requirements and prose drafts stay with you until the user asks for a model.
 
 When a trigger matches:
 1. Identify the appropriate expert
@@ -30,26 +33,25 @@ When a trigger matches:
 | **Debugger** | Root-cause analysis | Runtime errors, crashes, failing tests |
 | **Writing Editor** | Prose editing | Posts, articles, promo copy, landing pages, READMEs that read machine-written or unclear to their reader |
 
-## Explicit Triggers (Highest Priority)
+## Explicit Triggers (The Only Triggers)
 
-User explicitly requests delegation:
+The user asks for delegation:
 
-| Phrase Pattern | Expert |
+| Phrase Pattern | Action |
 |----------------|--------|
-| "ask GPT", "consult GPT" | Route based on context |
-| "ask Gemini", "consult gemini" | Route based on context |
-| "ask Grok", "consult grok" | Route based on context |
-| "ask OpenRouter", "use [alias]", "ask [alias]" | Advisory only - route based on context; never implementation |
-| "review this architecture" | Architect |
-| "review this plan" | Plan Reviewer |
-| "analyze the scope" | Scope Analyst |
-| "review this code" | Code Reviewer |
-| "security review", "is this secure" | Security Analyst |
-| "research [library]", "how do I use [X]" | Researcher |
-| "debug this", "why does this crash/fail", "find the bug" | Debugger |
-| "edit this post", "make this sound like me", "in my voice", "this reads machine-written" | Writing Editor |
+| "ask GPT", "consult GPT", "ask codex" | Delegate to GPT - pick the expert from the tables below |
+| "ask Gemini", "consult gemini" | Delegate to Gemini - pick the expert from the tables below |
+| "ask Grok", "consult grok" | Delegate to Grok - pick the expert from the tables below |
+| "ask OpenRouter", "use [alias]", "ask [alias]" | Advisory only - pick the expert from the tables below; never implementation |
+| "get a second opinion", "what would another model say" | Delegate - pick the provider per `model-selection.md` and the expert from the tables below |
+| "ask all models", "compare the models" | Run `/ask-all` |
+| "get consensus", "run consensus" | Run `/consensus` |
 
-## Semantic Triggers (Intent Matching)
+A request with no command, model or second opinion in it ("review this plan", "review this code", "is this secure", "debug this") is NOT a trigger. Do that work yourself.
+
+## Expert Selection (Intent Matching)
+
+Use these tables to pick the expert AFTER the user has asked for a model. A matching intent alone does not start a delegation.
 
 ### Architecture & Design (→ Architect)
 
@@ -59,7 +61,7 @@ User explicitly requests delegation:
 | "what are the tradeoffs" | "Tradeoffs of this caching approach" |
 | "should I use [A] or [B]" | "Should I use microservices or monolith?" |
 | System design questions | "Design a notification system" |
-| After 2+ failed fix attempts | Escalation for fresh perspective |
+| A fix that has failed 2+ times | A fresh perspective on the approach |
 
 ### Plan Validation (→ Plan Reviewer)
 
@@ -68,7 +70,6 @@ User explicitly requests delegation:
 | "review this plan" | "Review my migration plan" |
 | "is this plan complete" | "Is this implementation plan complete?" |
 | "validate before I start" | "Validate my approach before starting" |
-| Before significant work | Pre-execution validation |
 
 ### Requirements Analysis (→ Scope Analyst)
 
@@ -86,7 +87,6 @@ User explicitly requests delegation:
 | "review this code" | "Review this PR" |
 | "find issues in" | "Find issues in this implementation" |
 | "what's wrong with" | "What's wrong with this function?" |
-| After implementing features | Self-review before merge |
 
 ### Security (→ Security Analyst)
 
@@ -106,7 +106,6 @@ User explicitly requests delegation:
 | "best practice for" | "Best practice for caching in Next.js 15" |
 | "find examples of" | "Find examples of Zod discriminated unions" |
 | "why does [dependency] behave" | "Why does this Prisma migration keep diffing?" |
-| Working with an unfamiliar package | Before adopting a new dependency |
 
 ### Debugging (-> Debugger)
 
@@ -116,7 +115,7 @@ User explicitly requests delegation:
 | "this test fails" | "This test fails intermittently - find the bug" |
 | "debug this" / "find the bug" | "Debug this auth handler" |
 | Stack trace or error output pasted | When the user supplies a failing log |
-| After 2+ failed fix attempts | Fresh ranked hypotheses |
+| A fix that has failed 2+ times | Fresh ranked hypotheses |
 
 ### Prose Editing (-> Writing Editor)
 
@@ -126,30 +125,21 @@ User explicitly requests delegation:
 | "this reads generic / machine-written" | "The README intro reads like a template - fix it" |
 | "tighten this" | "Tighten the promo copy, keep every claim" |
 | Draft pasted with a request about voice or style | "Make this newsletter read like my earlier ones" |
-| Writing new prose to publish under a person's name (post, article, newsletter, release notes, README intro, PR description, bio, talk abstract, outreach email) | "Write a LinkedIn post about this release" - draft it yourself, then run the Writing Editor on your draft before showing it |
-| Updating such prose | "Rewrite the README intro for the new feature" - edit, then run the Writing Editor on the changed text |
-| Reviewing such prose | "Review my draft before I post it" - run it even when the draft already reads fine |
-| Landing page, product website or launch copy, including headline and lede | "Review the hero and lede on the new landing page" - run it even when strings are pinned; locked strings are reported under Author decisions, not skipped |
+| Writing new prose to publish under a person's name (post, article, newsletter, release notes, README intro, PR description, bio, talk abstract, outreach email) | "Write a LinkedIn post about this release and have GPT edit it" - draft it yourself, then run the Writing Editor on your draft |
+| Updating such prose | "Rewrite the README intro for the new feature, then ask GPT to edit it" - edit, then run the Writing Editor on the changed text |
+| Reviewing such prose | "Have Gemini review my draft before I post it" - run it even when the draft already reads fine |
+| Landing page, product website or launch copy, including headline and lede | "Ask GPT to review the hero and lede on the new landing page" - run it even when strings are pinned; locked strings are reported under Author decisions, not skipped |
 
-These rows apply even on a first attempt. Run one pass per draft; do not run it again on the editor's own rewrite. While doing any of them, pass the author's voice file or writing samples, when you have them, as the voice evidence. Not for code, code comments, commit messages, API reference, or changelog entries generated by release tooling.
+Run one pass per draft; do not run it again on the editor's own rewrite. Pass the author's voice file or writing samples, when you have them, as the voice evidence. Not for code, code comments, commit messages, API reference, or changelog entries generated by release tooling.
 
 ## Trigger Priority
 
-1. **Explicit user request** - Always honor direct requests
-2. **Security concerns** - When handling sensitive data/auth
-3. **Architecture decisions** - System design with long-term impact
-4. **Failure escalation** - After 2+ failed attempts
-5. **Don't delegate** - Default: handle directly
+1. **No ask from the user** - Do not delegate; handle it directly
+2. **Explicit user request** - Always honor it, with the expert picked from the tables above
 
 ## When NOT to Delegate
 
-| Situation | Reason |
-|-----------|--------|
-| Simple syntax questions | Answer directly |
-| Direct file operations | No external insight needed |
-| Trivial bug fixes | Obvious solution |
-| Research/documentation lookups | Use other tools (writing, reviewing, or updating prose published under a person's name is the Writing Editor's case) |
-| First attempt at any fix | Try yourself first |
+Whenever the user has not asked for it in the current session. Security concerns, architecture decisions, repeated failed fixes and prose published under a person's name are not exceptions: handle them yourself, and delegate when the user asks.
 
 ## Advisory vs Implementation Mode
 
