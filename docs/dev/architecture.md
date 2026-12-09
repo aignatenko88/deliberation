@@ -103,15 +103,15 @@ User Request → Claude Code → [Match trigger → Select expert & provider]
 
 ## How Delegation Works
 
-1. **Match trigger** - Check `rules/triggers.md` for semantic patterns
+1. **Match trigger** - Check `extras/rules/triggers.md` for semantic patterns
 2. **Read expert prompt** - Load from `prompts/[expert].md`
-3. **Build 7-section prompt** - Use format from `rules/delegation-format.md`
+3. **Build 7-section prompt** - Use format from `extras/rules/delegation-format.md`
 4. **Call provider tool** - `mcp__deliberation__ask-gpt` (GPT; no dedicated server, `core` spawns `codex exec`), `mcp__deliberation-gemini__gemini`, `mcp__deliberation-grok__grok`, or `mcp__deliberation-openrouter__openrouter`
 5. **Synthesize response** - Never show raw output; interpret and verify
 
 ## The 7-Section Delegation Format
 
-Every delegation prompt must include: TASK, EXPECTED OUTCOME, CONTEXT, CONSTRAINTS, MUST DO, MUST NOT DO, OUTPUT FORMAT. See `rules/delegation-format.md` for templates.
+Every delegation prompt must include: TASK, EXPECTED OUTCOME, CONTEXT, CONSTRAINTS, MUST DO, MUST NOT DO, OUTPUT FORMAT. See `extras/rules/delegation-format.md` for templates.
 
 ## Retry Handling
 
@@ -124,7 +124,7 @@ Retries use multi-turn (`*-reply` with `threadId`) so the expert remembers previ
 
 | Component | Purpose | Notes |
 |-----------|---------|-------|
-| `rules/*.md` | When/how to delegate | Installed to `~/.claude/rules/deliberation/` |
+| `rules/*.md`, `extras/rules/*.md` | When/how to delegate | Setup installs one set to `~/.claude/rules/deliberation/`: `rules/` for the consensus surface, `extras/rules/` for `"surface": "all"` |
 | `prompts/*.md` | Expert personalities | Injected via `developer-instructions` |
 | `commands/*.md` | Slash commands | `/setup`, `/uninstall`, `/help`, `/doctor`, `/analyze`, `/dashboard` |
 | `server/dashboard/` | Local read-only dashboard | `deliberation-mcp dashboard`: loopback HTTP + SSE over the run journal; UI in `ui/` (shipped as `dist/dashboard-ui/` in the npm bundle). See Key Design Decision #17 |

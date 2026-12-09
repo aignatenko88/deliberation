@@ -7,7 +7,7 @@
 
 A second opinion from other models before you ship. Any host, any vendor, one verdict, and the disagreement stays visible.
 
-> **This is a fork.** It runs the review panel on the Codex CLI with two GPT models and can add Gemini 4 Neon over an API key. To install it, follow [Using this fork](#using-this-fork). The Quickstart below installs the upstream plugin, which has none of these changes.
+> **This is a fork.** It runs the review panel on the Codex CLI with two GPT models and can add Gemini 4 Neon over an API key. Its Claude Code plugin offers `/consensus` only. To install it, follow [Using this fork](#using-this-fork). The Quickstart below installs the upstream plugin, which has none of these changes.
 
 Deliberation is an MCP server and Claude Code plugin. In `/consensus`, your agent records its own verdict before it sees the panel. GPT, Gemini, Grok, local, and OpenRouter models then review the same plan independently. The agent cannot approve a round on its own vote, and every issue it dismisses keeps a written reason in the report. Consensus can be wrong, so the dissent stays in the report and the final call stays with a human. You need at least one provider: a logged-in `codex` or `agy` CLI, an xAI, OpenRouter or Amazon Bedrock key, or a local Ollama or LM Studio model.
 
@@ -90,7 +90,7 @@ You need Claude Code, git, Node.js 18 or newer and a ChatGPT account.
    claude plugin install deliberation@antonbabenko-deliberation
    ```
 
-3. Start Claude Code and run `/deliberation:setup`. Both `ping GPT` lines should say `OK`. Accept the short command names when setup offers them.
+3. Start Claude Code and run `/deliberation:setup`. Both `ping GPT` lines should say `OK`. Accept the short command name when setup offers it.
 
 4. Restart Claude Code. If you use the VS Code extension, restart VS Code.
 
@@ -98,9 +98,9 @@ Run `/deliberation:doctor` to check the install. The `GPT voices:` line should l
 
 ### Use it
 
-Claude calls another model only when you ask for it in the session: with a command, a model's name or "get consensus".
+Claude calls another model only when you ask for it in the session, and there is one way to ask: a consensus run.
 
-Say "get consensus" when a plan or a change matters. `/consensus <plan, diff or files>` does the same.
+Say "get consensus" when a plan or a change matters. `/consensus <plan, diff or files>` does the same. "Ask GPT" and "get a second opinion" also start a consensus run.
 
 Claude picks the reviewer and prints its choice before the first call. GPT runs on your ChatGPT login.
 
@@ -116,8 +116,9 @@ Claude writes its own verdict first. The reviewer then reviews the plan, and Cla
 - Keep secrets out of your requests. Do not run Deliberation in a folder that holds secrets in plain files.
 - Claude writes the final reply, and you decide.
 - Say "get consensus with all models" to ask every model in each round.
+- Name a model to choose the reviewer: "get consensus with Gemini".
 
-For a question, not a plan, run `/ask-gpt <question>` or say "ask GPT". GPT answers once, usually in 30 to 60 seconds, and nothing is revised or checked again. `/ask-all <question>` gets a separate answer from every model.
+The single-shot commands (`/ask-gpt`, `/ask-gemini`, `/ask-grok`, `/ask-openrouter`, `/ask-all`) and the expert tools are turned off in this fork. A question to another model is a full run, so it takes minutes, not seconds. [extras/README.md](extras/README.md) says how to turn them back on.
 
 ### Cost and data
 
@@ -138,7 +139,7 @@ Costs for one consensus run on a five-line plan, measured on 2026-12-09:
 What leaves your machine:
 
 - OpenAI receives your request. Codex works in the current folder and can read the files there.
-- Google receives your request and the files `/consensus` attaches (up to 20 files, 1 MiB in total). `/ask-all` and `/consensus` also add repo files. The bundle contains `AGENTS.md` or `CLAUDE.md`, `README.md` and manifest files such as `package.json`. Its limits are 6 files and 16,000 bytes.
+- Google receives your request and the files `/consensus` attaches (up to 20 files, 1 MiB in total). `/consensus` also adds repo files. The bundle contains `AGENTS.md` or `CLAUDE.md`, `README.md` and manifest files such as `package.json`. Its limits are 6 files and 16,000 bytes.
 - Deliberation itself sends no telemetry. [PRIVACY.md](PRIVACY.md) has the details.
 
 ### Gemini as a backup (optional)
@@ -155,7 +156,7 @@ What leaves your machine:
 
 4. Quit Claude Code and start it from the new terminal. If you use the VS Code extension, quit VS Code completely first. Reloading the window keeps the old environment, so Gemini stays unavailable.
 
-`/ask-gemini <question>` then asks Gemini directly.
+Gemini then reviews when GPT cannot answer. To choose it yourself, say "get consensus with Gemini".
 
 For this setup, do not install or sign in to the Antigravity CLI (`agy`). Leave `providers.gemini.transport` at `api` in `~/.config/deliberation/config.json`. Section 6 of the [Antigravity terms](https://antigravity.google/terms) lists access through third-party tools as grounds to suspend the account.
 
@@ -169,17 +170,20 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 | A model "is not in the Codex CLI's model catalog for this login" | Run `npm install -g @openai/codex` and `codex login`. If the model is still missing, set a model listed by doctor in `~/.config/deliberation/config.json` |
 | `Gemini unavailable` | Claude Code started without `GEMINI_API_KEY`. Start it from a terminal that has the key |
 | `ping Gemini gemini-4-neon: FAIL` | Turn billing on for the key's Google project, or use another key |
-| `/consensus` is an unknown command | Use `/deliberation:consensus`, or rerun `/deliberation:setup` and accept the short names |
+| `/consensus` is an unknown command | Use `/deliberation:consensus`, or rerun `/deliberation:setup` and accept the short name |
+| `/ask-gpt` is an unknown command, or a tool "is turned off" | Expected in this fork. Use `/consensus`, or see [extras/README.md](extras/README.md) |
 
 ### Update and remove
 
-To update, pull, copy the rules and restart Claude Code. If you use the short command names, refresh them with the third command.
+To update, pull, run the setup script and restart Claude Code. If you use the short name `/consensus`, refresh it with the third command.
 
 ```bash
 git -C ~/deliberation pull
-cp ~/deliberation/rules/*.md ~/.claude/rules/deliberation/
-bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus
+bash ~/deliberation/scripts/commands/setup.sh
+bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh consensus
 ```
+
+The setup script installs the current rule file. It also removes what an older version left behind: the four long rule files and the `/ask-*` short names. A short name that you edited moves to `~/.claude/deliberation-off/commands/`.
 
 An earlier version of this guide suggested a `/consensus` line for `~/.claude/CLAUDE.md`. Remove that line if you want reviews only on request.
 
@@ -537,7 +541,7 @@ The editor does not score text for "AI likelihood" and does not promise any dete
 
 ## How to Use
 
-In this fork your agent delegates only when you ask for it in the session ([Using this fork](#using-this-fork)). It does not detect a task and delegate on its own, so read the first example below as upstream behaviour.
+In this fork your agent delegates only when you ask for it in the session, and in Claude Code only through `/consensus` ([Using this fork](#using-this-fork)). It does not detect a task and delegate on its own, and the `/ask-*` commands are turned off, so read the examples below as upstream behaviour.
 
 Describe your task. Your agent detects when an expert helps and delegates automatically (the examples show Claude Code):
 

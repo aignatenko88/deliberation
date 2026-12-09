@@ -626,7 +626,7 @@ finish. The alternative, for hosts where that opacity hurts:
 - **`ask-one { provider, prompt, expert?, cwd?, reasoningEffort?, files? }`** runs ONE
   provider named by `panel` (resolved from the same selection set, so a pinned
   `openrouter:<alias>` works and a disabled/over-cap name returns `{ error, panel }`).
-- The pattern (`commands/ask-all.md` on Claude Code): call `panel`, then issue one
+- The pattern (`extras/commands/ask-all.md` on Claude Code): call `panel`, then issue one
   `ask-one` per name **in a single turn**. The host runs them concurrently (parallel
   wall-time) and surfaces each result as it settles, so progress is visible per provider.
   The legacy single-call `ask-all` tool is retained for back-compat / other hosts.
@@ -1039,6 +1039,28 @@ the mtime changes, so edits to `models`, `routing`, or the `providers.openrouter
 take effect immediately without restarting Claude Code or re-running `/setup`. Toggling a
 **built-in** provider (codex / gemini / grok) still requires `/setup` to re-register
 or de-register the MCP server.
+
+### Tool surface
+
+`surface` decides which tools the MCP servers list and answer (`core/surface.js`):
+
+| Value | Unified server | Gemini, Grok and OpenRouter bridges |
+|-------|----------------|-------------------------------------|
+| `all` (code default) | Every tool | Every tool |
+| `consensus` | `consensus`, `consensus-step`, `panel`, `codex-login`, `analyze`, `doctor`, `session-*` | No tools |
+
+The config key `surface` wins over the `DELIBERATION_SURFACE` environment variable. The
+Claude Code plugin manifest sets the variable to `consensus` for its four servers, so that
+plugin is consensus-only until the config says `"surface": "all"`. Other hosts do not set
+it and keep every tool. A call to a hidden tool returns an error that names the setting.
+Under `consensus`, `panel` always answers for the consensus panel. The host reads the tool
+list when a server starts, so restart the servers after a change.
+
+The Claude Code files follow the surface. `rules/` (one short file) and `commands/` serve
+`consensus`; `extras/rules/` and `extras/commands/` hold the delegation rules and the
+`/ask-*` and `/grok-files` commands for `all`. `scripts/commands/setup.sh` installs the
+rule set for the surface in use and removes the other one, and under `consensus` it also
+clears the short names of the commands that are turned off (see `extras/README.md`).
 
 ### Built-in panel (key only)
 
@@ -2045,7 +2067,7 @@ Notes:
   followed. The host (Claude, or any agent reading the tool guide) is told to verify
   time-sensitive facts with its own retrieval and inline them with an as-of date and
   source ("Time-sensitive questions" in `docs/tool-guide.md`; every `/ask-*` command and `/consensus`;
-  the CONTEXT section of `rules/delegation-format.md`).
+  the CONTEXT section of `extras/rules/delegation-format.md`).
 - **The rule travels with the date.** A date alone still lets a model reject a name it
   does not know; the no-denial clause is what turns that into `[unverified]`.
 - **Not in the personas.** `prompts/*.md` are unchanged. The note is short because it is
