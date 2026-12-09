@@ -173,7 +173,7 @@ The installed rules tell Claude to call a model automatically for an architectur
 
 #### Without commands
 
-You do not need the commands. Say "ask all" for a quick check, or "get consensus on this before you finish" before you build a plan or merge a diff.
+You do not need the commands. Say "get consensus" when a plan or a diff matters, and Claude runs the full review with every model.
 
 To make Claude run the review on its own for risky work, add this line to `~/.claude/CLAUDE.md`. Create the file if it does not exist.
 
