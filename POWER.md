@@ -87,7 +87,10 @@ Fan-out and single-provider:
   `sawFiles: false` is not evidence that the files were read. Keep context that is not a
   file, or a purely conceptual question, in the `init` `prompt`.
 - `ask-gpt` / `ask-gemini` / `ask-grok` / `ask-openrouter` - one question to one
-  provider for a single-shot second opinion. When an HTTP provider (Grok, OpenRouter and
+  provider for a single-shot second opinion. `ask-gpt` goes to codex; when codex is turned
+  off in config or not installed and a Bedrock model record names an OpenAI model, the first
+  such record answers instead, and the result's `provider` is `bedrock:<id>`. That voice
+  does not read the repo, so pass `files`. When an HTTP provider (Grok, OpenRouter and
   the other model records) could not attach a `files` entry, the result lists it in
   `fileNotes` (`{ id, path, channel, delivered: false, reason }`; a `{dir}` gives one row
   per file, or one row when it matched nothing). These notes never reach the text a consensus
@@ -96,7 +99,7 @@ Fan-out and single-provider:
 - `panel` - return the exact provider names `ask-all` would dispatch for the current
   config + expert (enabled, healthy built-ins + eligible OpenRouter aliases, fanout cap
   applied), WITHOUT calling them. `unavailable[]` names enabled built-ins, and model records
-  whose provider fails its health check (a Bedrock record with no key), that cannot answer
+  whose provider fails its health check (a Bedrock record with no key or no AWS credentials), that cannot answer
   right now (CLI not on PATH, no credential) with the reason - they are skipped by every
   fan-out, so report them once rather than treating them as errors. `needsLogin[]` names
   panel members that have no login yet but stay on the panel (codex on a fresh machine):
@@ -113,7 +116,7 @@ Fan-out and single-provider:
   skip a GPT call because GPT looks logged out: with no login, `ask-gpt` / `ask-one codex`
   start the same login and return the same code.
 - `ask-one { provider, prompt }` - one question to ONE provider named by `panel`
-  (e.g. `codex`, `grok`, `openrouter:<alias>`). The progress pattern: call `panel`, then
+  (e.g. `codex`, `codex:<id>`, `bedrock:<id>`, `grok`, `openrouter:<alias>`). The progress pattern: call `panel`, then
   issue one `ask-one` per name **in a single turn** so they run concurrently and each
   result lands independently as it finishes - visible per-provider progress with parallel
   wall-time, instead of the one opaque `ask-all` call. (The single-call `ask-all` still
@@ -146,7 +149,8 @@ Fan-out and single-provider:
 
 Every result carries `provider`, `model`, `text`, `ms` (wall time), and the effective
 `reasoningEffort` (real value for HTTP providers; `null` for the Codex CLI and Gemini on
-`agy`). HTTP providers (Gemini on the API key, Grok, OpenRouter) also include token `usage`.
+`agy`). HTTP providers (Gemini on the API key, Grok, OpenRouter) also include token `usage`;
+the Codex CLI reports a total only.
 
 Expert personas (pass as the tool, or via the `expert` argument on the fan-out
 tools to apply one persona to every delegate):
@@ -218,6 +222,8 @@ These apply to every MCP host, not just Claude Code:
   tool. Fan-out tools leave it out; `ask-gpt` / `ask-gemini` / `ask-grok` / `ask-openrouter`,
   `ask-one` and the standalone bridges return `errorKind: "disabled"` (not retried) without
   calling it, and the message names the key and config file that turn it back on. Read per call.
+  `ask-gpt` with codex off is the one exception: a Bedrock record that names an OpenAI model
+  answers it.
   `openrouter-list` still answers (it reads the config and calls nothing).
 - **Model records** - `providers.openrouter.defaults` (preset, reasoning efforts, temperature)
   and a caller's `preset` apply to `provider: "openrouter"` records only; Ollama, LM Studio and

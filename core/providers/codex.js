@@ -8,6 +8,7 @@ const path = require("node:path");
 const { resolveCommand, commandOnPath, shimMessage } = require("../resolve-bin.js");
 const { clampToHostBudget, annotateTimeout, spendHostBudget } = require("../host-budget.js");
 const { groundingNote } = require("../grounding.js");
+const { codexModel, codexEffort } = require("../codex-shape.js");
 
 // npm ships @openai/codex with `bin: {"codex": "bin/codex.js"}` and zero dependencies, so on
 // Windows - where npm installs a `codex.cmd` shim Node cannot spawn (issue #170) - the real JS
@@ -73,6 +74,19 @@ function ownStderrLines(stderr, prompt = "") {
 }
 
 /**
+ * Total tokens of a run, from the `tokens used` trailer `codex exec` prints last on stderr.
+ * Text for humans, not an API: anything unrecognised gives no usage.
+ * @param {string} [stderr]
+ * @returns {{totalTokens:number}|undefined}
+ */
+function codexUsage(stderr) {
+  const m = String(stderr || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").match(/(?:^|\n)tokens used\s*\n\s*(\d[\d,. \u00a0]*)\s*$/);
+  if (!m) return undefined;
+  const n = Number(m[1].replace(/\D/g, ""));
+  return Number.isSafeInteger(n) && n > 0 ? { totalTokens: n } : undefined;
+}
+
+/**
  * Map codex stderr to the shared errorKind vocabulary.
  * @param {string} [stderr]
  * @param {string} [prompt]  what was sent to codex, so its echo on stderr is not mistaken for codex's own error
@@ -114,23 +128,18 @@ function classifyCodex(stderr, prompt) {
  * @returns {string[]}
  */
 function codexExecArgs(mode, pin = {}) {
-  const sandbox = mode === "implement" ? "workspace-write" : "read-only";
-  const args = ["exec", "--sandbox", sandbox, "--skip-git-repo-check"];
+  const implement = mode === "implement";
+  const args = ["exec", "--sandbox", implement ? "workspace-write" : "read-only", "--skip-git-repo-check"];
+  // A review has nothing to resume: keep each voice's run out of `codex resume`.
+  if (!implement) args.push("--ephemeral");
+  // `codex exec` rejects every approval request and warns on each run; the sandbox still applies.
+  args.push("-c", 'approval_policy="never"');
   const model = codexModel(pin.model);
   const effort = codexEffort(pin.reasoningEffort);
   if (model) args.push("--model", model);
   if (effort) args.push("-c", `model_reasoning_effort="${effort}"`);
   return args;
 }
-
-// codex's own `model_reasoning_effort` values (the serde enum in codex-cli 0.160).
-const CODEX_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-// A model id: no leading dash (never read as a flag), no quotes or spaces.
-const CODEX_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
-/** @param {unknown} v @returns {(string|undefined)} */
-const codexModel = (v) => (typeof v === "string" && CODEX_MODEL_RE.test(v) ? v : undefined);
-/** @param {unknown} v @returns {(string|undefined)} */
-const codexEffort = (v) => (typeof v === "string" && CODEX_EFFORTS.includes(v) ? v : undefined);
 
 /**
  * What to spawn, and with which argv, for one `codex exec` run.
@@ -564,7 +573,10 @@ function makeCodexProvider(opts = {}) {
     reasoningEffort: codexEffort(opts.reasoningEffort),
     consensusReasoningEffort: codexEffort(opts.consensusReasoningEffort),
   };
-  const model = pin.model || "default"; // unpinned: codex resolves its own model from config.toml
+  // A model record (`provider: "codex"`) sends its own model per call; it wins over the pin.
+  const modelOf = (/** @type {Partial<DelegationRequest>|undefined} */ req) => codexModel(req && req.model) || pin.model;
+  // unpinned: codex resolves its own model from config.toml
+  const labelOf = (/** @type {Partial<DelegationRequest>|undefined} */ req) => modelOf(req) || "default";
   const reasoningEffort = pin.reasoningEffort || null;
   // A typo would otherwise run on codex's own default with nothing saying why.
   for (const [key, given, kept] of /** @type {const} */ ([
@@ -598,8 +610,9 @@ function makeCodexProvider(opts = {}) {
    * @param {string} message
    * @param {Partial<LoginResult>} [state]
    * @param {string|null} [effort]
+   * @param {string} [model]
    */
-  const authError = (started, message, state = {}, effort = reasoningEffort) =>
+  const authError = (started, message, state = {}, effort = reasoningEffort, model = labelOf(undefined)) =>
     ({ provider: "codex", model, isError: true, errorKind: "auth", retryable: false, message, deviceLogin: { ...state, message }, ms: Date.now() - started, reasoningEffort: effort });
 
   /**
@@ -633,10 +646,11 @@ function makeCodexProvider(opts = {}) {
     const acquireMs = Math.min(acquireLeft / 2, DEVICE_PROMPT_WAIT_MS + 1000);
     const acquire = deadline(acquireMs, null);
     const effort = resolveEffort(req) || null;
+    const model = labelOf(req);
     const flight = /** @type {DeviceFlight|null} */ (await Promise.race([login.start(env), acquire.promise]));
     acquire.stop();
-    if (!flight) return authError(started, `GPT (Codex) needs a ChatGPT login on this machine; \`codex login --device-auth\` is starting but has no code yet within this call's time. The next GPT call shows it.${tail}`, { status: "starting" }, effort);
-    if (!flight.prompt) return authError(started, `GPT (Codex) has no working ChatGPT login here, and \`codex login --device-auth\` gave no code: ${flight.error}${tail}`, { status: "failed" }, effort);
+    if (!flight) return authError(started, `GPT (Codex) needs a ChatGPT login on this machine; \`codex login --device-auth\` is starting but has no code yet within this call's time. The next GPT call shows it.${tail}`, { status: "starting" }, effort, model);
+    if (!flight.prompt) return authError(started, `GPT (Codex) has no working ChatGPT login here, and \`codex login --device-auth\` gave no code: ${flight.error}${tail}`, { status: "failed" }, effort, model);
     const prompt = flight.prompt;
     // The dialog is sent, never awaited: the code goes back now. Its outcome matters to the
     // LOGIN, not to this call - accept just lets the shared login land, decline ends it.
@@ -660,8 +674,8 @@ function makeCodexProvider(opts = {}) {
     // auth.json is still sitting there.
     if (flight.ended && (await flight.done.catch(() => false))) return null;
     // A login that ended without landing has a dead code: say so rather than show it.
-    if (flight.ended) return authError(started, `\`codex login --device-auth\` ended before the login landed: ${flight.error}. The next GPT call starts a fresh one.${tail}`, { status: "failed" }, effort);
-    return authError(started, `${loginMessage(prompt)}${tail}`, { status: "pending", url: prompt.url, code: prompt.code, expiresAt: prompt.expiresAt }, effort);
+    if (flight.ended) return authError(started, `\`codex login --device-auth\` ended before the login landed: ${flight.error}. The next GPT call starts a fresh one.${tail}`, { status: "failed" }, effort, model);
+    return authError(started, `${loginMessage(prompt)}${tail}`, { status: "pending", url: prompt.url, code: prompt.code, expiresAt: prompt.expiresAt }, effort, model);
   }
 
   /**
@@ -684,10 +698,12 @@ function makeCodexProvider(opts = {}) {
     const clamp = clampToHostBudget(typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs, env, req.hostBudgetRemainingMs);
     const timeoutMs = /** @type {number} */ (clamp.timeoutMs);
     const effort = resolveEffort(req);
-    const effectivePin = { model: pin.model, reasoningEffort: effort };
+    const model = labelOf(req);
+    const effectivePin = { model: modelOf(req), reasoningEffort: effort };
     const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
     if (code === 0) {
-      return { result: { provider: "codex", model, text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null } };
+      const usage = codexUsage(stderr);
+      return { result: { provider: "codex", model, text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
     }
     // The kill timer is authoritative: a run we killed is a timeout regardless of what
     // (if anything) landed on stderr. Without this a codex timeout classifies as
@@ -726,7 +742,7 @@ function makeCodexProvider(opts = {}) {
   return {
     name: "codex",
     resolveSettings(req) {
-      return {model:pin.model||'CLI inherited / unknown',reasoningEffort:resolveEffort(req),
+      return {model:modelOf(req)||'CLI inherited / unknown',reasoningEffort:resolveEffort(req),
         askEffort:pin.reasoningEffort||'inherited / unknown',consensusEffort:pin.consensusReasoningEffort??pin.reasoningEffort??'inherited / unknown',
         effortSource:pin.reasoningEffort||pin.consensusReasoningEffort?'config/default resolution':'CLI inherited / unknown',timeoutMs:req.timeoutMs??defaultTimeoutMs};
     },
@@ -774,4 +790,4 @@ function makeCodexProvider(opts = {}) {
   };
 }
 
-module.exports = { makeCodexProvider, classifyCodex, codexExecArgs, buildSpawnPlan, codexEnv, codexHasLogin, codexHasAuth, codexHealth, parseDevicePrompt, makeDeviceLogin, killDeviceLogins, shutdownDeviceLogins, CODEX_DEFAULT_TIMEOUT_MS };
+module.exports = { makeCodexProvider, classifyCodex, codexExecArgs, codexUsage, buildSpawnPlan, codexEnv, codexHasLogin, codexHasAuth, codexHealth, parseDevicePrompt, makeDeviceLogin, killDeviceLogins, shutdownDeviceLogins, CODEX_DEFAULT_TIMEOUT_MS };

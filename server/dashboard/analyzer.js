@@ -48,10 +48,12 @@ const BUCKETS = [
 const ADVISABLE = new Set(["own", "shared"]);
 const UNKNOWN_PROJECT = { id: "unknown", name: "(unknown)", root: "", ws: "unknown" };
 
+/** A model record is named `<provider>:<record id>`; its settings live under `models.<record id>`. @param {string} p */
+const recordId = (p) => (p.indexOf(":") > 0 ? p.slice(p.indexOf(":") + 1) : "");
 /** @param {string} p */
-const timeoutKey = (p) => (p.startsWith("openrouter:") ? `models.${p.slice(11)}.timeout` : `providers.${p}.timeout`);
+const timeoutKey = (p) => (recordId(p) ? `models.${recordId(p)}.timeout` : `providers.${p}.timeout`);
 /** @param {string} p */
-const dropKey = (p) => (p.startsWith("openrouter:") ? `models.${p.slice(11)}.consensus` : `providers.${p}.enabled`);
+const dropKey = (p) => (recordId(p) ? `models.${recordId(p)}.consensus` : `providers.${p}.enabled`);
 
 /** @param {unknown} v @returns {v is number} */
 const num = (v) => typeof v === "number" && Number.isFinite(v);

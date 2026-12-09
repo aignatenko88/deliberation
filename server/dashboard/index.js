@@ -186,12 +186,15 @@ async function healthReport(rt) {
         consensus: consNames.includes(p.name),
       };
     });
-  const models = ((cfg.openrouter && cfg.openrouter.models) || []).map((/** @type {any} */ m) => ({
-    name: `openrouter:${m.alias}`,
-    ...require("../../core/settings.js").resolveSettings(`openrouter:${m.alias}`,cfg),
-    askAll: askNames.includes(`openrouter:${m.alias}`),
-    consensus: consNames.includes(`openrouter:${m.alias}`),
-  }));
+  const models = ((cfg.openrouter && cfg.openrouter.models) || []).map((/** @type {any} */ m) => {
+    const name = `${m.provider || "openrouter"}:${m.alias}`;
+    return {
+      name,
+      ...require("../../core/settings.js").resolveSettings(name,cfg),
+      askAll: askNames.includes(name),
+      consensus: consNames.includes(name),
+    };
+  });
   return {
     providers,
     models,

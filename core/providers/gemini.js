@@ -88,6 +88,7 @@ function makeGeminiProvider({ agy, api, transport, env = process.env }) {
   const implementApi = callUsesGeminiApi(transport, { mode: "implement" }, env);
   return {
     name: "gemini",
+    transport: advisoryApi ? "api" : "agy",
     // Under transport "api" agy never runs, so nothing can implement.
     capabilities: advisoryApi
       ? { ...api.capabilities, canImplement: !implementApi && agy.capabilities.canImplement, fixedModelEffort: true }

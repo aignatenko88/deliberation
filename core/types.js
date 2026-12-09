@@ -67,8 +67,8 @@
 
 /**
  * Token usage, when the provider reports it. HTTP providers (OpenRouter, Grok)
- * return a `usage` object; CLI providers (Codex, Gemini) do not. Logged for
- * debugging only - never rendered in command output.
+ * return a `usage` object; the Codex CLI reports only a total and the Gemini CLI
+ * nothing. Logged for debugging only - never rendered in command output.
  * @typedef {Object} Usage
  * @property {number} [promptTokens]
  * @property {number} [completionTokens]
@@ -85,7 +85,7 @@
  * @property {number}   ms
  * @property {(string|null)} [reasoningEffort]  effective reasoning effort the call
  *   used; `null` for providers with no such knob (Codex, Gemini CLIs).
- * @property {Usage}    [usage]  HTTP-provider token usage; absent for CLIs.
+ * @property {Usage}    [usage]  token usage, when the provider reports it.
  * @property {any} [provenance]
  * @property {boolean}  [cached]  true when served from the in-session dedup cache.
  * @property {FileDelivery[]} [fileDelivery]  file-blind bridges: one row per attached unit

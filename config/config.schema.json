@@ -76,7 +76,7 @@
     },
     "models": {
       "type": "object",
-      "description": "Named model records, keyed by id (^[a-z0-9-]+$, excluding the reserved \"openrouter-default\"). Each record names its provider and model slug. Supported providers: openrouter, ollama, lmstudio, bedrock.",
+      "description": "Named model records, keyed by id (^[a-z0-9-]+$, excluding the reserved \"openrouter-default\"). Each record names its provider and model slug. Supported providers: openrouter, ollama, lmstudio, bedrock, codex.",
       "additionalProperties": false,
       "propertyNames": {
         "pattern": "^(?!openrouter-default$)[a-z0-9-]+$",
@@ -328,7 +328,7 @@
   "$defs": {
     "codexProvider": {
       "type": "object",
-      "description": "GPT via the Codex CLI. Connection is handled by codex (codex login / CODEX_API_KEY); the model and reasoning effort can be pinned here, otherwise codex uses ~/.codex/config.toml.",
+      "description": "GPT via the Codex CLI. Connection is handled by codex (codex login / CODEX_API_KEY); the model and reasoning effort can be pinned here, otherwise codex uses ~/.codex/config.toml. This block is the built-in `codex` voice; each `models` record with provider \"codex\" adds one more GPT voice (`codex:<id>`) through the same login.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
@@ -340,7 +340,7 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
           "examples": [
-            "gpt-5.5"
+            "gpt-6.2-astra"
           ],
           "description": "Codex model id, passed to `codex exec --model` so it wins over the `model` key in ~/.codex/config.toml. Which ids work depends on the codex login (a ChatGPT plan or an API key). A value that does not match the pattern is ignored. Read once at MCP startup, so a change needs a restart."
         },
@@ -407,7 +407,8 @@
           "default": "gemini-flash-latest",
           "examples": [
             "gemini-flash-latest",
-            "gemini-3.8-flash"
+            "gemini-3.8-flash",
+            "gemini-4-neon"
           ],
           "description": "Gemini API model id for the API key path (not an agy id: agy ids such as \"gemini-3.6-flash-high\" fuse an effort the API does not take). The built-in \"gemini-flash-latest\" is Google's documented alias for the latest Flash release (Google gives two weeks' notice before it moves); pin a fixed id such as \"gemini-3.8-flash\" to stop it moving. List the ids your key can use with GET https://generativelanguage.googleapis.com/v1beta/models. A per-call model argument is ignored on this path (it is an agy id)."
         },
@@ -619,7 +620,7 @@
     },
     "bedrockProvider": {
       "type": "object",
-      "description": "Amazon Bedrock connection config (OpenAI-compatible Chat Completions endpoint, Bedrock API key auth).",
+      "description": "Amazon Bedrock connection config (OpenAI-compatible Chat Completions endpoint). Requests carry a Bedrock API key, or with auth \"aws\" an AWS Signature Version 4 made from your AWS credentials.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
@@ -627,15 +628,34 @@
           "default": true,
           "description": "false turns this provider off: fan-out tools (ask-all, consensus, expert tools) skip it, and every tool that would call it directly (ask-*, ask-one, a standalone bridge) returns errorKind \"disabled\" without a network call or CLI spawn. Read per call, so a config edit applies without a restart."
         },
+        "auth": {
+          "type": "string",
+          "enum": [
+            "api-key",
+            "aws"
+          ],
+          "default": "api-key",
+          "description": "How requests are authenticated. \"api-key\": the Bedrock API key from apiKeyEnv, sent as a Bearer token. \"aws\": each request is signed (Signature Version 4) with AWS credentials - AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (with AWS_SESSION_TOKEN) when set and no profile is named, else the AWS CLI's own resolver (`aws configure export-credentials`), so shared profiles, SSO and assumed roles work. The credentials stay in memory; nothing is written. Read once at server start."
+        },
+        "region": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]+$",
+          "description": "AWS Region of the default endpoint and of the request signature, e.g. us-east-1. Absent: AWS_REGION, then AWS_DEFAULT_REGION, then us-east-1. Read once at server start."
+        },
+        "profile": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.@:+=,/][A-Za-z0-9_.@:+=,/-]*$",
+          "description": "AWS CLI profile used with auth \"aws\". Absent: the environment's access key when set, else the AWS CLI's default chain (AWS_PROFILE included). Read once at server start."
+        },
         "apiKeyEnv": {
           "type": "string",
           "default": "AWS_BEARER_TOKEN_BEDROCK",
-          "description": "Env var holding the Bedrock API key (long-term, or a short-term key from aws-bedrock-token-generator)."
+          "description": "Env var holding the Bedrock API key (long-term, or a short-term key from aws-bedrock-token-generator). Not used with auth \"aws\"."
         },
         "apiBase": {
           "type": "string",
           "default": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
-          "description": "Bedrock OpenAI-compatible base URL. Defaults to the bedrock-runtime endpoint in AWS_REGION (then AWS_DEFAULT_REGION, then us-east-1). Read once at server start, so a change needs a restart. Threat model: the Bedrock API key from apiKeyEnv is sent as an Authorization: Bearer header to whatever this URL names, so point it only at a Bedrock endpoint (or a proxy) you trust with that key."
+          "description": "Bedrock OpenAI-compatible base URL. Defaults to the bedrock-runtime endpoint in `region` (then AWS_REGION, then AWS_DEFAULT_REGION, then us-east-1). Read once at server start, so a change needs a restart. Threat model: the Bedrock API key from apiKeyEnv is sent as an Authorization: Bearer header to whatever this URL names, so point it only at a Bedrock endpoint (or a proxy) you trust with that key. With auth \"aws\" the URL receives the request signature and, for temporary credentials, the session token (never the secret key), so it must be https unless it is on this machine."
         },
         "timeout": {
           "type": "integer",
@@ -670,14 +690,15 @@
             "openrouter",
             "ollama",
             "lmstudio",
-            "bedrock"
+            "bedrock",
+            "codex"
           ],
-          "description": "Transport for this record (supported: openrouter, ollama, lmstudio, bedrock)."
+          "description": "Transport for this record (supported: openrouter, ollama, lmstudio, bedrock, codex). A codex record is one more GPT voice, run by `codex exec` on the same login as the built-in `codex` voice; providers.codex.enabled: false turns every codex record off too."
         },
         "model": {
           "type": "string",
           "minLength": 1,
-          "description": "Model slug.",
+          "description": "Model slug. For a codex record: a Codex model id, passed to `codex exec --model` (which ids work depends on the codex login).",
           "examples": [
             "anthropic/claude-3.7-sonnet"
           ]
@@ -721,20 +742,22 @@
           "type": "string",
           "examples": [
             "high"
-          ]
+          ],
+          "description": "Reasoning effort for this record. A codex record takes one of codex's own values (none, minimal, low, medium, high, xhigh, max, ultra) and falls back to providers.codex.reasoningEffort when unset."
         },
         "consensusReasoningEffort": {
           "type": "string",
           "examples": [
             "low"
           ],
-          "description": "Reasoning effort when participating in consensus loops. Falls back to reasoningEffort when unset."
+          "description": "Reasoning effort when participating in consensus loops. Falls back to reasoningEffort when unset; a codex record tries providers.codex.consensusReasoningEffort first."
         },
         "temperature": {
           "type": "number",
           "examples": [
             0.2
-          ]
+          ],
+          "description": "Sampling temperature. Ignored by a codex record (`codex exec` has no such option)."
         },
         "maxTokens": {
           "type": "integer",
@@ -742,7 +765,7 @@
           "examples": [
             16384
           ],
-          "description": "Output limit for this record: sent as max_tokens (OpenRouter, Ollama, LM Studio) or max_completion_tokens (Bedrock). Absent: the endpoint's default. Reasoning models spend part of it on reasoning; Amazon Ergo-1.0 needs at least 8192. Cost note: each Bedrock request reserves its full limit against the account quota."
+          "description": "Output limit for this record: sent as max_tokens (OpenRouter, Ollama, LM Studio) or max_completion_tokens (Bedrock). Absent: the endpoint's default. Reasoning models spend part of it on reasoning; Amazon Ergo-1.0 needs at least 8192. Cost note: each Bedrock request reserves its full limit against the account quota. Ignored by a codex record."
         },
         "timeout": {
           "type": "integer",
@@ -764,7 +787,56 @@
           "default": false,
           "description": "Mark this model as the default for /deliberation:ask-openrouter. At most one model may be marked default."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "codex"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+              },
+              "reasoningEffort": {
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              "consensusReasoningEffort": {
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max",
+                  "ultra"
+                ]
+              },
+              "preset": false
+            }
+          }
+        }
+      ]
     }
   },
   "examples": [
@@ -773,7 +845,10 @@
       "version": 1,
       "providers": {
         "codex": {
-          "enabled": true
+          "enabled": true,
+          "model": "gpt-6.2-astra",
+          "reasoningEffort": "high",
+          "consensusReasoningEffort": "high"
         },
         "gemini": {
           "enabled": true
@@ -796,6 +871,14 @@
         }
       },
       "models": {
+        "sol": {
+          "provider": "codex",
+          "model": "gpt-6.2-sol",
+          "reasoningEffort": "high",
+          "consensusReasoningEffort": "high",
+          "askAll": true,
+          "consensus": true
+        },
         "claude-arb": {
           "provider": "openrouter",
           "model": "anthropic/claude-3.7-sonnet",

@@ -5,6 +5,7 @@
 /** @typedef {import("../../core/types.js").DelegationRequest} DelegationRequest */
 
 const { makeRegistry, pinAlias } = require("../../core/registry.js");
+const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
 const { providerEnabled, disabledMessage } = require("../../core/provider.js");
 const { askAll, askOne, consensus, runToConvergence } = require("../../core/orchestrate.js");
 const { orientationFilesFor } = require("../../core/orientation.js");
@@ -130,7 +131,7 @@ function askOneInputSchema() {
     required: ["provider", "prompt"],
     properties: {
       fanoutId:{type:"string",description:"Ephemeral group ID from panel. Rejects invalid, duplicate or expired joins."},
-      provider: { type: "string", description: 'A name from `panel` (e.g. "codex", "gemini", "grok", "openrouter:<alias>").' },
+      provider: { type: "string", description: 'A name from `panel` (e.g. "codex", "codex:<alias>", "gemini", "grok", "openrouter:<alias>").' },
       prompt: { type: "string", description: PROP_DESC.prompt },
       expert: { type: "string", description: PROP_DESC.expert },
       developerInstructions: { type: "string", description: PROP_DESC.developerInstructions },
@@ -242,7 +243,7 @@ function toolList() {
     const prov = ASK_PROVIDER[t];
     // An agent that decided a logged-out GPT call "would only return a link" skipped it, and
     // the login it would have started never happened: say so where the call is decided.
-    const codexNote = prov === "codex" ? " With no codex login, this call itself starts a device login and returns its link + code (errorKind auth): never skip it for that reason. `codex-login` does only the login; when `panel` lists codex in `needsLogin`, run it first so GPT answers from this call." : "";
+    const codexNote = prov === "codex" ? " When codex is turned off in config or not installed and a Bedrock model record names an OpenAI model, that record answers instead. With no codex login, this call itself starts a device login and returns its link + code (errorKind auth): never skip it for that reason. `codex-login` does only the login; when `panel` lists codex in `needsLogin`, run it first so GPT answers from this call." : "";
     tools.push({ name: t, description: `Single-provider second opinion via ${prov} (advisory, single-shot). Pass \`expert\` to apply one of the expert personas. Calls the external ${prov} provider (${ASK_AUTH[prov]}; rate limits apply) and returns a text-wrapped JSON envelope { result }.${codexNote}`, inputSchema: askInputSchema(), annotations: EXT_RO });
   }
   for (const e of EXPERTS) {
@@ -407,6 +408,20 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   const runContext=new AsyncLocalStorage();
   history.observe();
   const dispatchConfig=()=>runContext.getStore()?.config || activeConfig();
+  /**
+   * GPT without the Codex CLI: when codex is off in config or not installed, `ask-gpt` goes to
+   * the first Bedrock record that names an OpenAI model. A codex with no login is kept.
+   * @param {Provider} codex
+   * @returns {Promise<Provider|null>}
+   */
+  async function gptOnBedrock(codex) {
+    const cfg = dispatchConfig();
+    const bedrock = registry.get("bedrock");
+    const rec = bedrock && providerEnabled(cfg, "bedrock") ? bedrockGptRecord(cfg) : undefined;
+    if (!rec || !bedrock) return null;
+    if (providerEnabled(cfg, "codex") && await isHealthy(codex)) return null;
+    return pinAlias(bedrock, rec, cfg.openrouter && cfg.openrouter.defaults, cfg);
+  }
   /** The ask-* envelope for a provider disabled in config: no call made, not retried. @param {string} name */
   const disabledResult=(name)=>({ provider: name, isError: true, errorKind: "disabled", retryable: false, ms: 0, message: disabledMessage(name, configPath || require("../../core/paths.js").resolveConfigPath()) });
 
@@ -1749,7 +1764,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         unavailable: picked.unavailable,
         // Panel members with no login yet: run `codex-login` BEFORE dispatching so they answer
         // from the first call. Stat-only - panel itself never starts a login.
-        needsLogin: names.filter((n) => needsLogin.has(n)),
+        needsLogin: names.filter((n) => needsLogin.has(n) || needsLogin.has(n.split(":")[0])),
       });
     }
     if (name === "ask-one") {
@@ -1891,13 +1906,14 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       return jsonResult(payload);
     }
     if (Object.prototype.hasOwnProperty.call(ASK_PROVIDER, name)) {
-      const p = registry.get(ASK_PROVIDER[name]);
+      let p = registry.get(ASK_PROVIDER[name]);
       if (!p) return { content: [{ type: "text", text: JSON.stringify({ error: `provider ${ASK_PROVIDER[name]} not registered` }) }] };
-      if (!providerEnabled(dispatchConfig(), p.name)) return { content: [{ type: "text", text: JSON.stringify({ result: disabledResult(p.name) }) }] };
+      if (name === "ask-gpt") p = (await gptOnBedrock(p)) || p;
+      if (!providerEnabled(dispatchConfig(), p.name.split(":")[0])) return { content: [{ type: "text", text: JSON.stringify({ result: disabledResult(p.name) }) }] };
       if (name === "ask-openrouter") {
         const or = dispatchConfig().openrouter || {};
         const dm = or.defaultModel;
-        const matched = (or.models || []).find((/** @type {any} */ m) => m.alias === dm);
+        const matched = (or.models || []).find((/** @type {any} */ m) => m.alias === dm && (m.provider || "openrouter") === "openrouter");
         if (matched) {
           if (!req.model) req.model = matched.model;
           if (!req.preset && matched.preset) req.preset = matched.preset;
@@ -2059,6 +2075,10 @@ function makeRuntime({ getServer = () => null } = {}) {
   // this just reads the resolved value; undefined leaves the adapter on its own default.
   // Read ONCE here like model/reasoningEffort - a change needs an MCP restart.
   const providerTimeout = (/** @type {string} */ name) => (initialProviders[name] || {}).timeout;
+  const awsAuth = require("../../core/aws-auth.js");
+  const bedrockCfg = initialProviders.bedrock || {};
+  const bedrockRegion = awsAuth.awsRegion(bedrockCfg.region);
+  const bedrockBase = bedrockCfg.apiBase || `https://bedrock-runtime.${bedrockRegion}.amazonaws.com/openai/v1`;
   /** @type {Provider[]} */
   // Composition root: core is transport-agnostic, so wire each adapter to its
   // bridge here. Codex spawns the `codex` CLI directly and needs no bridge.
@@ -2153,8 +2173,13 @@ function makeRuntime({ getServer = () => null } = {}) {
     // Bedrock's OpenAI-compatible endpoint rejects OpenRouter's `reasoning` object.
     makeOpenAICompatibleProvider({
       name: "bedrock",
-      apiBase: (initialProviders.bedrock && initialProviders.bedrock.apiBase) || `https://bedrock-runtime.${process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || "us-east-1"}.amazonaws.com/openai/v1`,
-      apiKeyEnv: (initialProviders.bedrock && initialProviders.bedrock.apiKeyEnv) || "AWS_BEARER_TOKEN_BEDROCK",
+      apiBase: bedrockBase,
+      apiKeyEnv: bedrockCfg.apiKeyEnv || "AWS_BEARER_TOKEN_BEDROCK",
+      // auth "aws": each request is signed with the machine's AWS credentials, no Bedrock API key.
+      ...(bedrockCfg.auth === "aws" ? { auth: awsAuth.makeAwsSigner({
+        region: awsAuth.regionOfUrl(bedrockBase) || bedrockRegion,
+        credentials: awsAuth.makeAwsCredentials({ profile: bedrockCfg.profile }),
+      }) } : {}),
       reasoningParam: "reasoning_effort",
       resolveModel: (req) => req.model || "",
       bridge: bedrockBridge(require("../openrouter/index.js")),

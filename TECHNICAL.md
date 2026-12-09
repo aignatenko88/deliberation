@@ -366,6 +366,25 @@ before it reaches argv, so a value starting with `-` or carrying a quote is drop
 becomes a flag or a TOML injection. Results report the pinned model and effort (`"default"` /
 `null` when unpinned). See [SETUP.md](SETUP.md#openrouter-config).
 
+**Codex argv.** An advisory call is `codex exec --sandbox read-only --skip-git-repo-check
+--ephemeral -c approval_policy="never"`, then the pins. `--ephemeral` keeps review runs out
+of `codex resume`; the approval policy is the one `codex exec` applies anyway (it cannot
+ask), set so the CLI does not print a warning on every run. The sandbox still decides what
+the run may touch. When `codex exec` ends its stderr with a `tokens used` trailer, the
+result carries it as `usage.totalTokens`; codex reports no prompt/completion split.
+
+**Codex model records.** A `models` record with `provider: "codex"` is one more GPT voice
+on the same CLI and login, named `codex:<record id>`. There is one codex provider object:
+`pinAlias` (`core/registry.js`) wraps it per record and passes the record's `model`, effort
+and `timeout` in the request, and the provider uses a per-call `model` over its own pin
+after the same closed-shape check. A record's efforts fall back to `providers.codex`, then
+`providers.defaults`, then the CLI. `validateConfig` drops a codex record with a malformed
+`model` or effort, or with a `preset`, into `invalidModels`, and warns about `temperature`,
+`maxTokens`, `apiBase` and `apiKeyEnv`, which `codex exec` cannot take. Health and login
+are the codex provider's: an unhealthy codex moves every record to `unavailable` with the
+same reason, and `panel.needsLogin` lists the records with it. `core/codex-panel.js` holds
+the panel that `init`, the setup guidance and `config/config.default.json` share.
+
 **Codex per-call timeout.** The `core` Codex provider caps each `codex exec` invocation to
 `CODEX_DEFAULT_TIMEOUT_MS` (600 000 ms, 10 min) by default, so a stalled Codex process cannot
 block a consensus round indefinitely. Raise or lower it with `providers.codex.timeout` (or
@@ -588,7 +607,7 @@ finish. The alternative, for hosts where that opacity hurts:
   aliases, fanout cap applied), WITHOUT calling any provider. `omitted` is the fanout-cap
   drop list; `unavailable` names enabled built-ins whose stat-only `health()` failed (codex
   CLI missing or no credential, `agy` not on PATH), and model records whose provider failed
-  it (for example `bedrock:<id>` with `AWS_BEARER_TOKEN_BEDROCK` unset), with the reason, so a dead peer is never
+  it (for example `bedrock:<id>` with `AWS_BEARER_TOKEN_BEDROCK` unset, or with `auth: "aws"` and no AWS credentials), with the reason, so a dead peer is never
   dispatched to fail. The same map feeds `ask-all`, `consensus`, and `consensus-step`
   (`unavailableProviders[]` on `dispatch_peers`; a `provider X unavailable: ...` warning on the
   `consensus` tool). Read-only.
@@ -656,10 +675,11 @@ command adds one shell step: it prints the session dir the shell resolves and pa
 | `config` | reads the config path, `JSON.parse`, then `validateConfig` (the runtime validator `config.schema.json` is tested against); unknown top-level keys are compared with the schema's `properties`; `consensusWarnings` and `invalidModels` | `warn` missing file, `fail` unreadable / bad JSON / rejected, `warn` per unknown key or warning |
 | `sessions.persist`, `debug.enabled` | resolved config | `warn` when off (Lens B / Lens A of `analyze`) |
 | `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000 or not a number |
-| `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version` and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config |
-| `gemini-agy-terms` | Gemini enabled, its provider is the Antigravity CLI (`transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
+| `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version` and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
+| `gemini-agy-terms` | Gemini enabled, this server runs it through the Antigravity CLI (no key at start, or `transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
+| `codex-voices` | codex usable: `providers.codex` and the `provider: "codex"` records, checked against the model list the CLI caches in `$CODEX_HOME/models_cache.json` | `info` the voices with model and efforts; `warn` built-in voice not pinned, saved `providers.codex` values that differ from the ones the server started with, model not in the list, or effort not listed for the model. No cache file, no list check |
 | `provider:ollama` / `lmstudio` | model records with that provider | `info`; endpoints are not probed |
-| `provider:bedrock` | model records with that provider, and `AWS_BEARER_TOKEN_BEDROCK` (or `apiKeyEnv`) | `ok` key set, `warn` key unset; the endpoint is not probed |
+| `provider:bedrock` | model records with that provider, and `AWS_BEARER_TOKEN_BEDROCK` (or `apiKeyEnv`); with `auth: "aws"`, an access key in the environment or `aws` on PATH | `ok` key set or credentials source present, `warn` neither; `info` the voice `ask-gpt` goes to while codex is off or unavailable. The endpoint is not probed and the AWS CLI is not run |
 | `sessions-dir` | the session store dir this server resolved | `warn` when missing |
 | `sessions-path` | `shellSessionsDir` argument, only when passed | `fail` on drift |
 | `sessions-verdicts` | `analyze` meta, only with `sessions.persist` on | `info` when records carry no per-opinion verdicts |
@@ -719,23 +739,25 @@ raw on-disk shape is what made the `reasoningEffort` suggestion silently dead in
 
 ## `init` (first-run CLI)
 
-`npx -y @antonbabenko/deliberation-mcp init [--yes] [--no-demo | --demo]` is a subcommand of
+`npx -y @antonbabenko/deliberation-mcp init [--yes] [--no-demo | --demo] [--gemini] [--bedrock] [--aws-profile NAME] [--aws-region REGION]` is a subcommand of
 the server binary (`server/mcp/init.js`, dispatched from `server/mcp/index.js` the same way as
 `dashboard`). It prints to stdout and exits; it never starts the stdio server.
 
 | Step | What it does |
 |------|--------------|
-| Detect | Runs each provider's own `health()` from `makeRuntime()`: codex = CLI on `PATH` (or `CODEX_BIN`) plus a credential (`CODEX_ACCESS_TOKEN`, `CODEX_API_KEY` or the `codex login` file), agy = CLI on `PATH` (or `AGY_BIN`), Grok = `XAI_API_KEY`, OpenRouter = `OPENROUTER_API_KEY`. Nothing is spawned and no key value is printed. A codex CLI without a login is reported, not enabled. `GEMINI_API_KEY` / `GOOGLE_API_KEY` are reported only. Ollama / LM Studio are not probed (there is no cheap check for them yet). |
-| Config | Path from `core/paths.js` (`DELIBERATION_CONFIG` wins). No file: writes `$schema`, `version: 1`, `providers.<found>.enabled: true` and `consensus.arbiter: "auto"`, with no `models`, so the [built-in panel](#built-in-panel-key-only) applies. Existing file: adds `providers.<found>.enabled: true` only where `enabled` is absent, keeps every other key and any `enabled: false`, and prints the added lines. It writes them on a terminal after a `[Y/n]` prompt, or with `--yes`; otherwise it leaves the file as is. Invalid JSON is never overwritten. Writes go through a temp file and a rename. |
-| Ping | Each found and enabled provider gets one `ask` with a one-line prompt (`reasoningEffort: "low"`, 60 s cap), in parallel. Prints `OK <seconds>` or `FAIL <errorKind>` (see [Error kinds](#error-kinds)). |
-| Demo | One `consensus` tool call through `buildServer` (the normal engine): a fixed short question, `maxRounds: 1`, `reasoningEffort: "low"`, `maxWallMs` 180 s. A `consensus.arbiter: "host"` is treated as `"auto"` for this one call, since no agent drives the loop. Prints the verdict, the arbiter and each voice. |
+| Detect | Runs each provider's own `health()` from `makeRuntime()`: codex = CLI on `PATH` (or `CODEX_BIN`) plus a credential (`CODEX_ACCESS_TOKEN`, `CODEX_API_KEY` or the `codex login` file), agy = CLI on `PATH` (or `AGY_BIN`), Grok = `XAI_API_KEY`, OpenRouter = `OPENROUTER_API_KEY`. Nothing is spawned and no key value is printed. A codex CLI without a login is reported, not enabled. With `--gemini`, Gemini counts as found when `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set, whatever the saved transport's health says, and the run ends with exit code 1 before anything is written or pinged when neither is. Ollama / LM Studio are not probed (there is no cheap check for them yet). Bedrock is found by its API key variable (`AWS_BEARER_TOKEN_BEDROCK`, or the saved `apiKeyEnv`). AWS credentials count only with `--bedrock`, `--aws-profile` or a saved `providers.bedrock.auth: "aws"`: init then resolves them once (environment, or `aws configure export-credentials`) and takes the Region from `--aws-region`, the saved `region`, `AWS_REGION`, `AWS_DEFAULT_REGION`, the profile's `region`, then `us-east-1`. Without the flag, credentials on the machine only produce a one-line suggestion, and a saved `providers.bedrock.enabled: false` skips Bedrock. With the flag, credentials that cannot be resolved end the run with exit code 1 before anything is written or pinged. |
+| Config | Path from `core/paths.js` (`DELIBERATION_CONFIG` wins). No file, codex found: writes the GPT panel of `core/codex-panel.js` (`providers.codex` with its model and efforts, one `provider: "codex"` record) and `enabled: false` for the other core providers. No file, Bedrock found and either no codex or `--bedrock`: writes the panel of `core/bedrock-panel.js` (`providers.bedrock` with `auth`, `region` and `profile` as found, two `provider: "bedrock"` records) and `enabled: false` for codex and the other core providers. No file, neither: writes `$schema`, `version: 1`, `providers.<found>.enabled: true` and `consensus.arbiter: "auto"`, with no `models`, so the [built-in panel](#built-in-panel-key-only) applies. Existing file: adds `providers.<found>.enabled: true` only where `enabled` is absent, keeps every other key and any `enabled: false`, and prints the added lines. With `--bedrock` it also sets `providers.bedrock.enabled`, `auth`, `region` and `profile` to the connection it checked (a value that changes is printed as `old -> new`), adds the two Bedrock records when the file has no Bedrock record of an OpenAI model (an id in use is kept and the record is added as `<id>-bedrock`), and adds `providers.codex.enabled: false` when a Bedrock GPT record exists, codex is not on the machine and it has no `enabled` flag. No record is ever replaced. If no GPT record can be added, nothing is written. With `--gemini`, on a new or an existing file, `providers.gemini` becomes the voice of `core/gemini-panel.js` (`enabled: true`, `transport: "api"`, `apiModel: "gemini-4-neon"`) next to whatever else is seated; on an existing file an `apiModel` already there is kept. It writes them on a terminal after a `[Y/n]` prompt, or with `--yes`; otherwise it leaves the file as is. After a change to an existing file it prints that the host needs a restart, since a running server reads provider settings once, at start. Invalid JSON is never overwritten. Writes go through a temp file and a rename. |
+| Ping | Each found and enabled provider gets one `ask` with a one-line prompt (`reasoningEffort: "low"`, 60 s cap), in parallel. Each `provider: "codex"` and `provider: "bedrock"` record is pinged too, at its own effort (and, on Bedrock, its own `maxTokens`). Prints `OK <seconds>` or `FAIL <errorKind>` (see [Error kinds](#error-kinds)); a failed Bedrock ping, and a failed Gemini ping on the API key path, adds the first 300 characters of the error. On the API key path the Gemini line also names the model that answered. |
+| Demo | One `consensus` tool call through `buildServer` (the normal engine): a fixed short question, `maxRounds: 1`, `reasoningEffort: "low"`, `maxWallMs` 180 s. A `consensus.arbiter: "host"` is treated as `"auto"` for this one call, since no agent drives the loop. Prints the verdict, the arbiter and each voice. When the engine stopped and every voice failed, it prints `demo: FAIL, no voice answered (<stopReason>)` in place of a verdict. Each Bedrock call that failed during the demo adds a line with the model and the first 300 characters of the error. The exit code does not depend on the demo. |
 | Install | One line when the host is known from its env (`CLAUDECODE=1`, `GEMINI_CLI=1`, `CODEX_SANDBOX`), else a four-row table. |
 
 Prior use (a config file, or session / run records in the cache dir) makes the output shorter
 and skips the demo unless `--demo` is given. Exit codes: `0` when at least one provider
-answered the ping, `1` when none was found, every one found is turned off in the config, none answered, or the
+answered the ping, `1` when none was found, every one found is turned off in the config, none answered, the
 config could not be read or written (a `providers` value that is not an object counts as
-unreadable), `2` for an unknown option.
+unreadable), `--bedrock` was given and Bedrock could not be set up, or `--gemini` was given
+and no Gemini API key is set, `2` for an unknown
+option or a flag value that is not a profile name or a Region.
 
 ## Manual MCP setup
 
@@ -1027,8 +1049,8 @@ there is no config file at all.
   The starter config that `/setup` writes and `config/config.default.json` both set
   `enabled: false`, so a user with that file opts in by setting it to `true`.
 - **Replaced, not merged.** One valid `models` record with `provider: "openrouter"` (or no
-  `provider`) removes all three built-in records. Records for `ollama` / `lmstudio` do not
-  count and are listed before the built-in records, so in `ask-all` they take
+  `provider`) removes all three built-in records. Records for `ollama` / `lmstudio` / `codex`
+  do not count and are listed before the built-in records, so in `ask-all` they take
   `routing.maxFanout` slots first: with the default of 3, one local record leaves room for
   two built-in records. Raise `routing.maxFanout` to keep all three. `consensus` is not
   capped, so all three built-in records still vote there.
@@ -1130,9 +1152,36 @@ are not globalized):
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `enabled` | boolean | `true` | Whether Bedrock participates |
-| `apiBase` | string | `https://bedrock-runtime.<AWS_REGION>.amazonaws.com/openai/v1` | Region from `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`. Read once at startup |
-| `apiKeyEnv` | string | `AWS_BEARER_TOKEN_BEDROCK` | Env var holding the Bedrock API key, sent as a Bearer token |
+| `apiBase` | string | `https://bedrock-runtime.<region>.amazonaws.com/openai/v1` | Region from `region`, then `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`. Read once at startup |
+| `auth` | `"api-key"` \| `"aws"` | `"api-key"` | `"api-key"` sends the Bedrock API key. `"aws"` signs each request with AWS credentials (Signature Version 4) and sends no key. Read once at startup |
+| `region` | string | from the environment | AWS Region of the endpoint and of the signature. With a custom `apiBase` on an AWS host, the Region in the host name signs. Read once at startup |
+| `profile` | string | absent | With `auth: "aws"`: the AWS CLI profile to take credentials from. Read once at startup |
+| `apiKeyEnv` | string | `AWS_BEARER_TOKEN_BEDROCK` | Env var holding the Bedrock API key, sent as a Bearer token. Not used with `auth: "aws"` |
 | `timeout` | number (ms) | from `providers.defaults.timeout` | Per-call wall-time ceiling in ms |
+
+With `auth: "aws"` the provider needs no AWS SDK (`core/aws-auth.js`). Credentials are the
+access key in the server environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_SESSION_TOKEN`) when no `profile` is set, and otherwise the output of
+`aws configure export-credentials --format process`, which resolves named profiles, IAM
+Identity Center logins and assumed roles. They are kept in memory until five minutes before
+their `Expiration` (15 minutes when there is none), and one CLI run serves parallel calls. The
+signature covers `host`, `x-amz-date`, the session token and the body, with the signing name
+`bedrock`. `health()` only checks that a credential source exists; a missing or expired
+credential fails the call with `errorKind: "auth"` and the CLI's message, and the next call
+tries again. Signing runs under the call's own deadline, so a slow credential helper ends as
+a `timeout`. Three guards keep credentials out of output: the CLI's message is cut to one
+line of 200 characters with key ids and long token-like runs masked; an access key, secret
+or session token with whitespace or control characters is refused before a header is built;
+and a signed header value that an error response echoes back is masked. A signed request is
+sent only to an `https` URL or to this machine.
+
+**GPT through Bedrock.** `init --bedrock` writes two `provider: "bedrock"` records,
+`astra` (`global.openai.gpt-6.2-astra`) and `sol` (`global.openai.gpt-6.2-sol`), the models of
+the Codex panel (`core/bedrock-panel.js`). `ask-gpt` goes to codex; when codex is disabled in
+config or fails its health check, and Bedrock is enabled, the first Bedrock record whose
+model names an OpenAI model (`openai.` at the start or after the profile prefix) answers, and
+the result's `provider` is `bedrock:<id>`. A codex that is installed and has no login keeps
+the call. With no such record, `ask-gpt` behaves as before.
 
 Bedrock rejects OpenRouter's `reasoning: { effort }` object, so this provider sends the flat
 `reasoning_effort` field, as the Gemini API path does. Other values pass through unchanged, so
@@ -1140,8 +1189,8 @@ a model's own range applies (Amazon Ergo-1.0 takes `low` to `max`); `none` omits
 on the Grok provider, because Ergo answers `400` to it. A record's `maxTokens` goes out as
 `max_completion_tokens`, and each Bedrock request reserves that whole limit against the
 account quota. Errors are labelled `Bedrock API error <status>`. A record whose `apiKeyEnv` is
-unset is reported in `panel.unavailable` and never dispatched, and it does not take a
-`routing.maxFanout` slot.
+unset (or, with `auth: "aws"`, one with no credential source) is reported in
+`panel.unavailable` and never dispatched, and it does not take a `routing.maxFanout` slot.
 
 An empty completion is an error for every OpenAI-compatible provider (OpenRouter, Ollama,
 LM Studio, Bedrock, the Gemini API): a reply whose text is empty or only whitespace fails with
@@ -1153,16 +1202,16 @@ the reserved `openrouter-default`):
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `provider` | string | required | Supported: `"openrouter"`, `"ollama"`, `"lmstudio"`, `"bedrock"` |
-| `model` | string | required | Provider model slug (e.g. `openai/gpt-4.1`, `llama3.3:70b`) |
+| `provider` | string | required | Supported: `"openrouter"`, `"ollama"`, `"lmstudio"`, `"bedrock"`, `"codex"` |
+| `model` | string | required | Provider model slug (e.g. `openai/gpt-4.1`, `llama3.3:70b`; for `codex`, a model the Codex CLI lists) |
 | `experts` | array or absent | absent = all 8 | `[]` = none / explicit-only; array = subset of the 8 expert keys |
 | `askAll` | boolean | `true` | Include this record in `/ask-all` fan-out when eligible |
 | `consensus` | boolean | `false` | Include this record in `/consensus` voting |
-| `reasoningEffort` | string | from `defaults` | Per-record override for ask calls (maps to wire `reasoning_effort`) |
+| `reasoningEffort` | string | from `defaults` | Per-record override for ask calls (maps to wire `reasoning_effort`). A `codex` record takes the Codex values and falls back to `providers.codex` |
 | `consensusReasoningEffort` | string | from `defaults` | Per-record override for consensus calls |
 | `timeout` | number (ms) | from `defaults` | Per-record override |
-| `temperature` | number | from `defaults` | Per-record override |
-| `maxTokens` | positive integer | absent (endpoint default) | Output limit: `max_tokens` on OpenRouter, Ollama and LM Studio, `max_completion_tokens` on Bedrock. A bad value rejects only this record |
+| `temperature` | number | from `defaults` | Per-record override. Ignored on a `codex` record |
+| `maxTokens` | positive integer | absent (endpoint default) | Output limit: `max_tokens` on OpenRouter, Ollama and LM Studio, `max_completion_tokens` on Bedrock. A bad value rejects only this record. Ignored on a `codex` record |
 | `apiBase` | string | from `provider` | Standalone bridge only; ignored by unified server |
 | `apiKeyEnv` | string | from `provider` | Standalone bridge only; ignored by unified server |
 

@@ -2,15 +2,24 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { makeCodexProvider, codexExecArgs, buildSpawnPlan, classifyCodex } = require("../core/providers/codex.js");
+const { makeCodexProvider, codexExecArgs, codexUsage, buildSpawnPlan, classifyCodex } = require("../core/providers/codex.js");
 
 test("CX5: codexExecArgs defaults to --sandbox read-only (advisory cannot inherit a writable global default)", () => {
-  assert.deepEqual(codexExecArgs(), ["exec", "--sandbox", "read-only", "--skip-git-repo-check"]);
-  assert.deepEqual(codexExecArgs("advisory"), ["exec", "--sandbox", "read-only", "--skip-git-repo-check"]);
+  assert.deepEqual(codexExecArgs(), ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-c", 'approval_policy="never"']);
+  assert.deepEqual(codexExecArgs("advisory"), ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-c", 'approval_policy="never"']);
+});
+test("CX-args-1: an advisory run is ephemeral, an implement run is not; neither can ask for approval", () => {
+  assert.ok(codexExecArgs("advisory").includes("--ephemeral"));
+  assert.ok(!codexExecArgs("implement").includes("--ephemeral"));
+  for (const mode of /** @type {const} */ (["advisory", "implement"])) {
+    const args = codexExecArgs(mode);
+    assert.equal(args[args.indexOf('approval_policy="never"') - 1], "-c");
+    assert.ok(!args.some((a) => /danger|bypass/.test(a)), "the sandbox is never lifted");
+  }
 });
 
 test("CX-impl-1: codexExecArgs('implement') opts into --sandbox workspace-write", () => {
-  assert.deepEqual(codexExecArgs("implement"), ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check"]);
+  assert.deepEqual(codexExecArgs("implement"), ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-c", 'approval_policy="never"']);
 });
 
 test("CX-impl-2: only the exact string 'implement' opens writes (gate is structural)", () => {
@@ -21,7 +30,7 @@ test("CX-impl-2: only the exact string 'implement' opens writes (gate is structu
 
 test("CX-pin-1: providers.codex model/reasoningEffort become --model and a model_reasoning_effort override", () => {
   assert.deepEqual(codexExecArgs("advisory", { model: "gpt-5.5", reasoningEffort: "high" }),
-    ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--model", "gpt-5.5", "-c", 'model_reasoning_effort="high"']);
+    ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-c", 'approval_policy="never"', "--model", "gpt-5.5", "-c", 'model_reasoning_effort="high"']);
   assert.deepEqual(codexExecArgs(undefined, { reasoningEffort: "xhigh" }).slice(-2), ["-c", 'model_reasoning_effort="xhigh"']);
 });
 
@@ -185,7 +194,7 @@ test("CX-win-2: a win32 .cmd-only install spawns node against the npm entry, ent
   });
   assert.equal(plan.cmd, NODE_EXE);
   // Order matters: `node <entry> exec --sandbox ...`, never the reverse.
-  assert.deepEqual(plan.argv, [CODEX_JS, "exec", "--sandbox", "read-only", "--skip-git-repo-check"]);
+  assert.deepEqual(plan.argv, [CODEX_JS, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-c", 'approval_policy="never"']);
   assert.equal(plan.shim, false);
 });
 
@@ -197,7 +206,7 @@ test("CX-win-3: the implement sandbox flag survives the win32 rewrite", () => {
     exists: (p) => p === `${NPM_DIR}\\codex.cmd` || p === CODEX_JS,
     nodePath: NODE_EXE,
   });
-  assert.deepEqual(plan.argv, [CODEX_JS, "exec", "--sandbox", "workspace-write", "--skip-git-repo-check"]);
+  assert.deepEqual(plan.argv, [CODEX_JS, "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-c", 'approval_policy="never"']);
 });
 
 test("CX-win-4: a shim with no npm entry is reported, not spawned", () => {
@@ -891,4 +900,38 @@ test("CX-consensus-effort-3: explicit req.reasoningEffort overrides configured e
   const res = await p.ask({ prompt: "evaluate", context: "consensus", reasoningEffort: "medium" });
   assert.equal(pinned.reasoningEffort, "medium");
   assert.equal(res.reasoningEffort, "medium");
+});
+
+test("CX-model-1: a per-call model wins over the pin and is the model the result reports", async () => {
+  /** @type {any} */ let seen;
+  const p = makeCodexProvider({ model: "gpt-a", reasoningEffort: "low", run: async (a) => { seen = a; return { code: 0, stdout: "ok", stderr: "" }; } });
+  const r = await p.ask({ prompt: "x", model: "gpt-b" });
+  assert.deepEqual(seen.pin, { model: "gpt-b", reasoningEffort: "low" });
+  assert.equal(r.model, "gpt-b");
+  const settings = /** @type {(r:any)=>any} */ (p.resolveSettings);
+  assert.equal(settings({ prompt: "x", model: "gpt-b" }).model, "gpt-b");
+  assert.equal(settings({ prompt: "x" }).model, "gpt-a");
+});
+
+test("CX-model-2: a malformed per-call model never reaches argv; the pin stays", async () => {
+  /** @type {any} */ let seen;
+  const p = makeCodexProvider({ model: "gpt-a", run: async (a) => { seen = a; return { code: 1, stdout: "", stderr: "boom" }; } });
+  for (const bad of ["--dangerously-bypass-approvals-and-sandbox", "gpt b", 'x"y', "CLI inherited / unknown"]) {
+    const r = await p.ask({ prompt: "x", model: bad });
+    assert.equal(seen.pin.model, "gpt-a", bad);
+    assert.equal(r.model, "gpt-a", bad);
+  }
+});
+
+test("CX-usage-1: the `tokens used` trailer becomes usage.totalTokens; anything else gives none", async () => {
+  assert.deepEqual(codexUsage("codex\nOK\ntokens used\n3,654\n"), { totalTokens: 3654 });
+  assert.deepEqual(codexUsage("\x1b[2mtokens used\x1b[0m\n12 345\n"), { totalTokens: 12345 });
+  // Only the trailer counts: codex echoes the prompt first, and a prompt may quote the phrase.
+  assert.equal(codexUsage("user\ntokens used\n999\ncodex\nOK\n"), undefined);
+  assert.equal(codexUsage("tokens used\nmany\n"), undefined);
+  assert.equal(codexUsage(""), undefined);
+  const withUsage = await makeCodexProvider({ run: async () => ({ code: 0, stdout: "ok", stderr: "tokens used\n6,649\n" }) }).ask({ prompt: "x" });
+  assert.deepEqual(/** @type {any} */ (withUsage).usage, { totalTokens: 6649 });
+  const without = await makeCodexProvider({ run: async () => ({ code: 0, stdout: "ok", stderr: "" }) }).ask({ prompt: "x" });
+  assert.equal("usage" in without, false);
 });

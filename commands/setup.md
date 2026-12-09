@@ -18,10 +18,21 @@ call with an AskUserQuestion, and do not split the main block.
 ## Step 0: Run init first
 
 Run this as ONE Bash call with the sandbox DISABLED and a 600000 ms timeout. It finds the
-credentials already on this machine, writes or merges the config (OpenRouter on when
-`OPENROUTER_API_KEY` is set), pings each provider, and runs one short demo consensus. Report its
+credentials already on this machine, writes or merges the config (with a logged-in `codex`, a
+new file is a two-voice GPT panel with every other provider off; without it, OpenRouter is on
+when `OPENROUTER_API_KEY` is set), pings each provider, and runs one short demo consensus. Report its
 output, then go on to Step 1 whatever its exit code; Step 1 keeps the config init wrote. On
 another host, `npx -y @antonbabenko/deliberation-mcp init` does the same.
+
+No `codex` CLI but an AWS account: init says so when it finds AWS credentials. Do not add
+`--bedrock` on your own, because Bedrock calls are billed per token to that AWS account. Ask
+the user first; with their yes, run the same line with `--bedrock` (and `--aws-profile NAME`
+or `--aws-region REGION` when they name one). It seats the two GPT voices on Amazon Bedrock.
+
+A Gemini API key (`GEMINI_API_KEY`) seats no voice next to the GPT panel on its own. Do not
+add `--gemini` on your own either: its calls are billed per token to the key's Google project.
+With the user's yes, run the same line with `--gemini`; it adds Gemini 4 Neon over the API key
+as one more voice.
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/server/mcp/index.js" init --yes
@@ -59,6 +70,9 @@ After it runs, report the printed status to the user.
   in `~/.config/deliberation/config.json`. They
   win over `~/.codex/config.toml`; leave them out and codex uses that file. No per-call override;
   a change needs an MCP restart.
+- **More GPT voices:** a `models` record with `provider: "codex"` and a `model` is one more GPT
+  voice on the same Codex login (`codex:<id>` in the panel). init writes one when it finds a
+  logged-in `codex`. Records hot-reload.
 - **Grok key (env vs manifest):** the `deliberation-grok` manifest entry sets no `env`, so the
   bridge inherits `XAI_API_KEY` from Claude Code's launch environment (export it in your shell
   profile - no secret in any committed file). To pin it on the server instead, add an `"env":
@@ -112,9 +126,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/commands/setup-overwrite-commands.sh" <colli
 Print only the reminders relevant to what the Step-1 status showed as missing:
 
 - Codex: `codex login` (`codex login --device-auth` on a remote or headless machine; never copy `~/.codex/auth.json` between machines), or `CODEX_ACCESS_TOKEN` for a ChatGPT Business/Enterprise workspace
+- GPT without Codex: `init --bedrock` runs the same two GPT models on Amazon Bedrock with the AWS credentials on the machine (`aws sso login` first when the profile uses SSO); billed per token to that AWS account
 - Gemini (default): `export GEMINI_API_KEY=...` with a Google AI Studio key
   (https://aistudio.google.com/apikey) in your shell profile, then restart. Advisory Gemini calls (ask-gemini, the expert tools, ask-all, consensus) then use the
-  Gemini API and need no agy login.
+  Gemini API and need no agy login. Next to a GPT panel the voice is off until `init --gemini`
+  seats it (Gemini 4 Neon, API key only; not on Google's free tier).
 - Gemini via agy (opt-in): only for `workspace-write` (implementation) calls, or if you choose
   `providers.gemini.transport: "agy"`. `transport: "api"` never runs agy. Run `agy` once and complete sign-in. Show the user this
   warning before they opt in: the Antigravity terms (https://antigravity.google/terms, section 6)

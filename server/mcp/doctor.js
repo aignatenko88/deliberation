@@ -1,9 +1,10 @@
 "use strict";
 /**
  * The `doctor` health check: config, provider CLIs and keys, sessions/debug, path drift and
- * stale registrations, as a list of findings. Read-only: it reads files, env and stat-only
- * provider probes, runs `codex --version` (a local CLI, no login), writes nothing and calls no
- * provider API. `/deliberation:doctor` renders these findings; any MCP host can call the tool.
+ * stale registrations, as a list of findings. Read-only: it reads files (the Codex CLI's model
+ * catalog cache among them), env and stat-only provider probes, runs `codex --version` (a local
+ * CLI, no login), writes nothing and calls no provider API. `/deliberation:doctor` renders
+ * these findings; any MCP host can call the tool.
  */
 /** @typedef {import("../../core/types.js").Provider} Provider */
 
@@ -11,6 +12,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { codexModel, codexEffort } = require("../../core/codex-shape.js");
+const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
+const { useGeminiApi } = require("../../core/providers/gemini.js");
 
 /** @typedef {"ok"|"warn"|"fail"|"info"} Status */
 /** @typedef {{check: string, status: Status, message: string, fix?: string}} Finding */
@@ -121,6 +125,76 @@ function codexDetail(env, home) {
 }
 
 /**
+ * The Codex CLI's own model catalog cache: model id -> the efforts it lists, and whether the
+ * CLI's picker shows it. Null when the file is absent or has another shape (it is the CLI's
+ * private cache, not an API).
+ * @param {Record<string,string|undefined>} env
+ * @param {string} home
+ * @returns {Map<string, {efforts: string[], listed: boolean}>|null}
+ */
+function codexCatalog(env, home) {
+  try {
+    const file = path.join(env.CODEX_HOME || path.join(home, ".codex"), "models_cache.json");
+    const models = JSON.parse(fs.readFileSync(file, "utf8")).models;
+    /** @type {Map<string, {efforts: string[], listed: boolean}>} */ const out = new Map();
+    for (const m of Array.isArray(models) ? models : []) {
+      if (!m || typeof m.slug !== "string" || !m.slug) continue;
+      const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : [];
+      const efforts = levels.map((/** @type {any} */ l) => l && l.effort).filter((/** @type {any} */ e) => typeof e === "string");
+      out.set(m.slug, { efforts, listed: m.visibility !== "hide" });
+    }
+    return out.size ? out : null;
+  } catch { return null; }
+}
+
+/**
+ * The GPT voices this config runs through the Codex CLI (the built-in one plus every
+ * `provider: "codex"` record), each checked against the CLI's model catalog when it is cached.
+ * @param {any} config
+ * @param {{env: Record<string,string|undefined>, home: string}} ctx
+ * @param {Finding[]} out
+ * @param {Provider} [provider]  the running codex provider, to tell saved pins from the ones in use
+ */
+function checkCodexVoices(config, ctx, out, provider) {
+  const pin = (config.providers || {}).codex || {};
+  const records = ((config.openrouter && config.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "codex");
+  /** @type {{key: string, name: string, model?: string, efforts: (string|undefined)[]}[]} */
+  const voices = [
+    { key: "providers.codex", name: "codex", model: pin.model, efforts: [pin.reasoningEffort, pin.consensusReasoningEffort] },
+    ...records.map((/** @type {any} */ m) => ({ key: `models.${m.alias}`, name: `codex:${m.alias}`, model: m.model, efforts: [m.reasoning_effort ?? pin.reasoningEffort, m.consensus_reasoning_effort ?? pin.consensusReasoningEffort] })),
+  ];
+  const describe = (/** @type {typeof voices[number]} */ v) => `${v.name} = ${v.model || "the CLI default model"} (ask ${v.efforts[0] || "CLI default"}, consensus ${v.efforts[1] || v.efforts[0] || "CLI default"})`;
+  out.push({ check: "codex-voices", status: "info", message: `GPT voices: ${voices.map(describe).join("; ")}` });
+  if (!pin.model) {
+    out.push({ check: "codex-voices", status: "warn", message: "providers.codex.model is not set: the built-in GPT voice runs on whatever model and effort the Codex CLI defaults to", fix: "set providers.codex.model and providers.codex.reasoningEffort (SETUP.md, \"GPT model and effort\"), then restart the server" });
+  }
+  // providers.codex is read when the server starts; the file may have moved on since.
+  const live = provider && typeof provider.resolveSettings === "function" ? provider.resolveSettings({ prompt: "" }) : null;
+  if (live) {
+    const known = (/** @type {unknown} */ v) => (typeof v === "string" && !v.includes("inherited / unknown") ? v : undefined);
+    const saved = [codexModel(pin.model), codexEffort(pin.reasoningEffort), codexEffort(pin.consensusReasoningEffort) ?? codexEffort(pin.reasoningEffort)];
+    const running = [known(live.model), known(live.askEffort), known(live.consensusEffort)];
+    if (saved.some((v, i) => v !== running[i])) {
+      const show = (/** @type {(string|undefined)[]} */ v) => `model ${v[0] || "CLI default"}, ask ${v[1] || "CLI default"}, consensus ${v[2] || "CLI default"}`;
+      out.push({ check: "codex-voices", status: "warn", message: `providers.codex in the config file (${show(saved)}) is not what this server started with (${show(running)})`, fix: "restart the MCP server to apply the saved providers.codex values" });
+    }
+  }
+  const catalog = codexCatalog(ctx.env, ctx.home);
+  if (!catalog) return;
+  for (const v of voices) {
+    if (!v.model) continue;
+    const entry = catalog.get(v.model);
+    if (!entry) {
+      const listed = [...catalog].filter(([, e]) => e.listed).map(([slug]) => slug);
+      out.push({ check: "codex-voices", status: "warn", message: `${v.key}.model "${v.model}" is not in the Codex CLI's model catalog for this login`, fix: `use one of: ${listed.join(", ")}` });
+      continue;
+    }
+    const bad = [...new Set(v.efforts.filter((e) => e && entry.efforts.length && !entry.efforts.includes(e)))];
+    if (bad.length) out.push({ check: "codex-voices", status: "warn", message: `${v.key}: ${v.model} does not list reasoning effort ${bad.join(", ")}`, fix: `use one of: ${entry.efforts.join(", ")}` });
+  }
+}
+
+/**
  * Provider CLIs and keys, from the same stat-only probes `panel` uses.
  * @param {Provider[]} providers
  * @param {any} config
@@ -142,7 +216,10 @@ async function checkProviders(providers, config, ctx, out) {
   for (const name of Object.keys(meta)) {
     const p = byName.get(name);
     if (!p) continue;
-    const { label, fix } = meta[name];
+    const overApi = name === "gemini" && /** @type {any} */ (p).transport === "api";
+    const { label, fix } = overApi
+      ? { label: "Gemini", fix: "set GEMINI_API_KEY in the server env, then restart the host; ignore if you do not use Gemini" }
+      : meta[name];
     if (name !== "openrouter" && (pcfg[name] || {}).enabled === false) {
       out.push({ check: `provider:${name}`, status: "info", message: `${label} disabled in config (providers.${name}.enabled: false)` });
       continue;
@@ -157,8 +234,19 @@ async function checkProviders(providers, config, ctx, out) {
       } else {
         out.push({ check: "provider:codex", status: "ok", message: `codex CLI on PATH${d.version ? ` (${d.version})` : ""}, credential: ${d.cred || "present"}` });
       }
+      checkCodexVoices(config, ctx, out, p);
     } else {
-      out.push({ check: `provider:${name}`, status: "ok", message: name === "gemini" ? "agy CLI on PATH (Gemini)" : `${label} key set` });
+      out.push({ check: `provider:${name}`, status: "ok", message: overApi ? "Gemini API key set (advisory calls go to the Gemini API)" : name === "gemini" ? "agy CLI on PATH (Gemini)" : `${label} key set` });
+    }
+  }
+  // providers.gemini.transport is read when the server starts; the file may have moved on since.
+  const gemini = /** @type {any} */ (byName.get("gemini"));
+  const gcfg = pcfg.gemini || {};
+  if (gemini && gcfg.enabled !== false && (gemini.transport === "api" || gemini.transport === "agy")) {
+    const saved = useGeminiApi(gcfg.transport, ctx.env) ? "api" : "agy";
+    const via = (/** @type {string} */ t) => (t === "api" ? "the API key" : "the agy CLI");
+    if (saved !== gemini.transport) {
+      out.push({ check: "provider:gemini", status: "warn", message: `providers.gemini.transport in the config file (${gcfg.transport || "auto"}) puts Gemini on ${via(saved)}, but this server started on ${via(gemini.transport)}`, fix: "restart the MCP server to apply the saved providers.gemini values" });
     }
   }
   if (geminiUsesAgy(byName.get("gemini"), config, !unhealthy.has("gemini"))) {
@@ -166,10 +254,24 @@ async function checkProviders(providers, config, ctx, out) {
   }
   const bedrockRecords = ((config.openrouter && config.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "bedrock").length;
   const bedrockReason = unhealthy.get("bedrock");
-  if (bedrockRecords && (pcfg.bedrock || {}).enabled !== false) {
-    out.push(bedrockReason
-      ? { check: "provider:bedrock", status: "warn", message: `Bedrock unavailable: ${bedrockReason} (${bedrockRecords} model record(s) configured)`, fix: `set ${(pcfg.bedrock || {}).apiKeyEnv || "AWS_BEARER_TOKEN_BEDROCK"} to a Bedrock API key in the server env, or remove the bedrock model records` }
-      : { check: "provider:bedrock", status: "ok", message: `Bedrock key set, ${bedrockRecords} model record(s) configured` });
+  const bcfg = pcfg.bedrock || {};
+  if (bedrockRecords && bcfg.enabled !== false) {
+    const aws = bcfg.auth === "aws";
+    const keyEnv = bcfg.apiKeyEnv || "AWS_BEARER_TOKEN_BEDROCK";
+    if (bedrockReason) {
+      out.push({ check: "provider:bedrock", status: "warn", message: `Bedrock unavailable: ${bedrockReason} (${bedrockRecords} model record(s) configured)`, fix: aws
+        ? `${bcfg.profile ? `install the AWS CLI (providers.bedrock.profile "${bcfg.profile}" is read through it)` : "install the AWS CLI or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in the server env (providers.bedrock.auth is \"aws\")"}, or remove the bedrock model records`
+        : `set ${keyEnv} to a Bedrock API key in the server env, or set providers.bedrock.auth to "aws" to sign with your AWS credentials, or remove the bedrock model records` });
+    } else {
+      out.push({ check: "provider:bedrock", status: "ok", message: aws
+        ? `Bedrock signs requests with AWS credentials${bcfg.profile ? ` (profile ${bcfg.profile})` : ""}, ${bedrockRecords} model record(s) configured; the credentials are resolved on the first call, not here`
+        : `Bedrock key set, ${bedrockRecords} model record(s) configured` });
+    }
+    const gpt = bedrockGptRecord(config);
+    const codexOff = (pcfg.codex || {}).enabled === false;
+    if (gpt && (codexOff || unhealthy.has("codex"))) {
+      out.push({ check: "provider:bedrock", status: "info", message: `ask-gpt answers through bedrock:${gpt.alias} (${gpt.model}): codex is ${codexOff ? "turned off in config" : "unavailable"}` });
+    }
   }
   // Local providers serve model records; their endpoints are not probed (no network calls).
   const local = ((config.openrouter && config.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "ollama" || m.provider === "lmstudio");
@@ -255,4 +357,4 @@ async function runDoctor(o) {
   return { findings, summary, paths: { config: o.configPath, sessions: o.sessionsDir } };
 }
 
-module.exports = { runDoctor, geminiUsesAgy, AGY_TERMS_WARNING };
+module.exports = { runDoctor, geminiUsesAgy, codexCatalog, AGY_TERMS_WARNING };

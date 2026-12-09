@@ -26,7 +26,12 @@ config:
   anything leaves it. If you point `apiBase` at another host, the request goes there.
 - **Amazon Bedrock**, through the Bedrock runtime API in your AWS account
   (`https://bedrock-runtime.<region>.amazonaws.com/openai/v1` by default). Bedrock passes
-  each request to the model you picked under your account's Bedrock settings.
+  each request to the model you picked under your account's Bedrock settings. A model ID
+  that starts with `global.` lets Bedrock process the request in any Region; a `us.` or
+  `eu.` one keeps it in that geography. With `providers.bedrock.auth: "aws"`, Deliberation
+  reads your AWS credentials from the environment or from the AWS CLI to sign requests. It
+  keeps them in memory only and sends them nowhere; AWS receives the signature and, for
+  temporary credentials, the session token.
 
 Orientation bundle: by default, Deliberation adds repo files from the current directory to
 requests for Grok, OpenRouter and Bedrock: one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,

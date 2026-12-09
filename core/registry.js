@@ -1,4 +1,5 @@
 "use strict";
+const { codexEffort } = require("./codex-shape.js");
 /** @typedef {import("./types.js").Provider} Provider */
 
 /**
@@ -38,6 +39,8 @@
  * @property {string}  [apiBase]
  * @property {string}  [apiKeyEnv]
  * @property {string}  [model]
+ * @property {string}  [reasoningEffort]
+ * @property {string}  [consensusReasoningEffort]
  */
 
 /**
@@ -111,6 +114,9 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
 
   const provTimeout = config && config.providers && config.providers[prov] && config.providers[prov].timeout;
   const configuredTimeout = delegate.timeout !== undefined ? delegate.timeout : provTimeout;
+  // A codex record without its own effort runs on providers.codex's, as the adapter does.
+  const codexRaw = prov === "codex" ? (config && config.providers && config.providers.codex) || {} : {};
+  const codexPin = { reasoningEffort: codexEffort(codexRaw.reasoningEffort), consensusReasoningEffort: codexEffort(codexRaw.consensusReasoningEffort) };
 
   return {
     name,
@@ -129,7 +135,8 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
       const cfg = {
         openrouter: { models: [delegate], defaults, preset: defaults?.preset },
         providers: {
-          [prov]: { timeout: base?.timeoutMs ?? configuredTimeout, preset: delegate.preset || defaults?.preset },
+          [prov]: { timeout: base?.timeoutMs ?? configuredTimeout, preset: delegate.preset || defaults?.preset,
+            reasoningEffort: codexPin.reasoningEffort, consensusReasoningEffort: codexPin.consensusReasoningEffort },
         },
       };
       return require("./settings.js").resolveSettings(name, cfg, req);
@@ -142,7 +149,7 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
       // apply on the standalone /ask-openrouter bridge path.
       const isConsensus = req.context === "consensus";
       const defaultEffort = isConsensus
-        ? (delegate.consensus_reasoning_effort ?? (defaults && defaults.consensus_reasoning_effort) ?? delegate.reasoning_effort ?? (defaults && defaults.reasoning_effort))
+        ? (delegate.consensus_reasoning_effort ?? (defaults && defaults.consensus_reasoning_effort) ?? codexPin.consensusReasoningEffort ?? delegate.reasoning_effort ?? (defaults && defaults.reasoning_effort))
         : (delegate.reasoning_effort ?? (defaults && defaults.reasoning_effort));
       const defaultPreset = delegate.preset ?? (defaults && defaults.preset);
       const r = await baseProvider.ask({

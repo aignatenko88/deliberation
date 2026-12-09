@@ -21,13 +21,15 @@ const MAX_SESSIONS = 100;
  *   OpenRouter's `reasoning: { effort }` object, for endpoints that reject the object.
  * @param {boolean} [opts.keyOptional]  health() is ok without the key (a keyless endpoint); the key
  *   is still sent when the variable is set.
+ * @param {{health: () => ({ok:boolean, reason?:string}), sign: (r:{method:string, url:string, body:string}) => Promise<Record<string,string>>}} [opts.auth]
+ *   signs each request in place of the Bearer key (Bedrock with AWS credentials).
  * @param {number} [opts.timeoutMs]  construction-time default per-call ceiling (ms), from
  *   providers.openrouter.timeout / providers.defaults.timeout. A pinned alias's
  *   models.<alias>.timeout still wins - registry.js merges it into req.timeoutMs first.
  * @returns {Provider}
  */
 function makeOpenAICompatibleProvider(opts) {
-  const { name = "openrouter", apiBase, apiKeyEnv, resolveModel, resolvePreset, preset: defaultPreset, reasoningParam, keyOptional } = opts;
+  const { name = "openrouter", apiBase, apiKeyEnv, resolveModel, resolvePreset, preset: defaultPreset, reasoningParam, keyOptional, auth } = opts;
   // Undefined (not 0) when unset, so the bridge applies its own default.
   const defaultTimeoutMs = typeof opts.timeoutMs === "number" && opts.timeoutMs > 0 ? opts.timeoutMs : undefined;
   // Core is transport-agnostic: the caller injects the bridge. Cast to any - the
@@ -43,6 +45,7 @@ function makeOpenAICompatibleProvider(opts) {
     /** Test-only: current number of cached sessions. */
     get __sessionCount() { return sessions.size; },
     async health() {
+      if (auth) return auth.health();
       if (!apiKeyEnv || keyOptional) return { ok: true };
       return process.env[apiKeyEnv] ? { ok: true } : { ok: false, reason: `${apiKeyEnv} unset` };
     },
@@ -70,7 +73,7 @@ function makeOpenAICompatibleProvider(opts) {
         : bridge.buildInitialTurns(req.developerInstructions, req.prompt, blocks);
       try {
         const { text, usage } = await bridge.callOpenRouter({
-          apiBase, apiKey: (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), model, preset,
+          apiBase, apiKey: auth ? undefined : (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), sign: auth ? auth.sign : undefined, model, preset,
           messages: bridge.buildMessages(turns),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,
