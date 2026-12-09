@@ -171,6 +171,18 @@ The installed rules tell Claude to call a model automatically for an architectur
 - Without a Gemini key, `/ask-all` and `/consensus` use the two GPT models, and `/ask-gemini` has no model to call.
 - Claude weighs the model answers and writes the final reply. Agreement among all three models is still advice.
 
+#### Without commands
+
+You do not need the commands. Say "ask all" for a quick check, or "get consensus on this before you finish" before you build a plan or merge a diff.
+
+To make Claude run the review on its own for risky work, add this line to `~/.claude/CLAUDE.md`. Create the file if it does not exist.
+
+```
+Before you report a risky change or plan as done (infrastructure, auth, data migrations), run /consensus on it and include the verdict.
+```
+
+Keep the rule to risky work. A consensus run takes minutes, and each round is three model calls, with Gemini billed per token.
+
 ### Cost and data
 
 | Model | Who pays |
