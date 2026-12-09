@@ -7,6 +7,8 @@
 
 A second opinion from other models before you ship. Any host, any vendor, one verdict, and the disagreement stays visible.
 
+> **This is a fork.** It runs the review panel on the Codex CLI with two GPT models and can add Gemini 4 Neon over an API key. To install it, follow [Using this fork](#using-this-fork). The Quickstart below installs the upstream plugin, which has none of these changes.
+
 Deliberation is an MCP server and Claude Code plugin. In `/consensus`, your agent records its own verdict before it sees the panel. GPT, Gemini, Grok, local, and OpenRouter models then review the same plan independently. The agent cannot approve a round on its own vote, and every issue it dismisses keeps a written reason in the report. Consensus can be wrong, so the dissent stays in the report and the final call stays with a human. You need at least one provider: a logged-in `codex` or `agy` CLI, an xAI, OpenRouter or Amazon Bedrock key, or a local Ollama or LM Studio model.
 
 Quickstart in Claude Code:
@@ -64,6 +66,147 @@ The dashboard (`/deliberation:dashboard`, opt-in with `"dashboard": { "enabled":
 The `CAPTURE` and `PII` badges show what was recorded. The default capture is metadata only, and PII is redacted unless `dashboard.showPII` is on.
 
 </details>
+
+## Using this fork
+
+With this fork Claude Code asks two GPT models, and Gemini 4 Neon when you add a key, to review a plan, a diff or a question. You get one reply that shows where the models disagree. The models only advise and never change your files.
+
+The panel is the group of models that answer:
+
+| Name in the panel | Model | How the plugin connects |
+| --- | --- | --- |
+| `codex` | `gpt-6.2-astra`, reasoning effort set to `high` | Codex CLI with your ChatGPT login |
+| `codex:sol` | `gpt-6.2-sol`, reasoning effort set to `high` | The same Codex CLI and login |
+| `gemini` (optional) | `gemini-4-neon`, default thinking level `high` | A Gemini API key |
+
+`high` makes a model think longer before it answers. Grok and OpenRouter are turned off. Each model answers without seeing the others' answers.
+
+### What you need
+
+- Claude Code, git and Node.js 18 or newer.
+- The Codex CLI, logged in with your ChatGPT account:
+
+  ```bash
+  npm install -g @openai/codex
+  codex login
+  ```
+
+- For Gemini (optional): a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). Its Google project must have billing on, because Gemini 4 Neon is not on the free tier. Put `export GEMINI_API_KEY=...` in your shell profile. Never paste the key into a chat or commit it.
+
+Without a Gemini key, the panel still works with the two GPT models. Without the Codex CLI, see [GPT without the Codex CLI](SETUP.md#gpt-without-the-codex-cli).
+
+### Install and set up
+
+1. Clone the fork on its branch. The examples use `~/deliberation`; any folder works.
+
+   ```bash
+   git clone -b hotfix/codex-cli-panel https://github.com/aignatenko88/deliberation.git ~/deliberation
+   ```
+
+2. Register the clone with Claude Code and install the plugin. Claude Code reads the plugin from that folder, so keep the clone.
+
+   ```bash
+   claude plugin marketplace add ~/deliberation
+   claude plugin install deliberation@antonbabenko-deliberation
+   ```
+
+3. Start Claude Code and run `/deliberation:setup`. It writes `~/.config/deliberation/config.json` with the two GPT models. It sends each model a test prompt, runs one short demo review and installs rules that tell Claude when to call the models. Both `ping GPT` lines should end in `OK`. Accept the short command names, such as `/ask-all`, when setup offers them.
+
+4. If you are skipping Gemini, go to step 5. To add Gemini, run the command below in a terminal where `GEMINI_API_KEY` is set. The command shows the config change and asks for confirmation before writing it.
+
+   ```bash
+   node ~/deliberation/server/mcp/index.js init --gemini --demo
+   ```
+
+   In a successful run, look for the ping results and the demo verdict below. The demo reviews a sample plan for one round. `REQUEST_CHANGES` is expected, because the models ask for changes to the sample plan.
+
+   ```
+   ping GPT (codex) gpt-6.2-astra: OK 4.0s
+   ping Gemini gemini-4-neon: OK 2.7s
+   ping GPT (codex:sol) gpt-6.2-sol: OK 3.4s
+   demo verdict: REQUEST_CHANGES (not converged in 1 round)
+   ```
+
+5. Quit Claude Code and start it again. If you use the VS Code extension, restart VS Code. The plugin's server reads the key and the model settings only at startup.
+
+Wherever these docs say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/deliberation/server/mcp/index.js ...` instead. The `npx` form downloads the upstream package, which has none of this fork's changes.
+
+To update later, run `git -C ~/deliberation pull` and restart Claude Code.
+
+### Check that it works
+
+Run `/deliberation:doctor` in Claude Code. This is a read-only check. Look for the lines below.
+
+| Line | What it tells you |
+| --- | --- |
+| `plugin found (<path>, v4.8.0)` | The path is your clone |
+| `GPT voices: ...` | The GPT panel entries, `codex` and `codex:sol`, are listed with their models |
+| `codex CLI on PATH (...), credential: ...` | Codex is installed and logged in |
+| `Gemini API key set (advisory calls go to the Gemini API)` | If you set up Gemini, its calls use your API key |
+
+Without Gemini, doctor reports Gemini as disabled in the config. A warning comes with a fix line. Warnings about `sessions.persist` and `debug.enabled` matter only for `/deliberation:analyze`, which reports on past runs.
+
+Then make one real call, for example `/ask-gpt what does this repo do?`. Claude prints `Codex working (typical 30-60s)...` and then an answer built on what GPT said.
+
+### Use it
+
+The installed rules tell Claude to call a model automatically for an architecture decision, a code or security review, or a bug that remains after two fix attempts. Claude prints a line such as `Codex working (typical 30-60s)...` before each call, so you see which model it asked. You can also run a command from the table.
+
+| Command | What happens | When to use it |
+| --- | --- | --- |
+| `/ask-gpt <question>` | `gpt-6.2-astra` answers once | You want a quick second opinion |
+| `/ask-gemini <question>` | Gemini 4 Neon answers once | You want a view from outside OpenAI |
+| `/ask-all <question>` | All three models answer separately and Claude compares them | A decision where disagreement matters |
+| `/consensus <plan, diff or files>` | Claude records its own verdict first, the three models review, Claude revises. It repeats until every model approves, for up to five rounds by default | Before you ship a plan or a risky change |
+| `/deliberation:help` | Prints prompts you can paste | You are starting out |
+
+```
+/ask-gpt is the retry loop in src/queue.ts safe when the queue is empty?
+/ask-all Redis or Postgres for session storage in this service?
+/consensus review the migration plan in docs/migration.md
+```
+
+- A single ask usually takes 30 to 60 seconds. `/consensus` takes several times longer and stops after 30 minutes at most. If the models still disagree at the limit, the result is `unresolved`.
+- GPT reads the repo itself, read-only, from the folder Claude Code runs in. Gemini cannot read your files: it sees only what Claude puts into the request, so name the files that matter.
+- Without a Gemini key, `/ask-all` and `/consensus` use the two GPT models, and `/ask-gemini` has no model to call.
+- Claude weighs the model answers and writes the final reply. Agreement among all three models is still advice.
+
+### Cost and data
+
+| Model | Who pays |
+| --- | --- |
+| The two GPT models | Your ChatGPT plan. Calls count against its Codex usage limits; there is no per-token bill |
+| Gemini 4 Neon | The Google project of the key, per token: $3.00 per 1M input, $15.00 per 1M output, $0.15 per 1M cached input |
+
+The Gemini prices are Google's list prices read on 2026-12-08 ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking tokens count as output, and the model always thinks. With Gemini, one `/ask-all` is three model calls, and so is one `/consensus` round. Without it, each is two calls.
+
+What leaves your machine:
+
+- To OpenAI: your request. Codex works in the current folder and can read the files there.
+- To Google: your request and the files `/consensus` attaches (up to 20 files, 1 MiB in total). `/ask-all` and `/consensus` also add a small bundle of repo files: `AGENTS.md` or `CLAUDE.md`, `README.md` and manifest files such as `package.json` or `main.tf`, at most 6 files and 16,000 bytes.
+- Deliberation itself sends no telemetry. [PRIVACY.md](PRIVACY.md) has the details.
+
+Do not run it in a folder that holds secrets in plain files, and keep secrets out of your questions.
+
+### When something goes wrong
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| `/deliberation:doctor` prints `agy CLI on PATH (Gemini)`, or warns that the saved transport, the way the plugin connects to Gemini, differs from the one the server started with | Claude Code was running before the config changed | Quit Claude Code and start it again |
+| `/deliberation:doctor` prints `Gemini unavailable` | Claude Code started without `GEMINI_API_KEY` | Export the key in your shell profile, open a new terminal and start Claude Code or VS Code from it |
+| `ping Gemini gemini-4-neon: FAIL` | The key usually belongs to a Google project without billing. The Gemini setup command prints Google's reason below the error | Turn billing on, or use another key |
+| `/deliberation:doctor` says a model "is not in the Codex CLI's model catalog for this login" | An old Codex CLI, or a login that does not have the model | Run `npm install -g @openai/codex` and `codex login`. If the model is still missing, doctor lists the ones your login has; put one of them into `~/.config/deliberation/config.json` in place of the missing id |
+| `/deliberation:doctor` says codex "has no credential yet" | Codex is not logged in | Run `codex login` |
+| `/ask-all` is an unknown command | The short names were not installed | Use `/deliberation:ask-all`, or rerun `/deliberation:setup` and accept them |
+
+Do not install or sign in to the Antigravity CLI (`agy`) for this setup, and leave `providers.gemini.transport` at `api` in `~/.config/deliberation/config.json`. Section 6 of the [Antigravity terms](https://antigravity.google/terms) names third-party tools that drive it as grounds to suspend the account.
+
+To remove everything, run `/deliberation:uninstall` in Claude Code first. It removes the plugin's rules, MCP registrations and short command names. It keeps `~/.config/deliberation/config.json`; delete that file yourself for a full wipe. Then remove the plugin and its registration:
+
+```bash
+claude plugin uninstall deliberation@antonbabenko-deliberation
+claude plugin marketplace remove antonbabenko-deliberation
+```
 
 ## What is Deliberation?
 
