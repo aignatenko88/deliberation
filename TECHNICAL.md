@@ -81,8 +81,19 @@ the plan. The loop converges only when at least `quorumFloor` peers respond, eve
 peer APPROVES, none REJECT, zero accepted critical issues remain, and Claude's adjudicated
 verdict is APPROVE - so Claude cannot self-approve. `quorumFloor` is `consensus.quorumFloor`
 (default 2) capped at the size of the selected panel and never below 1, so a one-peer panel
-needs that one peer. An errored or unparsed review does not count as responding. A
-`dispatch_peers` reserves its round before any await: a second, concurrent call on the same
+needs that one peer. An errored or unparsed review does not count as responding.
+
+**One voice by default.** `/consensus` runs Claude plus one external voice. After `panel`
+it picks a GPT voice when one can answer (the most capable model for complex work, the fast
+one for routine work), otherwise `gemini`, and passes the name as `voices` on `init`. The
+server then selects, dispatches and reports only that subset for the whole loop: the quorum
+floor is capped at its size, the rest of the panel is not called, and a name outside the
+current panel fails `init` with `voices-unavailable`. `voices` on any later action is
+`voices-init-only`. Without `voices` (the user asked for the whole panel, or another host
+drives `consensus-step`) the loop runs on every eligible voice. The `consensus` tool, with
+its provider arbiter, always uses the whole panel.
+
+A `dispatch_peers` reserves its round before any await: a second, concurrent call on the same
 session returns `dispatch-in-flight` instead of fanning out again, and any exit without a
 recorded round (an error, a throw) releases the reservation so the session stays retryable. The cap is
 `consensus.maxRounds` (default 5).
@@ -602,7 +613,7 @@ have no per-call knob); HTTP providers (Grok, OpenRouter) also include token `us
 `ask-all` is one tool call that fans out to N providers server-side - opaque until all
 finish. The alternative, for hosts where that opacity hurts:
 
-- **`panel { expert?, for?, cwd? }`** returns `{ providers: string[], omitted: string[], unavailable: {name, reason}[], needsLogin: string[] }` - the
+- **`panel { expert?, for?, cwd? }`** returns `{ providers: string[], models: {[name]: string|null}, omitted: string[], unavailable: {name, reason}[], needsLogin: string[] }` - the
   EXACT set `selectForAskAll` would dispatch (enabled, HEALTHY built-ins + eligible OpenRouter
   aliases, fanout cap applied), WITHOUT calling any provider. `omitted` is the fanout-cap
   drop list; `unavailable` names enabled built-ins whose stat-only `health()` failed (codex
@@ -610,7 +621,8 @@ finish. The alternative, for hosts where that opacity hurts:
   it (for example `bedrock:<id>` with `AWS_BEARER_TOKEN_BEDROCK` unset, or with `auth: "aws"` and no AWS credentials), with the reason, so a dead peer is never
   dispatched to fail. The same map feeds `ask-all`, `consensus`, and `consensus-step`
   (`unavailableProviders[]` on `dispatch_peers`; a `provider X unavailable: ...` warning on the
-  `consensus` tool). Read-only.
+  `consensus` tool). `models` maps each returned name to the model id it runs, or `null`
+  when only the provider's CLI knows it. Read-only.
 - **`ask-one { provider, prompt, expert?, cwd?, reasoningEffort?, files? }`** runs ONE
   provider named by `panel` (resolved from the same selection set, so a pinned
   `openrouter:<alias>` works and a disabled/over-cap name returns `{ error, panel }`).

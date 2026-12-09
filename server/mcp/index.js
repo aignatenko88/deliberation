@@ -211,6 +211,7 @@ function consensusStepInputSchema() {
       sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
       prompt: { type: "string", description: "init only: the plan/proposal under review." },
       expert: { type: "string", description: "init only: optional persona for the peer panel (see the expert tools)." },
+      voices: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "init only: optional subset of the consensus panel for this loop, as names from `panel` with `for: \"consensus\"` (for example [\"codex\"]). Only these voices are dispatched, and the quorum floor is capped at their count. Omit it to use the whole panel. A name outside the current panel fails init with voices-unavailable." },
       blindVerdict: { type: "string", description: "record_blind only: your pre-commit verdict text, written before the panel is revealed." },
       verdict: { type: "string", enum: ["APPROVE", "REQUEST_CHANGES", "REJECT"], description: "submit_adjudication only: your adjudicated verdict after weighing the panel." },
       decisions: { type: "array", description: "submit_adjudication only: per-issue rulings, each { source, category, description, action: accept|dismiss|defer, reason }; dismiss/defer require a reason." },
@@ -232,9 +233,9 @@ function toolList() {
   const tools = [
     { name: "ask-all", description: "Fan out one question to GPT, Gemini, Grok, and any configured OpenRouter models in parallel for independent second opinions, then return all results (advisory, no cross-contamination). Pass `expert` to apply a persona to every delegate. Calls external LLM providers (each needs its key/CLI; provider rate limits apply); returns a text-wrapped JSON envelope { results[], omitted[] } and persists a session record only when sessions.persist is enabled (default off).", inputSchema: inputSchema(), annotations: EXT_RO },
     { name: "consensus", description: "Run the FULL multi-round consensus convergence loop server-side with a provider arbiter (blind pass + peer fan-out -> adjudicate -> revise) and return the converged verdict. Default depth is `consensus.maxRounds` (config, default 5); pass `maxRounds` to override. Pass `synthesizeAlways:true` for a SINGLE arbiter synthesis pass instead of the loop (best for open questions, not plan convergence): it returns a free-text `synthesis` and `maxRounds` is ignored. Configure the arbiter via `consensus.arbiter` - a concrete provider/openrouter alias runs server-side; `host` mode returns the opinions for YOU to synthesize. Advisory; pass `expert` to apply a persona. Calls external providers (keys/CLI; rate limits apply); returns a text-wrapped JSON envelope (split verdict/synthesis, loop fields nullable) and persists a session record only when sessions.persist is enabled (default off). NOTE (Claude Code): use the `/consensus` slash command for the transcript-visible host-arbiter loop (it drives `consensus-step`); this tool is the provider-arbiter path for any host.", inputSchema: consensusInputSchema(), annotations: EXT_RO },
-    { name: "consensus-step", description: "Client-driven consensus loop where YOU (the host model) are the arbiter, one action per call: init (returns sessionId + blind prompt) -> record_blind (your pre-commit verdict) -> dispatch_peers (server fans out to the providers) -> submit_adjudication (your verdict + per-issue accept/dismiss/defer) -> submit_revision (your revised plan), looping until converged or consensus.maxRounds rounds (default 5). Only the dispatch_peers action calls external providers; the others are local transitions on the ephemeral per-session loop store (keyed by sessionId, lost on server restart). Each call returns a text-wrapped JSON envelope with the next status/round (plus blindPrompt, opinions[], or finalReport by action). Advisory to the outside world, but mutates server loop state on every call.", inputSchema: consensusStepInputSchema(), annotations: EXT_RW },
+    { name: "consensus-step", description: "Client-driven consensus loop where YOU (the host model) are the arbiter, one action per call: init (returns sessionId + blind prompt; optional `voices` limits this loop to a subset of the panel) -> record_blind (your pre-commit verdict) -> dispatch_peers (server fans out to the providers) -> submit_adjudication (your verdict + per-issue accept/dismiss/defer) -> submit_revision (your revised plan), looping until converged or consensus.maxRounds rounds (default 5). Only the dispatch_peers action calls external providers; the others are local transitions on the ephemeral per-session loop store (keyed by sessionId, lost on server restart). Each call returns a text-wrapped JSON envelope with the next status/round (plus blindPrompt, opinions[], or finalReport by action). Advisory to the outside world, but mutates server loop state on every call.", inputSchema: consensusStepInputSchema(), annotations: EXT_RW },
     { name: "codex-login", description: "Start (or join) the ChatGPT device login for GPT (Codex) and return its link + one-time code WITHOUT asking GPT anything. Use it when GPT has no login on this machine (e.g. Claude Code on the web): show the returned `message` to the user as-is; GPT answers once they approve in the browser. A host with MCP elicitation also gets a dialog. At most one `codex login --device-auth` runs per server; credentials are never read or copied. Returns a text-wrapped JSON envelope { status: authenticated|pending|starting|declined|failed|unavailable, message, url?, code?, expiresAt? }.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: EXT_RW },
-    { name: "panel", description: "Return the names of the providers `ask-all` WOULD dispatch for the current config + expert (enabled built-ins + eligible OpenRouter aliases, fanout cap applied), WITHOUT calling them. Use this to discover the panel, then issue one `ask-one` call per provider in parallel for visible per-provider progress. Pass `for: \"consensus\"` for the /consensus panel instead. `needsLogin` lists panel members with no login yet (codex on a fresh machine): run `codex-login` and let the user approve BEFORE dispatching, so they answer from the first call. No provider calls and never starts a login; when the dashboard journal is enabled (`dashboard.enabled`) it writes one local journal line opening a fan-out run and returns its `runId` - pass that to every `ask-one`. Returns a text-wrapped JSON envelope { providers[], omitted[], unavailable[], needsLogin[], runId? }.", inputSchema: panelInputSchema(), annotations: LOCAL_RO },
+    { name: "panel", description: "Return the names of the providers `ask-all` WOULD dispatch for the current config + expert (enabled built-ins + eligible OpenRouter aliases, fanout cap applied), WITHOUT calling them. Use this to discover the panel, then issue one `ask-one` call per provider in parallel for visible per-provider progress. Pass `for: \"consensus\"` for the /consensus panel instead. `needsLogin` lists panel members with no login yet (codex on a fresh machine): run `codex-login` and let the user approve BEFORE dispatching, so they answer from the first call. No provider calls and never starts a login; when the dashboard journal is enabled (`dashboard.enabled`) it writes one local journal line opening a fan-out run and returns its `runId` - pass that to every `ask-one`. Returns a text-wrapped JSON envelope { providers[], models{}, omitted[], unavailable[], needsLogin[], runId? }; `models` maps each name to its model id (null when only the CLI knows it).", inputSchema: panelInputSchema(), annotations: LOCAL_RO },
     { name: "ask-one", description: "Second opinion from ONE named provider in the active panel (e.g. `codex`, `gemini`, `grok`, `openrouter:<alias>` - get the names from `panel`). Issue N in parallel (one per panel name) so each renders independently as it lands. For `codex` with no login, the call itself starts a device login and returns its link + code (errorKind auth): never skip it for that reason. Better: when `panel` lists codex in `needsLogin`, run `codex-login` first so GPT answers from this call. Calls one external LLM provider (needs its key/CLI; rate limits apply); returns a text-wrapped JSON envelope { result }, or { error, panel } when the name is not in the panel. Advisory, single-shot.", inputSchema: askOneInputSchema(), annotations: EXT_RO },
     { name: "analyze", description: "Analyze recent runs from the opt-in debug log (latency/tokens/reasoning-effort per model) plus the session store (verdict agreement rate), and return advisory tuning suggestions (disable a slow/redundant model in ask-all, lower an OpenRouter model's reasoning, adjust maxFanout). Two lenses reported side by side - timing and agreement are NOT joined (no shared run id). Requires `debug.enabled` for the timing lens. Local and read-only (no provider calls, writes nothing); returns a text-wrapped JSON envelope with the two lenses + suggestions. The `/deliberation:analyze` slash command renders this for humans.", inputSchema: analyzeInputSchema(), annotations: LOCAL_RO },
     { name: "doctor", description: "Health check for this deliberation install: config validity (config/config.schema.json), provider CLIs and keys (codex, agy, XAI_API_KEY, OpenRouter key, local providers), sessions/debug flags, the host tool-call cap, the session store dir and, when `shellSessionsDir` is passed, path drift between your shell and this server. Local and read-only: stat/env probes plus `codex --version`, no provider API calls, no login, writes nothing. Returns a text-wrapped JSON envelope { findings[] (check, status ok|warn|fail|info, message, fix?), summary, paths }. The `/deliberation:doctor` slash command renders this for humans.", inputSchema: doctorInputSchema(), annotations: LOCAL_RO },
@@ -1328,6 +1329,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const action = String(args.action || "");
     try {
       if (action !== "init" && args.files !== undefined && !(Array.isArray(args.files) && args.files.length === 0)) return { error: "files-init-only", note: "files are given once, at init" };
+      if (action !== "init" && args.voices !== undefined) return { error: "voices-init-only", note: "the panel is fixed at init; voices cannot change mid-loop" };
       if (action === "init") {
         // Files under review: validated (and read once) here, snapshotted again at every dispatch.
         /** @type {{root:string, paths:string[]}|null} */
@@ -1345,7 +1347,18 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const cfg = dispatchConfig() || {};
         const cc = cfg.consensus || {};
         const maxRounds = Number.isInteger(cc.maxRounds) && cc.maxRounds > 0 ? cc.maxRounds : undefined;
-        const { providers: allCandidates } = registry.selectForConsensus({ config: cfg, expert: args.expert || "", unhealthy: await unhealthyMap(providers) });
+        const { providers: eligible } = registry.selectForConsensus({ config: cfg, expert: args.expert || "", unhealthy: await unhealthyMap(providers) });
+        /** @type {string[]|null} */
+        let voices = null;
+        if (args.voices !== undefined) {
+          const want = Array.isArray(args.voices) ? [...new Set(args.voices)] : [];
+          if (!want.length || want.some((v) => typeof v !== "string" || !v)) return { error: "voices-invalid", note: "voices is a non-empty list of names from `panel` with for: \"consensus\"" };
+          const available = eligible.map((/** @type {Provider} */ p) => p.name);
+          const missing = want.filter((v) => !available.includes(v));
+          if (missing.length) return { error: "voices-unavailable", missing, available, note: "these voices are not in the consensus panel right now; pick from `available` or omit voices" };
+          voices = want;
+        }
+        const allCandidates = voices ? eligible.filter((/** @type {Provider} */ p) => /** @type {string[]} */ (voices).includes(p.name)) : eligible;
         const configuredQuorum = Number.isInteger(cc.quorumFloor) && cc.quorumFloor >= 1
           ? cc.quorumFloor
           : loop.DEFAULT_QUORUM_FLOOR;
@@ -1364,15 +1377,15 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // later step checks it, so flipping dashboard.enabled mid-loop cannot leave a run with
         // no run_start or no run_end.
         const journaled = journal.enabled();
-        loopStore.put(sid, { ...entered.state, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt: Date.now(), journaled, config:cfg, pinnedProviders:allCandidates, provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
+        loopStore.put(sid, { ...entered.state, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt: Date.now(), journaled, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
         if (journaled) {
           // The panel as config sees it (no health probe): dispatch_peers re-selects each round.
           /** @type {string[]} */ let names = [];
-          try { names = registry.selectForConsensus({ config: cfg, expert: args.expert || expert || "" }).providers.map((/** @type {Provider} */ p) => p.name); } catch { /* journaling never breaks init */ }
+          try { names = voices || registry.selectForConsensus({ config: cfg, expert: args.expert || expert || "" }).providers.map((/** @type {Provider} */ p) => p.name); } catch { /* journaling never breaks init */ }
           beginRun("consensus-step", "consensus-step", args.expert || expert, names, originalPrompt, sid, args.cwd);
           journal.emit(sid, "state", { state: "init", round: entered.state.round, status: entered.state.status });
         }
-        return { sessionId: sid, status: entered.state.status, round: entered.state.round, blindPrompt: entered.blindPrompt, note: "write your blind verdict, then call record_blind" };
+        return { sessionId: sid, status: entered.state.status, round: entered.state.round, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), note: "write your blind verdict, then call record_blind" };
       }
 
       const sid = String(args.sessionId == null ? "" : args.sessionId);
@@ -1426,7 +1439,12 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         }
         // One resolved expert for selection, persona, and the request - consistent.
         const ex = cur.expert || expert || undefined;
-        const { providers: allCandidates, unavailable } = registry.selectForConsensus({ config: dispatchConfig() || {}, expert: ex || "", unhealthy: await unhealthyMap(providers) });
+        const fresh = registry.selectForConsensus({ config: dispatchConfig() || {}, expert: ex || "", unhealthy: await unhealthyMap(providers) });
+        // A loop started with `voices` sees only those: the rest of the panel is neither dispatched nor reported.
+        /** @param {{name:string}} p */
+        const inLoop = (p) => !Array.isArray(cur.voices) || cur.voices.includes(p.name);
+        const allCandidates = fresh.providers.filter(inLoop);
+        const unavailable = fresh.unavailable.filter(inLoop);
         // Prevent mid-session peer substitution / identity drift:
         // On round 1, lock the initial peer panel. In subsequent rounds, candidates are
         // strictly restricted to this initial set (no new peers may enter mid-session).
@@ -1458,7 +1476,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         }
         // Only claim the breaker when it is actually why the panel is empty; a config
         // with no eligible providers is a different problem and must say so.
-        if (!selected.length) return terminateLoop(sid, cur, dropped.length ? "all-providers-circuit-broken" : "no-providers", dropped);
+        // An empty panel names the voices that cannot answer, so the stop is not read as "none configured".
+        if (!selected.length) return { ...terminateLoop(sid, cur, dropped.length ? "all-providers-circuit-broken" : "no-providers", dropped), ...(unavailable.length ? { unavailableProviders: unavailable } : {}) };
         if (selected.length < cur.quorumFloor) return terminateLoop(sid, cur, "quorum-lost", dropped);
         /** @type {DelegationRequest} */
         const peerReq = { prompt: peerPrompt, expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt:budgetMs===null?undefined:cur.startedAt+budgetMs, cwd: hasReview ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
@@ -1739,8 +1758,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const sel = { config: dispatchConfig(), expert: expert || "", unhealthy };
       const forConsensus = args.for === "consensus";
       const picked = forConsensus ? { ...registry.selectForConsensus(sel), omitted: [] } : registry.selectForAskAll(sel);
+      // What each voice runs, read from the same settings snapshot the pin uses (null: the CLI's own default).
+      /** @type {Record<string, string|null>} */ const models = {};
       const pinned=picked.providers.map(p=>{
         const base=p.resolveSettings?.({prompt:''})||{},fixedModelEffort=p.capabilities?.fixedModelEffort===true;
+        models[p.name] = typeof base.model === "string" && base.model && !/inherited \/ unknown/.test(base.model) ? base.model : null;
         return {...p,resolveSettings:(/** @type {any} */ req)=>({...base,
           model:fixedModelEffort?base.model:req.model??base.model,
           preset:req.preset??base.preset,
@@ -1759,6 +1781,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         ...(run && journal.enabled() ? { runId: run.runId } : {}),
         ...(fanoutId?{fanoutId}:{}),
         providers: names,
+        models,
         omitted: (Array.isArray(picked.omitted) ? picked.omitted : []).map((/** @type {any} */ o) => (o && o.alias) || String(o)),
         // Built-ins that cannot answer right now (no CLI, no credential), with the reason.
         unavailable: picked.unavailable,

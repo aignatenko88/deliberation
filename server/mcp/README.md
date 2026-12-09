@@ -81,6 +81,7 @@ It writes a starter `config.json` (never overwrites an existing one).
   questions), or `maxRounds` to cap the loop.
 - `consensus-step` - drive the loop yourself as the arbiter, one action per call
   (`init` -> `record_blind` -> `dispatch_peers` -> `submit_adjudication` -> `submit_revision`).
+  Pass `voices` on `init` to run the loop on a subset of the panel.
 - `ask-gpt` / `ask-gemini` / `ask-grok` / `ask-openrouter` - one question to one provider.
 - Experts: `architect`, `plan-reviewer`, `scope-analyst`, `code-reviewer`,
   `security-analyst`, `researcher`, `debugger`, `writing-editor` - call directly, or pass `expert` on the

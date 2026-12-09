@@ -419,6 +419,7 @@ test("CR19: the server lists codex records in the panel and answers ask-one for 
     JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).result.content[0].text);
   assert.deepEqual((await call("panel", { prompt: "x" })).providers, ["codex", "codex:sol"]);
   assert.deepEqual((await call("panel", { prompt: "x", for: "consensus" })).providers, ["codex", "codex:sol"]);
+  assert.deepEqual((await call("panel", { prompt: "x", for: "consensus" })).models, { codex: "gpt-a", "codex:sol": "gpt-b" });
   const { result } = await call("ask-one", { provider: "codex:sol", prompt: "review this" });
   assert.equal(result.provider, "codex:sol");
   assert.equal(result.model, "gpt-b");
