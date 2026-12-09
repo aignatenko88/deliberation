@@ -23,21 +23,33 @@ npx -y @antonbabenko/deliberation-mcp init
 In order, it:
 
 1. Finds the credentials you already have: a logged-in `codex` CLI, `agy` on `PATH`,
-   `XAI_API_KEY` and `OPENROUTER_API_KEY`. `GEMINI_API_KEY` / `GOOGLE_API_KEY` are reported
-   but not used yet. Key values are never printed.
+   `XAI_API_KEY`, `OPENROUTER_API_KEY` and a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`.
+   A Gemini API key in `GEMINI_API_KEY` counts as Gemini found; `--gemini` seats it as a
+   voice. Your AWS credentials
+   are used only when you pass `--bedrock` or the config already has
+   `providers.bedrock.auth: "aws"`; otherwise init at most says that it found them. Key
+   values are never printed.
 2. Writes the config at the normal path (`DELIBERATION_CONFIG` wins). With a logged-in
    `codex`, a new file holds the [GPT panel](#more-gpt-voices-on-one-codex-login) and nothing
    else: `providers.codex.model` with its efforts, one `provider: "codex"` model record, and
    `enabled: false` for Gemini, Grok and OpenRouter, found or not. init names the ones it
-   found and left off; set `providers.<name>.enabled` to `true` to seat one. Without `codex`,
-   a new file enables each provider it found and has no model records, so
-   `OPENROUTER_API_KEY` alone gives the [built-in panel](#one-key-quickstart). An existing file
-   only gains the missing `providers.<name>.enabled: true` flags; init shows them as a diff,
-   asks on a terminal, and applies them without asking only with `--yes`. An `enabled: false`
-   is kept, and so are your model pins.
-3. Pings each enabled provider, and each `provider: "codex"` record, with one tiny prompt and
-   prints `OK` or `FAIL <errorKind>`. A GPT voice is pinged at its own ask effort, so a model
-   that rejects the configured effort fails here and not on the first real call.
+   found and left off; set `providers.<name>.enabled` to `true` to seat one. Without `codex`
+   but with Bedrock (its API key, or `--bedrock`), a new file holds the same two GPT models as
+   [Bedrock records](#gpt-without-the-codex-cli) and turns the other providers off.
+   `--bedrock` seats Bedrock even when `codex` is there. With neither, a new file enables each
+   provider it found and has no model records, so `OPENROUTER_API_KEY` alone gives the
+   [built-in panel](#one-key-quickstart). An existing file only gains the missing
+   `providers.<name>.enabled: true` flags; init shows them as a diff, asks on a terminal, and
+   applies them without asking only with `--yes`. An `enabled: false` is kept, and so are
+   your model pins. `--bedrock` is a request, so it does more to an existing file: see
+   [GPT without the Codex CLI](#gpt-without-the-codex-cli). `--gemini` is a request too: on a
+   new or an existing file it adds Gemini 4 Neon over your Gemini API key next to whatever
+   else is seated: see [Gemini 4 Neon as a voice](#gemini-4-neon-as-a-voice).
+3. Pings each enabled provider, and each `provider: "codex"` or `provider: "bedrock"` record,
+   with one tiny prompt and prints `OK` or `FAIL <errorKind>`. A GPT voice is pinged at its
+   own ask effort, so a model that rejects the configured effort fails here and not on the
+   first real call. A failed Bedrock ping also prints the reason AWS gave, and a failed
+   Gemini ping over the API key the reason Google gave.
 4. Runs one short demo consensus (one round, low effort) and prints the verdict and the
    voices that answered. `--no-demo` skips it.
 5. Prints the install line for your host, or a short table when it cannot tell the host.
@@ -46,6 +58,15 @@ In order, it:
 Run it again any time: a second run changes nothing and says so. When Deliberation was used
 here before (a config file or saved sessions exist), the output is shorter and the demo is
 skipped unless you pass `--demo`.
+
+| Flag | Effect |
+|------|--------|
+| `--yes` | Apply config changes without asking |
+| `--no-demo`, `--demo` | Skip the demo consensus, or run it on a machine that was set up before |
+| `--gemini` | Seat Gemini 4 Neon over your Gemini API key (`GEMINI_API_KEY`), next to the GPT panel or on its own |
+| `--bedrock` | Run GPT models on Amazon Bedrock. Uses the Bedrock API key when it is set, your AWS credentials otherwise |
+| `--aws-profile NAME` | The AWS CLI profile whose credentials sign the requests. Implies `--bedrock` and AWS credentials |
+| `--aws-region REGION` | The Region of the Bedrock endpoint. Implies `--bedrock` |
 
 ## OpenRouter config
 
@@ -191,11 +212,34 @@ Completions endpoint, configured via `providers.bedrock`. The default endpoint i
 `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`. Set `apiBase` to pin another
 endpoint; like the local providers, it is read once at server startup.
 
-Authentication is a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK` (override the variable
-name with `apiKeyEnv`). Either a long-term key from the Bedrock console or a short-term key
-from `aws-bedrock-token-generator` works; short-term keys expire after at most 12 hours,
-so restart the server with a fresh one. Without the key, Bedrock is skipped like any other
-unavailable provider.
+The Region comes from `providers.bedrock.region` first, then from those variables.
+
+Authentication is one of two, chosen with `providers.bedrock.auth`:
+
+- **`"api-key"`** (default): a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK` (override the
+  variable name with `apiKeyEnv`). Either a long-term key from the Bedrock console or a
+  short-term key from `aws-bedrock-token-generator` works. A short-term key expires after at
+  most 12 hours and works only in the Region it was made in, so restart the server with a
+  fresh one. Without the key, Bedrock is skipped like any other unavailable provider.
+- **`"aws"`**: the AWS credentials you already have. Each request is signed with Signature
+  Version 4; no Bedrock API key is needed, and one that is set is not sent. Credentials come
+  from `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in the server
+  environment, or from the AWS CLI (`aws configure export-credentials`), which covers named
+  profiles, IAM Identity Center (SSO) logins and assumed roles. `providers.bedrock.profile`
+  names the CLI profile and always goes through the CLI. Credentials stay in memory, are
+  read again five minutes before they expire, and are never written or logged. When an SSO
+  session has ended, the call fails with `errorKind: "auth"` and the CLI's own message; run
+  `aws sso login` and ask again, with no restart.
+
+`auth`, `region` and `profile` are read once at server startup, like `apiBase`. With
+`auth: "aws"`, a custom `apiBase` must be `https` unless it is on this machine: the endpoint
+receives the request signature and, for temporary credentials, the session token.
+
+```json
+"providers": {
+  "bedrock": { "enabled": true, "auth": "aws", "region": "us-east-2", "profile": "work" }
+}
+```
 
 Declare models with `provider: "bedrock"` and a Bedrock model ID. Models that do not support
 on-demand throughput need an inference profile ID instead (the model ID with a `us.`, `eu.`,
@@ -228,9 +272,85 @@ from most commercial Regions, or `us.amazon.ergo-1.0` from the US Regions. The b
 Ergo spends part of its output on reasoning, so give it `maxTokens` of at least 8192 (sent as
 `max_completion_tokens`); with too small a limit the answer comes back empty and the call fails
 naming `finish_reason: length`. Each request reserves its full `maxTokens` against your
-account's Bedrock quota, so do not set it far above what a review needs. The key's IAM identity
-needs `bedrock:InvokeModel` on the inference profile. See the
+account's Bedrock quota, so do not set it far above what a review needs. The IAM identity
+behind the key or the credentials needs `bedrock:InvokeModel` on the inference profile. See the
 [Ergo-1.0 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html).
+
+#### GPT without the Codex CLI
+
+Someone with an AWS account and no Codex CLI or ChatGPT login gets the same two GPT voices
+as the [Codex panel](#more-gpt-voices-on-one-codex-login) through Bedrock:
+
+```bash
+npx -y @antonbabenko/deliberation-mcp init --bedrock
+# or name the AWS CLI profile and the Region
+npx -y @antonbabenko/deliberation-mcp init --aws-profile work --aws-region us-east-2
+```
+
+On a machine with no config file, init writes this panel, pings both voices and runs the
+demo on them:
+
+```json
+{
+  "providers": {
+    "bedrock": { "enabled": true, "auth": "aws", "region": "us-east-2", "profile": "work" },
+    "codex": { "enabled": false }
+  },
+  "models": {
+    "astra": { "provider": "bedrock", "model": "global.openai.gpt-6.2-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true },
+    "sol": { "provider": "bedrock", "model": "global.openai.gpt-6.2-sol", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true }
+  }
+}
+```
+
+- **Voices.** `panel`, `ask-all`, `consensus` and `ask-one` name them `bedrock:astra` and
+  `bedrock:sol`.
+- **`ask-gpt`.** When codex is turned off in config or not installed, `ask-gpt` (and
+  `/ask-gpt`) is answered by the first Bedrock record that names an OpenAI model, here
+  `bedrock:astra`. The result's `provider` field says which voice answered. A codex that is
+  installed and only lacks a login keeps the call and starts its device login.
+- **Advisory only.** A Bedrock voice sees the prompt and the attached files. It does not
+  read the repository on its own as `codex exec` does, so attach the files a review is about.
+- **Model IDs.** On this endpoint GPT-6.2 runs only through cross-Region inference profiles.
+  `global.openai.gpt-6.2-*` may process a request in any Region worldwide.
+  `us.openai.gpt-6.2-*` keeps it inside the US geography and answers only on an endpoint
+  in a US or Canada Region; change the two `model` values and `region` when the data must
+  stay there.
+- **Effort.** `low`, `medium`, `high`, `xhigh` or `max`. `none` omits the field, so the model
+  uses its own default (`medium`).
+- **`maxTokens`.** Reasoning counts toward the limit, and Bedrock holds the whole limit
+  against the account's token quota while a request runs. 32768 leaves room for a `high`
+  review; the models take up to 128000.
+- **Access.** The IAM identity needs `bedrock:InvokeModel` on the two inference profiles.
+  The models are AWS Marketplace products, and the account needs an agreement for each. In
+  an account without one, AWS can answer the first call and deny the next with
+  `403 Model access is denied ... Your AWS Marketplace subscription for this model cannot be
+  completed`, so the pings can pass and the demo fail a second later. init prints what AWS
+  answered for a failed ping and for a failed demo call. Someone allowed to subscribe (in an
+  AWS Organization often only the management account) has to accept the model's offer; the
+  account's state is `agreementAvailability` in Bedrock's `GetFoundationModelAvailability`.
+  A denial that reads `This offer is not available to accept in this country, or it is not
+  targeted to the caller account` is not a permission problem. The
+  [AWS terms for the OpenAI models](https://aws.amazon.com/legal/bedrock/third-party-models/)
+  limit them to the countries on
+  [OpenAI's list](https://help.openai.com/en/articles/5347006-openai-api-supported-countries-and-territories).
+  AWS does not document which address of the account it checks, so that question goes to
+  AWS Support.
+- **Cost.** Every call is billed per token to the AWS account, at the prices on the
+  [Bedrock pricing page](https://aws.amazon.com/bedrock/pricing/). A ChatGPT plan does not
+  cover it.
+- **Check.** `doctor` shows the auth mode and the voice `ask-gpt` goes to.
+- **An existing config.** `--bedrock` makes `providers.bedrock` match the connection it has
+  just checked: `enabled: true`, and `auth`, `region` and `profile` as the flags and your
+  credentials give them. A value it changes is shown as `old -> new`, a saved
+  `enabled: false` included. It adds the two records when the file has no Bedrock record of
+  an OpenAI model; an id already in use (the Codex panel's `sol`) is left alone and the record
+  goes in as `sol-bedrock`. It turns codex off only when codex is not on the machine and the
+  file has no `providers.codex.enabled`. As with every change to an existing file, init
+  shows the diff and asks, or applies it with `--yes`.
+- **When it cannot work.** If the credentials cannot be resolved, or no GPT record can be
+  added, init says why, writes nothing, pings nothing and exits with 1, even when another
+  provider was found.
 
 ### Custom proxies & migration note
 
@@ -324,6 +444,44 @@ needed for those calls, and the key is never passed to `agy`.
 - Reasoning effort on the API path is sent as `reasoning_effort` from `providers.defaults.reasoningEffort`. Google accepts `minimal` / `low` / `medium` / `high`;
   thinking cannot be turned off on Gemini 3 and later models.
 
+#### Gemini 4 Neon as a voice
+
+`init` seats no Gemini voice next to a GPT panel on its own. Ask for it:
+
+```bash
+export GEMINI_API_KEY=...
+npx -y @antonbabenko/deliberation-mcp init --gemini
+```
+
+It writes this block and leaves the rest of the panel as it is, so with a logged-in `codex`
+the panel is the two GPT voices plus `gemini`, and without one it is `gemini` alone:
+
+```json
+"gemini": { "enabled": true, "transport": "api", "apiModel": "gemini-4-neon" }
+```
+
+- **Why `api`.** `agy` never runs, whatever is installed. If the host starts without the key
+  in its environment, the voice shows as unavailable; under `auto` it would go through `agy`.
+  The voice is advisory only.
+- **Effort.** Gemini 4 Neon thinks at `high` unless a call sends another effort, so none is
+  written. It takes `low`, `medium`, `high` and `xhigh`; Google reads `minimal` as `low`, and
+  thinking cannot be turned off.
+- **Cost.** Every call is billed per token to the Google project of the key, at the prices on
+  the [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing); thinking
+  tokens are billed as output. The model is not on the free tier, so a key from a project
+  without billing fails the ping, and init prints what Google answered.
+- **The key.** The server reads `GEMINI_API_KEY` from the environment its host starts it
+  with. Export it in your shell profile and restart the host; the value is never written to
+  the config and never printed.
+- **An existing config.** `--gemini` sets `enabled` and `transport` (a value that changes is
+  shown as `old -> new`) and adds `apiModel` when there is none; an `apiModel` you pinned is
+  kept. init shows the diff and asks, or applies it with `--yes`.
+- **Without a key.** init says so, writes nothing, pings nothing and exits with 1.
+- **Check.** A server that was already running keeps the path it started with, so a session
+  opened before the change still runs Gemini through `agy` where that is installed. Restart
+  the host, then run `doctor`: it says `Gemini API key set`, or warns that the saved
+  transport is not the one this server started with.
+
 **agy is opt-in.** You need it only for implementation calls, or when you choose
 `transport: "agy"`. With no key set, Gemini also falls back to it so an existing agy setup keeps
 working. Before you use it, read the [Antigravity terms](https://antigravity.google/terms).
@@ -401,15 +559,16 @@ the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to s
   (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`). A record without one uses
   `providers.codex`, then `providers.defaults`, then `~/.codex/config.toml`. A per-call
   `reasoningEffort` wins over all of them.
-- **Other keys.** `enabled`, `askAll`, `consensus`, `experts` and `timeout` work as on any
+- **Other keys.** `askAll`, `consensus`, `experts` and `timeout` work as on any
   record, and a codex record counts toward `routing.maxFanout` in `ask-all` like any other.
   `default: true` names the model of a bare `ask-openrouter` call, so it is ignored, with a
   warning, on any record that is not an OpenRouter one.
   `temperature`, `maxTokens`, `apiBase` and `apiKeyEnv` have no `codex exec` option: they are
   ignored with a warning.
 - **On and off.** `providers.codex.enabled: false` turns off the built-in voice and every
-  record. A record's own `enabled: false` turns off that voice only. Records hot-reload;
-  the `providers.codex` block is read when the server starts.
+  record. A record has no `enabled` key: `askAll: false` and `consensus: false` take it out
+  of those tools, and removing the record removes the voice. Records hot-reload; the
+  `providers.codex` block is read when the server starts.
 - **Check.** `doctor` lists the voices with their models and efforts. It compares them with
   the model list the CLI caches in `~/.codex/models_cache.json` and warns about a model or an
   effort that is not there, and about `providers.codex` values saved after the server started

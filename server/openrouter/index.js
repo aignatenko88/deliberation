@@ -70,7 +70,8 @@ function parseCompletion(data) {
 // label: provider name in error messages. reasoningParam "reasoning_effort" sends the plain
 // OpenAI field (the Gemini API) instead of OpenRouter's `reasoning: {effort}` object.
 // maxTokens: output limit, sent as maxTokensParam ("max_tokens"; Bedrock uses "max_completion_tokens").
-async function callOpenRouter({ apiBase, apiKey, model, preset, messages, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
+// sign: async ({ method, url, body }) => headers, for an endpoint that signs requests (AWS SigV4).
+async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
   const f = fetchImpl || globalThis.fetch;
   if (typeof f !== "function") { const e = new Error("global fetch unavailable; Node 18+ required"); e.code = "network"; throw e; }
   const base = (apiBase || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
@@ -92,6 +93,7 @@ async function callOpenRouter({ apiBase, apiKey, model, preset, messages, reason
     "X-Title": "deliberation",
   };
   if (isNonEmptyString(apiKey)) headers["Authorization"] = `Bearer ${apiKey}`;
+  const body = JSON.stringify(payload);
 
   // Clamped under the host's per-call cap (MCP_TOOL_TIMEOUT): time out here first, naming the cap.
   const hostClamp = clampToHostBudget((typeof timeoutMs === "number" && timeoutMs > 0) ? timeoutMs : DEFAULT_TIMEOUT_MS, process.env, hostBudgetRemainingMs);
@@ -105,8 +107,19 @@ async function callOpenRouter({ apiBase, apiKey, model, preset, messages, reason
   // the end of the fetch left `res.text()` unbounded - a slow body could run for tens of
   // minutes past the ceiling while sibling calls died exactly on it.
   let res, bodyText = "";
+  /** @type {Record<string,string>} */ let signed = {};
   try {
-    res = await f(url, { method: "POST", headers, body: JSON.stringify(payload), signal: controller.signal, redirect: "error" });
+    if (typeof sign === "function") {
+      // Signing may wait on a credential helper, so it runs under the same deadline as the request.
+      signed = await new Promise((resolve, reject) => {
+        const stop = () => reject(Object.assign(new Error("aborted while signing the request"), { name: "AbortError" }));
+        if (controller.signal.aborted) return stop();
+        controller.signal.addEventListener("abort", stop, { once: true });
+        Promise.resolve(sign({ method: "POST", url, body })).then(resolve, reject);
+      });
+      Object.assign(headers, signed);
+    }
+    res = await f(url, { method: "POST", headers, body, signal: controller.signal, redirect: "error" });
     try { bodyText = await res.text(); } catch (bodyErr) {
       // An abort DURING the body read is still a timeout, not a network fault.
       const bmsg = String((bodyErr && bodyErr.message) || bodyErr);
@@ -119,10 +132,13 @@ async function callOpenRouter({ apiBase, apiKey, model, preset, messages, reason
       bodyText = "";
     }
   } catch (err) {
+    if (err && err.code === "missing-auth") throw err;
     throw annotateTimeout(fetchFailureError(label, err, t), hostClamp);
   } finally { clearTimeout(timer); signal?.removeEventListener("abort",abort); }
 
   if (!res.ok) {
+    // An AWS signature error can echo the signed headers back, the session token among them.
+    for (const v of Object.values(signed)) if (v.length >= 20) bodyText = bodyText.split(v).join("[redacted]");
     const e = new Error(`${label} API error ${res.status}: ${truncate(bodyText, 500)}`);
     e.status = res.status;
     if (res.status === 429) { const ra = parseRetryAfterMs(res.headers && res.headers.get("retry-after")); if (ra !== undefined) e.retryAfterMs = ra; }

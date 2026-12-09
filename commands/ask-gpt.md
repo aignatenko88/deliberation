@@ -65,6 +65,12 @@ User question or topic: $ARGUMENTS
    })
    ```
 
+   When the result's `provider` is `bedrock:<id>`, GPT answered through Amazon Bedrock
+   (codex is turned off in config or not installed). That voice does not read the
+   repository: put the code the question is about in the prompt, or pass
+   `files: [{ path }]` with `cwd`, and say in your synthesis that the answer came through
+   Bedrock.
+
 6. **Never pre-empt the call.** Do not skip step 5 because GPT looks logged out (no
    `auth.json`, `codex doctor` says so, a session-start hook said so): step 4 is the only
    credential check, and the call itself starts the device login when needed. Do not read

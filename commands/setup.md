@@ -24,6 +24,16 @@ when `OPENROUTER_API_KEY` is set), pings each provider, and runs one short demo 
 output, then go on to Step 1 whatever its exit code; Step 1 keeps the config init wrote. On
 another host, `npx -y @antonbabenko/deliberation-mcp init` does the same.
 
+No `codex` CLI but an AWS account: init says so when it finds AWS credentials. Do not add
+`--bedrock` on your own, because Bedrock calls are billed per token to that AWS account. Ask
+the user first; with their yes, run the same line with `--bedrock` (and `--aws-profile NAME`
+or `--aws-region REGION` when they name one). It seats the two GPT voices on Amazon Bedrock.
+
+A Gemini API key (`GEMINI_API_KEY`) seats no voice next to the GPT panel on its own. Do not
+add `--gemini` on your own either: its calls are billed per token to the key's Google project.
+With the user's yes, run the same line with `--gemini`; it adds Gemini 4 Neon over the API key
+as one more voice.
+
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/server/mcp/index.js" init --yes
 ```
@@ -116,9 +126,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/commands/setup-overwrite-commands.sh" <colli
 Print only the reminders relevant to what the Step-1 status showed as missing:
 
 - Codex: `codex login` (`codex login --device-auth` on a remote or headless machine; never copy `~/.codex/auth.json` between machines), or `CODEX_ACCESS_TOKEN` for a ChatGPT Business/Enterprise workspace
+- GPT without Codex: `init --bedrock` runs the same two GPT models on Amazon Bedrock with the AWS credentials on the machine (`aws sso login` first when the profile uses SSO); billed per token to that AWS account
 - Gemini (default): `export GEMINI_API_KEY=...` with a Google AI Studio key
   (https://aistudio.google.com/apikey) in your shell profile, then restart. Advisory Gemini calls (ask-gemini, the expert tools, ask-all, consensus) then use the
-  Gemini API and need no agy login.
+  Gemini API and need no agy login. Next to a GPT panel the voice is off until `init --gemini`
+  seats it (Gemini 4 Neon, API key only; not on Google's free tier).
 - Gemini via agy (opt-in): only for `workspace-write` (implementation) calls, or if you choose
   `providers.gemini.transport: "agy"`. `transport: "api"` never runs agy. Run `agy` once and complete sign-in. Show the user this
   warning before they opt in: the Antigravity terms (https://antigravity.google/terms, section 6)

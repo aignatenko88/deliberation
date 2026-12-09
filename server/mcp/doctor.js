@@ -13,6 +13,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { codexModel, codexEffort } = require("../../core/codex-shape.js");
+const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
+const { useGeminiApi } = require("../../core/providers/gemini.js");
 
 /** @typedef {"ok"|"warn"|"fail"|"info"} Status */
 /** @typedef {{check: string, status: Status, message: string, fix?: string}} Finding */
@@ -214,7 +216,10 @@ async function checkProviders(providers, config, ctx, out) {
   for (const name of Object.keys(meta)) {
     const p = byName.get(name);
     if (!p) continue;
-    const { label, fix } = meta[name];
+    const overApi = name === "gemini" && /** @type {any} */ (p).transport === "api";
+    const { label, fix } = overApi
+      ? { label: "Gemini", fix: "set GEMINI_API_KEY in the server env, then restart the host; ignore if you do not use Gemini" }
+      : meta[name];
     if (name !== "openrouter" && (pcfg[name] || {}).enabled === false) {
       out.push({ check: `provider:${name}`, status: "info", message: `${label} disabled in config (providers.${name}.enabled: false)` });
       continue;
@@ -231,7 +236,17 @@ async function checkProviders(providers, config, ctx, out) {
       }
       checkCodexVoices(config, ctx, out, p);
     } else {
-      out.push({ check: `provider:${name}`, status: "ok", message: name === "gemini" ? "agy CLI on PATH (Gemini)" : `${label} key set` });
+      out.push({ check: `provider:${name}`, status: "ok", message: overApi ? "Gemini API key set (advisory calls go to the Gemini API)" : name === "gemini" ? "agy CLI on PATH (Gemini)" : `${label} key set` });
+    }
+  }
+  // providers.gemini.transport is read when the server starts; the file may have moved on since.
+  const gemini = /** @type {any} */ (byName.get("gemini"));
+  const gcfg = pcfg.gemini || {};
+  if (gemini && gcfg.enabled !== false && (gemini.transport === "api" || gemini.transport === "agy")) {
+    const saved = useGeminiApi(gcfg.transport, ctx.env) ? "api" : "agy";
+    const via = (/** @type {string} */ t) => (t === "api" ? "the API key" : "the agy CLI");
+    if (saved !== gemini.transport) {
+      out.push({ check: "provider:gemini", status: "warn", message: `providers.gemini.transport in the config file (${gcfg.transport || "auto"}) puts Gemini on ${via(saved)}, but this server started on ${via(gemini.transport)}`, fix: "restart the MCP server to apply the saved providers.gemini values" });
     }
   }
   if (geminiUsesAgy(byName.get("gemini"), config, !unhealthy.has("gemini"))) {
@@ -239,10 +254,24 @@ async function checkProviders(providers, config, ctx, out) {
   }
   const bedrockRecords = ((config.openrouter && config.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "bedrock").length;
   const bedrockReason = unhealthy.get("bedrock");
-  if (bedrockRecords && (pcfg.bedrock || {}).enabled !== false) {
-    out.push(bedrockReason
-      ? { check: "provider:bedrock", status: "warn", message: `Bedrock unavailable: ${bedrockReason} (${bedrockRecords} model record(s) configured)`, fix: `set ${(pcfg.bedrock || {}).apiKeyEnv || "AWS_BEARER_TOKEN_BEDROCK"} to a Bedrock API key in the server env, or remove the bedrock model records` }
-      : { check: "provider:bedrock", status: "ok", message: `Bedrock key set, ${bedrockRecords} model record(s) configured` });
+  const bcfg = pcfg.bedrock || {};
+  if (bedrockRecords && bcfg.enabled !== false) {
+    const aws = bcfg.auth === "aws";
+    const keyEnv = bcfg.apiKeyEnv || "AWS_BEARER_TOKEN_BEDROCK";
+    if (bedrockReason) {
+      out.push({ check: "provider:bedrock", status: "warn", message: `Bedrock unavailable: ${bedrockReason} (${bedrockRecords} model record(s) configured)`, fix: aws
+        ? `${bcfg.profile ? `install the AWS CLI (providers.bedrock.profile "${bcfg.profile}" is read through it)` : "install the AWS CLI or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in the server env (providers.bedrock.auth is \"aws\")"}, or remove the bedrock model records`
+        : `set ${keyEnv} to a Bedrock API key in the server env, or set providers.bedrock.auth to "aws" to sign with your AWS credentials, or remove the bedrock model records` });
+    } else {
+      out.push({ check: "provider:bedrock", status: "ok", message: aws
+        ? `Bedrock signs requests with AWS credentials${bcfg.profile ? ` (profile ${bcfg.profile})` : ""}, ${bedrockRecords} model record(s) configured; the credentials are resolved on the first call, not here`
+        : `Bedrock key set, ${bedrockRecords} model record(s) configured` });
+    }
+    const gpt = bedrockGptRecord(config);
+    const codexOff = (pcfg.codex || {}).enabled === false;
+    if (gpt && (codexOff || unhealthy.has("codex"))) {
+      out.push({ check: "provider:bedrock", status: "info", message: `ask-gpt answers through bedrock:${gpt.alias} (${gpt.model}): codex is ${codexOff ? "turned off in config" : "unavailable"}` });
+    }
   }
   // Local providers serve model records; their endpoints are not probed (no network calls).
   const local = ((config.openrouter && config.openrouter.models) || []).filter((/** @type {any} */ m) => m.provider === "ollama" || m.provider === "lmstudio");
