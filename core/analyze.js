@@ -81,6 +81,7 @@ const COMPARE_BASE = "https://openrouter.ai/compare";
  * @property {number} errorRate  errors/calls
  * @property {LatencyStat} ms  over okCalls only; a timeout is an error, not a latency sample
  * @property {(number|null)} meanTokens  mean total tokens (HTTP providers); null for CLI providers
+ * @property {(number|null)} cachedShare  cached / prompt tokens over calls that report prompt tokens; null until a call reports cached tokens
  * @property {string[]} reasoningEfforts  distinct efforts seen ("n/a" for the CLI null)
  * @property {string[]} tools  distinct tools the model was called under
  */
@@ -268,7 +269,7 @@ function percentile(sorted, p) {
  * @returns {ModelStat[]}
  */
 function aggregateByModel(events) {
-  /** @type {Map<string, {provider:string, model:string, ms:number[], errors:number, calls:number, tokens:number[], efforts:Set<string>, tools:Set<string>}>} */
+  /** @type {Map<string, {provider:string, model:string, ms:number[], errors:number, calls:number, tokens:number[], prompt:number, cached:number, cacheReported:boolean, efforts:Set<string>, tools:Set<string>}>} */
   const groups = new Map();
   for (const e of Array.isArray(events) ? events : []) {
     if (!e || e.cached || e.event !== "provider_result" || typeof e.provider !== "string") continue;
@@ -277,7 +278,7 @@ function aggregateByModel(events) {
     const key = `${provider}|${model}`;
     let g = groups.get(key);
     if (!g) {
-      g = { provider, model, ms: [], errors: 0, calls: 0, tokens: [], efforts: new Set(), tools: new Set() };
+      g = { provider, model, ms: [], errors: 0, calls: 0, tokens: [], prompt: 0, cached: 0, cacheReported: false, efforts: new Set(), tools: new Set() };
       groups.set(key, g);
     }
     g.calls += 1;
@@ -288,6 +289,12 @@ function aggregateByModel(events) {
     if (!e.isError && typeof e.ms === "number" && Number.isFinite(e.ms)) g.ms.push(e.ms);
     const tot = e.usage && typeof e.usage.totalTokens === "number" ? e.usage.totalTokens : undefined;
     if (typeof tot === "number" && Number.isFinite(tot)) g.tokens.push(tot);
+    const u = e.usage;
+    // Gemini leaves the cached count out when nothing was cached: such a call counts as 0.
+    if (u && typeof u.promptTokens === "number" && Number.isFinite(u.promptTokens)) {
+      g.prompt += u.promptTokens;
+      if (typeof u.cachedTokens === "number" && Number.isFinite(u.cachedTokens)) { g.cached += u.cachedTokens; g.cacheReported = true; }
+    }
     g.efforts.add(e.reasoningEffort == null ? "n/a" : String(e.reasoningEffort));
     if (typeof e.tool === "string") g.tools.add(e.tool);
   }
@@ -313,6 +320,7 @@ function aggregateByModel(events) {
         mean: ok ? Math.round(mean) : null,
       },
       meanTokens: g.tokens.length ? Math.round(g.tokens.reduce((a, b) => a + b, 0) / g.tokens.length) : null,
+      cachedShare: g.cacheReported && g.prompt > 0 ? Math.round((g.cached / g.prompt) * 1000) / 1000 : null,
       reasoningEfforts: Array.from(g.efforts).sort(),
       tools: Array.from(g.tools).sort(),
     });

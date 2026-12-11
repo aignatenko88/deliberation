@@ -74,6 +74,7 @@
  * @property {number} [promptTokens]
  * @property {number} [completionTokens]
  * @property {number} [totalTokens]
+ * @property {number} [cachedTokens]  prompt tokens read from the provider's prompt cache, when it reports them
  */
 
 /**

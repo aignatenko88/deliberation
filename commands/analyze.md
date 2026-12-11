@@ -25,7 +25,8 @@ The two data stores share no run id, so they are reported side by side and never
 correlated by timestamp:
 
 - **Lens A - timing/cost** (debug log): per provider+model p50/p95/max latency,
-  mean tokens (HTTP providers only), error rate, reasoning effort seen.
+  mean tokens (HTTP providers only), cached share of prompt tokens (`cachedShare`, when the
+  provider reports cache reads), error rate, reasoning effort seen.
 - **Lens B - agreement** (sessions): how often a model's review verdict matched
   the run's final verdict. A model that is both slow (A) AND near-100% agreement
   (B) is the strongest cut candidate - presented as a candidate, not a fact.
@@ -68,7 +69,9 @@ correlated by timestamp:
    (Agreement (Lens B) additionally needs `sessions.persist: true`.)
 
 3. **Render Lens A** - a table sorted slowest-p95 first:
-   `provider | model | calls | okCalls | p50 / p95 / max ms | mean tokens | errors | reasoning`.
+   `provider | model | calls | okCalls | p50 / p95 / max ms | mean tokens | cached | errors | reasoning`.
+   `cached` is `cachedShare` as a percent: the share of prompt tokens read from the
+   provider's prompt cache. Print a dash when it is `null` (the provider never reported one).
    Add a one-line read of the slowest model and the panel's fast/slow spread.
 
    **Latency covers SUCCESSFUL calls only** (`okCalls` is the denominator), so a timeout

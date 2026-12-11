@@ -827,3 +827,10 @@ test("GB-host-1: under MCP_TOOL_TIMEOUT the ceiling is clamped and the timeout e
     if (saved === undefined) delete process.env.MCP_TOOL_TIMEOUT; else process.env.MCP_TOOL_TIMEOUT = saved;
   }
 });
+
+test("GS-C1: cached input tokens from the Responses usage reach the usage record", async () => {
+  const done = completed(REAL_ANSWER);
+  done.response.usage = { input_tokens: 11, output_tokens: 22, input_tokens_details: { cached_tokens: 8 } };
+  const out = await grok.runGrok({ turns: [{ role: "user", text: "x", fileRefs: [] }], apiKey: "k", fetchImpl: sseFetch([done]) });
+  assert.deepEqual(out.usage, { promptTokens: 11, completionTokens: 22, cachedTokens: 8 });
+});

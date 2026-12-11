@@ -151,7 +151,12 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   return { text: parseCompletion(data), usage: normalizeUsage(data.usage) };
 }
 
-// Normalize an OpenAI-style usage object to {promptTokens,completionTokens,totalTokens}.
+function cachedTokensOf(u) {
+  const d = u.prompt_tokens_details || u.input_tokens_details;
+  return d && typeof d === "object" && typeof d.cached_tokens === "number" ? d.cached_tokens : undefined;
+}
+
+// Normalize an OpenAI-style usage object to {promptTokens,completionTokens,totalTokens,cachedTokens}.
 // Returns undefined when no usable counts are present.
 function normalizeUsage(u) {
   if (!u || typeof u !== "object") return undefined;
@@ -159,6 +164,8 @@ function normalizeUsage(u) {
   if (typeof u.prompt_tokens === "number") out.promptTokens = u.prompt_tokens;
   if (typeof u.completion_tokens === "number") out.completionTokens = u.completion_tokens;
   if (typeof u.total_tokens === "number") out.totalTokens = u.total_tokens;
+  const cached = cachedTokensOf(u);
+  if (cached !== undefined) out.cachedTokens = cached;
   return Object.keys(out).length ? out : undefined;
 }
 
