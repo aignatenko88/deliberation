@@ -110,7 +110,13 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 | `gpt-6.2-sol` | The work is routine |
 | Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
 
-Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve, at the round limit (five by default), or at 30 minutes. If they still disagree at the limit, the result is `unresolved`.
+Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve, at the round limit (five by default), or at 30 minutes.
+
+Each run signs off one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
+
+- The reviewer separates blockers from notes. Notes never block, and you get them in the result.
+- In the last round the reviewer may approve on conditions. The result is then `CONVERGED WITH CONDITIONS` and lists each condition in the reviewer's words.
+- If they still disagree after the last round, the result is `unresolved`. It lists each open point with the reviewer's text, Claude's position and what you can decide.
 
 - GPT reads the repo itself, read-only, from Claude Code's current folder. Gemini sees only what Claude sends, so name the files that matter.
 - Keep secrets out of your requests. Do not run Deliberation in a folder that holds secrets in plain files.
@@ -590,7 +596,7 @@ When the review is about files (a document, a diff, the modules a plan touches),
 2. **Panel review.** GPT, Gemini, Grok (and any configured OpenRouter delegates) review the plan in parallel and emit APPROVE / REQUEST CHANGES / REJECT plus categorized critical issues. The server parses each verdict.
 3. **Arbiter adjudication + revision.** Claude reconciles the panel verdicts and its own blind verdict; for each critical issue it picks accept, dismiss (reason required), or defer, then revises the plan for the next round.
 
-The loop converges when at least `consensus.quorumFloor` externals respond (default 2, capped at the panel size), every one of them approves, none reject, zero critical issues remain accepted, and Claude adjudicates APPROVE - so Claude cannot self-approve. It otherwise stops at `consensus.maxRounds` (default 5, configurable) as `unresolved`. The confidence label reflects how fast it settled (round 1 = high, 2-3 = medium, 4-5 = low).
+The loop converges when at least `consensus.quorumFloor` externals respond (default 2, capped at the panel size), every one of them approves, none reject, zero critical issues remain accepted, and Claude adjudicates APPROVE - so Claude cannot self-approve. In `/consensus` the round at `consensus.maxRounds` (default 5, configurable) is a closing round: the reviewer may approve with conditions, and a run that still does not converge ends as `unresolved` with its open points listed ([details](TECHNICAL.md#consensus-flow-details)). The confidence label reflects how fast it settled (round 1 = high, 2-3 = medium, 4-5 = low).
 
 A round only pays for voices that can still answer: a peer that fails 2 rounds running is dropped from the panel (reported once as `droppedProviders`, then never dispatched again), and the whole loop stops at `consensus.maxWallMs` (default 30 min) rather than starting another round. Both apply on every driver. See [TECHNICAL.md](TECHNICAL.md#circuit-breaker).
 

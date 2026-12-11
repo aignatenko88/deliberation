@@ -2,7 +2,8 @@
 
 Deliberation gives this session one way to consult another model: a consensus run. Claude
 commits a verdict first, one external model (a GPT model, or Gemini when GPT cannot answer)
-reviews the same material, and the run ends when both agree or the round limit is reached.
+reviews the same material, and the run ends when both agree, when the reviewer approves on
+conditions in the last round, or when the last round ends with points still open.
 
 ## Start a run only when the user asks
 
@@ -35,5 +36,7 @@ and offer a consensus run. `"surface": "all"` in `~/.config/deliberation/config.
 
 ## After the run
 
-Report the verdict, the points the reviewer raised, how each was settled, and whether the
-run converged. The reviewer can be wrong: weigh its points before you act on them.
+Report the decision that was put to the reviewer, the verdict, the points the reviewer
+raised, how each was settled, and how the run ended: agreed, agreed with conditions (list
+them), or unresolved (list the open points with both positions and what the user can
+decide). The reviewer can be wrong: weigh its points before you act on them.

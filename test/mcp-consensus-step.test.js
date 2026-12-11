@@ -168,18 +168,22 @@ test("CS9: config consensus.maxRounds caps the step loop -> unresolved (engine o
   assert.equal(rev1.status, "await_blind");
   assert.equal(rev1.round, 2); // engine advanced the round from config maxRounds=2
 
-  // Round 2 == cap: another revision must terminate as unresolved, not open round 3.
+  assert.equal(rev1.closing, true);
+
+  // Round 2 == cap: the closing round. Its adjudication ends the run; no revision follows.
   await drive({ action: "record_blind", sessionId: sid, blindVerdict: "still not there" });
   await drive({ action: "dispatch_peers", sessionId: sid });
-  await drive({ action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "codex", category: "ops", description: "needs work", action: "accept" }] });
-  const rev2 = await drive({ action: "submit_revision", sessionId: sid, revisedPlan: "v3", diffSummary: "tried again" });
+  const adj2 = await drive({ action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "codex", category: "ops", description: "needs work", action: "accept" }] });
 
-  assert.equal(rev2.status, "unresolved");
-  assert.equal(rev2.converged, false);
-  assert.equal(calls, 9); // bounded: init + 2 rounds x 4 actions; the cap held (no round 3)
-  // The unresolved report carries the host's LAST revision (v3), not the stale reviewed plan.
-  assert.ok(typeof rev2.finalReport === "string" && rev2.finalReport.includes("v3"));
-  assert.equal(rev2.confidence, "none");
+  assert.equal(adj2.status, "unresolved");
+  assert.equal(adj2.converged, false);
+  assert.equal(calls, 8); // bounded: init + round 1 x 4 actions + round 2 x 3; the cap held (no round 3)
+  // The unresolved report carries the plan the reviewers saw (v2) and what stayed open.
+  assert.ok(typeof adj2.finalReport === "string" && adj2.finalReport.includes("v2") && adj2.finalReport.includes("**Open blockers** (2)"));
+  assert.equal(adj2.openBlockers.length, 2);
+  assert.equal(adj2.confidence, "none");
+  const late = await drive({ action: "submit_revision", sessionId: sid, revisedPlan: "v3", diffSummary: "too late" });
+  assert.equal(late.error, "session-expired");
 });
 
 test("CS10: HOST is the arbiter - a host REQUEST_CHANGES blocks convergence even when every peer APPROVES", async () => {
@@ -243,8 +247,7 @@ test("CS13: an UNRESOLVED (cap) terminal run also persists ONE record with the O
   const sid = (await step(srv, { action: "init", prompt: "ORIGINAL never approves" }, 80)).sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "nope" }, 81);
   await step(srv, { action: "dispatch_peers", sessionId: sid }, 82);
-  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "codex", category: "ops", description: "needs work", action: "accept" }] }, 83);
-  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "still bad", diffSummary: "tried" }, 84);
+  const rev = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "codex", category: "ops", description: "needs work", action: "accept" }] }, 83);
 
   assert.equal(rev.status, "unresolved");
   assert.equal(rev.persisted, true);
