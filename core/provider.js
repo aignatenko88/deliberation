@@ -289,9 +289,10 @@ const SEVERITY = "(?:p\\d|s\\d|sev[- ]?\\d|blocker|critical|high|medium|low|majo
 const LEAD_TAG_RE = new RegExp("^(?:(?:[-*+•]|\\d+[.)])\\s*)?[*_`\\s]*(?:\\[[^\\][]{0,40}\\][*_`\\s]+|\\[\\s*" + SEVERITY + "\\s*\\][*_`\\s]*){0,3}?\\[\\s*[A-Za-z_]+\\s*\\]" + NOT_LINK, "i");
 /** @param {string} trimmed */
 const categoryLed = (trimmed) => LEAD_CAT_RE.test(trimmed);
-// After the VERDICT line a dashed bullet always opens the blocker list; a numbered line does only when it leads with a tag.
-/** @param {string} trimmed */
-const replacesEarlier = (trimmed) => !NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed);
+// After the VERDICT line a dashed bullet opens the blocker list, and a numbered line does when it leads with a tag.
+// A bullet whose text was taken from a numbered line below it counts, and never replaces the earlier ones.
+/** @param {string} trimmed @param {boolean} [borrowed] */
+const replacesEarlier = (trimmed, borrowed) => !borrowed && (!NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed));
 
 /**
  * The tag a bullet is filed under and the text after it: the first bracket that is a known
@@ -410,7 +411,8 @@ function resolveVerdict(lines) {
  * @param {string[]} [asides]  when given, a bullet that does not lead with a known category
  *   is appended here as `[category] description` and left out of the result
  * @param {number} [asideEnd]  only lines before this index can become asides
- * @param {(trimmed:string)=>boolean} [lead]  which bullets stay out of `asides`
+ * @param {(trimmed:string, borrowed:boolean)=>boolean} [lead]  which bullets stay out of `asides`; `borrowed`
+ *   says that the bullet took its text from a numbered line below it
  * @returns {ReviewCriticalIssue[]}
  */
 function resolveIssues(lines, asides, asideEnd = lines.length, lead = categoryLed) {
@@ -426,6 +428,7 @@ function resolveIssues(lines, asides, asideEnd = lines.length, lead = categoryLe
     if (!tag) continue;
     const category = tag.category;
     let description = tag.description;
+    let borrowed = false;
     if (!description) {
       for (let j = i + 1; j < lines.length; j++) {
         if (asides && at < asideEnd && j >= asideEnd) break; // a line that can be a note takes no text from past its range
@@ -437,10 +440,12 @@ function resolveIssues(lines, asides, asideEnd = lines.length, lead = categoryLe
         const numbered = NUMBERED_RE.test(nt);
         const own = numbered ? tagOf(nt) : null;
         const tagsOnly = !!own && !own.description;
-        const numberedText = numbered && (tagsOnly || !LEAD_CAT_RE.test(nt));
+        // The VERDICT line takes no numbered line that has a tag and text of its own: that is a blocker or a condition.
+        const numberedText = numbered && (tagsOnly || (SENTINEL_RE.test(trimmed) ? !own : !LEAD_CAT_RE.test(nt)));
         if ((BULLET_RE.test(nt) && !numberedText) || HEADING_RE.test(nt)) break;  // next bullet/heading -> stop
         if (SENTINEL_RE.test(nt) || VERDICT_WORD_RE.test(nt) || VERDICT_RE.test(nt)) break; // verdict line -> stop
         description = nt.replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
+        borrowed = numbered;
         if (!tagsOnly) i = j;                            // the line is used up: it is not a bullet of its own
         break;                                           // take the first usable continuation line
       }
@@ -449,7 +454,7 @@ function resolveIssues(lines, asides, asideEnd = lines.length, lead = categoryLe
     // Models often list their issues in the body and again after the VERDICT line; the
     // repeat must not double the issue count. Same category + normalized text = one issue.
     const key = `${category}\0${description.replace(/\s+/g, " ").toLowerCase()}`;
-    if (asides && at < asideEnd && !lead(trimmed)) {
+    if (asides && at < asideEnd && !lead(trimmed, borrowed)) {
       // Kept apart from `seen`: an aside must not make a later blocker with the same text a repeat.
       if (seen.has(key) || seenAsides.has(key)) continue;
       seenAsides.add(key);

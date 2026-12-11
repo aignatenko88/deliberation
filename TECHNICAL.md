@@ -126,7 +126,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   last `VERDICT:` line and drops the ones before it. A dashed bullet after that line always
   does this; a numbered line does it only when it leads with a tag (`1. [ops] ...`,
   `1. [P0] [bug] ...`; a markdown link is not a tag, whatever its label: `[ops](url)`, `[docs][ops]`, `[docs]: guide.md`; two brackets with no space between them are a link unless the first is a severity label, as in `1. [P0][security] ...`). A numbered line of prose that holds a
-  bracket (`1. See [docs] ...`) counts as a blocker and drops nothing. With no bullet after
+  bracket (`1. See [docs] ...`) counts as a blocker and drops nothing, and so does a bullet that takes its
+  text from a numbered line below it (`1. [ops]` then `2. Back up first`). With no bullet after
   that line that replaces the earlier ones, a verdict other than APPROVE keeps every
   bullet. An APPROVE then keeps every bullet after the `VERDICT:` line and, up to that
   line, only a bullet that leads with a known category (`- [ops] ...`,
@@ -179,7 +180,7 @@ bullet itself has none. A numbered item (`1. [ops] ...`, `2) [ops] ...`) is read
 a blocker or a `CONDITION:` in a numbered list is not lost. Under a category heading a numbered line is the
 description (`**[security]**` then `1. The token is logged`), unless it leads with a known category and has
 text of its own; a line taken as the description is not read again as a bullet, except one that holds a tag
-and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. A repeated issue (same category, same text ignoring case and whitespace)
+and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. The `VERDICT:` line itself never takes as its text a numbered line that has a tag and text of its own. A repeated issue (same category, same text ignoring case and whitespace)
 is kept once: models often list their issues in the body and again after the `VERDICT:` line, and the
 repeat must not inflate the issue count. An unparsed verdict stays `null` (treated as "not APPROVE"), so a parse miss
 never false-approves into convergence.
