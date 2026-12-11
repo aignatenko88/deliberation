@@ -172,7 +172,7 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
       html: `
 <p>${c('analyze')} reads the opt-in debug log and the session store and returns tuning advice. It writes nothing. Timing and agreement are reported side by side and are not joined.</p>
 <ul>
-<li>Timing: per-model p50, p95 and max latency over successful calls, mean tokens, error rate, reasoning effort. Needs ${c('debug.enabled')}.</li>
+<li>Timing: per-model p50, p95 and max latency over successful calls, mean tokens, cached share of prompt tokens, error rate, reasoning effort. Needs ${c('debug.enabled')}.</li>
 <li>Agreement: the verdict agreement rate per model, from the session store.</li>
 <li>Advice: drop a slow or redundant model from ${c('ask-all')}, lower a model's reasoning effort, change ${c('routing.maxFanout')}.</li>
 </ul>
