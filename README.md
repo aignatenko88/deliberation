@@ -118,7 +118,7 @@ Each run signs off one decision, such as "is this plan ready to start step 1?". 
 - In the last round the reviewer may approve on conditions. The result is then `CONVERGED WITH CONDITIONS` and lists each condition in the reviewer's words.
 - If they still disagree after the last round, the result is `unresolved`. It lists each open point with the reviewer's text, Claude's position and what you can decide.
 
-- GPT reads the repo itself, read-only, from Claude Code's current folder. Gemini sees only what Claude sends, so name the files that matter.
+- GPT reads the repo itself, read-only, from Claude Code's current folder. Gemini sees only the plan and the files Claude attaches. When it lacks a file it says so, and Claude attaches it in the next round. If you know which files matter, name them.
 - Keep secrets out of your requests. Do not run Deliberation in a folder that holds secrets in plain files.
 - Claude writes the final reply, and you decide.
 - Say "get consensus with all models" to ask every model in each round.
@@ -128,18 +128,20 @@ The single-shot commands (`/ask-gpt`, `/ask-gemini`, `/ask-grok`, `/ask-openrout
 
 ### Cost and data
 
-Costs for one consensus run on a five-line plan, measured on 2026-12-09:
+Costs measured on a five-line plan (2026-12-09) and on six review rounds of real plans and diffs (2026-12-11):
 
 | Part of the run | Cost |
 | --- | --- |
-| Claude | $3.51 for two rounds |
+| Claude | $3.51 for two rounds on the five-line plan |
 | GPT reviewer | No per-token bill. Calls count against your ChatGPT plan's Codex limits |
-| Gemini 4 Neon reviewer | $0.08 for two rounds, billed to the key's Google project |
+| Gemini 4 Neon reviewer | $0.21 to $0.55 for one review round of a real plan, billed to the key's Google project. $0.08 for two rounds on the five-line plan |
 
 - Claude Code estimated Claude's cost at API list prices. The run used `gpt-6.2-sol` on Claude Fable 5.1. With a Claude subscription, the tokens count against your usage limits instead.
 - With all three models (both GPT models and Gemini 4 Neon), Claude's part was $3.79 for two rounds and $4.00 for three.
 - Gemini's cost comes from repeating the same review with Gemini as the only reviewer. The two calls used 3,109 input tokens and 4,861 output tokens. On 2026-12-08, Google's list prices were $3.00 per 1M input tokens and $15.00 per 1M output tokens ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking accounted for about three quarters of the cost. Google bills it as output.
-- A run took three to five minutes.
+- On real plans, one Gemini review round used 7,000 to 76,000 input tokens, cost $0.44 on average and took 76 to 220 seconds. Five rounds would then cost about $1 to $2.75. That figure is one measured round times five, not a measured run.
+- About 70% of the cost of those rounds was thinking. Gemini 4 Neon thinks at level `high` unless told otherwise. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
+- A run on the five-line plan took three to five minutes.
 - Each figure comes from one run. A longer plan, attached files or more rounds cost more.
 
 What leaves your machine:
@@ -163,6 +165,8 @@ What leaves your machine:
 4. Quit Claude Code and start it from the new terminal. If you use the VS Code extension, quit VS Code completely first. Reloading the window keeps the old environment, so Gemini stays unavailable.
 
 Gemini then reviews when GPT cannot answer. To choose it yourself, say "get consensus with Gemini".
+
+Gemini cannot open your repo. Claude attaches the files the decision depends on (up to 20 files, 1 MiB in total). A review of a change needs the diff among them.
 
 For this setup, do not install or sign in to the Antigravity CLI (`agy`). Leave `providers.gemini.transport` at `api` in `~/.config/deliberation/config.json`. Section 6 of the [Antigravity terms](https://antigravity.google/terms) lists access through third-party tools as grounds to suspend the account.
 
