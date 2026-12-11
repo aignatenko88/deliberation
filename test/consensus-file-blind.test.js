@@ -122,6 +122,13 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   assert.deepEqual(verdictBullet.criticalIssues, [{ category: "ops", description: "backup exists" }], "the verdict line takes no text from the lines after it");
   const tilde = parse(["VERDICT: APPROVE", "**[security]**", "1. [ops] ~"]);
   assert.deepEqual(tilde.criticalIssues, [{ category: "security", description: "1. [ops]" }]);
+  const ownText = parse(["VERDICT: APPROVE", "- [security]", "1. CONDITION: [ops]", "a backup exists, before step 3"]);
+  assert.deepEqual(ownText.criticalIssues, [{ category: "security", description: "1. CONDITION: [ops]" }, { category: "ops", description: "a backup exists, before step 3" }], "a numbered line with a tag and no text keeps the text on the line below it");
+  for (const link of ["1. [docs][1] explains the fix", "1. [docs][ref] explains the fix", "1. [docs]: https://example.com/fix", "1. [docs](https://example.com/fix) explains it"]) {
+    const kept = parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", link]);
+    assert.equal(kept.criticalIssues[0].description, "the token is logged", `a link is not a tag: ${link}`);
+  }
+  assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [P0][security] the token is logged"]).criticalIssues.map((c) => c.category), ["security"]);
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });
