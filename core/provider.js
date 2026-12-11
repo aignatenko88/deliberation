@@ -212,7 +212,7 @@ const REVIEW_FALLBACK_CATEGORY = "ambiguity";
 // ("verdict as APPROVE" has the alpha word "as" between -> no match), so an
 // echoed instruction line cannot hijack the verdict.
 const VERDICT_RE = /\bverdict\b[^A-Za-z0-9]*\b(APPROVE|REJECT|REQUEST[_\s]CHANGES)\b/i;
-const BULLET_RE = /^([-*+•]|`?\[)/;
+const BULLET_RE = /^([-*+•]|\d+[.)]\s|`?\[)/;
 const BRACKET_CAT_RE = /\[\s*([A-Za-z_]+)\s*\]/g; // /g: consumed ONLY via matchAll (does not touch lastIndex); do NOT .exec()/.test() this
 
 // Verdict-line shapes (all anchored / bounded - no backtracking):
@@ -279,7 +279,7 @@ const MAX_NOTE_CHARS = 500;
 const MAX_NEEDS = 10;
 const MAX_NEED_CHARS = 300;
 // A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
-const LEAD_CAT_RE = /^(?:[-*+•]\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
+const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
 
 /**
  * Split a reply into the lines that may carry blockers, its NOTES block and its NEEDS block.
