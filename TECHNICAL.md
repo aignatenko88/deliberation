@@ -125,7 +125,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   bullets while they reason, so `parseReview` (`blockersOf`) takes the bullets after the
   last `VERDICT:` line and drops the ones before it. A dashed bullet after that line always
   does this; a numbered line does it only when it leads with a tag (`1. [ops] ...`,
-  `1. [P0] [bug] ...`; a markdown link is not a tag, whatever its label: `[ops](url)`, `[docs][ref]`, `[docs]: guide.md`). A numbered line of prose that holds a
+  `1. [P0] [bug] ...`; a markdown link is not a tag, whatever its label: `[ops](url)`, `[docs][ops]`, `[docs]: guide.md`; two brackets with no space between them are a link unless the first is a severity label, as in `1. [P0][security] ...`). A numbered line of prose that holds a
   bracket (`1. See [docs] ...`) counts as a blocker and drops nothing. With no bullet after
   that line that replaces the earlier ones, a verdict other than APPROVE keeps every
   bullet. An APPROVE then keeps every bullet after the `VERDICT:` line and, up to that

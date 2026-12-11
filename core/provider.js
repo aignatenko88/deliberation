@@ -282,16 +282,16 @@ const MAX_NEED_CHARS = 300;
 // A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
 const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
 // What follows the bracket of a markdown link, whatever its label: `[text](url)`, `[text][ref]`, `[text]: target`.
-const NOT_LINK = "(?![(\\[]|:\\s*\\S+\\s*(?:[\"'(].*)?$)";
-// A bullet that leads with a tag of its own and not with a link: any tag (`- [bug] ...`, `1. [P0] [bug] ...`), or
-// a known category, which may follow other brackets without a space (`1. [P0][security] ...`).
-const LEAD_TAG_RE = new RegExp("^(?:(?:[-*+•]|\\d+[.)])\\s*)?[*_`\\s]*(?:\\[[^\\][]{0,40}\\][*_`\\s]+){0,3}?\\[\\s*[A-Za-z_]+\\s*\\]" + NOT_LINK);
-const LEAD_CAT_TAG_RE = new RegExp(LEAD_CAT_RE.source + NOT_LINK, "i");
+const NOT_LINK = "(?![(\\[]|:\\s*(?:<[^>]*>|\\S+)\\s*(?:[\"'(].*)?$)";
+const SEVERITY = "(?:p\\d|s\\d|sev[- ]?\\d|blocker|critical|high|medium|low|major|minor)";
+// A bullet that leads with a tag of its own and not with a link (`- [bug] ...`, `1. [P0] [bug] ...`). Two brackets
+// with no space between them are a reference link, unless the first is a severity label (`1. [P0][security] ...`).
+const LEAD_TAG_RE = new RegExp("^(?:(?:[-*+•]|\\d+[.)])\\s*)?[*_`\\s]*(?:\\[[^\\][]{0,40}\\][*_`\\s]+|\\[\\s*" + SEVERITY + "\\s*\\][*_`\\s]*){0,3}?\\[\\s*[A-Za-z_]+\\s*\\]" + NOT_LINK, "i");
 /** @param {string} trimmed */
 const categoryLed = (trimmed) => LEAD_CAT_RE.test(trimmed);
 // After the VERDICT line a dashed bullet always opens the blocker list; a numbered line does only when it leads with a tag.
 /** @param {string} trimmed */
-const replacesEarlier = (trimmed) => !NUMBERED_RE.test(trimmed) || LEAD_CAT_TAG_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed);
+const replacesEarlier = (trimmed) => !NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed);
 
 /**
  * The tag a bullet is filed under and the text after it: the first bracket that is a known

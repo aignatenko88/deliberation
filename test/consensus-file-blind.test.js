@@ -124,11 +124,12 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   assert.deepEqual(tilde.criticalIssues, [{ category: "security", description: "1. [ops]" }]);
   const ownText = parse(["VERDICT: APPROVE", "- [security]", "1. CONDITION: [ops]", "a backup exists, before step 3"]);
   assert.deepEqual(ownText.criticalIssues, [{ category: "security", description: "1. CONDITION: [ops]" }, { category: "ops", description: "a backup exists, before step 3" }], "a numbered line with a tag and no text keeps the text on the line below it");
-  for (const link of ["1. [docs][1] explains the fix", "1. [docs][ref] explains the fix", "1. [docs]: https://example.com/fix", "1. [docs](https://example.com/fix) explains it", "1. [ops](https://example.com/runbook) has the steps", "1. [ops][runbook] has the steps", "1. [docs]: guide.md", "1. [ops]: docs/runbook.md 'Runbook'"]) {
+  for (const link of ["1. [docs][1] explains the fix", "1. [docs][ref] explains the fix", "1. [docs]: https://example.com/fix", "1. [docs](https://example.com/fix) explains it", "1. [ops](https://example.com/runbook) has the steps", "1. [ops][runbook] has the steps", "1. [docs]: guide.md", "1. [ops]: docs/runbook.md 'Runbook'", "1. [docs][ops] explains the fix", "1. [docs]: <my guide.md>", "1. [ops]: <docs/my runbook.md> 'Runbook'"]) {
     const kept = parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", link]);
     assert.equal(kept.criticalIssues[0].description, "the token is logged", `a link is not a tag: ${link}`);
   }
   assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [P0][security] the token is logged"]).criticalIssues.map((c) => c.category), ["security"]);
+  assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [sev1][ops] no rollback step"]).criticalIssues, [{ category: "ops", description: "no rollback step" }], "a severity label may stand directly before the tag");
   assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [bug]: the sum is wrong"]).criticalIssues, [{ category: "ambiguity", description: "the sum is wrong" }], "a tag with a colon and a sentence is not a link definition");
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
