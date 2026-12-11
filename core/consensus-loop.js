@@ -41,10 +41,55 @@ const VERDICTS = Object.freeze(["APPROVE", "REQUEST_CHANGES", "REJECT"]);
 const REVIEW_FORMAT_INSTRUCTION =
   "End with a line by itself in exactly this form (no markdown, token on the SAME line): VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT). Then list any critical issues, one per line as: - [category] description   where category is one of security, correctness, scope, ambiguity, performance, ops.";
 
+// Decision mode: a loop started with a `frame`. Its replies separate blockers from notes,
+// and its last round may end in an approval with conditions. A loop without a frame keeps
+// the prompts and rules above, byte for byte.
+const BLOCKER_FORMAT =
+  "End with a line by itself in exactly this form (no markdown, token on the SAME line): VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT). Then list the blockers, one per line as: - [category] description   where category is one of security, correctness, scope, ambiguity, performance, ops. A blocker is a point that makes the decision above wrong or unsafe unless it is fixed first. With a blocker the verdict cannot be APPROVE.";
+const NOTES_FORMAT =
+  "Then write NOTES: on a line by itself and list every other point under it, one per line as: - text   Notes never block.";
+const DECISION_FORMAT_INSTRUCTION = `${BLOCKER_FORMAT} ${NOTES_FORMAT}`;
+const CLOSING_FORMAT_INSTRUCTION =
+  `${BLOCKER_FORMAT} One exception, in this closing round only: a blocker that can be met while the plan is carried out, before a step you name, may be a condition. Write it as: - [category] CONDITION: what must be true, before which step   and keep VERDICT: APPROVE. Use REQUEST_CHANGES or REJECT only for a blocker that cannot be a condition. ${NOTES_FORMAT}`;
+const DEFAULT_DECISION = "Is this plan safe and complete enough to start its first step?";
+const DEFAULT_BAR = "Block only on a point that makes this decision wrong or unsafe unless it is fixed first. Everything else is a note.";
+const FRAME_FIELD_MAX = 2000;
+const LEDGER_PROMPT_MAX = 6000;
+const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
+const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
+// From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
+const STALL_FROM_ROUND = 3;
+
 /**
  * @typedef {Object} CriticalIssue
  * @property {("security"|"correctness"|"scope"|"ambiguity"|"performance"|"ops")} category
  * @property {string} description
+ * @property {string} [id]  ledger id (decision mode)
+ * @property {boolean} [condition]  a `CONDITION:` line of the closing round
+ */
+
+/**
+ * The decision a loop signs off, written by the plan's author.
+ * @typedef {Object} Frame
+ * @property {string} decision
+ * @property {string} bar  what blocks
+ * @property {string} outOfScope  "" when none
+ */
+
+/**
+ * One blocker and what became of it.
+ * @typedef {Object} LedgerEntry
+ * @property {string} id  `R<round>-<n>`
+ * @property {number} round
+ * @property {string} source
+ * @property {boolean} fromPeer  false for a point the arbiter added itself
+ * @property {CriticalIssue["category"]} category
+ * @property {string} description
+ * @property {(("accept"|"dismiss"|"defer"|"condition")|null)} action
+ * @property {string} [reason]
+ * @property {string} [change]  the one-line change that answered an accepted blocker
+ * @property {boolean} [condition]
+ * @property {string} [reopens]  id of the earlier blocker this one raises again
  */
 
 /**
@@ -56,6 +101,7 @@ const REVIEW_FORMAT_INSTRUCTION =
  * @property {string} [errorKind]
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
+ * @property {string[]} [notes]
  * @property {any} [envelope]
  * @property {number} [ms]
  */
@@ -67,8 +113,9 @@ const REVIEW_FORMAT_INSTRUCTION =
  * @property {string} source
  * @property {("security"|"correctness"|"scope"|"ambiguity"|"performance"|"ops")} category
  * @property {string} description
- * @property {("accept"|"dismiss"|"defer")} action
+ * @property {("accept"|"dismiss"|"defer"|"condition")} action  `condition` only in decision mode
  * @property {string} [reason]
+ * @property {string} [id]  ledger id of the blocker this decides (decision mode)
  */
 
 /**
@@ -105,6 +152,12 @@ const REVIEW_FORMAT_INSTRUCTION =
  * @property {RoundRecord[]} history
  * @property {Record<string, number>} [errorStreak]  consecutive failed rounds per peer
  *   `source`. Drives the circuit breaker; reset to 0 by any valid non-error result.
+ * @property {Frame} [frame]  present = decision mode
+ * @property {LedgerEntry[]} [ledger]
+ * @property {{round:number, source:string, text:string}[]} [notes]
+ * @property {boolean} [closing]  this round is the last: conditions allowed, no revision after it
+ * @property {number} [reviewedRound]  the last round a peer answered
+ * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
  */
 
 /** Throw a clear status-guard error so a driver can recover (expected vs got). */
@@ -115,7 +168,31 @@ function assertStatus(/** @type {LoopState} */ state, /** @type {string} */ expe
 }
 
 /**
- * @param {{plan:string, maxRounds?:number, quorumFloor?:number, expert?:string, arbiterMode?:("host"|"provider")}} opts
+ * @param {unknown} v
+ * @param {string} fallback
+ * @returns {string}
+ */
+function frameField(v, fallback) {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (!s) return fallback;
+  return s.length <= FRAME_FIELD_MAX ? s : `${s.slice(0, FRAME_FIELD_MAX)}...`;
+}
+
+/**
+ * @param {{decision?:unknown, bar?:unknown, outOfScope?:unknown}} raw
+ * @returns {Frame}
+ */
+function normalizeFrame(raw) {
+  return {
+    decision: frameField(raw.decision, DEFAULT_DECISION),
+    bar: frameField(raw.bar, DEFAULT_BAR),
+    outOfScope: frameField(raw.outOfScope, ""),
+  };
+}
+
+/**
+ * @param {{plan:string, maxRounds?:number, quorumFloor?:number, expert?:string, arbiterMode?:("host"|"provider"), frame?:{decision?:unknown, bar?:unknown, outOfScope?:unknown}}} opts
+ *   `frame` (even an empty object) turns decision mode on.
  * @returns {LoopState}
  */
 function initConsensusLoop(opts) {
@@ -139,6 +216,9 @@ function initConsensusLoop(opts) {
     hostVerdict: null,
     history: [],
     errorStreak: {},
+    ...(opts.frame && typeof opts.frame === "object"
+      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], closing: maxRounds === 1, reviewedRound: 0 }
+      : {}),
   };
 }
 
@@ -221,6 +301,7 @@ function buildRoundDigest(record) {
  */
 function prepareRound(state) {
   assertStatus(state, "await_blind", "prepareRound");
+  if (state.frame) return prepareDecisionRound(state);
   const hist = state.history || [];
   const recent = hist.slice(-2).map((r) => buildRoundDigest(r));
   const older = hist.slice(0, -2).map((r) => {
@@ -245,6 +326,94 @@ function prepareRound(state) {
     "Give your own independent verdict BEFORE seeing peer opinions.",
     REVIEW_FORMAT_INSTRUCTION,
   ].join("\n\n");
+  return { peerPrompt, blindPrompt };
+}
+
+/**
+ * What became of a blocker, as one phrase.
+ * @param {LedgerEntry} e
+ * @param {number} max  character limit for the reason or change
+ * @returns {string}
+ */
+function ledgerOutcome(e, max) {
+  if (e.action === "accept") return e.change ? `accepted; answered: ${sanitizeDesc(e.change, max)}` : "accepted";
+  if (e.action === "dismiss") return `dismissed: ${sanitizeDesc(e.reason || "", max)}`;
+  if (e.action === "defer") return `deferred: ${sanitizeDesc(e.reason || "", max)}`;
+  if (e.action === "condition") return "kept as a condition of approval";
+  return "no decision recorded";
+}
+
+/**
+ * @param {LedgerEntry} e
+ * @param {number} descMax
+ * @param {number} outcomeMax
+ * @returns {string}
+ */
+function ledgerLine(e, descMax, outcomeMax) {
+  return `- ${e.id} [${e.category}] ${e.source}: ${sanitizeDesc(e.description, descMax)} -> ${ledgerOutcome(e, outcomeMax)}`;
+}
+
+/**
+ * The whole ledger for a prompt, within LEDGER_PROMPT_MAX characters. Over the limit, the
+ * oldest entries are shortened first, then dropped behind a count line.
+ * @param {LedgerEntry[]} ledger
+ * @returns {string}
+ */
+function renderLedger(ledger) {
+  const lines = ledger.map((e) => ledgerLine(e, 600, 400));
+  const size = () => lines.reduce((n, l) => n + l.length + 1, 0);
+  for (let i = 0; i < ledger.length && size() > LEDGER_PROMPT_MAX; i++) lines[i] = ledgerLine(ledger[i], 120, 80);
+  let dropped = 0;
+  while (lines.length > 1 && size() > LEDGER_PROMPT_MAX) { lines.shift(); dropped++; }
+  return (dropped ? [`(${dropped} earlier blockers are not shown)`] : []).concat(lines).join("\n");
+}
+
+/**
+ * The round's prompts in decision mode: the frame, every blocker so far with its outcome,
+ * then the plan.
+ * @param {LoopState} state
+ * @returns {{peerPrompt:string, blindPrompt:string}}
+ */
+function prepareDecisionRound(state) {
+  const frame = /** @type {Frame} */ (state.frame);
+  const ledger = state.ledger || [];
+  const rounds = (state.history || []).map((r) => {
+    const v = (r.hostVerdict && r.hostVerdict.verdict) || r.verdict || null;
+    return `Round ${r.round}${v ? ` (${v})` : ""}: ${r.diffSummary || "revised"}`;
+  });
+  const header = `Round ${state.round} of ${state.maxRounds}.${state.closing ? " This is the closing round: the last one. No revision follows it." : ""}`;
+  const frameBlock = [
+    `## Decision to sign off\n${frame.decision}`,
+    `## What blocks\n${frame.bar}`,
+    frame.outOfScope ? `## Out of scope\n${frame.outOfScope}` : "",
+  ].filter(Boolean).join("\n\n");
+  const ledgerBlock = ledger.length ? `## Blockers so far\n${renderLedger(ledger)}` : "";
+  const plan = `## Plan under review\n${state.currentPlan}`;
+  const format = state.closing ? CLOSING_FORMAT_INSTRUCTION : DECISION_FORMAT_INSTRUCTION;
+  const ask = "Review the plan against the decision above. Judge whether that decision can be signed off, not whether the plan is complete in every detail.";
+  const peerPrompt = [
+    header,
+    rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
+    frameBlock,
+    "The plan's author wrote this frame. You may block on the frame itself: a bar that hides a real risk, or a decision that is not the one this plan needs.",
+    ledgerBlock,
+    ledger.length
+      ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its line with its id, for example: - [ops] R1-2: still open because ...   Then raise a new blocker only if it meets \"What blocks\"."
+      : "",
+    plan,
+    ask,
+    format,
+  ].filter(Boolean).join("\n\n");
+  const blindPrompt = [
+    header,
+    rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
+    frameBlock,
+    ledgerBlock,
+    plan,
+    ask,
+    "Give your own independent verdict BEFORE seeing peer opinions.",
+    format,
+  ].filter(Boolean).join("\n\n");
   return { peerPrompt, blindPrompt };
 }
 
@@ -312,10 +481,55 @@ function addOpinions(state, results) {
         criticalIssues: Array.isArray(r.criticalIssues) ? r.criticalIssues.map((ci) => ({ ...ci })) : [],
       }))
     : [];
+  if (state.frame) return addDecisionOpinions(state, owned);
   return {
     ...state,
     results: owned,
     errorStreak: updateErrorStreak(state.errorStreak, owned),
+    status: "await_adjudication",
+  };
+}
+
+/**
+ * Decision mode: give every blocker of a responding peer a ledger id, mark the closing
+ * round's `CONDITION:` lines, and keep the notes.
+ * @param {LoopState} state
+ * @param {ReviewResult[]} owned  already copied by addOpinions
+ * @returns {LoopState}
+ */
+function addDecisionOpinions(state, owned) {
+  const ledger = (state.ledger || []).slice();
+  const known = new Set(ledger.map((e) => e.id));
+  const notes = (state.notes || []).slice();
+  let n = ledger.filter((e) => e.round === state.round).length;
+  const results = owned.map((r) => {
+    if (r.isError || !VERDICTS.includes(/** @type {any} */ (r.verdict))) return r;
+    for (const text of Array.isArray(r.notes) ? r.notes : []) {
+      if (typeof text === "string" && text.trim()) notes.push({ round: state.round, source: r.source, text: text.trim() });
+    }
+    const criticalIssues = r.criticalIssues.map((ci) => {
+      const raw = typeof ci.description === "string" ? ci.description : "";
+      const condition = !!state.closing && CONDITION_RE.test(raw);
+      const description = condition ? raw.replace(CONDITION_RE, "").trim() || raw : raw;
+      const again = description.match(LEDGER_ID_RE);
+      const id = `R${state.round}-${++n}`;
+      ledger.push({
+        id, round: state.round, source: r.source, fromPeer: true, category: ci.category, description, action: null,
+        ...(condition ? { condition: true } : {}),
+        ...(again && known.has(again[1]) ? { reopens: again[1] } : {}),
+      });
+      return { ...ci, description, id, ...(condition ? { condition: true } : {}) };
+    });
+    return { ...r, criticalIssues };
+  });
+  return {
+    ...state,
+    results,
+    ledger,
+    notes,
+    reviewedRound: state.round,
+    planReviewed: results.some((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))),
+    errorStreak: updateErrorStreak(state.errorStreak, results),
     status: "await_adjudication",
   };
 }
@@ -343,9 +557,71 @@ function submitAdjudication(state, adj) {
       throw new Error(`submitAdjudication: decision at index ${i} (${d.action}) requires a non-empty reason`);
     }
   });
+  if (state.frame) return submitDecisionAdjudication(state, adj.verdict, decisions);
   const next = { ...state, hostVerdict: { verdict: adj.verdict }, decisions };
   const { converged } = checkConvergence(next);
   return { ...next, status: converged ? "converged" : "await_revision" };
+}
+
+const CATEGORIES = Object.freeze(["security", "correctness", "scope", "ambiguity", "performance", "ops"]);
+const LEDGER_ACTIONS = Object.freeze(["accept", "dismiss", "defer", "condition"]);
+
+/** @param {unknown} s @returns {string} */
+function normText(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim().toLowerCase(); }
+
+/**
+ * Decision mode: write each decision onto its ledger entry (by `id`, else by source and
+ * text; a point with no entry is the arbiter's own and gets a new id), then evaluate. A
+ * closing round that does not converge ends `unresolved`: no revision follows it.
+ * THROWS on an `id` that is not a blocker of this round, and on a `condition` decision
+ * for anything but a `CONDITION:` line of the closing round.
+ * @param {LoopState} state
+ * @param {("APPROVE"|"REQUEST_CHANGES"|"REJECT")} verdict
+ * @param {Decision[]} decisions  already copied and reason-checked
+ * @returns {LoopState}
+ */
+function submitDecisionAdjudication(state, verdict, decisions) {
+  const ledger = (state.ledger || []).map((e) => ({ ...e }));
+  const mine = ledger.filter((e) => e.round === state.round);
+  let n = mine.length;
+  decisions.forEach((d, i) => {
+    /** @type {LedgerEntry|undefined} */
+    let entry;
+    if (typeof d.id === "string" && d.id) {
+      entry = mine.find((e) => e.id === d.id);
+      if (!entry) throw new Error(`submitAdjudication: decision at index ${i} names id '${d.id}', which is not a blocker of round ${state.round}`);
+    } else {
+      entry = mine.find((e) => e.action === null && e.source === d.source && normText(e.description) === normText(d.description));
+    }
+    if (d.action === "condition" && !(entry && entry.condition)) {
+      throw new Error(`submitAdjudication: decision at index ${i} (condition) must name the id of a CONDITION line from the closing round`);
+    }
+    if (!entry) {
+      entry = {
+        id: `R${state.round}-${++n}`, round: state.round, source: typeof d.source === "string" && d.source ? d.source : "arbiter", fromPeer: false,
+        category: CATEGORIES.includes(d.category) ? d.category : "ambiguity",
+        description: typeof d.description === "string" ? d.description : "", action: null,
+      };
+      ledger.push(entry);
+      mine.push(entry);
+    }
+    if (LEDGER_ACTIONS.includes(d.action)) entry.action = d.action;
+    if (typeof d.reason === "string" && d.reason.trim()) entry.reason = d.reason.trim();
+  });
+  const next = { ...state, hostVerdict: { verdict }, decisions, ledger };
+  const { converged } = checkConvergence(next);
+  return { ...next, status: converged ? "converged" : state.closing ? "unresolved" : "await_revision" };
+}
+
+/**
+ * Decision mode: an APPROVE that still carries a blocker contradicts itself and counts as
+ * REQUEST_CHANGES. A `CONDITION:` line of the closing round is not a blocker.
+ * @param {ReviewResult} r
+ * @returns {ReviewResult["verdict"]}
+ */
+function effectiveVerdict(r) {
+  if (r.verdict === "APPROVE" && (r.criticalIssues || []).some((ci) => !ci.condition)) return "REQUEST_CHANGES";
+  return r.verdict;
 }
 
 /**
@@ -361,6 +637,10 @@ function submitAdjudication(state, adj) {
  * are advisory (the peer itself deemed them non-blocking by approving); they do
  * not block convergence unless the host adjudicates one as `accept`. Any
  * non-"APPROVE" / null / malformed verdict fails closed (no convergence).
+ *
+ * Decision mode (a loop with a `frame`) is stricter: a peer APPROVE that carries a blocker
+ * counts as REQUEST_CHANGES whatever the host decides about it, and every `CONDITION:`
+ * line of the closing round must have a `condition` decision.
  * @param {LoopState} state
  * @returns {{converged:boolean, verdict:("APPROVE"|"REQUEST_CHANGES"), nextAction:("finalize"|"revise"), quorumMet:boolean}}
  */
@@ -371,11 +651,14 @@ function checkConvergence(state) {
     ? /** @type {number} */ (state.quorumFloor)
     : DEFAULT_QUORUM_FLOOR;
   const quorumMet = responding.length >= quorumFloor;
-  const everyApprove = responding.length > 0 && responding.every((r) => r.verdict === "APPROVE");
+  const decisionMode = !!state.frame;
+  const everyApprove = responding.length > 0 && responding.every((r) => (decisionMode ? effectiveVerdict(r) : r.verdict) === "APPROVE");
   const anyReject = responding.some((r) => r.verdict === "REJECT");
   const acceptedCritical = (state.decisions || []).filter((d) => d.action === "accept").length;
   const hostApprove = !!(state.hostVerdict && state.hostVerdict.verdict === "APPROVE");
-  const converged = quorumMet && everyApprove && !anyReject && acceptedCritical === 0 && hostApprove;
+  const conditionsKept = !decisionMode
+    || (state.ledger || []).filter((e) => e.round === state.round && e.condition).every((e) => e.action === "condition");
+  const converged = quorumMet && everyApprove && !anyReject && acceptedCritical === 0 && hostApprove && conditionsKept;
   return {
     converged,
     verdict: converged ? "APPROVE" : "REQUEST_CHANGES",
@@ -390,11 +673,27 @@ function checkConvergence(state) {
  * @param {LoopState} state
  * @param {string} revisedPlan
  * @param {string} [diffSummary]
+ * @param {{closing?:boolean, answers?:{id:string, change:string}[]}} [opts]  decision mode only:
+ *   `closing` makes the next round the closing round; `answers` gives the change that answers
+ *   each accepted blocker (default: the diff summary)
  * @returns {LoopState}
  */
-function submitRevision(state, revisedPlan, diffSummary) {
+function submitRevision(state, revisedPlan, diffSummary, opts) {
   assertStatus(state, "await_revision", "submitRevision");
   const diff = (diffSummary && diffSummary.trim()) || summarizePlanDiff(state.currentPlan, revisedPlan);
+  /** @type {Partial<LoopState>} */
+  let decision = {};
+  if (state.frame) {
+    const answers = new Map();
+    for (const a of opts && Array.isArray(opts.answers) ? opts.answers : []) {
+      if (a && typeof a.id === "string" && typeof a.change === "string" && a.change.trim()) answers.set(a.id, a.change.trim());
+    }
+    decision = {
+      ledger: (state.ledger || []).map((e) => (e.round === state.round && e.action === "accept" ? { ...e, change: answers.get(e.id) || diff } : e)),
+      closing: !!(opts && opts.closing === true) || state.round + 1 >= state.maxRounds,
+      planReviewed: revisedPlan === state.currentPlan && !!state.planReviewed,
+    };
+  }
   /** @type {RoundRecord} */
   const record = {
     round: state.round,
@@ -411,10 +710,11 @@ function submitRevision(state, revisedPlan, diffSummary) {
     // final report shows the host's LAST revision (authored in response to this
     // round's dissent), not the stale plan that was reviewed. The reviewed plan is
     // preserved in the just-pushed history record.
-    return { ...state, history, currentPlan: revisedPlan, status: "unresolved" };
+    return { ...state, ...decision, history, currentPlan: revisedPlan, status: "unresolved" };
   }
   return {
     ...state,
+    ...decision,
     history,
     round: state.round + 1,
     currentPlan: revisedPlan,
@@ -429,10 +729,11 @@ function submitRevision(state, revisedPlan, diffSummary) {
 /**
  * Produce the final report + confidence label. Confidence by the round the loop
  * settled in: 1 = high, 2-3 = medium, 4-5 = low; an unresolved loop = none.
- * @param {Pick<LoopState,"status"|"round"|"history"|"currentPlan">} state
- * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none")}}
+ * @param {Pick<LoopState,"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"reviewedRound"|"planReviewed">} state
+ * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
  */
 function finalize(state) {
+  if (state.frame) return finalizeDecision(state);
   const confidence = state.status === "converged"
     ? (state.round === 1 ? "high" : state.round <= 3 ? "medium" : "low")
     : "none";
@@ -445,6 +746,73 @@ function finalize(state) {
     `**Final plan**:\n${state.currentPlan}`,
   ].join("\n\n");
   return { finalReport, confidence };
+}
+
+/**
+ * The arbiter's side of an open blocker, for the unresolved report.
+ * @param {LedgerEntry} e
+ * @returns {string}
+ */
+function arbiterPosition(e) {
+  if (e.action === "accept") {
+    if (e.change) return `accepted; answer not reviewed: ${sanitizeDesc(e.change, 400)}`;
+    return e.reason ? `accepted; proposed, not reviewed: ${sanitizeDesc(e.reason, 400)}` : "accepted";
+  }
+  return ledgerOutcome(e, 400);
+}
+
+/**
+ * Decision mode report, written by the engine from the ledger: the frame, the plan, the
+ * conditions of approval, the blockers still open with both sides, the settled ones, the notes.
+ * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"reviewedRound"|"planReviewed">} state
+ * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[]}}
+ */
+function finalizeDecision(state) {
+  const frame = /** @type {Frame} */ (state.frame);
+  const ledger = state.ledger || [];
+  const notes = state.notes || [];
+  const converged = state.status === "converged";
+  const last = state.reviewedRound || 0;
+  const conditions = converged ? ledger.filter((e) => e.round === last && e.action === "condition") : [];
+  const openBlockers = converged ? [] : ledger.filter((e) => e.round === last && (e.fromPeer || e.action === "accept"));
+  const shown = new Set(conditions.concat(openBlockers).map((e) => e.id));
+  const settled = ledger.filter((e) => !shown.has(e.id));
+  const byRound = state.round === 1 ? "high" : state.round <= 3 ? "medium" : "low";
+  const confidence = converged ? (conditions.length ? "low" : byRound) : "none";
+  const outcome = !converged
+    ? `UNRESOLVED after ${state.round} round(s)`
+    : conditions.length
+      ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
+      : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
+  const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
+  const finalReport = [
+    "## Consensus result",
+    `**Outcome**: ${outcome}`,
+    [`**Decision**: ${frame.decision}`, `**What blocks**: ${frame.bar}`, frame.outOfScope ? `**Out of scope**: ${frame.outOfScope}` : ""].filter(Boolean).join("\n"),
+    `**Final plan**${state.planReviewed ? "" : " (no reviewer saw this version)"}:\n${state.currentPlan}`,
+    conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
+    openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
+    settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",
+    notes.length ? `**Notes** (${notes.length}):\n${notes.slice(0, 40).map((x) => `- ${x.source} (R${x.round}): ${sanitizeDesc(x.text, 500)}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+  return { finalReport, confidence, conditions, openBlockers };
+}
+
+/**
+ * Decision mode: peer blockers per reviewed round, and whether the loop has stalled: a late
+ * round that brings no fewer new blockers than round 1 and raises none of the earlier ones again.
+ * @param {Pick<LoopState,"ledger"|"reviewedRound">} state
+ * @returns {{blockersPerRound:number[], stalled:boolean}}
+ */
+function progress(state) {
+  const ledger = state.ledger || [];
+  const last = state.reviewedRound || 0;
+  /** @type {number[]} */
+  const blockersPerRound = [];
+  for (let r = 1; r <= last; r++) blockersPerRound.push(ledger.filter((e) => e.round === r && e.fromPeer && !e.condition).length);
+  const repeats = ledger.some((e) => e.round === last && e.reopens);
+  const stalled = last >= STALL_FROM_ROUND && blockersPerRound[0] > 0 && blockersPerRound[last - 1] >= blockersPerRound[0] && !repeats;
+  return { blockersPerRound, stalled };
 }
 
 /**
@@ -479,4 +847,8 @@ module.exports = {
   finalize,
   summarizePlanDiff,
   buildRoundDigest,
+  progress,
+  effectiveVerdict,
+  DEFAULT_DECISION,
+  DEFAULT_BAR,
 };

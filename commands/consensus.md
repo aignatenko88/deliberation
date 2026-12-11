@@ -24,6 +24,11 @@ A run is Claude plus ONE external voice: a GPT model when one can answer, otherw
 (Setup step 4 picks it). The whole configured panel runs when the user asks for it, or when
 neither of the two can answer.
 
+A run signs off ONE decision. You state it at `init` together with what blocks it (Setup
+step 5). The reviewer separates blockers from notes, every blocker gets an id that follows
+it through the rounds, and the last round is a closing round: it ends the run as agreed,
+agreed with the reviewer's conditions, or unresolved with the open points listed.
+
 ## Input
 
 Plan, design, spec, or proposal to refine: $ARGUMENTS
@@ -49,17 +54,19 @@ the next action:
 
 | Action | You supply | Engine returns | Next |
 |--------|-----------|----------------|------|
-| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them) | `sessionId`, `status: await_blind`, `round`, `blindPrompt` | write blind, `record_blind` |
+| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt` | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `opinions[]` (per-voice `{source, isError, message?, verdict, criticalIssues, sawFiles, fileNotes?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential); or a terminal `status: unresolved` + `stopReason` | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` | `converged: true` + `finalReport` + `confidence`, OR `status: await_revision` | done, OR revise |
-| `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary` | `status: await_blind` (next round), OR `status: unresolved` + `finalReport` (hit the cap) | next round, OR done |
+| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential); or a terminal `status: unresolved` + `stopReason` | adjudicate, `submit_adjudication` |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]` | done, OR revise, OR done |
+| `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true` | `status: await_blind` (next round) + `closing` | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
-read needed), authors the per-round blind/peer prompts, parses each reviewer's verdict +
-categorized critical issues, counts rounds, enforces the configurable max-rounds cap
-(`consensus.maxRounds`, default 5), evaluates convergence, and computes the confidence
-label. Do NOT re-implement any of that here.
+read needed), authors the per-round blind/peer prompts (the frame, every blocker so far
+with its outcome, the plan), parses each reviewer's verdict, blockers and notes, keeps the
+ledger of blockers, counts rounds, enforces the configurable max-rounds cap
+(`consensus.maxRounds`, default 5; the round at the cap is the closing round), evaluates
+convergence, computes the confidence label and writes the final report. Do NOT
+re-implement any of that here.
 
 ## Workflow
 
@@ -139,7 +146,26 @@ label. Do NOT re-implement any of that here.
    ```
    /consensus: panel = Claude + codex (gpt-6.2-astra) - complex: data migration
    ```
-5. Print:
+5. **Frame the decision.** A reviewer that is asked to "review the plan" finds new points
+   in every round and never approves. Before `init`, write three short texts:
+   - `decision`: the ONE question this run signs off, answerable with yes or no. Tie it
+     to the next action: "Is this plan ready to start step 1?", "Is this diff safe to
+     merge?". Not "is this plan good".
+   - `bar`: what blocks that decision, in one or two sentences, and where the rest gets
+     settled ("naming and test lists are settled in the pull request").
+   - `outOfScope`: what this run does not decide. Leave it out when there is nothing.
+
+   When the user stated the decision or what blocks it, use their words.
+   The reviewer sees all three in every round and is told that you wrote them and that it
+   may block on the frame itself, so write a bar you would accept from someone else. When
+   the plan is too broad for one decision (several systems, or design and build at once),
+   say so and pick the first decision. Print the frame:
+   ```
+   /consensus: decision = [decision]
+   /consensus: blocks = [bar]
+   /consensus: out of scope = [outOfScope, or "nothing"]
+   ```
+6. Print:
    ```
    /consensus: starting consensus loop (engine-driven, expert=[expert])
    ```
@@ -148,14 +174,17 @@ label. Do NOT re-implement any of that here.
 
 Call `consensus-step` with `action: "init"`:
 ```
-mcp__deliberation__consensus-step({ action: "init", prompt: "$ARGUMENTS", expert: "[expert]", cwd: "[cwd]", voices: ["[voice]"], files: [{ path: "docs/plan.md" }, { path: "src/server.js" }] })
+mcp__deliberation__consensus-step({ action: "init", prompt: "$ARGUMENTS", decision: "[decision]", bar: "[what blocks]", outOfScope: "[out of scope]", expert: "[expert]", cwd: "[cwd]", voices: ["[voice]"], files: [{ path: "docs/plan.md" }, { path: "src/server.js" }] })
 ```
 `voices` is the one name from Setup step 4; leave it out only for a whole-panel run. An
 `error` of `voices-unavailable` lists the names that can answer in `available`: pick again
 from those by the step 4 rule and call `init` once more.
 `files` is optional: pass the artifact under review and its sources (see "Files under
 review" below); leave it out for a purely conceptual question.
-It returns `sessionId`, `status: "await_blind"`, `round: 1`, and `blindPrompt`. Carry the
+`decision`, `bar` and `outOfScope` are the frame from Setup step 5. Keep the plan itself
+in `prompt` (or in `files`), not in the frame.
+It returns `sessionId`, `status: "await_blind"`, `round: 1`, `maxRounds`, `closing`, the
+`frame` as the engine stored it, and `blindPrompt`. Carry the
 `sessionId` through every later call. If it returns an `error` (e.g. `session-expired` on
 a later call), report it and stop - the in-memory state was lost; re-run from `init`.
 
@@ -168,9 +197,11 @@ assume a fixed count. **If any call returns an `error`** (e.g. `session-expired`
 in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running from
 `init`.
 
-1. **Print the round header** using the returned `round`:
+1. **Print the round header** using the returned `round`. When the response that opened
+   the round has `closing: true`, this is the closing round: say so in the header.
    ```
    --- Round R ---
+   --- Round R (closing round) ---
    ```
 
 2. **Commit the blind verdict BEFORE revealing the panel.** In a message of its OWN,
@@ -180,12 +211,13 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    shape so it is comparable to the panel:
    ```
    **Verdict**: APPROVE | REQUEST CHANGES | REJECT
-   **Critical issues** (must-fix; empty = none):
+   **Critical issues** (blockers by the frame's bar; empty = none):
      - `[category]` issue
    **One-line bottom line**: [single sentence]
    ```
    `[category]` is one of: `security`, `correctness`, `scope`, `ambiguity`,
-   `performance`, `ops`. Print:
+   `performance`, `ops`. Judge the decision in the frame, by its bar: a point that does
+   not block that decision is not a critical issue. Print:
    ```
    Claude blind (R{R}): APPROVE | REQUEST CHANGES | REJECT (N critical)
    ```
@@ -221,6 +253,11 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    per voice (`message` only on an errored voice, bounded plain text; `excerpt` only on a
    non-APPROVE voice whose reply had no `[category]` bullets: the first and last 600
    characters of its text, so you can still turn its objection into a decision). `source` is `codex`, `gemini`, `grok`, or `openrouter:<alias>`.
+   Each entry of `criticalIssues` is a BLOCKER `{ id, category, description, condition? }`:
+   `id` (`R2-1`) is its ledger id, which you pass back in your decision. A voice may also
+   carry `notes[]`: points it does not block on. `countsAs: "REQUEST_CHANGES"` marks an
+   APPROVE that still lists a blocker: it contradicts itself, and the engine counts it as
+   a request for changes whatever you decide about that blocker.
    - On **round 1 only**, print the panel block (one line per voice from `opinions[]`),
      showing the real reasoning effort - `reasoningEffort` for the HTTP voices (Grok,
      OpenRouter), or `n/a (CLI)` when it is `null` (Codex, Gemini have no such knob):
@@ -235,10 +272,14 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`
    - Print a status line per voice (`isError: true` -> ERRORED, excluded from the bar):
      ```
-     codex (R{R}): APPROVE
-     gemini (R{R}): REQUEST CHANGES (3 critical)
+     codex (R{R}): APPROVE (2 notes)
+     gemini (R{R}): REQUEST CHANGES (3 blockers, 1 note)
+     codex:sol (R{R}): APPROVE WITH CONDITIONS (2 conditions)
      grok (R{R}): ERRORED (missing-auth)
      ```
+     Leave the counts out when they are zero. `APPROVE WITH CONDITIONS` is an APPROVE in
+     the closing round whose blockers all have `condition: true`. For a voice with
+     `countsAs`, print `APPROVE, counted as REQUEST CHANGES (1 blocker)`.
      An ERRORED codex voice whose `message` carries a login link and one-time code has no
      ChatGPT login yet; Deliberation started `codex login --device-auth`. Print that message
      in full under its status line: once the user approves, GPT joins from the next round.
@@ -250,7 +291,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      voice from `providers`, by the order of Setup step 4: another GPT voice (not a
      `codex` one when the error is a missing login), otherwise `gemini`. Print
      `Switching to <name>: <first voice> did not answer.`, call `init` again with the same
-     `prompt`, `expert`, `cwd` and `files` and the new `voices`, record the SAME blind
+     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd` and `files` and the
+     new `voices`, record the SAME blind
      verdict (you have seen no review), and dispatch. Do NOT start over when
      `workspaceMutated[]` names the errored voice: the files may have changed under your
      blind verdict, so report it and stop. With no different voice to switch to, or when
@@ -317,15 +359,26 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    `init` `prompt` are the only ways to give file-blind voices repo context.
 
 5. **Adjudicate (the arbiter role).** Build the issue pool from every RESPONDING voice's
-   `criticalIssues` PLUS any critical issue from your own blind verdict. For EACH issue
-   record a decision WITH a one-line reason:
-   - `accept` - real problem; it will be fixed in the revision.
+   `criticalIssues` (its blockers) PLUS any critical issue from your own blind verdict.
+   `notes[]` are not adjudicated: read them, use what helps, and they appear in the final
+   report. For EACH blocker record a decision WITH a one-line reason, and pass the
+   blocker's `id` (leave `id` out only for a point of your own):
+   - `accept` - it meets the frame's bar: the decision would be wrong or unsafe unless
+     this is fixed first. It will be fixed in the revision.
    - `dismiss` - false positive or already handled; reason REQUIRED (this includes walking
      back one of your OWN blind issues - that is a dismiss and needs a reason too).
-   - `defer` - real but out of scope for now; reason REQUIRED.
+   - `defer` - real, but it belongs to a later step; reason REQUIRED, and it names that
+     step ("before the first prod run").
+   - `condition` - closing round only, and only for a blocker with `condition: true`: you
+     take the reviewer's condition as part of the outcome. See "Closing round" below.
 
+   **Accept by the bar, not by habit.** A run in which every point is accepted and the
+   plan grows each round does not converge: each new paragraph gives the reviewer new
+   text to question. A point that is true but does not block the decision is a `defer`
+   with the step it belongs to, or a `dismiss` with the reason.
    **No silent dismissal**: the engine THROWS if any `dismiss`/`defer` decision lacks a
-   `reason`, surfacing as a structured error - so always include one.
+   `reason`, surfacing as a structured error - so always include one. It also throws on
+   an `id` that is not a blocker of this round.
    **File-blind approvals**: when `files` were passed, an APPROVE from a voice with
    `sawFiles: false` is not evidence that those files were read. Weigh it as a review of
    the plan text only.
@@ -340,39 +393,83 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      action: "submit_adjudication",
      sessionId: "[sid]",
      verdict: "APPROVE" | "REQUEST_CHANGES" | "REJECT",
-     decisions: [ { source, category, description, action: "accept"|"dismiss"|"defer", reason } ]
+     decisions: [ { id, source, category, description, action: "accept"|"dismiss"|"defer"|"condition", reason } ]
    })
    ```
    - If the response has `converged: true`, the loop is done - go to Final output (use the
-     returned `finalReport` + `confidence`). The engine converges only when at least one
-     responding peer APPROVED, none REJECTED, zero accepted critical issues remain, and
-     your adjudicated verdict is APPROVE - so your APPROVE alone never converges.
-   - Otherwise `status` is `await_revision` - continue.
+     returned `finalReport` + `confidence`, and `conditions[]` when present). The engine
+     converges only when every responding peer APPROVED with no blocker left on its
+     reply, none REJECTED, zero accepted critical issues remain, every condition of the
+     closing round is kept, and your adjudicated verdict is APPROVE - so your APPROVE
+     alone never converges.
+   - If the response has `status: "unresolved"`, this was the closing round and it did
+     not converge - the loop is done. Go to Final output with the returned `finalReport`
+     and `openBlockers[]`.
+   - Otherwise `status` is `await_revision` - continue. The response carries
+     `blockersPerRound` (reviewer blockers in each round so far) and `stalled`.
 
-6. **Revise the plan.** Address every `accept`-ed issue; be explicit about what changed
-   and what you deliberately did not change. Submit:
+   **Closing round** (the response that opened the round had `closing: true`): it is the
+   last round and no revision follows it, so this adjudication ends the run.
+   - The reviewer may APPROVE with conditions: blockers with `condition: true`, each one
+     something that must be true before a step it names. Give EVERY one of them the
+     action `condition` with its `id` when you accept it as part of the outcome. A
+     `dismiss`, a `defer` or a missing decision for a condition leaves the run
+     unresolved: you cannot drop a condition and keep the approval.
+   - For a blocker that stays open, put your position in `reason`: with `accept`, the
+     fix you propose (the report marks it "proposed, not reviewed"); with `dismiss` or
+     `defer`, why. The final report shows the reviewer's text and yours side by side.
+   - Only the reviewer's own `CONDITION:` lines can be conditions. You cannot turn an
+     ordinary blocker into one.
+
+6. **Revise the plan** (never in the closing round). Make the SMALLEST change that
+   settles the accepted blockers: fix the sentence or step in question, and add no new
+   mechanism, section or detail that no accepted blocker needs. Say what you
+   deliberately did not change. Submit, with one line per accepted blocker in `answers`
+   (the next round shows it to the reviewer next to that blocker, so it can check its
+   own point instead of reviewing from the start):
    ```
-   mcp__deliberation__consensus-step({ action: "submit_revision", sessionId: "[sid]", revisedPlan: "[full revised plan]", diffSummary: "[one line of what changed]" })
+   mcp__deliberation__consensus-step({ action: "submit_revision", sessionId: "[sid]", revisedPlan: "[full revised plan]", diffSummary: "[one line of what changed]", answers: [ { id: "R1-1", change: "[the change that answers it]" } ] })
    ```
-   - If the response has `status: "unresolved"`, the engine hit the max-rounds cap - the
-     loop is done (UNRESOLVED). Go to Final output with the returned `finalReport`.
-   - Otherwise `status` is `await_blind` for the next round - loop back to step 1 with the
-     new `round`. Print revised plans only when they change materially.
+   **A stalled loop.** When the adjudication response had `stalled: true` (from round 3
+   on, the round brought no fewer new blockers than round 1 and raised none of the
+   earlier ones again), the reviewer is going deeper, not converging. Tell the user in
+   one line that the plan is too broad to sign off as text, and add `closing: true` to
+   this `submit_revision`: the next round is then the closing round, before the cap.
+   - `status` is `await_blind` for the next round - loop back to step 1 with the new
+     `round` (and `closing`). Print revised plans only when they change materially.
 
 ### Final output
 
 Synthesize from the engine's terminal response (`finalReport`, `confidence`, the round
-count) plus the adjudication decisions you recorded across the loop. Never paste raw
-reviewer text.
+count, `conditions[]`, `openBlockers[]`) plus the adjudication decisions you recorded
+across the loop. Never paste raw reviewer text, with one exception: conditions of
+approval are given in the reviewer's words, as the engine's report lists them.
+
+The run ends in one of three ways. Say which in the first line of your answer:
+- **CONVERGED**: both approve.
+- **CONVERGED WITH CONDITIONS**: the reviewer approved in the closing round on
+  conditions you kept. List every condition with the step it comes before. The
+  decision stands only if they are met; confidence is `low`.
+- **UNRESOLVED**: the closing round did not converge (or the run was cut short: see
+  `stopReason`). The final plan is the last one the reviewer saw. For each open blocker
+  give the reviewer's point, your position, and the options the user has (fix it as you
+  propose, accept the risk, split the plan, test it in code instead of in text).
 
 ```
 ## /consensus result
 
 **Mode**: arbiter-mediated consensus (external voices vote; Claude adjudicates + synthesizes; engine-driven loop)
-**Outcome**: CONVERGED in N rounds (confidence: high|medium|low) | UNRESOLVED after N rounds (confidence: none)
+**Decision**: [the frame's decision] (blocks: [the bar])
+**Outcome**: CONVERGED in N rounds (confidence: high|medium|low) | CONVERGED WITH CONDITIONS (n) in N rounds (confidence: low) | UNRESOLVED after N rounds (confidence: none)
 **Time**: ~Ns total across N rounds (sum of each round's slowest-voice `ms`; provider time only, excludes your adjudication/revision turns)
 **Final plan**:
-[the engine's finalReport plan, or last revision]
+[the engine's finalReport plan]
+
+**Conditions of approval** (on CONVERGED WITH CONDITIONS; the reviewer's words):
+- {id} {source}: {condition, with the step it comes before}
+
+**Open blockers** (on UNRESOLVED):
+- {id} {source}: {the point} | Claude: {position or proposed fix, not reviewed} | Options: {what the user can decide}
 
 **Round history** (CB = Claude blind; voice cols use APPR/RC/REJ or ERR; Adj = Claude adjudicated):
 | Round | CB   | codex | gemini | grok | <delegates> | Adj  | Changes applied |
@@ -381,18 +478,29 @@ reviewer text.
 
 **Dismissed / deferred issues** (every dismiss/defer, with reason - no silent dismissal; includes Claude walking back its own blind issues):
 - [R{n}] {source} raised "{issue}" -> dismissed: {one-line reason}
-- [R{n}] {source} raised "{issue}" -> deferred (out of scope): {one-line reason}
+- [R{n}] {source} raised "{issue}" -> deferred to {step}: {one-line reason}
 
-**Residual disagreements** (if any, on an UNRESOLVED outcome):
-- {source} (held out on the final round): {issue + why it stayed open}
+**Notes worth acting on** (the reviewer's non-blocking points you would take; skip the rest):
+- {source}: {note}
 ```
 
 ## Stability rules
 
 - **The engine owns the loop** - round counting, the convergence rule, the max-rounds cap
-  (`consensus.maxRounds`, default 5, configurable), the bounded round history, and the
-  confidence label all live in `core/consensus-loop.js`. This command never re-implements
-  them; it reads `round`/`status`/`converged`/`finalReport` from each response.
+  (`consensus.maxRounds`, default 5, configurable), the ledger of blockers, the closing
+  round, and the confidence label all live in `core/consensus-loop.js`. This command never
+  re-implements them; it reads `round`/`closing`/`status`/`converged`/`finalReport` from
+  each response.
+- **One decision per run** - the frame from Setup step 5 heads every prompt. The reviewer
+  may block on the frame itself, and the final report prints it.
+- **The last round closes the run** - the round at the cap (or the round after a
+  `submit_revision` with `closing: true`) has no revision step: its adjudication returns
+  `converged` or `unresolved`. No plan that nobody reviewed is ever the result.
+- **Conditions are the reviewer's** - only a `CONDITION:` line of the closing round can
+  take the `condition` action, every one of them must take it for the run to converge,
+  and the engine writes them into the report in the reviewer's words.
+- **A blocker on an APPROVE blocks** - a reply that approves and still lists a blocker
+  counts as REQUEST_CHANGES (`countsAs`), whatever you decide about that blocker.
 - **One action per call, state by `sessionId`** - carry the `sessionId` from `init`
   through every later call. The store is in-memory and ephemeral: a `session-expired`
   error means restart from `init`.
@@ -402,8 +510,9 @@ reviewer text.
 - **One external voice by default** - Setup step 4 picks it (a GPT model by task
   difficulty, otherwise Gemini) and `init` `voices` fixes it for the whole loop. The
   configured panel runs in full when the user asks for it, or when neither can answer.
-- **Claude cannot self-approve into consensus** - the engine requires a responding peer to
-  APPROVE (and none to REJECT, and zero accepted critical issues) on top of your APPROVE.
+- **Claude cannot self-approve into consensus** - the engine requires every responding
+  peer to APPROVE (and none to REJECT, and zero accepted critical issues) on top of your
+  APPROVE.
 - **No silent dismissal** - every `dismiss`/`defer` decision carries a `reason` or the
   engine rejects the adjudication. Repeated cross-source issues are accepted by default.
 - **Persona is server-side** - pass the `expert` KEY; the server injects the persona.
@@ -417,12 +526,19 @@ reviewer text.
 
 ## Heuristics for Claude's per-issue decisions
 
-- **accept**: a real gap or risk the plan does not cover. Fix it in the revision.
-- **dismiss**: already addressed, genuinely out of scope, or theoretical (e.g. "what if
+Ask one question of every blocker: would the decision in the frame be wrong or unsafe if
+this were not fixed first?
+
+- **accept**: yes. Fix it in the revision, with the smallest change that settles it.
+- **dismiss**: already addressed, outside the frame, or theoretical (e.g. "what if
   the disk fails mid-write" on a non-critical caching plan). Reason REQUIRED; it appears
   in the final report.
-- **defer**: right, but for a future phase. Put it in the revised plan's `Out of scope`
-  section so the next round does not re-flag it.
+- **defer**: right, but it does not block this decision and belongs to a later step.
+  Name the step in the reason. The ledger shows the deferral to the reviewer in the next
+  round, so it is not raised again without a new argument.
+- **condition** (closing round): the reviewer's own condition, which you accept as part
+  of the outcome. Disagree with it? Then `dismiss` it with your reason and let the run
+  end unresolved: the user decides.
 
 ## Note: Stage 2 blind cross-review
 

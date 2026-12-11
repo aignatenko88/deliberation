@@ -201,6 +201,7 @@ const REVIEW_FALLBACK_CATEGORY = "ambiguity";
  * @typedef {Object} ParsedReview
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {ReviewCriticalIssue[]} criticalIssues
+ * @property {string[]} [notes]  non-blocking points; only with `opts.notes`
  */
 
 // Anchored verdict matcher: the token must sit adjacent to the word "verdict"
@@ -243,11 +244,15 @@ function normVerdict(tok) { return /** @type {any} */ (tok.replace(/\s+/g, "_").
  *   bullet with a category but NO description is dropped (not actionable for
  *   convergence).
  *
+ * With `opts.notes`, the lines under a `NOTES:` line are returned as `notes` and are never
+ * read as critical issues.
+ *
  * This drives the consensus loop's convergence rule.
  * @param {string} text
+ * @param {{notes?:boolean}} [opts]
  * @returns {ParsedReview}
  */
-function parseReview(text) {
+function parseReview(text, opts) {
   const raw = safeString(text);
   // Drop fenced code blocks so a reviewer's quoted/fenced example cannot hijack
   // the verdict.
@@ -257,7 +262,38 @@ function parseReview(text) {
     if (FENCE_RE.test(ln)) { inFence = !inFence; continue; }
     if (!inFence) lines.push(ln);
   }
-  return { verdict: resolveVerdict(lines), criticalIssues: resolveIssues(lines) };
+  if (!(opts && opts.notes)) return { verdict: resolveVerdict(lines), criticalIssues: resolveIssues(lines) };
+  const { body, notes } = splitNotes(lines);
+  return { verdict: resolveVerdict(lines), criticalIssues: resolveIssues(body), notes };
+}
+
+const NOTES_RE = /^[#>*_`\s]*notes\s*:?[*_`\s]*$/i;       // a line that is only the NOTES heading
+const NOTE_BULLET_RE = /^(?:[-*+•]|\d+[.)])\s+/;
+const MAX_NOTES = 20;
+const MAX_NOTE_CHARS = 500;
+
+/**
+ * Split a reply into the lines that may carry blockers and its NOTES block. The block runs
+ * from a `NOTES:` line to the next verdict line or heading, so a bullet under it is never
+ * read as a blocker, whatever brackets it holds.
+ * @param {string[]} lines
+ * @returns {{body:string[], notes:string[]}}
+ */
+function splitNotes(lines) {
+  /** @type {string[]} */ const body = [];
+  /** @type {string[]} */ const notes = [];
+  let inNotes = false;
+  for (const ln of lines) {
+    const t = ln.trim();
+    if (NOTES_RE.test(t)) { inNotes = true; continue; }
+    if (inNotes && (SENTINEL_RE.test(t) || VERDICT_WORD_RE.test(t) || VERDICT_RE.test(t) || HEADING_RE.test(t))) inNotes = false;
+    if (!inNotes) { body.push(ln); continue; }
+    if (!t || notes.length >= MAX_NOTES) continue;
+    const note = t.replace(NOTE_BULLET_RE, "").replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
+    if (!note || ARTIFACT_RE.test(note)) continue;
+    notes.push(note.length <= MAX_NOTE_CHARS ? note : `${note.slice(0, MAX_NOTE_CHARS)}...`);
+  }
+  return { body, notes };
 }
 
 /**

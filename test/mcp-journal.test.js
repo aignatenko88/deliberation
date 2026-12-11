@@ -243,11 +243,12 @@ async function roundToRevision(srv, sid) {
   await callTool(srv, "consensus-step", { action: "record_blind", sessionId: sid, blindVerdict: "VERDICT: REQUEST_CHANGES" });
   const dp = await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId: sid });
   if (dp.stopReason) return dp;
-  await callTool(srv, "consensus-step", { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [] });
+  const adj = await callTool(srv, "consensus-step", { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [] });
+  if (adj.status !== "await_revision") return adj;
   return callTool(srv, "consensus-step", { action: "submit_revision", sessionId: sid, revisedPlan: "p2" });
 }
 
-test("MJ15: a consensus-step loop that hits maxRounds on submit_revision ends with one run_end", async () => {
+test("MJ15: a consensus-step loop that hits maxRounds ends with one run_end at the closing round's adjudication", async () => {
   const { journal, events } = setup();
   const cfg = { ...config, consensus: { maxRounds: 1 } };
   const rc = (/** @type {string} */ n) => fakeProvider(n, () => "VERDICT: REQUEST_CHANGES");
@@ -258,6 +259,7 @@ test("MJ15: a consensus-step loop that hits maxRounds on submit_revision ends wi
   const ends = events().filter((e) => e.kind === "run_end");
   assert.equal(ends.length, 1);
   assert.equal(ends[0].status, "unresolved");
+  assert.equal(ends[0].stopReason, "closing-round");
   assert.equal(ends[0].rounds, 1);
 });
 
