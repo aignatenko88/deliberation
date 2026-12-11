@@ -45,12 +45,16 @@ const REVIEW_FORMAT_INSTRUCTION =
 // and its last round may end in an approval with conditions. A loop without a frame keeps
 // the prompts and rules above, byte for byte.
 const BLOCKER_FORMAT =
-  "End with a line by itself in exactly this form (no markdown, token on the SAME line): VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT). Then list the blockers, one per line as: - [category] description   where category is one of security, correctness, scope, ambiguity, performance, ops. A blocker is a point that makes the decision above wrong or unsafe unless it is fixed first. With a blocker the verdict cannot be APPROVE.";
+  "End with a line by itself in exactly this form (no markdown, token on the SAME line): VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT). Then list the blockers, one per line as: - [category] description   where category is one of security, correctness, scope, ambiguity, performance, ops. A blocker is a point that makes the decision above wrong or unsafe unless it is fixed first. Write one point per blocker line, and name the part of the plan or the file and place (section, function or line) it concerns. With a blocker the verdict cannot be APPROVE.";
 const NOTES_FORMAT =
   "Then write NOTES: on a line by itself and list every other point under it, one per line as: - text   Notes never block.";
 const DECISION_FORMAT_INSTRUCTION = `${BLOCKER_FORMAT} ${NOTES_FORMAT}`;
 const CLOSING_FORMAT_INSTRUCTION =
   `${BLOCKER_FORMAT} One exception, in this closing round only: a blocker that can be met while the plan is carried out, before a step you name, may be a condition. Write it as: - [category] CONDITION: what must be true, before which step   and keep VERDICT: APPROVE. Use REQUEST_CHANGES or REJECT only for a blocker that cannot be a condition. ${NOTES_FORMAT}`;
+// Prepended to the peer prompt of a voice that cannot read the repo (see core/orchestrate.js
+// withOrientation). parseReview returns the NEEDS block as `needs`.
+const FILE_BLIND_NOTE =
+  "You cannot open files or run commands. You see only this message and the files attached to it. When signing off the decision needs a file, a diff or a command output that is not attached, do not guess what it holds: say so in a blocker, and after your notes write NEEDS: on a line by itself and list what you need, one per line as: - path or description, and why   Ask only for what the decision depends on.";
 const DEFAULT_DECISION = "Is this plan safe and complete enough to start its first step?";
 const DEFAULT_BAR = "Block only on a point that makes this decision wrong or unsafe unless it is fixed first. Everything else is a note.";
 const FRAME_FIELD_MAX = 2000;
@@ -102,6 +106,7 @@ const STALL_FROM_ROUND = 3;
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
  * @property {string[]} [notes]
+ * @property {string[]} [needs]  material a file-blind reviewer asked for (decision mode)
  * @property {any} [envelope]
  * @property {number} [ms]
  */
@@ -155,6 +160,7 @@ const STALL_FROM_ROUND = 3;
  * @property {Frame} [frame]  present = decision mode
  * @property {LedgerEntry[]} [ledger]
  * @property {{round:number, source:string, text:string}[]} [notes]
+ * @property {{round:number, source:string, text:string}[]} [needs]  material reviewers asked for
  * @property {boolean} [closing]  this round is the last: conditions allowed, no revision after it
  * @property {number} [reviewedRound]  the last round a peer answered
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
@@ -217,7 +223,7 @@ function initConsensusLoop(opts) {
     history: [],
     errorStreak: {},
     ...(opts.frame && typeof opts.frame === "object"
-      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], closing: maxRounds === 1, reviewedRound: 0 }
+      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], needs: [], closing: maxRounds === 1, reviewedRound: 0 }
       : {}),
   };
 }
@@ -501,11 +507,15 @@ function addDecisionOpinions(state, owned) {
   const ledger = (state.ledger || []).slice();
   const known = new Set(ledger.map((e) => e.id));
   const notes = (state.notes || []).slice();
+  const needs = (state.needs || []).slice();
   let n = ledger.filter((e) => e.round === state.round).length;
   const results = owned.map((r) => {
     if (r.isError || !VERDICTS.includes(/** @type {any} */ (r.verdict))) return r;
     for (const text of Array.isArray(r.notes) ? r.notes : []) {
       if (typeof text === "string" && text.trim()) notes.push({ round: state.round, source: r.source, text: text.trim() });
+    }
+    for (const text of Array.isArray(r.needs) ? r.needs : []) {
+      if (typeof text === "string" && text.trim()) needs.push({ round: state.round, source: r.source, text: text.trim() });
     }
     const criticalIssues = r.criticalIssues.map((ci) => {
       const raw = typeof ci.description === "string" ? ci.description : "";
@@ -527,6 +537,7 @@ function addDecisionOpinions(state, owned) {
     results,
     ledger,
     notes,
+    needs,
     reviewedRound: state.round,
     planReviewed: results.some((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))),
     errorStreak: updateErrorStreak(state.errorStreak, results),
@@ -764,8 +775,8 @@ function arbiterPosition(e) {
 /**
  * Decision mode report, written by the engine from the ledger: the frame, the plan, the
  * conditions of approval, the blockers still open with both sides, the settled ones, the notes.
- * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"reviewedRound"|"planReviewed">} state
- * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[]}}
+ * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed">} state
+ * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[]}}
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
@@ -775,6 +786,8 @@ function finalizeDecision(state) {
   const last = state.reviewedRound || 0;
   const conditions = converged ? ledger.filter((e) => e.round === last && e.action === "condition") : [];
   const openBlockers = converged ? [] : ledger.filter((e) => e.round === last && (e.fromPeer || e.action === "accept"));
+  // What the last answering reviewer still asked for: it judged without that material.
+  const unmetNeeds = (state.needs || []).filter((x) => x.round === last);
   const shown = new Set(conditions.concat(openBlockers).map((e) => e.id));
   const settled = ledger.filter((e) => !shown.has(e.id));
   const byRound = state.round === 1 ? "high" : state.round <= 3 ? "medium" : "low";
@@ -792,10 +805,11 @@ function finalizeDecision(state) {
     `**Final plan**${state.planReviewed ? "" : " (no reviewer saw this version)"}:\n${state.currentPlan}`,
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
     openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
+    unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",
     notes.length ? `**Notes** (${notes.length}):\n${notes.slice(0, 40).map((x) => `- ${x.source} (R${x.round}): ${sanitizeDesc(x.text, 500)}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
-  return { finalReport, confidence, conditions, openBlockers };
+  return { finalReport, confidence, conditions, openBlockers, unmetNeeds };
 }
 
 /**
@@ -831,6 +845,7 @@ function reviewFilesNote(paths, blind) {
 
 module.exports = {
   reviewFilesNote,
+  FILE_BLIND_NOTE,
   MAX_ROUNDS_DEFAULT,
   CIRCUIT_BREAK_AFTER,
   DEFAULT_QUORUM_FLOOR,

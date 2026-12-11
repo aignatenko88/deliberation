@@ -202,6 +202,7 @@ const REVIEW_FALLBACK_CATEGORY = "ambiguity";
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {ReviewCriticalIssue[]} criticalIssues
  * @property {string[]} [notes]  non-blocking points; only with `opts.notes`
+ * @property {string[]} [needs]  material the reviewer asked for; only with `opts.notes`
  */
 
 // Anchored verdict matcher: the token must sit adjacent to the word "verdict"
@@ -244,8 +245,9 @@ function normVerdict(tok) { return /** @type {any} */ (tok.replace(/\s+/g, "_").
  *   bullet with a category but NO description is dropped (not actionable for
  *   convergence).
  *
- * With `opts.notes`, the lines under a `NOTES:` line are returned as `notes` and are never
- * read as critical issues.
+ * With `opts.notes`, the lines under a `NOTES:` line are returned as `notes` and the lines
+ * under a `NEEDS:` line as `needs`; neither is read as a critical issue. Critical issues are
+ * then the list after the last `VERDICT:` line (see blockersOf).
  *
  * This drives the consensus loop's convergence rule.
  * @param {string} text
@@ -263,37 +265,71 @@ function parseReview(text, opts) {
     if (!inFence) lines.push(ln);
   }
   if (!(opts && opts.notes)) return { verdict: resolveVerdict(lines), criticalIssues: resolveIssues(lines) };
-  const { body, notes } = splitNotes(lines);
-  return { verdict: resolveVerdict(lines), criticalIssues: resolveIssues(body), notes };
+  const { body, notes, needs } = splitSections(lines);
+  const verdict = resolveVerdict(lines);
+  const { issues, asides } = blockersOf(body, verdict);
+  return { verdict, criticalIssues: issues, notes: notes.concat(asides).slice(0, MAX_NOTES), needs };
 }
 
 const NOTES_RE = /^[#>*_`\s]*notes\s*:?[*_`\s]*$/i;       // a line that is only the NOTES heading
+const NEEDS_RE = /^[#>*_`\s]*needs\s*:?[*_`\s]*$/i;       // a line that is only the NEEDS heading
 const NOTE_BULLET_RE = /^(?:[-*+•]|\d+[.)])\s+/;
 const MAX_NOTES = 20;
 const MAX_NOTE_CHARS = 500;
+const MAX_NEEDS = 10;
+const MAX_NEED_CHARS = 300;
+// A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
+const LEAD_CAT_RE = /^(?:[-*+•]\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
 
 /**
- * Split a reply into the lines that may carry blockers and its NOTES block. The block runs
- * from a `NOTES:` line to the next verdict line or heading, so a bullet under it is never
- * read as a blocker, whatever brackets it holds.
+ * Split a reply into the lines that may carry blockers, its NOTES block and its NEEDS block.
+ * A block runs from its heading line to the next verdict line or heading, so a bullet under
+ * it is never read as a blocker, whatever brackets it holds.
  * @param {string[]} lines
- * @returns {{body:string[], notes:string[]}}
+ * @returns {{body:string[], notes:string[], needs:string[]}}
  */
-function splitNotes(lines) {
+function splitSections(lines) {
   /** @type {string[]} */ const body = [];
   /** @type {string[]} */ const notes = [];
-  let inNotes = false;
+  /** @type {string[]} */ const needs = [];
+  /** @type {("notes"|"needs"|null)} */ let section = null;
   for (const ln of lines) {
     const t = ln.trim();
-    if (NOTES_RE.test(t)) { inNotes = true; continue; }
-    if (inNotes && (SENTINEL_RE.test(t) || VERDICT_WORD_RE.test(t) || VERDICT_RE.test(t) || HEADING_RE.test(t))) inNotes = false;
-    if (!inNotes) { body.push(ln); continue; }
-    if (!t || notes.length >= MAX_NOTES) continue;
-    const note = t.replace(NOTE_BULLET_RE, "").replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
-    if (!note || ARTIFACT_RE.test(note)) continue;
-    notes.push(note.length <= MAX_NOTE_CHARS ? note : `${note.slice(0, MAX_NOTE_CHARS)}...`);
+    if (NOTES_RE.test(t)) { section = "notes"; continue; }
+    if (NEEDS_RE.test(t)) { section = "needs"; continue; }
+    if (section && (SENTINEL_RE.test(t) || VERDICT_WORD_RE.test(t) || VERDICT_RE.test(t) || HEADING_RE.test(t))) section = null;
+    if (!section) { body.push(ln); continue; }
+    const into = section === "notes" ? notes : needs;
+    const [max, maxChars] = section === "notes" ? [MAX_NOTES, MAX_NOTE_CHARS] : [MAX_NEEDS, MAX_NEED_CHARS];
+    if (!t || into.length >= max) continue;
+    const item = t.replace(NOTE_BULLET_RE, "").replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
+    if (!item || ARTIFACT_RE.test(item)) continue;
+    into.push(item.length <= maxChars ? item : `${item.slice(0, maxChars)}...`);
   }
-  return { body, notes };
+  return { body, notes, needs };
+}
+
+/**
+ * The blockers of a reply in the decision format, which asks for them after the VERDICT line.
+ * Reviewers also write bracketed bullets while they reason, so:
+ * - bullets after the last VERDICT line are the blockers, and the ones before it are dropped;
+ * - with none after it and a verdict other than APPROVE, every bullet counts;
+ * - with none after it and APPROVE, only a bullet that leads with a known category counts
+ *   (so the approval is still read as REQUEST_CHANGES); the rest come back as `asides`.
+ * A reply with no VERDICT line keeps every bullet.
+ * @param {string[]} body  the reply without its NOTES and NEEDS blocks
+ * @param {ParsedReview["verdict"]} verdict
+ * @returns {{issues:ReviewCriticalIssue[], asides:string[]}}
+ */
+function blockersOf(body, verdict) {
+  let last = -1;
+  for (let i = 0; i < body.length; i++) if (SENTINEL_RE.test(body[i].trim())) last = i;
+  if (last < 0) return { issues: resolveIssues(body), asides: [] };
+  const after = resolveIssues(body.slice(last + 1));
+  if (after.length) return { issues: after, asides: [] };
+  if (verdict !== "APPROVE") return { issues: resolveIssues(body), asides: [] };
+  /** @type {string[]} */ const asides = [];
+  return { issues: resolveIssues(body, asides), asides };
 }
 
 /**
@@ -336,9 +372,11 @@ function resolveVerdict(lines) {
  * A repeat of an earlier issue (same category, description equal ignoring case and
  * whitespace) is dropped; the first wording and order are kept.
  * @param {string[]} lines
+ * @param {string[]} [asides]  when given, a bullet that does not lead with a known category
+ *   is appended here as `[category] description` and left out of the result
  * @returns {ReviewCriticalIssue[]}
  */
-function resolveIssues(lines) {
+function resolveIssues(lines, asides) {
   /** @type {ReviewCriticalIssue[]} */
   const out = [];
   const seen = new Set();
@@ -372,6 +410,10 @@ function resolveIssues(lines) {
     const key = `${category}\0${description.replace(/\s+/g, " ").toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (asides && !LEAD_CAT_RE.test(trimmed)) {
+      asides.push(`[${category}] ${description.length <= MAX_NOTE_CHARS ? description : `${description.slice(0, MAX_NOTE_CHARS)}...`}`);
+      continue;
+    }
     out.push({ category, description });
   }
   return out;

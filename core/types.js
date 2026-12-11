@@ -46,6 +46,7 @@
  * @property {number}  [hostBudgetRemainingMs]  what is left of the host's per-tool-call cap (MCP_TOOL_TIMEOUT) for this leg; stamped by core/host-budget.js fitToHostBudget, read by the adapters' clamp
  * @property {string}  [threadId]
  * @property {boolean} [retain]  false: a multi-turn provider keeps no conversation for this call (consensus-step peers)
+ * @property {string}  [fileBlindNote]  put first in the prompt of a voice that cannot read the repo; removed before the provider call
  * @property {string}  [expert]
  * @property {string}  [model]
  * @property {string}  [preset]

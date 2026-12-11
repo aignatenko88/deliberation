@@ -1,0 +1,191 @@
+// test/consensus-file-blind.test.js - a reviewer that cannot read the repo: where its
+// blockers are read from, what it may ask for, and files replaced on a revision.
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const loop = require("../core/consensus-loop.js");
+const { parseReview } = require("../core/provider.js");
+const { buildServer } = require("../server/mcp/index.js");
+
+const parse = (/** @type {string[]} */ lines) => parseReview(lines.join("\n"), { notes: true });
+
+test("FBP1: blockers are the list after the VERDICT line; bracketed bullets before it are dropped", () => {
+  const r = parse([
+    "## Review",
+    "- **[correctness]** every error is wrapped as terminal",
+    "- **[ops]** the probe can hold the queue",
+    "- [scope] a thought that did not make the final list",
+    "",
+    "VERDICT: REQUEST_CHANGES",
+    "- [correctness] store.js:120 turns every save error into a terminal stop",
+    "- [ops] worker.js: the health check holds the queue past its deadline",
+    "",
+    "NOTES:",
+    "- naming is fine",
+  ]);
+  assert.equal(r.verdict, "REQUEST_CHANGES");
+  assert.deepEqual(r.criticalIssues.map((c) => c.category), ["correctness", "ops"]);
+  assert.match(r.criticalIssues[0].description, /^store\.js:120/);
+  assert.deepEqual(r.notes, ["naming is fine"]);
+});
+
+test("FBP2: with no list after the VERDICT line, a dissent keeps every bullet before it", () => {
+  const r = parse(["- [security] token leaks into the log", "- see [weird] tag here", "", "VERDICT: REQUEST_CHANGES"]);
+  assert.equal(r.criticalIssues.length, 2);
+});
+
+test("FBP3: an approval with only a stray bracket before the VERDICT line has no blocker; the line is a note", () => {
+  const r = parse(["Looks right.", "- the parser reads `- [category]`", "lines into criticalIssues, which is fine", "", "VERDICT: APPROVE", "", "NOTES:", "- ship it"]);
+  assert.equal(r.verdict, "APPROVE");
+  assert.deepEqual(r.criticalIssues, []);
+  assert.equal(r.notes && r.notes.length, 2);
+  assert.match(String(r.notes && r.notes[1]), /^\[ambiguity\] lines into criticalIssues/);
+});
+
+test("FBP4: an approval still carries a blocker or a condition written in the blocker format before the VERDICT line", () => {
+  const blocker = parse(["- [security] the token is logged in clear text", "", "VERDICT: APPROVE"]);
+  assert.deepEqual(blocker.criticalIssues.map((c) => c.category), ["security"]);
+  const tagged = parse(["- [P0] [ops] no rollback step", "", "VERDICT: APPROVE"]);
+  assert.deepEqual(tagged.criticalIssues.map((c) => c.category), ["ops"]);
+  const condition = parse(["- [ops] CONDITION: a backup exists, before step 3", "", "VERDICT: APPROVE"]);
+  assert.equal(condition.criticalIssues.length, 1);
+  assert.match(condition.criticalIssues[0].description, /^CONDITION:/);
+});
+
+test("FBP5: the NEEDS block is returned as needs and never read as a blocker; a reply without VERDICT keeps every bullet", () => {
+  const r = parse(["VERDICT: REQUEST_CHANGES", "- [correctness] the fix commit is not attached", "NOTES:", "- n1", "NEEDS:", "- the diff of commit abc123, round 2 is about it", "- [ops] output of the test run", "## After", "- [ops] not a need"]);
+  assert.deepEqual(r.needs, ["the diff of commit abc123, round 2 is about it", "[ops] output of the test run"]);
+  assert.deepEqual(r.notes, ["n1"]);
+  assert.equal(r.criticalIssues.length, 2, "the bullet after the heading is outside the block");
+  const capped = parse(["VERDICT: APPROVE", "NEEDS:", ...Array.from({ length: 14 }, (_, i) => `- file-${i}.txt`)]);
+  assert.equal(capped.needs && capped.needs.length, 10);
+  const loose = parse(["**Verdict**: REQUEST_CHANGES", "- [ops] x y z"]);
+  assert.equal(loose.criticalIssues.length, 1);
+  const legacy = parseReview("- [ops] a\nVERDICT: APPROVE\nNEEDS:\n- [ops] b");
+  assert.deepEqual(Object.keys(legacy), ["verdict", "criticalIssues"]);
+  assert.equal(legacy.criticalIssues.length, 2, "without opts.notes the parse is unchanged");
+});
+
+test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
+  let s = loop.initConsensusLoop({ plan: "p", quorumFloor: 1, maxRounds: 1, frame: { decision: "d", bar: "b" } });
+  const { peerPrompt, blindPrompt } = loop.prepareRound(s);
+  for (const p of [peerPrompt, blindPrompt]) assert.match(p, /one point per blocker line, and name the part of the plan or the file and place/);
+  assert.doesNotMatch(peerPrompt, /You cannot open files/, "the note is added per voice, not in the shared prompt");
+  s = loop.recordBlindVerdict(s, "APPROVE");
+  s = loop.addOpinions(s, [{ source: "gemini", isError: false, verdict: "APPROVE", criticalIssues: [], needs: ["the fix diff"] }]);
+  s = loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] });
+  assert.equal(s.status, "converged");
+  const out = /** @type {any} */ (loop.finalize(s));
+  assert.deepEqual(out.unmetNeeds.map((/** @type {any} */ x) => x.text), ["the fix diff"]);
+  assert.match(out.finalReport, /\*\*Not seen by the reviewer\*\* \(1\), asked for in the last round:\n- gemini: the fix diff/);
+});
+
+const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "delib-fb-")));
+function repo() {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, "plan.md"), "PLAN v1");
+  fs.writeFileSync(path.join(root, "fix.diff"), "DIFF v1");
+  return root;
+}
+/** @param {string} name @param {boolean} walks @param {string} reply */
+function voice(name, walks, reply) {
+  /** @type {any[]} */ const reqs = [];
+  const provider = {
+    name,
+    capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: walks },
+    async health() { return { ok: true }; },
+    async ask(/** @type {any} */ req) {
+      reqs.push(req);
+      const fileDelivery = walks ? undefined : (req.files || []).map((/** @type {any} */ f) => ({ id: f.id || f.path, path: f.path, channel: f.channel, delivered: true }));
+      return { provider: name, model: "m", isError: false, text: reply, ms: 1, ...(fileDelivery ? { fileDelivery } : {}) };
+    },
+  };
+  return { provider, reqs };
+}
+const config = (/** @type {any} */ consensus = {}) => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, orientation: { enabled: false }, consensus: { quorumFloor: 1, ...consensus } });
+let seq = 900;
+async function step(/** @type {any} */ srv, /** @type {any} */ args) {
+  const res = await srv.handle({ jsonrpc: "2.0", id: ++seq, method: "tools/call", params: { name: "consensus-step", arguments: args } });
+  return JSON.parse(res.result.content[0].text);
+}
+const NEEDY = "VERDICT: REQUEST_CHANGES\n- [correctness] fix.diff is not attached, so the fix cannot be judged\nNOTES:\n- fine otherwise\nNEEDS:\n- fix.diff, the round is about it";
+
+test("FBS1: only a voice that cannot read the repo gets the note; its needs ride on the opinion", async () => {
+  const root = repo();
+  const walker = voice("codex", true, "VERDICT: APPROVE");
+  const blind = voice("grok", false, NEEDY);
+  const srv = buildServer({ providers: [walker.provider, blind.provider], getConfig: () => config() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", cwd: root, files: [{ path: "plan.md" }] })).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.match(blind.reqs[0].prompt, /^Files under review are attached below/);
+  assert.match(blind.reqs[0].prompt, /You cannot open files or run commands\./);
+  assert.ok(blind.reqs[0].prompt.indexOf("You cannot open files") < blind.reqs[0].prompt.indexOf("## Decision to sign off"));
+  assert.doesNotMatch(walker.reqs[0].prompt, /You cannot open files/);
+  for (const r of [walker.reqs[0], blind.reqs[0]]) assert.equal("fileBlindNote" in r, false, "the note is never a request field");
+  const byName = Object.fromEntries(dp.opinions.map((/** @type {any} */ o) => [o.source, o]));
+  assert.deepEqual(byName.grok.needs, ["fix.diff, the round is about it"]);
+  assert.equal("needs" in byName.codex, false);
+});
+
+test("FBS2: files on submit_revision replace the list for the next round", async () => {
+  const root = repo();
+  const blind = voice("grok", false, NEEDY);
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", cwd: root, files: [{ path: "plan.md" }] })).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: dp.opinions[0].criticalIssues[0].id, source: "grok", category: "correctness", description: "", action: "accept" }] });
+  const bad = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "attach the diff", files: [{ path: "nope.diff" }] });
+  assert.equal(bad.error, "review-file-invalid");
+  assert.equal((await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "x", files: [{ path: "plan.md" }], cwd: os.tmpdir() })).error, "cwd-mismatch");
+  assert.equal((await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "x", files: [{ dir: "." }] })).error, "invalid-files");
+  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "attach the diff", files: [{ path: "plan.md" }, { path: "fix.diff" }] });
+  assert.equal(rev.round, 2, JSON.stringify(rev));
+  assert.deepEqual(rev.reviewFiles, ["plan.md", "fix.diff"]);
+  assert.match(rev.blindPrompt, /- fix\.diff/);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+  const dp2 = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.deepEqual(dp2.reviewFiles, ["plan.md", "fix.diff"]);
+  assert.deepEqual(blind.reqs[1].files.filter((/** @type {any} */ f) => f.channel === "review").map((/** @type {any} */ f) => [f.path, f.text]), [["plan.md", "PLAN v1"], ["fix.diff", "DIFF v1"]]);
+});
+
+test("FBS3: a loop without files can get them on a revision, with cwd; a revision without files keeps the list", async () => {
+  const root = repo();
+  const blind = voice("grok", false, NEEDY);
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" })).sessionId;
+  const round = async (/** @type {any} */ revision) => {
+    await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+    const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+    await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: dp.opinions[0].criticalIssues[0].id, source: "grok", category: "correctness", description: "", action: "accept" }] });
+    return step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "next", diffSummary: "x", ...revision });
+  };
+  assert.equal(blind.reqs.length, 0);
+  assert.equal((await round({ files: [{ path: "fix.diff" }] })).error, "cwd-required");
+  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "x", files: [{ path: "fix.diff" }], cwd: root });
+  assert.deepEqual(rev.reviewFiles, ["fix.diff"]);
+  assert.equal((blind.reqs[0].files || []).length, 0, "round 1 had no files");
+  const kept = await round({});
+  assert.equal(kept.round, 3);
+  assert.equal("reviewFiles" in kept, false);
+  assert.deepEqual(blind.reqs[1].files.map((/** @type {any} */ f) => f.path), ["fix.diff"]);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+  await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.deepEqual(blind.reqs[2].files.map((/** @type {any} */ f) => f.path), ["fix.diff"]);
+});
+
+test("FBS4: what the reviewer still asked for in the closing round is in the terminal reply", async () => {
+  const blind = voice("grok", false, "VERDICT: APPROVE\nNOTES:\n- ok\nNEEDS:\n- the migration log");
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config({ maxRounds: 1 }) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" })).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+  await step(srv, { action: "dispatch_peers", sessionId: sid });
+  const end = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
+  assert.equal(end.status, "converged");
+  assert.deepEqual(end.unmetNeeds, [{ source: "grok", text: "the migration log" }]);
+  assert.match(end.finalReport, /Not seen by the reviewer/);
+});

@@ -120,6 +120,22 @@ needs that one peer. An errored or unparsed review does not count as responding.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
+- **Where blockers are read from.** The format asks for the blockers after the `VERDICT:`
+  line, one point per line with the place it concerns. Reviewers also write bracketed
+  bullets while they reason, so `parseReview` (`blockersOf`) takes the bullets after the
+  last `VERDICT:` line and drops the ones before it. With none after that line, a verdict
+  other than APPROVE keeps every bullet. An APPROVE then keeps only a bullet that leads
+  with a known category (`- [ops] ...`, `- [P0] [security] ...`), so a blocker or a
+  `CONDITION:` written in the blocker format still counts; any other bracketed bullet is
+  returned as a note. A reply with no `VERDICT:` line keeps every bullet.
+- **A reviewer that cannot read the repo.** `dispatch_peers` puts a note first in the
+  prompt of every voice whose `walksFilesystem` is not `true` (`FILE_BLIND_NOTE`, added in
+  `withOrientation` from the request's `fileBlindNote`, which is removed before the
+  provider call). The note says the voice sees only the message and its attachments, and
+  asks it to name missing material in a blocker and under `NEEDS:`. `parseReview` returns
+  that block as `needs[]` (at most 10 lines of 300 characters, never read as blockers).
+  The opinion carries it, and a terminal reply and the report list the needs of the last
+  reviewed round as `unmetNeeds[]` ("Not seen by the reviewer").
 
 **One voice by default.** `/consensus` runs Claude plus one external voice. After `panel`
 it picks a GPT voice when one can answer (the most capable model for complex work, the fast
@@ -174,7 +190,7 @@ Gemini has two paths. Which one an advisory call takes is set by
 
 | Path | When | How |
 |------|------|-----|
-| API key (default) | advisory call with `GEMINI_API_KEY` set (`auto`), or any call with `transport: "api"` | `POST {GEMINI_API_BASE}/chat/completions` on Google's OpenAI-compatible endpoint, `Authorization: Bearer <key>`, model `providers.gemini.apiModel` (default `gemini-flash-latest`). Same HTTP client as OpenRouter (`server/openrouter` `callOpenRouter`), with `reasoning_effort` as a top-level field and errors labelled `Gemini`. Multi-turn sessions are in memory. File-blind, so fan-outs attach the orientation bundle. |
+| API key (default) | advisory call with `GEMINI_API_KEY` set (`auto`), or any call with `transport: "api"` | `POST {GEMINI_API_BASE}/chat/completions` on Google's OpenAI-compatible endpoint, `Authorization: Bearer <key>`, model `providers.gemini.apiModel` (default `gemini-flash-latest`). Same HTTP client as OpenRouter (`server/openrouter` `callOpenRouter`), with `reasoning_effort` as a top-level field (from `providers.gemini.reasoningEffort`, or `consensusReasoningEffort` in a consensus run; unset, the field is not sent and the model uses its own default) and errors labelled `Gemini`. Multi-turn sessions are in memory. File-blind, so fan-outs attach the orientation bundle. |
 | agy (opt-in) | `workspace-write` calls under `auto` and `agy`; advisory calls with no `GEMINI_API_KEY` (`auto`) or with `transport: "agy"`. Never under `transport: "api"` | the Antigravity CLI, described below |
 
 `GEMINI_API_KEY` wins over `GOOGLE_API_KEY`, and `GOOGLE_API_KEY` alone does not switch
@@ -1989,8 +2005,11 @@ document it never saw.
 **Input.** At most 20 entries, each exactly `{ path }` with a non-empty string and no
 control characters (`dir`,
 `include`/`exclude`/`excludeReset`, `headBytes`, `mode`, `file_id`, `file_url` are
-rejected: `invalid-files`). `cwd` is required with them (`cwd-required`); `files` on any
-other action returns `files-init-only`. The review root is `realpath(cwd)`. Each path is
+rejected: `invalid-files`). `cwd` is required with them (`cwd-required`). `submit_revision`
+takes `files` too: the whole list for the rounds that follow, checked the same way against
+the loop's review root (`cwd` is needed only when the loop has no files yet, and must match
+the root otherwise: `cwd-mismatch`); a rejected list leaves the loop where it was. `files`
+on any other action returns `files-init-only`. The review root is `realpath(cwd)`. Each path is
 realpath'd the way the OS reads it (`realpath(3)`: a `..` after a symlink and the on-disk
 case are honoured, never a lexical normalization), must land inside the review root, and is
 stored relative to it (so an absolute path spelled through the real root or through a

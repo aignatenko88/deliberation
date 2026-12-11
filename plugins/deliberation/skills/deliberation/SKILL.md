@@ -72,6 +72,9 @@ Fan-out and single-provider:
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.
+  A voice that cannot read the repo judges only the plan text and the `files` you pass.
+  When it lacks material, its opinion carries `needs[]`: attach it by passing the whole
+  file list again as `files` on `submit_revision`, or answer it in the revised plan.
   The round at the cap is the CLOSING round (`closing: true` in the response that opens
   it): a reviewer may APPROVE with conditions (blockers with `condition: true`), no
   revision follows, and `submit_adjudication` ends the run as `converged` (with
