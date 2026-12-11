@@ -128,6 +128,8 @@ test("FBP7: a numbered line under a category-only line is its description, and s
     const kept = parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", link]);
     assert.equal(kept.criticalIssues[0].description, "the token is logged", `a link is not a tag: ${link}`);
   }
+  const splitLink = parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", "1. [docs]:", "guide.md"]);
+  assert.deepEqual(splitLink.criticalIssues.map((c) => c.description), ["the token is logged", "guide.md"], "a link definition with its target on the next line is not a tag");
   assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [P0][security] the token is logged"]).criticalIssues.map((c) => c.category), ["security"]);
   assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [sev1][ops] no rollback step"]).criticalIssues, [{ category: "ops", description: "no rollback step" }], "a severity label may stand directly before the tag");
   assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [bug]: the sum is wrong"]).criticalIssues, [{ category: "ambiguity", description: "the sum is wrong" }], "a tag with a colon and a sentence is not a link definition");

@@ -282,7 +282,7 @@ const MAX_NEED_CHARS = 300;
 // A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
 const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
 // What follows the bracket of a markdown link, whatever its label: `[text](url)`, `[text][ref]`, `[text]: target`.
-const NOT_LINK = "(?![(\\[]|:\\s*(?:<[^>]*>|\\S+)\\s*(?:[\"'(].*)?$)";
+const NOT_LINK = "(?![(\\[]|:\\s*(?:(?:<[^>]*>|\\S+)\\s*(?:[\"'(].*)?)?$)";
 const SEVERITY = "(?:p\\d|s\\d|sev[- ]?\\d|blocker|critical|high|medium|low|major|minor)";
 // A bullet that leads with a tag of its own and not with a link (`- [bug] ...`, `1. [P0] [bug] ...`). Two brackets
 // with no space between them are a reference link, unless the first is a severity label (`1. [P0][security] ...`).
