@@ -124,7 +124,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   line, one point per line with the place it concerns. Reviewers also write bracketed
   bullets while they reason, so `parseReview` (`blockersOf`) takes the bullets after the
   last `VERDICT:` line and drops the ones before it. A dashed bullet after that line always
-  does this; a numbered line does it only when it leads with a tag (`1. [ops] ...`,
+  does this; a numbered line does it only when it states a condition (its text after the tag starts with `CONDITION:`) or leads with a tag (`1. [ops] ...`,
   `1. [P0] [bug] ...`; a markdown link is not a tag, whatever its label: `[ops](url)`, `[docs][ops]`, `[docs]: guide.md`; two brackets with no space between them are a link unless the first is a severity label, as in `1. [P0][security] ...`). A numbered line of prose that holds a
   bracket (`1. See [docs] ...`) counts as a blocker and drops nothing, and so does a bullet that takes its
   text from a numbered line below it (`1. [ops]` then `2. Back up first`). With no bullet after
@@ -178,9 +178,9 @@ sentinel, a same-line `Verdict: <token>`, a `Verdict` heading with the token on 
 bare standalone token line - and joins a category heading to a description on the next line when the
 bullet itself has none. A numbered item (`1. [ops] ...`, `2) [ops] ...`) is read as a bullet too, so
 a blocker or a `CONDITION:` in a numbered list is not lost. Under a category heading a numbered line is the
-description (`**[security]**` then `1. The token is logged`), unless it holds a known category and text of its
-own (`1. [ops] ...`, `1. CONDITION: [ops] ...`): then it is a bullet of its own. One exception keeps a reply blocking: before the `VERDICT:` line of an approval, such a line that does not lead with its category would only be a note, so the heading keeps it as its description. A line taken as the description is not read again as a bullet, except one that holds a tag
-and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. A verdict line, in any form the verdict is read from, never takes as its text a numbered line that has a tag and text of its own. A repeated issue (same category, same text ignoring case and whitespace)
+description (`**[security]**` then `1. The token is logged`), unless it has a tag and text of its own and
+either holds a known category (`1. [ops] ...`, `1. CONDITION: [ops] ...`), leads with its tag (`1. [bug] ...`) or states a condition (`1. [bug] CONDITION: ...`): then it is a bullet of its own. One exception keeps a reply blocking: before the `VERDICT:` line of an approval, such a line that does not lead with a known category would only be a note, so the line above keeps it as its description. A line taken as the description is not read again as a bullet, except one that holds a tag
+and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. A verdict line, in any form the verdict is read from, takes as its text no numbered line that has a tag and text of its own, with the same exception. A repeated issue (same category, same text ignoring case and whitespace)
 is kept once: models often list their issues in the body and again after the `VERDICT:` line, and the
 repeat must not inflate the issue count. An unparsed verdict stays `null` (treated as "not APPROVE"), so a parse miss
 never false-approves into convergence.

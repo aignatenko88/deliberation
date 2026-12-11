@@ -151,6 +151,18 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   const labelledNote = parse(["- [ops]", "1. CONDITION: [security] rotate the token before merge", "VERDICT: APPROVE"]);
   assert.deepEqual(labelledNote.criticalIssues, [{ category: "ops", description: "1. CONDITION: [security] rotate the token before merge" }], "where it would only be a note, the heading keeps it and the approval is blocked");
   assert.deepEqual(labelledNote.notes, []);
+  const verdictWord = parse(["- [verdict: REQUEST_CHANGES] [security]", "1. see [docs] the token is logged", "VERDICT: APPROVE"]);
+  assert.deepEqual(verdictWord.criticalIssues, [{ category: "security", description: "1. see [docs] the token is logged" }], "a heading that holds verdict text keeps a line that would only be a note");
+  assert.deepEqual(verdictWord.notes, []);
+  const unknownCondition = ["VERDICT: APPROVE", "- [ops]", "1. [bug] CONDITION: a backup exists before step 3"];
+  assert.deepEqual(parse(unknownCondition).criticalIssues, [{ category: "ambiguity", description: "CONDITION: a backup exists before step 3" }], "a numbered condition stays a bullet of its own under any tag");
+  assert.deepEqual(parseReview(unknownCondition.join("\n")).criticalIssues, [{ category: "ambiguity", description: "CONDITION: a backup exists before step 3" }], "also without opts.notes");
+  assert.deepEqual(parse(["VERDICT: REQUEST_CHANGES", "- [ops]", "1. [bug] the sum is wrong"]).criticalIssues, [{ category: "ambiguity", description: "the sum is wrong" }], "a numbered line that leads with a tag is a bullet of its own");
+  assert.deepEqual(parse(["- [ops]", "1. [bug] the sum is wrong", "VERDICT: APPROVE"]).criticalIssues, [{ category: "ops", description: "1. [bug] the sum is wrong" }], "but not where it would only be a note");
+  const onePass = parse(["- [scope] the plan is too wide", "VERDICT: APPROVE", "- [ops]", "1. [high] priority [security] CONDITION: rotate the token before merge"]);
+  assert.deepEqual(onePass.criticalIssues, [{ category: "security", description: "CONDITION: rotate the token before merge" }], "the lines after the verdict are read once, by the rules of the final result");
+  const labelCondition = parse(["- [scope] the plan is too wide", "VERDICT: APPROVE", "1. Blocker: [security] CONDITION: rotate the token before merge"]);
+  assert.deepEqual(labelCondition.criticalIssues, [{ category: "security", description: "CONDITION: rotate the token before merge" }], "a numbered condition replaces the earlier bullets even behind a label");
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });
@@ -343,4 +355,17 @@ test("FBS8: submit_revision accepts the review root as cwd, also through a symli
   const linked = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v3", diffSummary: "x", files: [{ path: "fix.diff" }], cwd: link });
   assert.deepEqual(linked.reviewFiles, ["fix.diff"], JSON.stringify(linked));
   assert.equal(linked.round, 3);
+});
+
+test("FBS9: a numbered CONDITION under a category heading is still a condition in the closing round", async () => {
+  for (const reply of ["VERDICT: APPROVE\n- [ops]\n1. [bug] CONDITION: a backup exists, before step 3", "- [scope] the plan is too wide\nVERDICT: APPROVE\n- [ops]\n1. [high] priority [ambiguity] CONDITION: a backup exists, before step 3"]) {
+    const blind = voice("grok", false, reply);
+    const srv = buildServer({ providers: [blind.provider], getConfig: () => config({ maxRounds: 1 }) });
+    const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "Ship it?", bar: "b" })).sessionId;
+    await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+    const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+    assert.deepEqual(dp.opinions[0].criticalIssues, [{ category: "ambiguity", description: "a backup exists, before step 3", id: "R1-1", condition: true }], reply);
+    const end = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [{ id: "R1-1", source: "grok", category: "ambiguity", description: "", action: "condition" }] });
+    assert.equal(end.status, "converged", reply);
+  }
 });
