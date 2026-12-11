@@ -83,6 +83,49 @@ test("FBP6: a numbered list is read like a dashed one, so it can block an approv
   assert.deepEqual(plain.criticalIssues, []);
 });
 
+test("FBP7: a numbered line under a category-only line is its description, and stray bullets after the verdict keep the earlier blockers", () => {
+  const heading = parse(["VERDICT: APPROVE", "**[security]**", "1. Token is logged in auth.js:42"]);
+  assert.deepEqual(heading.criticalIssues, [{ category: "security", description: "1. Token is logged in auth.js:42" }]);
+  const dashed = parse(["VERDICT: REQUEST_CHANGES", "- [ops]", "1) Backup before step 3"]);
+  assert.deepEqual(dashed.criticalIssues, [{ category: "ops", description: "1) Backup before step 3" }]);
+  const fileRef = parse(["VERDICT: APPROVE", "**[security]**", "1. [auth.js:42] the token is logged"]);
+  assert.deepEqual(fileRef.criticalIssues, [{ category: "security", description: "1. [auth.js:42] the token is logged" }]);
+  const tagged = parse(["**[security]**", "1. see [docs] the token is logged", "VERDICT: APPROVE"]);
+  assert.deepEqual(tagged.criticalIssues, [{ category: "security", description: "1. see [docs] the token is logged" }]);
+  assert.deepEqual(tagged.notes, [], "the line taken as a description is not read again as a bullet");
+  const once = ["VERDICT: REQUEST_CHANGES", "- [ops]", "1. Update [config](config.json) before deploy"];
+  assert.deepEqual(parse(once).criticalIssues, [{ category: "ops", description: "1. Update [config](config.json) before deploy" }]);
+  assert.equal(parseReview(once.join("\n")).criticalIssues.length, 1, "also without opts.notes");
+  const bare = parse(["VERDICT: APPROVE", "**[security]**", "1. [ops]"]);
+  assert.deepEqual(bare.criticalIssues, [{ category: "security", description: "1. [ops]" }], "two categories and no text still block an approval");
+  const bareThenText = parse(["VERDICT: APPROVE", "**[security]**", "1. [ops]", "no rollback step"]);
+  assert.deepEqual(bareThenText.criticalIssues, [{ category: "security", description: "1. [ops]" }, { category: "ops", description: "no rollback step" }]);
+  const next = parse(["VERDICT: APPROVE", "**[security]**", "1. [ops] no rollback step"]);
+  assert.deepEqual(next.criticalIssues, [{ category: "ops", description: "no rollback step" }], "a numbered item with its own category starts a new bullet");
+  const dissent = parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", "1. See [docs] for the fix"]);
+  assert.deepEqual(dissent.criticalIssues.map((c) => c.category), ["security", "ambiguity"]);
+  const approval = parse(["- [security] the token is logged", "- see [weird] tag here", "VERDICT: APPROVE", "1. Merge the [PR](https://example.com/1) when green"]);
+  assert.deepEqual(approval.criticalIssues.map((c) => c.category), ["security", "ambiguity"]);
+  assert.deepEqual(approval.notes, ["[ambiguity] tag here"]);
+  const repeat = parse(["1. Noted [ops] backup exists", "VERDICT: APPROVE", "1. CONDITION: [ops] backup exists"]);
+  assert.deepEqual(repeat.criticalIssues, [{ category: "ops", description: "backup exists" }], "an aside does not make a later blocker a repeat");
+  assert.deepEqual(parse(["- see [ops] no rollback", "- [ops] no rollback", "VERDICT: APPROVE"]).criticalIssues, [{ category: "ops", description: "no rollback" }]);
+  const boldVerdict = parse(["**VERDICT: APPROVE** (see [notes] below)"]);
+  assert.deepEqual(boldVerdict.criticalIssues, [], "a bracket on the verdict line itself is an aside, not a blocker");
+  assert.deepEqual(boldVerdict.notes, ["[ambiguity] below)"]);
+  const otherTag = parse(["- Checked [tests](https://example.com/ci), all pass", "- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "- [bug] the sum is wrong"]);
+  assert.deepEqual(otherTag.criticalIssues, [{ category: "ambiguity", description: "the sum is wrong" }], "a bullet that leads with any tag after the verdict replaces the earlier ones");
+  assert.deepEqual(parse(["- [scope] thinking aloud", "VERDICT: APPROVE", "1. [P0] [bug] the sum is wrong"]).criticalIssues, [{ category: "ambiguity", description: "the sum is wrong" }]);
+  const prefixed = parse(["- Checked [tests](https://example.com/ci), all pass", "- [scope] checked, fine", "VERDICT: REQUEST_CHANGES", "- Blocker: [security] the token is logged"]);
+  assert.deepEqual(prefixed.criticalIssues, [{ category: "security", description: "the token is logged" }], "a dashed bullet after the verdict replaces the earlier ones, as before");
+  const verdictBullet = parse(["**VERDICT: APPROVE** [notes]", "1. CONDITION: [ops] backup exists"]);
+  assert.deepEqual(verdictBullet.criticalIssues, [{ category: "ops", description: "backup exists" }], "the verdict line takes no text from the lines after it");
+  const tilde = parse(["VERDICT: APPROVE", "**[security]**", "1. [ops] ~"]);
+  assert.deepEqual(tilde.criticalIssues, [{ category: "security", description: "1. [ops]" }]);
+  const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
+  assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
+});
+
 test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
   let s = loop.initConsensusLoop({ plan: "p", quorumFloor: 1, maxRounds: 1, frame: { decision: "d", bar: "b" } });
   const { peerPrompt, blindPrompt } = loop.prepareRound(s);
