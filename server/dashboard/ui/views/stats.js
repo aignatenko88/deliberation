@@ -11,7 +11,7 @@ const pct = (v) => (num(v) === null ? "-" : `${Math.round(v * 100)}%`);
 function latencyTable(stats) {
   const max = Math.max(1, ...stats.map((m) => num(m.ms && m.ms.p95) || 0));
   return h("div", { class: "table-wrap" }, h("table", { class: "grid-table stats-table" },
-    h("thead", {}, h("tr", {}, ["model", "calls", "errors", "p50", "p95", "", "tokens/call", "effort"].map((t, i) => h("th", { class: i && i < 5 ? "num" : i === 6 ? "num" : "" }, t)))),
+    h("thead", {}, h("tr", {}, ["model", "calls", "errors", "p50", "p95", "", "tokens/call", "cached", "effort"].map((t, i) => h("th", { class: i && i < 5 ? "num" : i === 6 || i === 7 ? "num" : "" }, t)))),
     h("tbody", {}, stats.map((m) => {
       const p50 = num(m.ms && m.ms.p50);
       const p95 = num(m.ms && m.ms.p95);
@@ -28,6 +28,7 @@ function latencyTable(stats) {
         h("td", { class: "num" }, fmtMs(p95)),
         h("td", { class: "range-cell", "aria-hidden": "true" }, scale),
         h("td", { class: "num" }, fmtK(m.meanTokens)),
+        h("td", { class: "num" }, pct(m.cachedShare)),
         h("td", {}, (m.reasoningEfforts || []).join(" ") || "-"));
     }))));
 }

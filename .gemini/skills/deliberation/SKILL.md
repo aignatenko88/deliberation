@@ -151,7 +151,8 @@ Fan-out and single-provider:
   Optional `runId` (from `panel`, also accepted by the `ask-*` tools) joins the call to
   that dashboard run; an id this server's `panel` did not open is ignored.
 - `analyze` - read-only run analytics. Reads the opt-in debug log (per-model p50/p95/max
-  latency over SUCCESSFUL calls, mean tokens, error rate, reasoning effort) and the session
+  latency over SUCCESSFUL calls, mean tokens, cached share of prompt tokens, error rate,
+  reasoning effort) and the session
   store (verdict agreement rate), then returns advisory tuning suggestions (disable a
   slow/redundant model in `ask-all`, lower an OpenRouter model's reasoning, adjust
   `maxFanout`), plus OpenRouter compare links. Two lenses reported side by side - timing and

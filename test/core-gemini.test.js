@@ -31,7 +31,8 @@ async function withKeys(keys, fn) {
 }
 
 /** Local OpenAI-compatible stand-in for the Gemini API; records every request. */
-async function mockGeminiApi(reply = "MOCK GEMINI API OK") {
+/** @param {string} [reply] @param {Record<string, unknown>} [usage] */
+async function mockGeminiApi(reply = "MOCK GEMINI API OK", usage = { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 }) {
   /** @type {any[]} */
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -40,7 +41,7 @@ async function mockGeminiApi(reply = "MOCK GEMINI API OK") {
     req.on("end", () => {
       requests.push({ method: req.method, url: req.url, headers: req.headers, body: JSON.parse(body) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: reply } }], usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 } }));
+      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: reply } }], usage }));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));
@@ -183,4 +184,15 @@ test("G10: the agy child env never carries a Gemini key", () => {
   assert.equal(env.GEMINI_API_KEY, undefined);
   assert.equal(env.GOOGLE_API_KEY, undefined);
   assert.equal(env.PATH, "/bin");
+});
+
+test("G-C1: cached prompt tokens the API reports reach the usage record", async () => {
+  const mock = await mockGeminiApi("OK", { prompt_tokens: 9648, completion_tokens: 0, total_tokens: 9698, prompt_tokens_details: { cached_tokens: 7591 } });
+  try {
+    await withKeys({ GEMINI_API_KEY: "test-key-123" }, async () => {
+      const p = makeGeminiApiProvider({ bridge: require("../server/openrouter/index.js"), apiBase: mock.base });
+      const r = /** @type {any} */ (await p.ask({ prompt: "review this" }));
+      assert.deepEqual(r.usage, { promptTokens: 9648, completionTokens: 0, totalTokens: 9698, cachedTokens: 7591 });
+    });
+  } finally { await mock.close(); }
 });

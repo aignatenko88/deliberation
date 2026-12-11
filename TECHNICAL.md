@@ -761,7 +761,12 @@ IO and calls it. It answers "is my model panel pulling its weight?" from real me
 in two lenses that are **never joined** (the debug log and the session store share no run id):
 
 - **Lens A - timing/cost** (debug log): `aggregateByModel` -> per provider+model count,
-  error rate, p50/p95/max latency, mean tokens (HTTP only), reasoning efforts + tools seen.
+  error rate, p50/p95/max latency, mean tokens (HTTP only), reasoning efforts + tools seen,
+  and `cachedShare`: prompt tokens read from the provider's prompt cache over all prompt
+  tokens, from `usage.cachedTokens` (OpenAI-style `prompt_tokens_details.cached_tokens`, or
+  `input_tokens_details.cached_tokens` on the Responses API). Gemini leaves the count out
+  when nothing was cached, so such a call counts as 0; the share stays `null` until the
+  model reports a cached count at least once.
   The tool tail-reads the log (last ~1 MB by default; `limitBytes`, clamped to 32 MB) so a
   large file cannot bloat memory, and returns pre-aggregated stats, never raw lines.
   **Latency covers successful calls only** - `okCalls` is the percentile denominator, and a

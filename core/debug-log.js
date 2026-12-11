@@ -35,7 +35,7 @@
  * @property {number} [ms]
  * @property {boolean} [isError]
  * @property {string} [errorKind]
- * @property {{promptTokens?:number, completionTokens?:number, totalTokens?:number}} [usage]
+ * @property {{promptTokens?:number, completionTokens?:number, totalTokens?:number, cachedTokens?:number}} [usage]
  * @property {number} [round]
  * @property {(string|null)} [verdict]
  * @property {(string|null)} [blindVerdict]

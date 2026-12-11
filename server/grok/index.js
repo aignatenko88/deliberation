@@ -885,7 +885,12 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   return { text, output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
 }
 
-// Normalize an xAI/OpenAI-style usage object to {promptTokens,completionTokens,totalTokens}.
+function cachedTokensOf(u) {
+  const d = u.prompt_tokens_details || u.input_tokens_details;
+  return d && typeof d === "object" && typeof d.cached_tokens === "number" ? d.cached_tokens : undefined;
+}
+
+// Normalize an xAI/OpenAI-style usage object to {promptTokens,completionTokens,totalTokens,cachedTokens}.
 // Returns undefined when no usable counts are present (so the field is simply absent).
 function normalizeUsage(u) {
   if (!u || typeof u !== "object") return undefined;
@@ -897,6 +902,8 @@ function normalizeUsage(u) {
   if (prompt !== undefined) out.promptTokens = prompt;
   if (completion !== undefined) out.completionTokens = completion;
   if (total !== undefined) out.totalTokens = total;
+  const cached = cachedTokensOf(u);
+  if (cached !== undefined) out.cachedTokens = cached;
   return out;
 }
 
