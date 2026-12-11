@@ -56,9 +56,9 @@ the next action:
 |--------|-----------|----------------|------|
 | `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt` | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential); or a terminal `status: unresolved` + `stopReason` | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]` | done, OR revise, OR done |
-| `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true` | `status: await_blind` (next round) + `closing` | next round |
+| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential); or a terminal `status: unresolved` + `stopReason` | adjudicate, `submit_adjudication` |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
+| `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
 read needed), authors the per-round blind/peer prompts (the frame, every blocker so far
@@ -139,6 +139,8 @@ re-implement any of that here.
         one there. With other model ids, judge by the ids; when they do not tell, the
         built-in `codex` voice is the capable one.
    2. **Otherwise Gemini.** No GPT voice available and `gemini` in `providers`: pick `gemini`.
+      On an API key it cannot read the repo, so pass on `init` every file the decision
+      depends on (Round loop step 4, "A reviewer that cannot read the repo").
    3. **Neither.** Send no `voices`; the loop runs on the panel as configured.
 
    Pass the choice as `voices: ["<name>"]` on `init`. For the whole panel, send no `voices`.
@@ -255,16 +257,20 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    characters of its text, so you can still turn its objection into a decision). `source` is `codex`, `gemini`, `grok`, or `openrouter:<alias>`.
    Each entry of `criticalIssues` is a BLOCKER `{ id, category, description, condition? }`:
    `id` (`R2-1`) is its ledger id, which you pass back in your decision. A voice may also
-   carry `notes[]`: points it does not block on. `countsAs: "REQUEST_CHANGES"` marks an
+   carry `notes[]`: points it does not block on, and `needs[]`: material it could not see
+   and says the decision depends on (see "A reviewer that cannot read the repo" below).
+   `countsAs: "REQUEST_CHANGES"` marks an
    APPROVE that still lists a blocker: it contradicts itself, and the engine counts it as
    a request for changes whatever you decide about that blocker.
    - On **round 1 only**, print the panel block (one line per voice from `opinions[]`),
-     showing the real reasoning effort - `reasoningEffort` for the HTTP voices (Grok,
-     OpenRouter), or `n/a (CLI)` when it is `null` (Codex, Gemini have no such knob):
+     showing the real reasoning effort - `reasoningEffort` when it is set (Grok,
+     OpenRouter, and Gemini on an API key with an effort in the config). When it is
+     `null`, print `n/a (CLI)` for `codex` and `default` for `gemini` (the model's own
+     thinking level):
      ```
      Consensus panel (round 1, typical 30-60s/round):
        - codex                          (built-in)    reasoning: n/a (CLI)
-       - gemini                         (built-in)    reasoning: n/a (CLI)
+       - gemini                         (built-in)    reasoning: default
        - grok                           (built-in)    reasoning: high
        - or:<alias>                     (delegate)    reasoning: high
      ```
@@ -338,6 +344,19 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    any voice is called: report it and stop. For a purely conceptual loop, or context that
    is not a file, keep summarizing it in the `init` `prompt`.
 
+   **A reviewer that cannot read the repo** (Gemini on an API key is the usual one): it
+   judges only the plan text and the attached files, and the server tells it so. Before
+   `init`, list what the decision depends on and attach all of it: the artifact, the
+   sources it cites, and the diff when the review is about a change. After a revision
+   that adds material (a fix commit, a new diff, a file the plan now cites), write it to
+   a file and pass the WHOLE list again as `files` on `submit_revision`: that list
+   replaces the earlier one for the rounds that follow. Files already in the list are
+   read fresh at every dispatch, so an edited file needs no new list.
+   When the reviewer lacks something, its opinion carries `needs[]`. For each entry,
+   either attach it in the next round, or put the fact it asks about into the revised
+   plan, or say in your decision on its blocker why the decision does not depend on it.
+   Never answer a need by describing a file the reviewer did not get.
+
    **Reviewing a diff:** write it to a file inside the repo first, for example
    `git diff master...HEAD > .review/pr-$(git rev-parse --short HEAD).diff` (`.review/` is
    gitignored; one file per head, never rewritten during a dispatch), and pass that path.
@@ -381,7 +400,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    an `id` that is not a blocker of this round.
    **File-blind approvals**: when `files` were passed, an APPROVE from a voice with
    `sawFiles: false` is not evidence that those files were read. Weigh it as a review of
-   the plan text only.
+   the plan text only. An APPROVE that comes with `needs[]` covers only what that voice
+   saw: say so in the result.
    **Repeated-issue default**: if two or more sources raise substantially the same issue,
    `accept` it unless you have a concrete factual reason to dismiss ("out of scope" alone
    is not enough).
@@ -430,6 +450,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    ```
    mcp__deliberation__consensus-step({ action: "submit_revision", sessionId: "[sid]", revisedPlan: "[full revised plan]", diffSummary: "[one line of what changed]", answers: [ { id: "R1-1", change: "[the change that answers it]" } ] })
    ```
+   Add `files: [...]` (the whole list) when the reviewer cannot read the repo and the
+   revision added material it must see, or it asked for some in `needs[]`.
    **A stalled loop.** When the adjudication response had `stalled: true` (from round 3
    on, the round brought no fewer new blockers than round 1 and raised none of the
    earlier ones again), the reviewer is going deeper, not converging. Tell the user in
@@ -441,7 +463,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
 ### Final output
 
 Synthesize from the engine's terminal response (`finalReport`, `confidence`, the round
-count, `conditions[]`, `openBlockers[]`) plus the adjudication decisions you recorded
+count, `conditions[]`, `openBlockers[]`, `unmetNeeds[]`) plus the adjudication decisions you recorded
 across the loop. Never paste raw reviewer text, with one exception: conditions of
 approval are given in the reviewer's words, as the engine's report lists them.
 
@@ -470,6 +492,9 @@ The run ends in one of three ways. Say which in the first line of your answer:
 
 **Open blockers** (on UNRESOLVED):
 - {id} {source}: {the point} | Claude: {position or proposed fix, not reviewed} | Options: {what the user can decide}
+
+**Not seen by the reviewer** (when `unmetNeeds[]` is present: what it asked for in the last round and did not get; its verdict covers only what it saw):
+- {source}: {what it asked for}
 
 **Round history** (CB = Claude blind; voice cols use APPR/RC/REJ or ERR; Adj = Claude adjudicated):
 | Round | CB   | codex | gemini | grok | <delegates> | Adj  | Changes applied |

@@ -76,7 +76,7 @@ test("CSF1: tools/list gives consensus-step its own files schema", async () => {
   assert.match(t.inputSchema.properties.cwd.description, /init/);
 });
 
-test("CSF2: init rejects bad entries, >20, missing cwd; files on any other action is files-init-only", async () => {
+test("CSF2: init rejects bad entries, >20, missing cwd; files on an action other than init and submit_revision is files-init-only", async () => {
   const root = repo();
   const srv = buildServer({ providers: [fake("codex", { walks: true }).provider], getConfig: () => baseConfig() });
   for (const bad of [[{ dir: "docs" }], [{ path: "notes.txt", headBytes: 5 }], [{ path: "notes.txt", mode: "inline" }], [{ file_id: "x" }], [{ path: "" }]]) {
@@ -88,7 +88,7 @@ test("CSF2: init rejects bad entries, >20, missing cwd; files on any other actio
   assert.equal(missing.error, "review-file-invalid");
   assert.equal(missing.path, "nope.md");
   const sid = (await step(srv, { action: "init", prompt: "p", cwd: root, files: FILES })).sessionId;
-  for (const action of ["record_blind", "dispatch_peers", "submit_adjudication", "submit_revision"]) {
+  for (const action of ["record_blind", "dispatch_peers", "submit_adjudication"]) {
     assert.equal((await step(srv, { action, sessionId: sid, files: FILES })).error, "files-init-only", action);
   }
 });

@@ -235,6 +235,8 @@ function logProviderResult(logger, tool, r) {
  * provider gets the bytes. The blind note is added only when the bytes are attached (caller
  * files win, so then no note). An orientation file that is also a review file is dropped, so
  * the voice sees the file once, as snapshotted.
+ * `req.fileBlindNote` is put first in the prompt of every voice that is not a walker, and
+ * never reaches a provider as a field.
  * @param {Provider} provider
  * @param {DelegationRequest} req
  * @param {(import("./types.js").FileRef[]|undefined)} orientationFiles
@@ -247,7 +249,10 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   const blind = !!(caps && caps.walksFilesystem === false);
   const callerFiles = Array.isArray(req.files) && req.files.length > 0;
   const review = Array.isArray(blindFiles) && !walker && !callerFiles ? blindFiles : [];
+  const fileBlindNote = req.fileBlindNote;
+  if (fileBlindNote !== undefined) { req = { ...req }; delete req.fileBlindNote; }
   // Prepended so the prompt's closing verdict-format instruction stays last.
+  if (!walker && typeof fileBlindNote === "string" && fileBlindNote) req = { ...req, prompt: `${fileBlindNote}\n\n${req.prompt}` };
   if (walker && Array.isArray(blindFiles) && blindFiles.length) req = { ...req, prompt: `${loop.reviewFilesNote(blindFiles.map((b) => b.path), false)}\n\n${req.prompt}` };
   else if (review.length) req = { ...req, prompt: `${loop.reviewFilesNote(review.map((b) => b.path), true)}\n\n${req.prompt}` };
   if (callerFiles) return req;
