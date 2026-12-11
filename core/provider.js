@@ -281,14 +281,17 @@ const MAX_NEEDS = 10;
 const MAX_NEED_CHARS = 300;
 // A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
 const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
-// A bullet that leads with a tag of its own, known or not (`- [bug] ...`, `1. [P0] [bug] ...`). A markdown link is
-// not a tag: `[text](url)`, `[text][ref]`, `[text]: url`.
-const LEAD_TAG_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]+){0,3}?\[\s*[A-Za-z_]+\s*\](?![(\[]|:\s*<?(?:[a-z][a-z0-9+.\-]*:\/\/|\.{0,2}\/|#))/i;
+// What follows the bracket of a markdown link, whatever its label: `[text](url)`, `[text][ref]`, `[text]: target`.
+const NOT_LINK = "(?![(\\[]|:\\s*\\S+\\s*(?:[\"'(].*)?$)";
+// A bullet that leads with a tag of its own and not with a link: any tag (`- [bug] ...`, `1. [P0] [bug] ...`), or
+// a known category, which may follow other brackets without a space (`1. [P0][security] ...`).
+const LEAD_TAG_RE = new RegExp("^(?:(?:[-*+•]|\\d+[.)])\\s*)?[*_`\\s]*(?:\\[[^\\][]{0,40}\\][*_`\\s]+){0,3}?\\[\\s*[A-Za-z_]+\\s*\\]" + NOT_LINK);
+const LEAD_CAT_TAG_RE = new RegExp(LEAD_CAT_RE.source + NOT_LINK, "i");
 /** @param {string} trimmed */
 const categoryLed = (trimmed) => LEAD_CAT_RE.test(trimmed);
 // After the VERDICT line a dashed bullet always opens the blocker list; a numbered line does only when it leads with a tag.
 /** @param {string} trimmed */
-const replacesEarlier = (trimmed) => !NUMBERED_RE.test(trimmed) || LEAD_CAT_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed);
+const replacesEarlier = (trimmed) => !NUMBERED_RE.test(trimmed) || LEAD_CAT_TAG_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed);
 
 /**
  * The tag a bullet is filed under and the text after it: the first bracket that is a known
@@ -343,7 +346,7 @@ function splitSections(lines) {
  * The blockers of a reply in the decision format, which asks for them after the VERDICT line.
  * Reviewers also write bracketed bullets while they reason, so:
  * - when a dashed bullet follows the last VERDICT line, or a numbered one that leads with a tag
- *   (LEAD_TAG_RE), the bullets after that line are the blockers, and the ones before it are dropped;
+ *   (replacesEarlier), the bullets after that line are the blockers, and the ones before it are dropped;
  * - otherwise, with a verdict other than APPROVE, every bullet counts;
  * - otherwise, with APPROVE, every bullet after the VERDICT line counts, and before it only a
  *   bullet that leads with a known category (so the approval is still read as
