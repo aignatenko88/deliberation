@@ -163,6 +163,10 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   assert.deepEqual(onePass.criticalIssues, [{ category: "security", description: "CONDITION: rotate the token before merge" }], "the lines after the verdict are read once, by the rules of the final result");
   const labelCondition = parse(["- [scope] the plan is too wide", "VERDICT: APPROVE", "1. Blocker: [security] CONDITION: rotate the token before merge"]);
   assert.deepEqual(labelCondition.criticalIssues, [{ category: "security", description: "CONDITION: rotate the token before merge" }], "a numbered condition replaces the earlier bullets even behind a label");
+  for (const tail of [["1. See [ops] no rollback step", "- [ops] no rollback step"], ["- [ops] no rollback step", "1. See [ops] no rollback step"]]) {
+    const repeated = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", ...tail]);
+    assert.deepEqual(repeated.criticalIssues, [{ category: "ops", description: "no rollback step" }], `a bullet that repeats numbered prose still replaces the earlier ones: ${tail[0]}`);
+  }
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });

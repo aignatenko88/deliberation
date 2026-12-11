@@ -417,7 +417,8 @@ function resolveVerdict(lines) {
  *   is appended here as `[category] description` and left out of the result
  * @param {number} [asideEnd]  only lines before this index can become asides
  * @param {(trimmed:string, borrowed:boolean, description:string)=>void} [onIssue]  called for every bullet
- *   that yields an issue; `borrowed` says that the bullet took its text from a numbered line below it
+ *   that yields an issue, a repeat included; `borrowed` says that the bullet took its text from a numbered
+ *   line below it
  * @returns {ReviewCriticalIssue[]}
  */
 function resolveIssues(lines, asides, asideEnd = lines.length, onIssue) {
@@ -470,9 +471,9 @@ function resolveIssues(lines, asides, asideEnd = lines.length, onIssue) {
       asides.push(`[${category}] ${description.length <= MAX_NOTE_CHARS ? description : `${description.slice(0, MAX_NOTE_CHARS)}...`}`);
       continue;
     }
+    if (onIssue) onIssue(trimmed, borrowed, description);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (onIssue) onIssue(trimmed, borrowed, description);
     out.push({ category, description });
   }
   return out;
