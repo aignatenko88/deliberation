@@ -62,6 +62,23 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question
+  tied to the next action), with `bar` (what blocks it) and optionally `outOfScope`; the
+  reviewers see this frame in every round and may block on the frame itself. Without
+  `decision` the engine asks whether the plan is safe and complete enough to start its
+  first step. Each reviewer separates blockers (`criticalIssues[]`, each with an `id` such
+  as `R2-1`) from `notes[]`, which never block; an APPROVE that still lists a blocker
+  carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
+  your decision, accept only what blocks the decision, `defer` what belongs to a later
+  step, and keep a revision to the smallest change; `submit_revision` takes `answers`
+  (`[{id, change}]`), which the next round shows next to each blocker.
+  The round at the cap is the CLOSING round (`closing: true` in the response that opens
+  it): a reviewer may APPROVE with conditions (blockers with `condition: true`), no
+  revision follows, and `submit_adjudication` ends the run as `converged` (with
+  `conditions[]` when the reviewer set any) or `unresolved` (with `openBlockers[]`). Give
+  every condition the action `condition` with its `id`: a dismissed, deferred or undecided
+  condition leaves the run unresolved. When `submit_adjudication` returns `stalled: true`,
+  pass `closing: true` on `submit_revision` to make the next round the closing round.
   `init` takes an optional `voices` (names from `panel` with `for: "consensus"`): the loop
   then dispatches only those, and the quorum floor is capped at their count. A name that
   is not in the panel fails `init` with `voices-unavailable` (it lists `available`).

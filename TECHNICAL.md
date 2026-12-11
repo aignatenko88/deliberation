@@ -83,6 +83,44 @@ verdict is APPROVE - so Claude cannot self-approve. `quorumFloor` is `consensus.
 (default 2) capped at the size of the selected panel and never below 1, so a one-peer panel
 needs that one peer. An errored or unparsed review does not count as responding.
 
+**One decision, a ledger, a closing round.** A `consensus-step` loop runs in decision mode
+(the `consensus` tool, with its provider arbiter, does not):
+
+- **Frame.** `init` takes `decision`, `bar` (what blocks the decision) and `outOfScope`.
+  They head every blind and peer prompt. The peer prompt says that the plan's author wrote
+  the frame and that the reviewer may block on the frame itself. Defaults: "Is this plan
+  safe and complete enough to start its first step?" and a bar that blocks only on what
+  makes the decision wrong or unsafe.
+- **Blockers and notes.** The reply format keeps `VERDICT:` and the `- [category]` lines,
+  which now mean blockers, and adds a `NOTES:` block. `parseReview(text, { notes: true })`
+  returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
+  not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
+  (`effectiveVerdict`), whatever the arbiter decides about that blocker.
+- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`).
+  `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
+  text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
+  that is not a blocker of the round. `submitRevision` records the change that answers each
+  accepted blocker (`answers`, else the diff summary). From round 2 the prompts carry the
+  whole ledger with each outcome, within 6,000 characters (the oldest entries are shortened
+  first, then dropped behind a count line), and the peer is asked to check its own earlier
+  blockers before raising new ones. A line that starts with an earlier id is recorded as
+  raising that blocker again.
+- **Closing round.** The round at `consensus.maxRounds`, or the round after a
+  `submit_revision` with `closing: true`, is the last. Its prompt lets the reviewer write a
+  blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges
+  only when every such line has a `condition` decision that names its id; a `condition`
+  decision for anything else throws. Outcome `CONVERGED WITH CONDITIONS (n)`, confidence
+  `low`. A closing round that does not converge ends `unresolved` straight from
+  `submit_adjudication` (`stopReason: "closing-round"`): there is no revision step, so the
+  final plan is one the reviewer saw.
+- **Report.** `finalize` writes the frame, the plan, the conditions in the reviewer's
+  words, the open blockers with the arbiter's position on each, the settled blockers and
+  the notes. A run cut short after a revision (budget, circuit breaker) labels its plan
+  "no reviewer saw this version".
+- **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
+  round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
+  the earlier ones again. `/consensus` then closes the loop early.
+
 **One voice by default.** `/consensus` runs Claude plus one external voice. After `panel`
 it picks a GPT voice when one can answer (the most capable model for complex work, the fast
 one for routine work), otherwise `gemini`, and passes the name as `voices` on `init`. The
@@ -1338,7 +1376,8 @@ validation in `server/openrouter/config.js`.
 
 `consensus.maxRounds` is an optional positive integer (default `5`) that caps the
 server-side convergence loop used by the `consensus` and `consensus-step` tools (a per-call `maxRounds` overrides it).
-The loop ends `unresolved` once it hits the cap without converging.
+The loop ends `unresolved` once it hits the cap without converging. In a `consensus-step`
+loop the round at the cap is the closing round (see "Consensus flow details").
 
 - **Range.** `1`..`50`. A value above `50` is clamped to `50` with a warning; a
   non-integer or non-positive value is dropped (the default `5` applies) with a warning -
