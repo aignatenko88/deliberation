@@ -294,11 +294,14 @@ const categoryLed = (trimmed) => LEAD_CAT_RE.test(trimmed);
 /** @param {string} trimmed @param {boolean} [borrowed] */
 const replacesEarlier = (trimmed, borrowed) => !borrowed && (!NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed));
 
+/** @param {string} trimmed  a line in any form the verdict is read from */
+const verdictLine = (trimmed) => SENTINEL_RE.test(trimmed) || VERDICT_WORD_RE.test(trimmed) || VERDICT_RE.test(trimmed);
+
 /**
  * The tag a bullet is filed under and the text after it: the first bracket that is a known
  * category, else the first bracket (filed as `ambiguity`). No bracket tag -> null.
  * @param {string} trimmed
- * @returns {({category:ReviewCriticalIssue["category"], description:string}|null)}
+ * @returns {({category:ReviewCriticalIssue["category"], description:string, known:boolean}|null)}
  */
 function tagOf(trimmed) {
   let chosen = null;
@@ -308,11 +311,10 @@ function tagOf(trimmed) {
   }
   if (!chosen) return null;
   const cat = chosen[1].toLowerCase();
-  const category = /** @type {ReviewCriticalIssue["category"]} */ (
-    REVIEW_CATEGORIES.includes(cat) ? cat : REVIEW_FALLBACK_CATEGORY
-  );
+  const known = REVIEW_CATEGORIES.includes(cat);
+  const category = /** @type {ReviewCriticalIssue["category"]} */ (known ? cat : REVIEW_FALLBACK_CATEGORY);
   const text = trimmed.slice(chosen.index + chosen[0].length).replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
-  return { category, description: text && !ARTIFACT_RE.test(text) ? text : "" };
+  return { category, description: text && !ARTIFACT_RE.test(text) ? text : "", known };
 }
 
 /**
@@ -440,10 +442,13 @@ function resolveIssues(lines, asides, asideEnd = lines.length, lead = categoryLe
         const numbered = NUMBERED_RE.test(nt);
         const own = numbered ? tagOf(nt) : null;
         const tagsOnly = !!own && !own.description;
-        // The VERDICT line takes no numbered line that has a tag and text of its own: that is a blocker or a condition.
-        const numberedText = numbered && (tagsOnly || (SENTINEL_RE.test(trimmed) ? !own : !LEAD_CAT_RE.test(nt)));
+        // A numbered line with a known category and text ("1. CONDITION: [ops] ...") stays a bullet of its own where
+        // it counts on its own; where it would only be a note, the heading keeps it, so the reply still blocks.
+        const ownIssue = !!own && own.known && !tagsOnly && !(asides && j < asideEnd);
+        // A verdict line takes no numbered line that has a tag and text of its own: that is a blocker or a condition.
+        const numberedText = numbered && (tagsOnly || (verdictLine(trimmed) ? !own : !LEAD_CAT_RE.test(nt) && !ownIssue));
         if ((BULLET_RE.test(nt) && !numberedText) || HEADING_RE.test(nt)) break;  // next bullet/heading -> stop
-        if (SENTINEL_RE.test(nt) || VERDICT_WORD_RE.test(nt) || VERDICT_RE.test(nt)) break; // verdict line -> stop
+        if (verdictLine(nt)) break;                      // verdict line -> stop
         description = nt.replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
         borrowed = numbered;
         if (!tagsOnly) i = j;                            // the line is used up: it is not a bullet of its own

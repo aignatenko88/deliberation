@@ -141,6 +141,16 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   assert.deepEqual(verdictTag.criticalIssues, [{ category: "ops", description: "backup exists" }], "the verdict line takes no numbered line that is a blocker of its own, under any verdict");
   assert.deepEqual(parseReview("**VERDICT: REQUEST_CHANGES** [notes]\n1. CONDITION: [ops] backup exists").criticalIssues, [{ category: "ops", description: "backup exists" }], "also without opts.notes");
   assert.equal(parseReview("**VERDICT: APPROVE** [notes]\n1. looks fine").criticalIssues.length, 1, "without opts.notes a verdict line with a bracket still takes plain numbered text, as before");
+  const boldLabel = ["**VERDICT**: REQUEST_CHANGES [notes]", "1. Blocker: [security] revoke the token"];
+  assert.deepEqual(parse(boldLabel).criticalIssues, [{ category: "security", description: "revoke the token" }], "a verdict line in any form it is read from takes no tagged numbered line");
+  assert.deepEqual(parseReview(boldLabel.join("\n")).criticalIssues, [{ category: "security", description: "revoke the token" }], "also without opts.notes");
+  assert.deepEqual(parse(["**VERDICT**: REQUEST_CHANGES [notes]", "1. [bug] the sum is wrong"]).criticalIssues, [{ category: "ambiguity", description: "the sum is wrong" }]);
+  const labelled = ["VERDICT: REQUEST_CHANGES", "- [ops]", "1. CONDITION: [security] rotate the token before merge"];
+  assert.deepEqual(parse(labelled).criticalIssues, [{ category: "security", description: "rotate the token before merge" }], "a numbered condition with its own category and text is not the description of the heading above it");
+  assert.deepEqual(parseReview(labelled.join("\n")).criticalIssues, [{ category: "security", description: "rotate the token before merge" }], "also without opts.notes");
+  const labelledNote = parse(["- [ops]", "1. CONDITION: [security] rotate the token before merge", "VERDICT: APPROVE"]);
+  assert.deepEqual(labelledNote.criticalIssues, [{ category: "ops", description: "1. CONDITION: [security] rotate the token before merge" }], "where it would only be a note, the heading keeps it and the approval is blocked");
+  assert.deepEqual(labelledNote.notes, []);
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });

@@ -178,9 +178,9 @@ sentinel, a same-line `Verdict: <token>`, a `Verdict` heading with the token on 
 bare standalone token line - and joins a category heading to a description on the next line when the
 bullet itself has none. A numbered item (`1. [ops] ...`, `2) [ops] ...`) is read as a bullet too, so
 a blocker or a `CONDITION:` in a numbered list is not lost. Under a category heading a numbered line is the
-description (`**[security]**` then `1. The token is logged`), unless it leads with a known category and has
-text of its own; a line taken as the description is not read again as a bullet, except one that holds a tag
-and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. The `VERDICT:` line itself never takes as its text a numbered line that has a tag and text of its own. A repeated issue (same category, same text ignoring case and whitespace)
+description (`**[security]**` then `1. The token is logged`), unless it holds a known category and text of its
+own (`1. [ops] ...`, `1. CONDITION: [ops] ...`): then it is a bullet of its own. One exception keeps a reply blocking: before the `VERDICT:` line of an approval, such a line that does not lead with its category would only be a note, so the heading keeps it as its description. A line taken as the description is not read again as a bullet, except one that holds a tag
+and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. A verdict line, in any form the verdict is read from, never takes as its text a numbered line that has a tag and text of its own. A repeated issue (same category, same text ignoring case and whitespace)
 is kept once: models often list their issues in the body and again after the `VERDICT:` line, and the
 repeat must not inflate the issue count. An unparsed verdict stays `null` (treated as "not APPROVE"), so a parse miss
 never false-approves into convergence.
