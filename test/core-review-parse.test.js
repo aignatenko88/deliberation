@@ -181,3 +181,9 @@ test("RP-D2: dedup ignores case and whitespace, keeps distinct categories and fi
     { category: "scope", description: "No rollback plan" },
   ]);
 });
+
+test("RP-N1: a numbered list item is a bullet, so an issue in it is not lost", () => {
+  const r = parseReview("VERDICT: APPROVE\n1. [security] the token is logged\n2) [ops] no rollback step");
+  assert.deepEqual(r.criticalIssues.map((c) => c.category), ["security", "ops"]);
+  assert.deepEqual(parseReview("VERDICT: APPROVE\n1. looks fine\n1.5 [ops] a version, not a list item").criticalIssues, []);
+});

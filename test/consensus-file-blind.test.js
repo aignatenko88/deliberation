@@ -69,6 +69,20 @@ test("FBP5: the NEEDS block is returned as needs and never read as a blocker; a 
   assert.equal(legacy.criticalIssues.length, 2, "without opts.notes the parse is unchanged");
 });
 
+test("FBP6: a numbered list is read like a dashed one, so it can block an approval or carry a condition", () => {
+  const blocker = parse(["VERDICT: APPROVE", "1. [correctness] store.js:120 drops the save error"]);
+  assert.deepEqual(blocker.criticalIssues, [{ category: "correctness", description: "store.js:120 drops the save error" }]);
+  const condition = parse(["VERDICT: APPROVE", "1. [ops] CONDITION: a backup exists, before step 3"]);
+  assert.deepEqual(condition.criticalIssues, [{ category: "ops", description: "CONDITION: a backup exists, before step 3" }]);
+  const dissent = parse(["VERDICT: REQUEST_CHANGES", "1. [security] the token is logged", "2) [ops] no rollback step"]);
+  assert.deepEqual(dissent.criticalIssues.map((c) => c.category), ["security", "ops"]);
+  const before = parse(["1. **[scope]** the plan drops step 4", "2. see [weird] tag here", "", "VERDICT: APPROVE"]);
+  assert.deepEqual(before.criticalIssues.map((c) => c.category), ["scope"]);
+  assert.deepEqual(before.notes, ["[ambiguity] tag here"]);
+  const plain = parse(["VERDICT: APPROVE", "1. looks fine", "2) nothing to add", "1.5 [ops] is a version, not a list item"]);
+  assert.deepEqual(plain.criticalIssues, []);
+});
+
 test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
   let s = loop.initConsensusLoop({ plan: "p", quorumFloor: 1, maxRounds: 1, frame: { decision: "d", bar: "b" } });
   const { peerPrompt, blindPrompt } = loop.prepareRound(s);
@@ -90,7 +104,7 @@ function repo() {
   fs.writeFileSync(path.join(root, "fix.diff"), "DIFF v1");
   return root;
 }
-/** @param {string} name @param {boolean} walks @param {string} reply */
+/** @param {string} name @param {boolean} walks @param {string|((n:number)=>string)} reply  a function gets the 0-based call number */
 function voice(name, walks, reply) {
   /** @type {any[]} */ const reqs = [];
   const provider = {
@@ -100,7 +114,8 @@ function voice(name, walks, reply) {
     async ask(/** @type {any} */ req) {
       reqs.push(req);
       const fileDelivery = walks ? undefined : (req.files || []).map((/** @type {any} */ f) => ({ id: f.id || f.path, path: f.path, channel: f.channel, delivered: true }));
-      return { provider: name, model: "m", isError: false, text: reply, ms: 1, ...(fileDelivery ? { fileDelivery } : {}) };
+      const text = typeof reply === "function" ? reply(reqs.length - 1) : reply;
+      return { provider: name, model: "m", isError: false, text, ms: 1, ...(fileDelivery ? { fileDelivery } : {}) };
     },
   };
   return { provider, reqs };
@@ -188,4 +203,72 @@ test("FBS4: what the reviewer still asked for in the closing round is in the ter
   assert.equal(end.status, "converged");
   assert.deepEqual(end.unmetNeeds, [{ source: "grok", text: "the migration log" }]);
   assert.match(end.finalReport, /Not seen by the reviewer/);
+});
+
+test("FBS5: a numbered CONDITION in the closing round ends the run as converged with that condition", async () => {
+  const blind = voice("grok", false, "VERDICT: APPROVE\n1. [ops] CONDITION: a backup exists, before step 3");
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config({ maxRounds: 1 }) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "Ship it?", bar: "b" })).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.deepEqual(dp.opinions[0].criticalIssues, [{ category: "ops", description: "a backup exists, before step 3", id: "R1-1", condition: true }]);
+  const end = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [{ id: "R1-1", source: "grok", category: "ops", description: "", action: "condition" }] });
+  assert.equal(end.status, "converged");
+  assert.deepEqual(end.conditions, [{ id: "R1-1", source: "grok", category: "ops", description: "a backup exists, before step 3" }]);
+  assert.match(end.finalReport, /CONVERGED WITH CONDITIONS \(1\)/);
+});
+
+/** @param {any} srv @param {string} sid */
+async function rejectRound(srv, sid) {
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: dp.opinions[0].criticalIssues[0].id, source: dp.opinions[0].source, category: "correctness", description: "", action: "accept" }] });
+  return dp;
+}
+
+test("FBS6: a revision list that leaves a file out stops sending that file", async () => {
+  const root = repo();
+  const blind = voice("grok", false, NEEDY);
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", cwd: root, files: [{ path: "plan.md" }, { path: "fix.diff" }] })).sessionId;
+  await rejectRound(srv, sid);
+  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "x", files: [{ path: "fix.diff" }] });
+  assert.deepEqual(rev.reviewFiles, ["fix.diff"]);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+  const dp2 = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.deepEqual(dp2.reviewFiles, ["fix.diff"]);
+  const sent = (/** @type {number} */ i) => blind.reqs[i].files.filter((/** @type {any} */ f) => f.channel === "review").map((/** @type {any} */ f) => f.path);
+  assert.deepEqual(sent(0), ["plan.md", "fix.diff"]);
+  assert.deepEqual(sent(1), ["fix.diff"]);
+});
+
+test("FBS7: unmetNeeds holds only what the last answering round asked for", async () => {
+  const blind = voice("grok", false, (n) => (n === 0 ? NEEDY : "VERDICT: APPROVE\nNEEDS:\n- the migration log"));
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "Ship it?", bar: "b" })).sessionId;
+  const dp1 = await rejectRound(srv, sid);
+  assert.deepEqual(dp1.opinions[0].needs, ["fix.diff, the round is about it"]);
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "x" });
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+  await step(srv, { action: "dispatch_peers", sessionId: sid });
+  const end = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
+  assert.equal(end.status, "converged");
+  assert.deepEqual(end.unmetNeeds, [{ source: "grok", text: "the migration log" }]);
+  assert.doesNotMatch(end.finalReport, /fix\.diff, the round is about it/);
+});
+
+test("FBS8: submit_revision accepts the review root as cwd, also through a symlink", async () => {
+  const root = repo();
+  const link = path.join(tmp(), "root-link");
+  fs.symlinkSync(root, link, "dir");
+  const blind = voice("grok", false, NEEDY);
+  const srv = buildServer({ providers: [blind.provider], getConfig: () => config() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", cwd: root, files: [{ path: "plan.md" }] })).sessionId;
+  await rejectRound(srv, sid);
+  const same = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "x", files: [{ path: "plan.md" }, { path: "fix.diff" }], cwd: root });
+  assert.deepEqual(same.reviewFiles, ["plan.md", "fix.diff"], JSON.stringify(same));
+  await rejectRound(srv, sid);
+  const linked = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v3", diffSummary: "x", files: [{ path: "fix.diff" }], cwd: link });
+  assert.deepEqual(linked.reviewFiles, ["fix.diff"], JSON.stringify(linked));
+  assert.equal(linked.round, 3);
 });
