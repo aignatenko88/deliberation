@@ -167,6 +167,10 @@ test("FBP7: a numbered line under a category-only line is its description, and s
     const repeated = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", ...tail]);
     assert.deepEqual(repeated.criticalIssues, [{ category: "ops", description: "no rollback step" }], `a bullet that repeats numbered prose still replaces the earlier ones: ${tail[0]}`);
   }
+  assert.deepEqual(parse(["**VERDICT: REQUEST_CHANGES** [notes]", "1. See [docs] for the fix"]).criticalIssues, [{ category: "ambiguity", description: "for the fix" }], "a verdict line does not take numbered prose that has a tag of its own");
+  assert.deepEqual(parse(["**[security]**", "1. [ops] no rollback step", "VERDICT: APPROVE"]).criticalIssues, [{ category: "ops", description: "no rollback step" }], "before the verdict of an approval a numbered line that leads with a known category counts on its own");
+  const verdictAlone = parse(["**VERDICT: APPROVE** [notes]", "1. looks fine"]);
+  assert.deepEqual([verdictAlone.criticalIssues, verdictAlone.notes], [[], []], "the verdict line of an approval takes no text from the line after it");
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });
@@ -362,7 +366,7 @@ test("FBS8: submit_revision accepts the review root as cwd, also through a symli
 });
 
 test("FBS9: a numbered CONDITION under a category heading is still a condition in the closing round", async () => {
-  for (const reply of ["VERDICT: APPROVE\n- [ops]\n1. [bug] CONDITION: a backup exists, before step 3", "- [scope] the plan is too wide\nVERDICT: APPROVE\n- [ops]\n1. [high] priority [ambiguity] CONDITION: a backup exists, before step 3"]) {
+  for (const reply of ["VERDICT: APPROVE\n- [ops]\n1. [bug] CONDITION: a backup exists, before step 3", "- [scope] the plan is too wide\nVERDICT: APPROVE\n- [ops]\n1. [high] priority [ambiguity] CONDITION: a backup exists, before step 3", "VERDICT: APPROVE\n- [ops]\n1. See [bug] CONDITION: a backup exists, before step 3"]) {
     const blind = voice("grok", false, reply);
     const srv = buildServer({ providers: [blind.provider], getConfig: () => config({ maxRounds: 1 }) });
     const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "Ship it?", bar: "b" })).sessionId;

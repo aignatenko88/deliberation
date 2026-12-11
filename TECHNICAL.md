@@ -123,8 +123,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
 - **Where blockers are read from.** The format asks for the blockers after the `VERDICT:`
   line, one point per line with the place it concerns. Reviewers also write bracketed
   bullets while they reason, so `parseReview` (`blockersOf`) takes the bullets after the
-  last `VERDICT:` line and drops the ones before it. A dashed bullet after that line always
-  does this; a numbered line does it only when it states a condition (its text after the tag starts with `CONDITION:`) or leads with a tag (`1. [ops] ...`,
+  last `VERDICT:` line and drops the ones before it. A dashed bullet after that line
+  does this unless it takes its text from a numbered line below it (`- [ops]` then `1. Back up first`); a numbered line does it only when it states a condition (its text after the tag starts with `CONDITION:`) or leads with a tag (`1. [ops] ...`,
   `1. [P0] [bug] ...`; a markdown link is not a tag, whatever its label: `[ops](url)`, `[docs][ops]`, `[docs]: guide.md`; two brackets with no space between them are a link unless the first is a severity label, as in `1. [P0][security] ...`). A numbered line of prose that holds a
   bracket (`1. See [docs] ...`) counts as a blocker and drops nothing, and so does a bullet that takes its
   text from a numbered line below it (`1. [ops]` then `2. Back up first`). With no bullet after
