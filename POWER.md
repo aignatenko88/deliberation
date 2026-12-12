@@ -68,7 +68,8 @@ Fan-out and single-provider:
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the wall budget `budgetMs`), from the earlier calls of the
-  same voices; the figures are `null` until a voice has answered once. `dispatch_peers`
+  same voices; the time figures are `null` until every voice has answered once, the cost
+  until one voice with a price has. `dispatch_peers`
   and the reply that ends the run return `spent`: wall time split into reviewer and host
   time, and per voice its calls, tokens and price. A price needs the model under `pricing`
   in the config (USD per million tokens) and a voice that reports input and output

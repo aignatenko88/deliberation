@@ -229,8 +229,8 @@ function validateConfig(raw, env = {}) {
 }
 
 // Resolve the optional `pricing` map: model id -> USD per million tokens. Soft-degrade like
-// resolveSessions: an entry without two non-negative prices is dropped with a warning, and
-// that model is then reported in tokens only.
+// resolveSessions: an entry the schema would reject is dropped with a warning, and that
+// model is then reported in tokens only.
 // @param {*} raw  the raw pricing block (untrusted)
 // @returns {{pricing:Object<string,{inputPerMTok:number, outputPerMTok:number, cachedInputPerMTok?:number}>, warnings:string[]}}
 function resolvePricing(raw) {
@@ -242,15 +242,25 @@ function resolvePricing(raw) {
     return { pricing: out, warnings };
   }
   const price = (v) => Number.isFinite(v) && v >= 0;
+  const FIELDS = ["inputPerMTok", "outputPerMTok", "cachedInputPerMTok"];
   for (const [model, p] of Object.entries(raw)) {
     if (!isObject(p) || !price(p.inputPerMTok) || !price(p.outputPerMTok)) {
       warnings.push(`pricing["${model}"] needs inputPerMTok and outputPerMTok as numbers of 0 or more; entry dropped`);
       continue;
     }
-    out[model] = { inputPerMTok: p.inputPerMTok, outputPerMTok: p.outputPerMTok };
-    if (p.cachedInputPerMTok === undefined) continue;
-    if (price(p.cachedInputPerMTok)) out[model].cachedInputPerMTok = p.cachedInputPerMTok;
-    else warnings.push(`pricing["${model}"].cachedInputPerMTok must be a number of 0 or more (got ${JSON.stringify(p.cachedInputPerMTok)}); cached input is priced as input`);
+    if (p.cachedInputPerMTok !== undefined && !price(p.cachedInputPerMTok)) {
+      warnings.push(`pricing["${model}"].cachedInputPerMTok must be a number of 0 or more (got ${JSON.stringify(p.cachedInputPerMTok)}); entry dropped`);
+      continue;
+    }
+    const unknown = Object.keys(p).filter((k) => !FIELDS.includes(k));
+    if (unknown.length) {
+      warnings.push(`pricing["${model}"] has unknown field(s) ${unknown.join(", ")}; entry dropped`);
+      continue;
+    }
+    const entry = { inputPerMTok: p.inputPerMTok, outputPerMTok: p.outputPerMTok };
+    if (p.cachedInputPerMTok !== undefined) entry.cachedInputPerMTok = p.cachedInputPerMTok;
+    // defineProperty: a plain assignment to the key "__proto__" would set the prototype.
+    Object.defineProperty(out, model, { value: entry, enumerable: true, writable: true, configurable: true });
   }
   return { pricing: out, warnings };
 }

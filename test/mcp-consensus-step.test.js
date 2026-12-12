@@ -809,3 +809,42 @@ test("CS-TC6: only the end of a long debug log is read for the estimate", async 
   const init = await step(srv, { action: "init", prompt: "ship it" }, 1450);
   assert.deepEqual(init.estimate.voices, [{ source: "codex", model: "gpt-x", calls: 2, ms: { low: 60000, high: 90000 }, tokens: null, costUsd: null, unpriced: "no-split" }]);
 });
+
+test("CS-TC7: a retried call shows both attempts in spent", async () => {
+  let n = 0;
+  const flaky = { ...metered("gemini", "gem-x", [{ ms: 25 }]), async ask() {
+    return n++ === 0
+      ? { provider: "gemini", model: "gem-x", isError: true, errorKind: "empty", retryable: true, message: "stub", ms: 75 }
+      : { provider: "gemini", model: "gem-x", isError: false, text: "**Verdict**: APPROVE", ms: 25, usage: GEM_USAGE };
+  } };
+  const srv = buildServer({ providers: [flaky], getConfig: () => priced() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1500)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1501);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1502);
+  assert.equal(dp.opinions[0].isError, false);
+  assert.deepEqual(dp.spent.voices.map((/** @type {any} */ v) => [v.calls, v.errors, v.ms]), [[2, 1, 100]]);
+  // The answer, not the failed attempt, is what the next estimate goes by.
+  const next = await step(srv, { action: "init", prompt: "again" }, 1503);
+  assert.deepEqual([next.estimate.voices[0].calls, next.estimate.voices[0].ms], [1, { low: 25, high: 25 }]);
+});
+
+test("CS-TC8: a voice with a preset and no model is matched to that preset's calls only", async () => {
+  let preset = "a";
+  const usage = { promptTokens: 1000, completionTokens: 200, totalTokens: 1200 };
+  const voice = { ...metered("grok", "", [{ ms: 40 }]), resolveSettings: () => ({ model: "", preset }),
+    async ask() { return { provider: "grok", model: `@preset/${preset}`, isError: false, text: "**Verdict**: APPROVE", ms: 40, usage }; } };
+  const cfg = { ...priced(), pricing: { "@preset/a": { inputPerMTok: 5, outputPerMTok: 10 }, "@preset/b": { inputPerMTok: 50, outputPerMTok: 100 } } };
+  const srv = buildServer({ providers: [voice], getConfig: () => cfg });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1510)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1511);
+  await step(srv, { action: "dispatch_peers", sessionId: sid }, 1512);
+  const same = await step(srv, { action: "init", prompt: "again" }, 1513);
+  assert.deepEqual(same.estimate.voices, [{ source: "grok", model: "@preset/a", calls: 1, ms: { low: 40, high: 40 }, tokens: { low: 1200, high: 1200 }, costUsd: { low: 0.007, high: 0.007 } }]);
+  preset = "@preset/b";
+  const other = await step(srv, { action: "init", prompt: "again" }, 1514);
+  assert.deepEqual(other.estimate.voices, [{ source: "grok", model: "@preset/b", ...NO_CALLS }]);
+  assert.equal(other.estimate.costUsd, null);
+  // The panel tool still shows what the config names: no model for this voice.
+  const res = await srv.handle({ jsonrpc: "2.0", id: 1515, method: "tools/call", params: { name: "panel", arguments: { for: "consensus" } } });
+  assert.equal(JSON.parse(res.result.content[0].text).models["grok"], null);
+});

@@ -419,7 +419,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
       const retryRemaining=remainingHostBudgetMs(capStartedAt);
       if (!req.signal?.aborted && (req.deadlineAt===undefined||req.deadlineAt>Date.now()) && (retryRemaining===null||retryRemaining>HOST_BUDGET_MIN_MS)) {
         logProviderResult(logger, tool, r);
-        r = await attempt();
+        const first = r;
+        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind } };
       }
     }
   }

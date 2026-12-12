@@ -1254,6 +1254,20 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
 
   /**
+   * The model id a voice's calls will report, for matching earlier calls and a price: a
+   * record with a preset and no model reports `@preset/<id>`.
+   * @param {Provider} p
+   * @returns {(string|null)}
+   */
+  function reportedModel(p) {
+    const model = voiceModel(p);
+    if (model) return model;
+    const base = /** @type {any} */ (p).resolveSettings?.({ prompt: "" }) || {};
+    const preset = typeof base.preset === "string" ? base.preset.trim() : "";
+    return preset ? (preset.startsWith("@preset/") ? preset : `@preset/${preset}`) : null;
+  }
+
+  /**
    * Seed the estimate with the consensus calls in the opt-in debug log, once per process.
    * With the log off, an estimate has only the calls this process has made.
    */
@@ -1457,7 +1471,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         }
         seedSamples();
         // What the run is likely to take and cost, from earlier calls by the same voices. No provider is called here.
-        const estimate = { ...runCost.estimateRun({ voices: allCandidates.map((/** @type {Provider} */ p) => ({ source: p.name, model: voiceModel(p) })), samples: callSamples, pricing: cfg.pricing, maxRounds: entered.state.maxRounds }), budgetMs: wallBudgetMs(cfg) };
+        const estimate = { ...runCost.estimateRun({ voices: allCandidates.map((/** @type {Provider} */ p) => ({ source: p.name, model: reportedModel(p) })), samples: callSamples, pricing: cfg.pricing, maxRounds: entered.state.maxRounds }), budgetMs: wallBudgetMs(cfg) };
         return { sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, note: "write your blind verdict, then call record_blind" };
       }
 
@@ -1561,7 +1575,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         jemit("state", { state: "peers", round: cur.round, status: cur.status });
         const dispatchedAt = Date.now();
         const peerResults = await askAll(selected, withPersona(peerReq, ex), { logger: lg, tool: "consensus", orientationFiles: orient(peerReq), startedAt: toolStartedAt, blindFiles, trace: { journal:cur.journaled?journal:NULL_JOURNAL, runId: sid, role: "peer", round: cur.round,provenance:cur.provenance } });
-        const spent = runCost.addRound(cur.spent, Date.now() - dispatchedAt, peerResults.map((/** @type {any} */ r) => ({ source: r.provider, model: r.model, ms: r.ms, isError: r.isError, cached: r.cached, usage: r.usage })));
+        const spent = runCost.addRound(cur.spent, Date.now() - dispatchedAt, peerResults.map((/** @type {any} */ r) => ({ source: r.provider, model: r.model, ms: r.ms, isError: r.isError, cached: r.cached, usage: r.usage, retried: r.retried })));
         runCost.addSamples(callSamples, /** @type {any[]} */ (peerResults));
         const seen = sawFilesOf(selected, peerResults, blindFiles);
         const results = peerResults.map((r) =>

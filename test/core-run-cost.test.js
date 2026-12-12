@@ -164,8 +164,8 @@ test("RC9: addRound sums a round into new totals and leaves the old ones alone",
   assert.deepEqual(r1, {
     rounds: 1, reviewerMs: 70,
     voices: {
-      codex: { model: "a", calls: 1, errors: 0, ms: 40, counted: 1, split: 0, input: 0, cachedInput: 0, output: 0, total: 900 },
-      gemini: { model: "g", calls: 1, errors: 0, ms: 70, counted: 1, split: 1, input: 1000, cachedInput: 400, output: 500, total: 1500 },
+      codex: { model: "a", calls: 1, errors: 0, ms: 40, seen: { input: 0, cachedInput: 0, output: 0, total: 1 }, input: 0, cachedInput: 0, output: 0, total: 900 },
+      gemini: { model: "g", calls: 1, errors: 0, ms: 70, seen: { input: 1, cachedInput: 1, output: 1, total: 1 }, input: 1000, cachedInput: 400, output: 500, total: 1500 },
     },
   });
   const snapshot = JSON.stringify(r1);
@@ -180,10 +180,11 @@ test("RC9: addRound sums a round into new totals and leaves the old ones alone",
     rounds: 2, reviewerMs: 100,
     voices: {
       // An errored call counts its time, not its tokens.
-      codex: { model: "a", calls: 2, errors: 1, ms: 65, counted: 1, split: 0, input: 0, cachedInput: 0, output: 0, total: 900 },
-      gemini: { model: "g2", calls: 2, errors: 0, ms: 100, counted: 2, split: 2, input: 1010, cachedInput: 400, output: 505, total: 1515 },
+      codex: { model: "a", calls: 2, errors: 1, ms: 65, seen: { input: 0, cachedInput: 0, output: 0, total: 1 }, input: 0, cachedInput: 0, output: 0, total: 900 },
+      // The second gemini call reported no cache count: one call of two has one.
+      gemini: { model: "g2", calls: 2, errors: 0, ms: 100, seen: { input: 2, cachedInput: 1, output: 2, total: 2 }, input: 1010, cachedInput: 400, output: 505, total: 1515 },
       // A reply from the result cache is not a call; a call without counts is one.
-      "or:x": { model: "", calls: 1, errors: 0, ms: 0, counted: 0, split: 0, input: 0, cachedInput: 0, output: 0, total: 0 },
+      "or:x": { model: "", calls: 1, errors: 0, ms: 0, seen: { input: 0, cachedInput: 0, output: 0, total: 0 }, input: 0, cachedInput: 0, output: 0, total: 0 },
     },
   });
   assert.deepEqual(cost.addRound(null, -4, /** @type {any} */ (null)), { rounds: 1, reviewerMs: 0, voices: {} });
@@ -235,4 +236,69 @@ test("RC12: summarizeSpent of a run with no round, and without a start time", ()
   assert.deepEqual(cost.summarizeSpent(undefined, { startedAt: 100, now: 400 }), { wallMs: 300, reviewerMs: 0, hostMs: 300, rounds: 0, costUsd: null, voices: [] });
   assert.deepEqual(cost.summarizeSpent(cost.newSpent(), { now: 400 }), { wallMs: null, reviewerMs: 0, hostMs: null, rounds: 0, costUsd: null, voices: [] });
   assert.equal(cost.summarizeSpent(null, { startedAt: 900, now: 400 }).wallMs, 0);
+});
+
+test("RC13: a failed call never replaces the model of an answer, so the cost stays", () => {
+  const pricing = { "@preset/a": { inputPerMTok: 5, outputPerMTok: 10 } };
+  const r1 = cost.addRound(undefined, 10, [{ source: "or:x", model: "@preset/a", ms: 10, usage: { promptTokens: 1000, completionTokens: 200, totalTokens: 1200 } }]);
+  const r2 = cost.addRound(r1, 10, [{ source: "or:x", model: "unknown", ms: 10, isError: true }]);
+  const out = cost.summarizeSpent(r2, { now: 0, pricing });
+  assert.equal(out.costUsd, 0.007);
+  assert.deepEqual(out.voices, [{ source: "or:x", model: "@preset/a", calls: 2, errors: 1, ms: 20, tokens: { input: 1000, cachedInput: null, output: 200, total: 1200 }, costUsd: 0.007 }]);
+  // A voice that has only failed so far is named by its failed call, until an answer names the model.
+  const f1 = cost.addRound(undefined, 10, [{ source: "or:x", model: "unknown", ms: 10, isError: true }]);
+  assert.equal(cost.summarizeSpent(f1, { now: 0, pricing }).voices[0].model, "unknown");
+  const f2 = cost.addRound(f1, 10, [{ source: "or:x", model: "@preset/a", ms: 10, usage: { promptTokens: 1000, completionTokens: 200 } }]);
+  const f3 = cost.addRound(f2, 10, [{ source: "or:x", model: "unknown", ms: 10, isError: true }]);
+  assert.equal(cost.summarizeSpent(f3, { now: 0, pricing }).voices[0].model, "@preset/a");
+  assert.equal(cost.summarizeSpent(f3, { now: 0, pricing }).costUsd, 0.007);
+});
+
+test("RC14: a retried call is two calls: the failed first attempt, then the result", () => {
+  const ok = cost.addRound(undefined, 100, [{ source: "gemini", model: "g", ms: 25, usage: { totalTokens: 50 }, retried: { ms: 75 } }]);
+  assert.deepEqual(cost.summarizeSpent(ok, { now: 0 }).voices, [{ source: "gemini", model: "g", calls: 2, errors: 1, ms: 100, tokens: { input: null, cachedInput: null, output: null, total: 50 }, costUsd: null, unpriced: "no-price" }]);
+  // Both attempts failed: two errors. A first attempt without a time still counts as a call.
+  const bad = cost.addRound(undefined, 100, [{ source: "gemini", model: "g", ms: 25, isError: true, retried: {} }]);
+  assert.deepEqual(cost.summarizeSpent(bad, { now: 0 }).voices, [{ source: "gemini", model: "g", calls: 2, errors: 2, ms: 25, tokens: null, costUsd: null, unpriced: "no-calls" }]);
+  const plain = cost.addRound(undefined, 100, [/** @type {any} */ ({ source: "gemini", model: "g", ms: 25, retried: "yes" })]);
+  assert.equal(cost.summarizeSpent(plain, { now: 0 }).voices[0].calls, 1);
+});
+
+test("RC15: costs are summed before they are rounded", () => {
+  const pricing = { g: { inputPerMTok: 0.02, outputPerMTok: 0.1 } };
+  const usage = { promptTokens: 1000, completionTokens: 200, totalTokens: 1200 };   // 0.00004 USD a call
+  const samples = cost.newSamples();
+  cost.addSample(samples, "gemini", "g", { ms: 10, usage });
+  const est = cost.estimateRun({ voices: [{ source: "gemini", model: "g" }], samples, pricing, maxRounds: 5 });
+  assert.deepEqual(est.costUsd, { low: 0, high: 0.0002 });
+  assert.deepEqual(est.voices[0].costUsd, { low: 0, high: 0 });
+  let spent = cost.newSpent();
+  for (let i = 0; i < 5; i++) spent = cost.addRound(spent, 10, [{ source: "gemini", model: "g", ms: 10, usage }]);
+  assert.equal(cost.summarizeSpent(spent, { now: 0, pricing }).costUsd, 0.0002);
+  // Two voices of 0.00004 each: the run's total is their sum, not the sum of two rounded zeros.
+  const two = cost.addRound(undefined, 10, [{ source: "a", model: "g", ms: 10, usage }, { source: "b", model: "g", ms: 10, usage }]);
+  const out = cost.summarizeSpent(two, { now: 0, pricing });
+  assert.deepEqual(out.voices.map((v) => v.costUsd), [0, 0]);
+  assert.equal(out.costUsd, 0.0001);
+});
+
+test("RC16: each token count is given only when every answered call reported it", () => {
+  const pricing = { g: { inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.5 } };
+  const voice = (/** @type {any[]} */ usages) => cost.summarizeSpent(cost.addRound(undefined, 1, usages.map((usage) => ({ source: "gemini", model: "g", ms: 1, usage }))), { now: 0, pricing }).voices[0];
+  // Input alone is kept; there is no cost without output.
+  assert.deepEqual(voice([{ promptTokens: 1000 }]), { source: "gemini", model: "g", calls: 1, errors: 0, ms: 1, tokens: { input: 1000, cachedInput: null, output: null, total: null }, costUsd: null, unpriced: "no-split" });
+  // No cache count reported: null, not 0, and the input is billed at the input price.
+  const plain = voice([{ promptTokens: 1000, completionTokens: 200 }]);
+  assert.deepEqual(plain.tokens, { input: 1000, cachedInput: null, output: 200, total: 1200 });
+  assert.equal(plain.costUsd, 0.004);
+  assert.deepEqual(voice([{ promptTokens: 1000, completionTokens: 200, cachedTokens: 0 }]).tokens, { input: 1000, cachedInput: 0, output: 200, total: 1200 });
+  // One call of two reported cached input: the count is not given, the cached rate still applies to it.
+  const mixed = voice([{ promptTokens: 1000, completionTokens: 200, cachedTokens: 400 }, { promptTokens: 1000, completionTokens: 200 }]);
+  assert.deepEqual(mixed.tokens, { input: 2000, cachedInput: null, output: 400, total: 2400 });
+  assert.equal(mixed.costUsd, 0.0074);
+  // One call of two reported only a total: the total is known for both, input and output are not.
+  const part = voice([{ promptTokens: 1000, completionTokens: 200 }, { totalTokens: 900 }]);
+  assert.deepEqual(part.tokens, { input: null, cachedInput: null, output: null, total: 2100 });
+  assert.equal(part.costUsd, null);
+  assert.equal(voice([undefined]).tokens, null);
 });

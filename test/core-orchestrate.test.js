@@ -354,10 +354,13 @@ test("RT1: a rate-limit is retried once and the retry's success is returned", as
 });
 
 test("RT2: an empty (non-answer) result is retried once", async () => {
-  const p = countingProvider([errResult({ errorKind: "empty" }), okResult]);
+  const p = countingProvider([errResult({ errorKind: "empty", ms: 75 }), okResult]);
   const r = await askOne(p, { prompt: "x" });
   assert.equal(p.calls, 2);
   assert.equal(r.isError, false);
+  // The result names the failed first attempt, so a caller can count both.
+  assert.deepEqual(r.retried, { ms: 75, errorKind: "empty" });
+  assert.equal("retried" in (await askOne(countingProvider([okResult]), { prompt: "x" })), false);
 });
 
 test("RT3: timeout and auth are NOT retried", async () => {

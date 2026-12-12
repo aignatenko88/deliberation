@@ -490,9 +490,10 @@ approval are given in the reviewer's words, as the engine's report lists them.
 `spent` is `{ wallMs, reviewerMs, hostMs, rounds, costUsd, voices[] }`: `wallMs` runs from
 `init` to this reply, `reviewerMs` is the time of the fan-outs, and `hostMs` is the rest,
 which is yours. Each voice has `{ source, model, calls, errors, ms, tokens, costUsd, unpriced? }`;
-`tokens` is `{ input, cachedInput, output, total }` with `null` for what the voice did not
-report (thinking counts as output). `costUsd` is `null` unless the config's `pricing` has
-the voice's model and every answered call reported input and output. An errored call
+`tokens` is `{ input, cachedInput, output, total }`; a count is `null` unless every answered
+call reported it (thinking counts as output). `costUsd` is `null` unless the config's `pricing` has
+the voice's model and every answered call reported input and output. A call that was
+retried counts as two calls, one of them an error. An errored call
 reports no tokens, so what it cost is not in the figures: say so when `errors` is not 0.
 Format durations like the round time footer, and print the figures as given: do not
 estimate a price the server did not return.

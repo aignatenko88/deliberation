@@ -121,14 +121,18 @@ needs that one peer. An errored or unparsed review does not count as responding.
   voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
   this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
   reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
-  debug log, once per process. A voice's `ms` and `tokens` span the fastest and the
-  slowest of those calls, `roundMs` is the slowest voice (they run in parallel), and
-  `runMs` runs from one round to `rounds` (the round limit) rounds. The figures are
-  `null` until every voice of the loop has a call on record. `dispatch_peers` and the
+  debug log, once per process. A voice is matched to the calls of its configured model,
+  of its preset when it has no model (`@preset/<id>`), else of the model its last call
+  reported. A voice's `ms` and `tokens` span the fastest and the slowest of those calls,
+  `roundMs` is the slowest voice (they run in parallel), and `runMs` runs from one round
+  to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
+  voice of the loop has a call on record. `costUsd` needs less: it sums the voices that
+  have a priced call on record, and is `null` when none has. `dispatch_peers` and the
   reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
   fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
-  `rounds`, and per voice `calls`, `errors`, `ms`, `tokens` and `costUsd`. Prices come
-  from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
+  `rounds`, and per voice `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
+  was retried counts as two calls, one of them an error, with the time of both attempts.
+  Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
   the host model's own tokens, which the server never sees.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
@@ -1454,8 +1458,9 @@ It is empty by default: Deliberation ships no prices and looks none up.
   `spent.voices[]` or `estimate.voices[]`.
 - **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers of 0 or more.
   `cachedInputPerMTok` is optional and prices the input tokens read from the provider's
-  prompt cache; without it they are priced as input. An entry that does not fit is
-  dropped with a config warning and never rejects the config.
+  prompt cache; without it they are priced as input. An entry that does not fit (a
+  required price missing or invalid, an invalid `cachedInputPerMTok`, or a field other
+  than these three) is dropped whole with a config warning and never rejects the config.
 - **Use.** Only `estimate` and `spent` of a `consensus-step` loop read it. A price is
   never sent to a provider and changes no routing.
 - **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
@@ -1464,9 +1469,18 @@ It is empty by default: Deliberation ships no prices and looks none up.
   provider leaves out of `completionTokens` are still billed as output. The Codex CLI
   reports one total, and Gemini through `agy` reports nothing: such a voice is listed in
   tokens, or without them, and `unpriced` says why (`no-split`, `no-price`, `no-calls`).
-- **Limits.** A voice's `costUsd` is `null` unless every call that answered reported
-  input and output. An errored call reports no tokens, so a provider that bills a failed
-  call is undercounted. Figures are rounded to a hundredth of a cent.
+- **What is complete.** The three figures have different rules:
+  - Time in `estimate` (`roundMs`, `runMs`): every voice of the loop needs a call on record.
+  - Cost in `estimate`: a voice's range spans its calls on record that reported input and
+    output, whatever its other calls reported; the run's range sums the voices that have
+    one, and a voice without one says why in `unpriced`.
+  - `spent`: each of a voice's token counts (`input`, `cachedInput`, `output`, `total`) is
+    `null` unless every call that answered reported it, and its `costUsd` is `null` unless
+    that holds for input and output. Cached input that only some calls reported is still
+    priced at the cached rate. The run's `costUsd` sums the voices that have one.
+- **Limits.** An errored call reports no tokens, so a provider that bills a failed call
+  is undercounted. Costs are summed first; each returned figure is then rounded to a
+  hundredth of a cent, so a voice's figure can read 0 while it adds to the run's total.
 
 ### camelCase config keys, wire mapping
 
