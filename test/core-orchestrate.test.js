@@ -363,6 +363,24 @@ test("RT2: an empty (non-answer) result is retried once", async () => {
   assert.equal("retried" in (await askOne(countingProvider([okResult]), { prompt: "x" })), false);
 });
 
+test("RT2b: a retry that rejects reports its own time, not the first attempt's as well", async () => {
+  let calls = 0;
+  const p = /** @type {any} */ ({
+    name: "p", capabilities: { canImplement: false, fileUpload: false, multiTurn: false },
+    async health() { return { ok: true }; },
+    async ask() {
+      if (calls++ > 0) throw new Error("boom");
+      await new Promise((r) => setTimeout(r, 60));
+      return errResult({ errorKind: "empty", ms: 60 });
+    },
+  });
+  const r = await askOne(p, { prompt: "x" });
+  assert.equal(calls, 2);
+  assert.equal(r.isError, true);
+  assert.deepEqual(r.retried, { ms: 60, errorKind: "empty" });
+  assert.ok(r.ms < 50, `second attempt took ${r.ms} ms`);
+});
+
 test("RT3: timeout and auth are NOT retried", async () => {
   for (const kind of ["timeout", "auth", "parse", "config"]) {
     const p = countingProvider([errResult({ errorKind: kind }), okResult]);

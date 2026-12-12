@@ -302,3 +302,20 @@ test("RC16: each token count is given only when every answered call reported it"
   assert.equal(part.costUsd, null);
   assert.equal(voice([undefined]).tokens, null);
 });
+
+test("RC17: a sum on a rounding boundary rounds the same way in the estimate and in the totals", () => {
+  const pricing = { g: { inputPerMTok: 1, outputPerMTok: 1 } };
+  const usage = { promptTokens: 1090, completionTokens: 200, totalTokens: 1290 };   // 0.00129 USD a call, 0.00645 for five
+  const samples = cost.newSamples();
+  let spent = cost.newSpent();
+  for (let i = 0; i < 5; i++) {
+    cost.addSample(samples, "gemini", "g", { ms: 10, usage });
+    spent = cost.addRound(spent, 10, [{ source: "gemini", model: "g", ms: 10, usage }]);
+  }
+  assert.equal(cost.summarizeSpent(spent, { now: 0, pricing }).costUsd, 0.0065);
+  assert.equal(cost.estimateRun({ voices: [{ source: "gemini", model: "g" }], samples, pricing, maxRounds: 5 }).costUsd?.high, 0.0065);
+  assert.equal(cost.costOf({ input: 5450, cachedInput: null, output: 1000, total: 6450 }, pricing.g), 0.0065);
+  // A voice without usage is `no-split` with no tokens object.
+  const silent = cost.summarizeSpent(cost.addRound(undefined, 1, [{ source: "gemini", model: "g", ms: 1 }]), { now: 0, pricing }).voices[0];
+  assert.deepEqual([silent.tokens, silent.unpriced], [null, "no-split"]);
+});

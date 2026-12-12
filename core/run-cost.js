@@ -21,7 +21,8 @@ const SAMPLE_CAP = 20;
 /** @typedef {{byKey:Map<string, Sample[]>, lastModel:Map<string, string>}} Samples */
 /**
  * Why a voice has no price figure: `no-price` (its model has no `pricing` entry), `no-split`
- * (it reports a token total at most, not input and output), `no-calls` (nothing to go by yet).
+ * (its calls did not report input and output: a token total at most, or no usage at all),
+ * `no-calls` (nothing to go by yet).
  * @typedef {("no-price"|"no-split"|"no-calls")} Unpriced
  */
 /**
@@ -41,7 +42,8 @@ const SAMPLE_CAP = 20;
 /** @param {unknown} v @returns {(number|null)} */
 const count = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 /** @param {number} usd @returns {number} */
-const roundUsd = (usd) => Math.round(usd * 1e4) / 1e4;
+// toFixed first: a sum such as 0.00645 arrives as 0.006449999..., which would round down.
+const roundUsd = (usd) => Math.round(Number((usd * 1e4).toFixed(6))) / 1e4;
 const key = (/** @type {string} */ source, /** @type {string} */ model) => `${source}\u0000${model}`;
 
 /**

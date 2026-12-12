@@ -372,6 +372,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   // call_end. A retry below calls this again, getting its own callId pair - the
   // same per-attempt granularity as logProviderResult's own retry logging.
   const attempt = async () => {
+    const attemptStarted = Date.now();
     const attemptReq=fitToHostBudget({ ...req, files: req.files ? req.files.map((f) => ({ ...f })) : undefined }, capStartedAt);
     const ceiling = trace && trace.journal ? ceilingOf(attemptReq, deadlineOrigin, req) : {};
     const granted=Math.min(attemptReq.timeoutMs??Infinity,attemptReq.deadlineAt===undefined?Infinity:attemptReq.deadlineAt-Date.now(),attemptReq.hostBudgetRemainingMs??Infinity);
@@ -387,7 +388,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
       // `unknown` matches askAll's existing allSettled-rejection fallback vocabulary.
       res = {
         provider: provider.name, model: "unknown", isError: true, errorKind: "unknown",
-        retryable: false, message: String((e && /** @type {any} */ (e).message) || e), ms: Date.now() - started,
+        retryable: false, message: String((e && /** @type {any} */ (e).message) || e), ms: Date.now() - attemptStarted,
       };
     }
     res={...res,provenance:{...req.provenance,callId,attemptId:require('node:crypto').randomUUID()}};

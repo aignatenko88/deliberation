@@ -193,7 +193,8 @@ a later call), report it and stop - the in-memory state was lost; re-run from `i
 **Print the estimate** before the first round, on one line. `init` calls no provider, so
 nothing is spent yet. `estimate` is `{ rounds, roundMs, runMs, costUsd, budgetMs, voices[] }`:
 `roundMs`, `runMs` and `costUsd` are `{ low, high }` ranges or `null`, and each voice has
-`{ source, model, calls, ms, tokens, costUsd, unpriced? }`. The figures come from the
+`{ source, model, calls, ms, tokens, costUsd, unpriced? }`; a voice's `ms`, `tokens` and
+`costUsd` are each a range or `null`. The figures come from the
 earlier calls of the same voices (`calls` of them; at most the last 20): a round spans the
 fastest and the slowest of them, a run spans one round and `rounds` rounds. They cover the
 reviewers only: your own turns between the rounds, and your own tokens, are not in them.
@@ -206,7 +207,7 @@ reviewers only: your own turns between the rounds, and your own tokens, are not 
 - `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
   and the reason from its `unpriced`: `no-price` -> `no price set for <model>` (the user can
   add one under `pricing` in the config), `no-split` -> `<source> reports a token total
-  only`, `no-calls` -> `no earlier calls`. For `codex` on a ChatGPT login add that calls
+  only` when the voice has `tokens`, or `<source> reports no token counts` when `tokens` is `null`, `no-calls` -> `no earlier calls`. For `codex` on a ChatGPT login add that calls
   count against the plan's limits and have no per-token bill.
 - When `costUsd` covers only some voices, name the ones it leaves out.
 
@@ -490,8 +491,10 @@ approval are given in the reviewer's words, as the engine's report lists them.
 `spent` is `{ wallMs, reviewerMs, hostMs, rounds, costUsd, voices[] }`: `wallMs` runs from
 `init` to this reply, `reviewerMs` is the time of the fan-outs, and `hostMs` is the rest,
 which is yours. Each voice has `{ source, model, calls, errors, ms, tokens, costUsd, unpriced? }`;
-`tokens` is `{ input, cachedInput, output, total }`; a count is `null` unless every answered
-call reported it (thinking counts as output). `costUsd` is `null` unless the config's `pricing` has
+`tokens` is `{ input, cachedInput, output, total }`, or `null` when no answered call reported a
+count; inside it a count is `null` unless every answered call reported it (thinking counts as
+output). `unpriced` is `no-split` both for a voice that reports a total only and for one
+that reports no usage at all: `tokens` tells them apart. `costUsd` is `null` unless the config's `pricing` has
 the voice's model and every answered call reported input and output. A call that was
 retried counts as two calls, one of them an error. An errored call
 reports no tokens, so what it cost is not in the figures: say so when `errors` is not 0.

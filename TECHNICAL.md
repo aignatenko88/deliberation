@@ -1468,7 +1468,8 @@ It is empty by default: Deliberation ships no prices and looks none up.
   not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
   provider leaves out of `completionTokens` are still billed as output. The Codex CLI
   reports one total, and Gemini through `agy` reports nothing: such a voice is listed in
-  tokens, or without them, and `unpriced` says why (`no-split`, `no-price`, `no-calls`).
+  tokens, or with `tokens: null`, and `unpriced` says why: `no-split` (input and output
+  were not reported: a total at most, or no usage at all), `no-price`, `no-calls`.
 - **What is complete.** The three figures have different rules:
   - Time in `estimate` (`roundMs`, `runMs`): every voice of the loop needs a call on record.
   - Cost in `estimate`: a voice's range spans its calls on record that reported input and
