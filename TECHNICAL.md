@@ -135,8 +135,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   `[docs]: guide.md`; two brackets with no space between them are a link unless the first
   is a severity label, as in `1. [P0][security] ...`. A bracket of the link still gives
   the line its category (the first known category on the line, else `ambiguity`), so the
-  line counts as a blocker, and like any numbered line it replaces the earlier ones only
-  when it states a condition (`1. [docs][ops] CONDITION - take a backup`). A numbered line
+  line counts as a blocker, and it replaces the earlier ones only when it states a
+  condition (`1. [docs][ops] CONDITION - take a backup`). A numbered line
   of prose that holds a bracket (`1. See [docs] ...`) counts as a blocker too and, unless
   it states a condition, drops nothing; a bullet that takes its text from a numbered line
   below it counts and drops nothing; a bullet with a tag and no text at all

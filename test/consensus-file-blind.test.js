@@ -171,6 +171,18 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   assert.deepEqual(parse(["**[security]**", "1. [ops] no rollback step", "VERDICT: APPROVE"]).criticalIssues, [{ category: "ops", description: "no rollback step" }], "before the verdict of an approval a numbered line that leads with a known category counts on its own");
   const verdictAlone = parse(["**VERDICT: APPROVE** [notes]", "1. looks fine"]);
   assert.deepEqual([verdictAlone.criticalIssues, verdictAlone.notes], [[], []], "the verdict line of an approval takes no text from the line after it");
+  for (const condition of ["1. [docs][ops] CONDITION - take a backup", "1. [docs][ops] condition: take a backup", "1. See [ops] Condition -take a backup"]) {
+    const linked = parse(["- [security] the token is logged", "VERDICT: APPROVE", condition]);
+    assert.deepEqual(linked.criticalIssues.map((c) => c.category), ["ops"], `a numbered condition replaces the earlier bullets with a colon or a hyphen, in any case: ${condition}`);
+  }
+  assert.deepEqual(parse(["- [security] the token is logged", "VERDICT: APPROVE", "1. [docs][ops] conditions apply to the backup"]).criticalIssues.map((c) => c.category), ["security", "ops"], "the word alone is not a condition");
+  for (const severity of ["P0", "S1", "sev1", "sev-2", "sev 3", "blocker", "critical", "high", "medium", "low", "major", "minor"]) {
+    const led = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", `1. [${severity}][security] the token is logged`]);
+    assert.deepEqual(led.criticalIssues, [{ category: "security", description: "the token is logged" }], `a severity label may stand directly before the tag: ${severity}`);
+  }
+  for (const link of ['1. [docs]: guide.md "Guide"', "1. [docs]: guide.md (Guide)"]) {
+    assert.equal(parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", link]).criticalIssues[0].description, "the token is logged", `a link definition with a title is not a tag: ${link}`);
+  }
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });
