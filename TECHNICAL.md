@@ -1270,7 +1270,7 @@ and a signed header value that an error response echoes back is masked. A signed
 sent only to an `https` URL or to this machine.
 
 **GPT through Bedrock.** `init --bedrock` writes two `provider: "bedrock"` records,
-`astra` (`global.openai.gpt-6.2-astra`) and `sol` (`global.openai.gpt-6.2-sol`), the models of
+`astra` (`global.openai.gpt-6.3-astra`) and `sol` (`global.openai.gpt-6.2-sol`), the models of
 the Codex panel (`core/bedrock-panel.js`). `ask-gpt` goes to codex; when codex is disabled in
 config or fails its health check, and Bedrock is enabled, the first Bedrock record whose
 model names an OpenAI model (`openai.` at the start or after the profile prefix) answers, and
