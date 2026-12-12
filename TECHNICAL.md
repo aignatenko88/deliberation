@@ -123,7 +123,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
   debug log, once per process. A voice is matched to the calls of its configured model,
   of its preset when it has no model (`@preset/<id>`), else of the model its last call
-  reported. A voice's `ms` and `tokens` span the fastest and the slowest of those calls,
+  reported. A voice's `ms` spans the fastest and the slowest of those calls, and its
+  `tokens` the smallest and the largest token total among them;
   `roundMs` is the slowest voice (they run in parallel), and `runMs` runs from one round
   to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
   voice of the loop has a call on record. `costUsd` needs less: it sums the voices that
@@ -1456,21 +1457,21 @@ It is empty by default: Deliberation ships no prices and looks none up.
 
 - **Key.** The model id as the voice reports it: the `model` of an entry in `opinions[]`,
   `spent.voices[]` or `estimate.voices[]`.
-- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers of 0 or more.
+- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers from 0 to 1000000.
   `cachedInputPerMTok` is optional and prices the input tokens read from the provider's
   prompt cache; without it they are priced as input. An entry that does not fit (a
-  required price missing or invalid, an invalid `cachedInputPerMTok`, or a field other
+  required price missing or outside that range, a `cachedInputPerMTok` outside it, or a field other
   than these three) is dropped whole with a config warning and never rejects the config.
 - **Use.** Only `estimate` and `spent` of a `consensus-step` loop read it. A price is
   never sent to a provider and changes no routing.
 - **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
   Bedrock, the local providers, and Gemini on an API key. Output is every token that is
-  not input (`max(completionTokens, totalTokens - promptTokens)`; a total below the input
-  is ignored), so thinking tokens a provider leaves out of `completionTokens` are still
-  billed as output. The Codex CLI reports one total, and Gemini through `agy` reports
-  nothing: such a voice has no cost, and `unpriced` says why: `no-split` (its calls did
-  not all report input and output; `tokens` holds what they did report, which may be a
-  total, a part, or `null`), `no-price`, `no-calls`.
+  not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
+  provider leaves out of `completionTokens` are still billed as output. A count that is
+  not a whole number from 0 to 10^12 is taken as not reported, and so is a total below
+  the input. The Codex CLI reports one total, and Gemini through `agy` reports nothing:
+  such a voice has no cost, and `unpriced` says why: `no-split` (its calls did not all
+  report input and output), `no-price`, `no-calls`.
 - **What is complete.** The three figures have different rules:
   - Time in `estimate` (`roundMs`, `runMs`): every voice of the loop needs a call on record.
   - Tokens in `estimate`: a voice's range spans the token totals of its calls on record.
@@ -1481,10 +1482,11 @@ It is empty by default: Deliberation ships no prices and looks none up.
     one, and a voice without one says why in `unpriced`.
   - `spent`: `voices[]` has one entry per voice and model. Answers that report another
     model get an entry and a price of their own; a failed call is counted with the voice's
-    last answer, or under the model it reports while the voice has not answered. Each of
-    an entry's token counts (`input`, `cachedInput`, `output`, `total`) is `null` unless
-    every call that answered reported it, and its `costUsd` is `null` unless that holds
-    for input and output. Cached input that only some calls reported is still priced at
+    last answer, or under the model it reports while the voice has not answered; the
+    failed first attempt of a retried call is such a call. Each of an entry's token
+    counts (`input`, `cachedInput`, `output`, `total`) is `null` unless every call that
+    answered reported it, `tokens` itself is `null` when that leaves no count, and its
+    `costUsd` is `null` unless input and output are both there. Cached input that only some calls reported is still priced at
     the cached rate. The run's `costUsd` sums the entries that have one.
 - **Limits.** An errored call reports no tokens, so a provider that bills a failed call
   is undercounted. Costs are computed in exact decimal arithmetic from the prices as the

@@ -962,6 +962,8 @@ test("C-PR1: pricing resolves to the valid entries; a bad entry is dropped with 
     text: { inputPerMTok: "3", outputPerMTok: 15 },
     "bad-cached": { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: "cheap" },
     "negative-cached": { inputPerMTok: 1, outputPerMTok: 1, cachedInputPerMTok: -1 },
+    huge: { inputPerMTok: 1e308, outputPerMTok: 1 },
+    "huge-cached": { inputPerMTok: 1, outputPerMTok: 1, cachedInputPerMTok: 1000001 },
     extra: { inputPerMTok: 3, outputPerMTok: 15, perRequest: 0.01 },
     flat: 4,
   };
@@ -973,9 +975,10 @@ test("C-PR1: pricing resolves to the valid entries; a bad entry is dropped with 
   });
   // Like the schema: an entry with a bad optional field or an unknown field is dropped whole.
   const w = resolved.consensusWarnings.filter((x) => x.startsWith("pricing"));
-  assert.deepEqual(w.map((x) => x.split(" ")[0]), ['pricing["no-output"]', 'pricing["negative"]', 'pricing["text"]', 'pricing["bad-cached"].cachedInputPerMTok', 'pricing["negative-cached"].cachedInputPerMTok', 'pricing["extra"]', 'pricing["flat"]']);
+  assert.deepEqual(w.map((x) => x.split(" ")[0]), ['pricing["no-output"]', 'pricing["negative"]', 'pricing["text"]', 'pricing["bad-cached"].cachedInputPerMTok', 'pricing["negative-cached"].cachedInputPerMTok', 'pricing["huge"]', 'pricing["huge-cached"].cachedInputPerMTok', 'pricing["extra"]', 'pricing["flat"]']);
   for (const x of w) assert.match(x, /entry dropped$/);
-  assert.match(w[5], /unknown field\(s\) perRequest/);
+  assert.match(w[7], /unknown field\(s\) perRequest/);
+  assert.match(w[5], /from 0 to 1000000/);
 });
 
 test("C-PR3: the model id __proto__ is kept as a key of its own", () => {

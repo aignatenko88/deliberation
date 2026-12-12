@@ -44,7 +44,12 @@ test("RC2: tokensOf counts everything that is not input as output", () => {
   assert.equal(cost.tokensOf({ promptTokens: 100, completionTokens: 1, cachedTokens: 250 }).cachedInput, 100);
   assert.equal(cost.tokensOf({ cachedTokens: 250, totalTokens: 300 }).cachedInput, null);
   // A total below the input contradicts itself: it invents no output of 0.
-  assert.deepEqual(cost.tokensOf({ promptTokens: 1000, totalTokens: 900 }), { input: 1000, cachedInput: null, output: null, total: 900 });
+  assert.deepEqual(cost.tokensOf({ promptTokens: 1000, totalTokens: 900 }), { input: 1000, cachedInput: null, output: null, total: null });
+  assert.deepEqual(cost.tokensOf({ promptTokens: 1000, completionTokens: 200, totalTokens: 900 }), { input: 1000, cachedInput: null, output: 200, total: 1200 });
+  assert.deepEqual(cost.tokensOf({ totalTokens: 900 }), { input: null, cachedInput: null, output: null, total: 900 });
+  // A count is a whole number from 0 to 10^12; anything else is taken as not reported.
+  assert.deepEqual(cost.tokensOf({ promptTokens: 1e12, completionTokens: 1e12 + 1, totalTokens: 1.5, cachedTokens: -1 }), { input: 1e12, cachedInput: null, output: null, total: null });
+  assert.deepEqual(cost.tokensOf(/** @type {any} */ ({ promptTokens: Infinity, completionTokens: "5", totalTokens: 1e308 })), { input: null, cachedInput: null, output: null, total: null });
   assert.deepEqual(cost.tokensOf({ promptTokens: 1000, totalTokens: 1000 }), { input: 1000, cachedInput: null, output: 0, total: 1000 });
   assert.deepEqual(cost.tokensOf(undefined), { input: null, cachedInput: null, output: null, total: null });
   assert.deepEqual(cost.tokensOf(null), { input: null, cachedInput: null, output: null, total: null });
@@ -383,4 +388,32 @@ test("RC20: calls that failed before a voice's first answer join the model that 
     { source: "codex", model: "gpt-x", calls: 3, errors: 2, ms: 57, tokens: { input: null, cachedInput: null, output: null, total: 900 }, costUsd: null, unpriced: "no-price" },
   ]);
   assert.equal(JSON.stringify(f2), JSON.stringify(cost.addRound(f1, 10, [{ source: "codex", ms: 7, isError: true }])));
+});
+
+test("RC21: a failed first attempt goes to the model that answered last, not to the one the retry reports", () => {
+  const a = cost.addRound(undefined, 10, [{ source: "gemini", model: "A", ms: 10, usage: { promptTokens: 1, completionTokens: 1 } }]);
+  const b = cost.addRound(a, 100, [{ source: "gemini", model: "B", ms: 25, retried: { ms: 75 }, usage: { promptTokens: 1, completionTokens: 1 } }]);
+  assert.deepEqual(cost.summarizeSpent(b, { now: 0 }).voices.map((v) => [v.model, v.calls, v.errors, v.ms]), [["A", 2, 1, 85], ["B", 1, 0, 25]]);
+  // Before any answer the failed attempt has no entry to go to: it joins the model that answers.
+  const first = cost.addRound(undefined, 100, [{ source: "gemini", model: "B", ms: 25, retried: { ms: 75 }, usage: { totalTokens: 9 } }]);
+  assert.deepEqual(cost.summarizeSpent(first, { now: 0 }).voices.map((v) => [v.model, v.calls, v.errors, v.ms]), [["B", 2, 1, 100]]);
+  // A retried call that fails again is two failures on the last answer's entry.
+  const c = cost.addRound(a, 100, [{ source: "gemini", model: "unknown", ms: 25, isError: true, retried: { ms: 75 } }]);
+  assert.deepEqual(cost.summarizeSpent(c, { now: 0 }).voices.map((v) => [v.model, v.calls, v.errors, v.ms]), [["A", 3, 2, 110]]);
+});
+
+test("RC22: a price above the limit is no price, and a large cost stays a number", () => {
+  assert.equal(cost.priceOf({ m: { inputPerMTok: 1e308, outputPerMTok: 1 } }, "m"), null);
+  assert.equal(cost.priceOf({ m: { inputPerMTok: 1, outputPerMTok: 1, cachedInputPerMTok: 1e7 } }, "m")?.cachedInputPerMTok, undefined);
+  assert.deepEqual(cost.priceOf({ m: { inputPerMTok: cost.PRICE_MAX, outputPerMTok: 0 } }, "m"), { inputPerMTok: 1e6, outputPerMTok: 0 });
+  // The largest figures the code takes: 50 calls of 10^12 tokens at the highest price.
+  const pricing = { m: { inputPerMTok: 1e6, outputPerMTok: 1e6 } };
+  let s;
+  for (let i = 0; i < 50; i++) s = cost.addRound(s, 1, [{ source: "x", model: "m", ms: 1, usage: { promptTokens: 1e12, completionTokens: 1e12 } }]);
+  const out = cost.summarizeSpent(s, { now: 0, pricing });
+  assert.deepEqual(out.voices[0].tokens, { input: 5e13, cachedInput: null, output: 5e13, total: 1e14 });
+  assert.equal(out.costUsd, 1e14);
+  // A figure beyond what a division of two floats keeps exact is still the nearest number.
+  assert.equal(cost.costOf({ input: 9007199254740993, cachedInput: null, output: 0, total: 9007199254740993 }, { inputPerMTok: 1e6, outputPerMTok: 0 }), 9007199254740992);
+  assert.equal(cost.costOf({ input: 1e12, cachedInput: null, output: 0, total: 1e12 }, { inputPerMTok: 123456.789, outputPerMTok: 0 }), 123456789000);
 });

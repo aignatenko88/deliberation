@@ -493,9 +493,9 @@ approval are given in the reviewer's words, as the engine's report lists them.
 `init` to this reply, `reviewerMs` is the time of the fan-outs, and `hostMs` is the rest,
 which is yours. `voices[]` has one entry per voice and model (a voice whose answers report two
 models has two): `{ source, model, calls, errors, ms, tokens, costUsd, unpriced? }`.
-`tokens` is `{ input, cachedInput, output, total }`, or `null` when no answered call reported a
-count; inside it a count is `null` unless every answered call reported it (thinking counts as
-output). `unpriced: "no-split"` means the answered calls did not all report input and
+`tokens` is `{ input, cachedInput, output, total }`; inside it a count is `null` unless every
+answered call reported it (thinking counts as output), and `tokens` itself is `null` when no
+count is left. `unpriced: "no-split"` means the answered calls did not all report input and
 output; `tokens` shows what they did report. `costUsd` is `null` unless the config's `pricing` has
 the voice's model and every answered call reported input and output. A call that was
 retried counts as two calls, one of them an error. An errored call

@@ -21,7 +21,7 @@ const SAMPLE_CAP = 20;
 /** @typedef {{byKey:Map<string, Sample[]>, lastModel:Map<string, string>}} Samples */
 /**
  * Why a voice has no price figure: `no-price` (its model has no `pricing` entry), `no-split`
- * (its calls did not report input and output: a token total at most, or no usage at all),
+ * (its calls did not all report input and output),
  * `no-calls` (nothing to go by yet).
  * @typedef {("no-price"|"no-split"|"no-calls")} Unpriced
  */
@@ -51,6 +51,14 @@ const SAMPLE_CAP = 20;
 
 /** @param {unknown} v @returns {(number|null)} */
 const count = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+/** The highest price `pricing` takes, in USD per million tokens. With TOKENS_MAX it keeps every sum exact and finite. */
+const PRICE_MAX = 1e6;
+/** The highest token count taken from one call; a larger one is no real count. */
+const TOKENS_MAX = 1e12;
+/** @param {unknown} v @returns {(number|null)} */
+const tokenCount = (v) => (Number.isInteger(v) && /** @type {number} */ (v) >= 0 && /** @type {number} */ (v) <= TOKENS_MAX ? /** @type {number} */ (v) : null);
+/** @param {unknown} v @returns {(number|null)} */
+const priceCount = (v) => { const n = count(v); return n !== null && n <= PRICE_MAX ? n : null; };
 const TEN = BigInt(10);
 /** @param {number} n  a finite number of 0 or more @returns {Dec} */
 function dec(n) {
@@ -76,7 +84,7 @@ const cmp = (a, b) => { const d = add(a, b, BigInt(-1)).d; return d < 0 ? -1 : d
  */
 function roundUsd(a) {
   const unit = TEN ** BigInt(a.p - 4);
-  return Number((a.d + unit / BigInt(2)) / unit) / 1e4;
+  return Number(`${(a.d + unit / BigInt(2)) / unit}e-4`);
 }
 const key = (/** @type {string} */ source, /** @type {string} */ model) => `${source}\u0000${model}`;
 
@@ -91,9 +99,9 @@ function priceOf(pricing, model) {
   if (!Object.prototype.hasOwnProperty.call(pricing, model)) return null;
   const p = /** @type {Record<string, any>} */ (pricing)[model];
   if (!p || typeof p !== "object") return null;
-  const input = count(p.inputPerMTok), output = count(p.outputPerMTok);
+  const input = priceCount(p.inputPerMTok), output = priceCount(p.outputPerMTok);
   if (input === null || output === null) return null;
-  const cached = count(p.cachedInputPerMTok);
+  const cached = priceCount(p.cachedInputPerMTok);
   return { inputPerMTok: input, outputPerMTok: output, ...(cached === null ? {} : { cachedInputPerMTok: cached }) };
 }
 
@@ -105,9 +113,11 @@ function priceOf(pricing, model) {
  */
 function tokensOf(usage) {
   const u = usage && typeof usage === "object" ? usage : {};
-  const input = count(u.promptTokens), completion = count(u.completionTokens), sum = count(u.totalTokens), cached = count(u.cachedTokens);
-  // A total below the input contradicts itself and says nothing about the output.
-  const rest = input !== null && sum !== null && sum >= input ? sum - input : null;
+  const input = tokenCount(u.promptTokens), completion = tokenCount(u.completionTokens), cached = tokenCount(u.cachedTokens);
+  // A total below the input contradicts itself: it is taken as not reported.
+  const reported = tokenCount(u.totalTokens);
+  const sum = input !== null && reported !== null && reported < input ? null : reported;
+  const rest = input !== null && sum !== null ? sum - input : null;
   const output = rest !== null ? Math.max(completion ?? 0, rest) : completion;
   return {
     input,
@@ -253,26 +263,28 @@ function addRound(spent, wallMs, results) {
   for (const r of Array.isArray(results) ? results : []) {
     if (!r || typeof r.source !== "string" || r.cached) continue;
     const reported = typeof r.model === "string" ? r.model : "";
-    const before = last[r.source];
-    if (!r.isError) {
-      // An answer is counted under the model it reports, and priced at that model's rate.
-      const k = last[r.source] = entry(r.source, reported);
-      const held = before !== undefined && before !== k ? voices[before] : undefined;
-      // Calls that failed before the voice's first answer belong to the model that answered.
-      if (held && held.calls === held.errors) {
-        voices[k].calls += held.calls; voices[k].errors += held.errors; voices[k].ms += held.ms;
-        delete voices[before];
-      }
-    } else if (before === undefined) {
-      // A failed call often names no model ("unknown"): it stands under what it reports only until an answer comes.
-      last[r.source] = entry(r.source, reported);
-    }
-    const v = voices[last[r.source]];
+    // A failed call goes to the voice's last answer. It often names no model ("unknown"), so
+    // it stands under what it reports only while the voice has not answered.
+    const fail = (/** @type {unknown} */ ms) => {
+      if (last[r.source] === undefined) last[r.source] = entry(r.source, reported);
+      const f = voices[last[r.source]];
+      f.calls += 1; f.errors += 1; f.ms += count(ms) ?? 0;
+    };
     // A call that was retried is two calls: the failed first attempt, then this result.
-    if (r.retried && typeof r.retried === "object") { v.calls += 1; v.errors += 1; v.ms += count(r.retried.ms) ?? 0; }
+    if (r.retried && typeof r.retried === "object") fail(r.retried.ms);
+    if (r.isError) { fail(r.ms); continue; }
+    // An answer is counted under the model it reports, and priced at that model's rate.
+    const before = last[r.source];
+    const k = last[r.source] = entry(r.source, reported);
+    const held = before !== k ? voices[before] : undefined;
+    // Calls that failed before the voice's first answer belong to the model that answered.
+    if (held && held.calls === held.errors) {
+      voices[k].calls += held.calls; voices[k].errors += held.errors; voices[k].ms += held.ms;
+      delete voices[before];
+    }
+    const v = voices[k];
     v.calls += 1;
     v.ms += count(r.ms) ?? 0;
-    if (r.isError) { v.errors += 1; continue; }
     const t = tokensOf(r.usage);
     for (const f of /** @type {("input"|"cachedInput"|"output"|"total")[]} */ (["input", "cachedInput", "output", "total"])) {
       if (t[f] !== null) { v.seen[f] += 1; v[f] += /** @type {number} */ (t[f]); }
@@ -318,4 +330,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, newSpent, addRound, summarizeSpent };
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };;

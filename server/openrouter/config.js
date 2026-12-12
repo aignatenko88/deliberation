@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const { CODEX_EFFORTS, codexModel, codexEffort } = require("../../core/codex-shape.js");
 const { isSurface } = require("../../core/surface.js");
+const { PRICE_MAX } = require("../../core/run-cost.js");
 
 const EXPERT_KEYS = new Set([
   "architect", "plan-reviewer", "scope-analyst", "code-reviewer",
@@ -241,15 +242,15 @@ function resolvePricing(raw) {
     warnings.push(`pricing must be an object (got ${JSON.stringify(raw)}); no prices set`);
     return { pricing: out, warnings };
   }
-  const price = (v) => Number.isFinite(v) && v >= 0;
+  const price = (v) => Number.isFinite(v) && v >= 0 && v <= PRICE_MAX;
   const FIELDS = ["inputPerMTok", "outputPerMTok", "cachedInputPerMTok"];
   for (const [model, p] of Object.entries(raw)) {
     if (!isObject(p) || !price(p.inputPerMTok) || !price(p.outputPerMTok)) {
-      warnings.push(`pricing["${model}"] needs inputPerMTok and outputPerMTok as numbers of 0 or more; entry dropped`);
+      warnings.push(`pricing["${model}"] needs inputPerMTok and outputPerMTok as numbers from 0 to ${PRICE_MAX}; entry dropped`);
       continue;
     }
     if (p.cachedInputPerMTok !== undefined && !price(p.cachedInputPerMTok)) {
-      warnings.push(`pricing["${model}"].cachedInputPerMTok must be a number of 0 or more (got ${JSON.stringify(p.cachedInputPerMTok)}); entry dropped`);
+      warnings.push(`pricing["${model}"].cachedInputPerMTok must be a number from 0 to ${PRICE_MAX} (got ${JSON.stringify(p.cachedInputPerMTok)}); entry dropped`);
       continue;
     }
     const unknown = Object.keys(p).filter((k) => !FIELDS.includes(k));

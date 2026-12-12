@@ -197,16 +197,19 @@
           "inputPerMTok": {
             "type": "number",
             "minimum": 0,
+            "maximum": 1000000,
             "description": "USD per million input tokens."
           },
           "outputPerMTok": {
             "type": "number",
             "minimum": 0,
+            "maximum": 1000000,
             "description": "USD per million output tokens. Thinking tokens are counted as output."
           },
           "cachedInputPerMTok": {
             "type": "number",
             "minimum": 0,
+            "maximum": 1000000,
             "description": "USD per million input tokens read from the provider's prompt cache. Default: the input price."
           }
         }
