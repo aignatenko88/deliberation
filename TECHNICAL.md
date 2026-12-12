@@ -105,6 +105,25 @@ needs that one peer. An errored or unparsed review does not count as responding.
   first, then dropped behind a count line), and the peer is asked to check its own earlier
   blockers before raising new ones. A line that starts with an earlier id is recorded as
   raising that blocker again.
+- **Round 1 collects, later rounds check.** The peer prompt of round 1 asks for every
+  blocker the reviewer can find and says what follows. From round 2 it asks for a new
+  blocker only when the point concerns something that changed since the previous round,
+  or states the concrete failure it causes; every other new point goes under `NOTES:`.
+  This is an instruction to the reviewer, not a filter: the engine records whatever
+  blockers the reply lists, and the arbiter rules on them. A run of one round gets
+  neither sentence. The arbiter's blind prompt has neither.
+- **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
+  line per ledger entry, `- [category] description -> outcome`, without ids (a later run
+  numbers its own blockers, and a leading id in a description is removed). A blocker
+  still open when the run ended reads `open when the run ended; arbiter: ...`. The
+  server puts it on the reply that ends the run when it is not empty. `init` takes that
+  text back as `carry` (decision mode only; a value that is not text, or blank, starts a
+  fresh run). It is kept to 6,000 characters: over that, the oldest lines go, behind the
+  line `(older entries are not shown)`. In a follow-up run every prompt has the text
+  under `## Raised in earlier runs`, before the run's own ledger. The peer prompt of
+  round 1 asks the reviewer to check those points first, and applies the rule for new
+  blockers from round 1, measured from the earlier run. The final report repeats the
+  text under "Raised in earlier runs". Nothing is stored: the host carries the text.
 - **Closing round.** The round at `consensus.maxRounds`, or the round after a
   `submit_revision` with `closing: true`, is the last. Its prompt lets the reviewer write a
   blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges

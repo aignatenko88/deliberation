@@ -242,6 +242,138 @@ async function step(srv, args) {
   return JSON.parse(res.result.content[0].text);
 }
 
+const DISCOVERY = "List every blocker you can find in this round.";
+const LATE = (/** @type {string} */ since) => `Raise a new blocker only if it meets "What blocks" and either concerns something that changed since ${since}, or states the concrete failure it causes (for code: an input and the wrong result). Put every other new point under NOTES.`;
+const CONTINUES = "This run continues an earlier review of the same material.";
+
+test("FU1: round 1 of a fresh run asks for every blocker; later rounds take a new one only on what changed or on a shown failure", () => {
+  const s1 = start({ maxRounds: 4 });
+  const r1 = loop.prepareRound(s1);
+  assert.ok(r1.peerPrompt.includes(DISCOVERY));
+  assert.ok(!r1.peerPrompt.includes("Raise a new blocker only if"));
+  assert.ok(!r1.peerPrompt.includes("Raised in earlier runs") && !r1.peerPrompt.includes(CONTINUES));
+  // The arbiter's own prompt carries neither instruction.
+  assert.ok(!r1.blindPrompt.includes(DISCOVERY) && !r1.blindPrompt.includes("Raise a new blocker only if"));
+
+  const s2 = revisedRound(s1, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const r2 = loop.prepareRound(s2);
+  assert.ok(!r2.peerPrompt.includes(DISCOVERY));
+  const check = r2.peerPrompt.indexOf("First check each blocker above that came from you");
+  const rule = r2.peerPrompt.indexOf(LATE("the previous round"));
+  assert.ok(check > 0 && rule > check && rule < r2.peerPrompt.indexOf("## Plan under review"));
+  assert.ok(!r2.blindPrompt.includes("Raise a new blocker only if"));
+
+  // A second round with nothing in the ledger still has the rule, without the check of earlier blockers.
+  const quiet = loop.submitRevision(loop.submitAdjudication(reviewed(start({ maxRounds: 4 }), [review("codex", "REQUEST_CHANGES")]), { verdict: "REQUEST_CHANGES", decisions: [] }), "PLAN v2", "reworded");
+  const q2 = loop.prepareRound(quiet);
+  assert.ok(q2.peerPrompt.includes(LATE("the previous round")));
+  assert.ok(!q2.peerPrompt.includes("First check each blocker above"));
+
+  // A run of one round has no later round to announce.
+  const only = loop.prepareRound(start({ maxRounds: 1 }));
+  assert.ok(!only.peerPrompt.includes(DISCOVERY) && !only.peerPrompt.includes("Raise a new blocker only if"));
+});
+
+test("FU2: carry makes a run a follow-up: the earlier blockers head every prompt and round 1 checks them", () => {
+  const carry = "- [ops] no rollback -> accepted; answered: added a rollback step\n- [scope] too wide -> dismissed: step 2 is out of scope";
+  const s1 = start({ maxRounds: 4, carry: `\n  ${carry}  \n` });
+  assert.equal(s1.carry, carry);
+  const r1 = loop.prepareRound(s1);
+  const block = r1.peerPrompt.indexOf(`## Raised in earlier runs\n${carry}`);
+  const note = r1.peerPrompt.indexOf(CONTINUES);
+  const rule = r1.peerPrompt.indexOf(LATE("the earlier run"));
+  assert.ok(block > r1.peerPrompt.indexOf("## What blocks") && note > block && rule > note && rule < r1.peerPrompt.indexOf("## Plan under review"));
+  assert.ok(!r1.peerPrompt.includes(DISCOVERY));
+  assert.ok(r1.blindPrompt.includes(`## Raised in earlier runs\n${carry}`));
+  assert.ok(!r1.blindPrompt.includes(CONTINUES) && !r1.blindPrompt.includes("Raise a new blocker only if"));
+
+  // Round 2 keeps the block, before this run's own ledger, and measures change from the previous round.
+  const r2 = loop.prepareRound(revisedRound(s1, [review("codex", "REQUEST_CHANGES", [["ops", "no drain"]])]));
+  assert.ok(r2.peerPrompt.indexOf("## Raised in earlier runs") < r2.peerPrompt.indexOf("## Blockers so far"));
+  assert.ok(!r2.peerPrompt.includes(CONTINUES));
+  assert.ok(r2.peerPrompt.includes(LATE("the previous round")) && !r2.peerPrompt.includes(LATE("the earlier run")));
+
+  // A one-round follow-up still checks the earlier blockers.
+  assert.ok(loop.prepareRound(start({ maxRounds: 1, carry })).peerPrompt.includes(LATE("the earlier run")));
+});
+
+test("FU3: carry that is empty or not text starts a fresh run; without a frame it is ignored", () => {
+  for (const carry of ["", "   \n ", undefined, null, 7, ["- [ops] x"], { text: "x" }]) {
+    const s = start({ carry });
+    assert.equal("carry" in s, false);
+    assert.ok(loop.prepareRound(s).peerPrompt.includes(DISCOVERY));
+  }
+  const plain = loop.initConsensusLoop({ plan: "p", carry: "- [ops] x -> accepted" });
+  assert.equal("carry" in plain, false);
+});
+
+test("FU4: carry stays within 6,000 characters; over it the oldest lines go, behind a marker", () => {
+  const line = (/** @type {number} */ n) => `- [ops] point ${String(n).padStart(3, "0")} ${"x".repeat(80)} -> accepted`;
+  const lines = Array.from({ length: 100 }, (_, n) => line(n));
+  const fits = lines.slice(0, 50).join("\n");
+  assert.ok(fits.length <= 6000);
+  assert.equal(start({ carry: fits }).carry, fits);
+  const exact = "y".repeat(6000);
+  assert.equal(start({ carry: exact }).carry, exact);
+
+  const clipped = start({ carry: lines.join("\n") }).carry;
+  assert.ok(clipped.length <= 6000, `length ${clipped.length}`);
+  const kept = clipped.split("\n");
+  assert.equal(kept[0], "(older entries are not shown)");
+  assert.equal(kept[kept.length - 1], line(99));
+  // Whole lines only, the newest ones, and as many as fit.
+  assert.deepEqual(kept.slice(1), lines.slice(100 - (kept.length - 1)));
+  assert.ok(clipped.length + line(0).length + 1 > 6000);
+  // The marker and its line breaks count toward the limit: seven lines fit exactly, a fourth of these would be one character over.
+  const seven = Array.from({ length: 8 }, (_, n) => String(n).repeat(852));
+  const full = start({ carry: seven.join("\n") }).carry;
+  assert.equal(full.length, 6000);
+  assert.deepEqual(full.split("\n").slice(1), seven.slice(1));
+  const five = Array.from({ length: 5 }, (_, n) => String(n).repeat(1492));
+  assert.deepEqual(start({ carry: five.join("\n") }).carry.split("\n").slice(1), five.slice(2));
+  // One line that cannot fit leaves the marker alone.
+  assert.equal(start({ carry: "z".repeat(6001) }).carry, "(older entries are not shown)");
+});
+
+test("FU5: a run that ends returns carry: the earlier entries, then its own blockers with their outcome, without ids", () => {
+  const s2 = revisedRound(start({ maxRounds: 2, carry: "- [ops] old point -> accepted; answered: fixed" }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const last = reviewed(s2, [review("codex", "REQUEST_CHANGES", [["correctness", "R1-1: the rollback misses the queue"], ["scope", "too wide"], ["security", "token in the log"]])]);
+  const end = loop.submitAdjudication(last, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R2-1", source: "codex", category: "correctness", description: "", action: "accept", reason: "drain the queue first" },
+    { id: "R2-2", source: "codex", category: "scope", description: "", action: "defer", reason: "step 2, before the first prod run" },
+    { id: "R2-3", source: "codex", category: "security", description: "", action: "dismiss", reason: "the log line is redacted" },
+  ] });
+  const out = /** @type {any} */ (loop.finalize(end));
+  assert.equal(out.carry, [
+    "- [ops] old point -> accepted; answered: fixed",
+    "- [ops] no rollback -> accepted; answered: fix of round 1",
+    "- [correctness] the rollback misses the queue -> open when the run ended; arbiter: accepted; proposed, not reviewed: drain the queue first",
+    "- [scope] too wide -> open when the run ended; arbiter: deferred: step 2, before the first prod run",
+    "- [security] token in the log -> open when the run ended; arbiter: dismissed: the log line is redacted",
+  ].join("\n"));
+  assert.ok(out.finalReport.includes("**Raised in earlier runs**:\n- [ops] old point -> accepted; answered: fixed\n\n**Settled blockers** (1):"));
+
+  // A converged run: every blocker is settled, a condition is named as one.
+  const closing = reviewed(start({ maxRounds: 1 }), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback before step 2"]])]);
+  const done = /** @type {any} */ (loop.finalize(loop.submitAdjudication(closing, { verdict: "APPROVE", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "condition" }] })));
+  assert.equal(done.carry, "- [ops] add a rollback before step 2 -> kept as a condition of approval");
+  assert.ok(!done.finalReport.includes("Raised in earlier runs"));
+
+  // Nothing raised and nothing carried in: nothing to carry on.
+  const clean = /** @type {any} */ (loop.finalize(loop.submitAdjudication(reviewed(start(), [review("codex", "APPROVE")]), { verdict: "APPROVE", decisions: [] })));
+  assert.equal(clean.carry, "");
+});
+
+test("FU6: the carry a run returns is clipped like the one it was given", () => {
+  const old = Array.from({ length: 65 }, (_, n) => `- [ops] earlier ${String(n).padStart(2, "0")} ${"x".repeat(60)} -> accepted`).join("\n");
+  const s = reviewed(start({ carry: old }), [review("codex", "REQUEST_CHANGES", [["ops", "newest point"]])]);
+  const out = /** @type {any} */ (loop.finalize({ ...loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "accept" }] }), status: "unresolved" }));
+  assert.ok(old.length <= 6000 && out.carry.length <= 6000);
+  const kept = out.carry.split("\n");
+  assert.equal(kept[0], "(older entries are not shown)");
+  assert.ok(kept[kept.length - 1].startsWith("- [ops] newest point -> "));
+});
+
 test("CSD1: init returns the frame; opinions carry ids, notes and a contradictory approve", async () => {
   const srv = buildServer({ providers: [peer("codex", () => "VERDICT: APPROVE\n- [ops] no rollback\nNOTES:\n- rename the flag")], getConfig: () => config(5) });
   const init = await step(srv, { action: "init", prompt: "ship it", decision: "Start step 1?", bar: "Only data loss blocks." });
@@ -308,4 +440,57 @@ test("CSD3: a stalled loop is flagged, and closing: true makes the next round th
   assert.equal(end.status, "unresolved");
   assert.equal(end.stopReason, "closing-round");
   assert.equal(end.openBlockers.length, 1);
+});
+
+test("CSD-FU1: init takes carry, the reviewer gets it, and the reply that ends the run returns the next one", async () => {
+  /** @type {string[]} */ const seen = [];
+  const reviewer = peer("codex", (p) => { seen.push(p); return p.includes("This is the closing round") ? "VERDICT: APPROVE" : "VERDICT: REQUEST_CHANGES\n- [ops] no rollback"; });
+  const srv = buildServer({ providers: [reviewer], getConfig: () => config(2) });
+  const first = await step(srv, { action: "init", prompt: "ship it" });
+  assert.ok(!first.blindPrompt.includes("Raised in earlier runs"));
+  await step(srv, { action: "record_blind", sessionId: first.sessionId, blindVerdict: "RC" });
+  await step(srv, { action: "dispatch_peers", sessionId: first.sessionId });
+  assert.ok(seen[0].includes("List every blocker you can find in this round."));
+  await step(srv, { action: "submit_adjudication", sessionId: first.sessionId, verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "no rollback", action: "accept" }] });
+  await step(srv, { action: "submit_revision", sessionId: first.sessionId, revisedPlan: "v2", diffSummary: "rollback", answers: [{ id: "R1-1", change: "added a rollback step" }] });
+  await step(srv, { action: "record_blind", sessionId: first.sessionId, blindVerdict: "APPROVE" });
+  await step(srv, { action: "dispatch_peers", sessionId: first.sessionId });
+  const end = await step(srv, { action: "submit_adjudication", sessionId: first.sessionId, verdict: "APPROVE", decisions: [] });
+  assert.equal(end.status, "converged");
+  assert.equal(end.carry, "- [ops] no rollback -> accepted; answered: added a rollback step");
+
+  const next = await step(srv, { action: "init", prompt: "ship v3", carry: end.carry });
+  assert.ok(next.blindPrompt.includes(`## Raised in earlier runs\n${end.carry}`));
+  await step(srv, { action: "record_blind", sessionId: next.sessionId, blindVerdict: "RC" });
+  await step(srv, { action: "dispatch_peers", sessionId: next.sessionId });
+  const prompt = seen[seen.length - 1];
+  assert.ok(prompt.includes(`## Raised in earlier runs\n${end.carry}`) && prompt.includes("This run continues an earlier review of the same material."));
+  assert.ok(!prompt.includes("List every blocker you can find in this round."));
+
+  // A run with nothing to carry returns no carry.
+  const calm = buildServer({ providers: [peer("codex", () => "VERDICT: APPROVE")], getConfig: () => config(2) });
+  const sid = (await step(calm, { action: "init", prompt: "ship it" })).sessionId;
+  await step(calm, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
+  await step(calm, { action: "dispatch_peers", sessionId: sid });
+  const ok = await step(calm, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
+  assert.equal(ok.converged, true);
+  assert.equal("carry" in ok, false);
+});
+
+test("CSD-FU2: a run cut short before a fan-out still returns its carry", async () => {
+  const dead = { ...peer("codex", () => ""), async ask() { return { provider: "codex", model: "m", isError: true, errorKind: "timeout", retryable: false, message: "timed out", ms: 1 }; } };
+  const srv = buildServer({ providers: [dead], getConfig: () => config(4) });
+  const carry = "- [scope] earlier -> dismissed: out of scope";
+  const sid = (await step(srv, { action: "init", prompt: "ship it", carry })).sessionId;
+  for (const plan of ["v2", "v3"]) {
+    await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+    await step(srv, { action: "dispatch_peers", sessionId: sid });
+    await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "claude", category: "ops", description: "no rollback", action: "accept" }] });
+    await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: plan, diffSummary: `fix in ${plan}` });
+  }
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "RC" });
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.equal(out.stopReason, "all-providers-circuit-broken");
+  // The answer to the last blocker reached no reviewer: the follow-up run is told so.
+  assert.equal(out.carry, `${carry}\n- [ops] no rollback -> accepted; answered: fix in v2\n- [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: fix in v3`);
 });

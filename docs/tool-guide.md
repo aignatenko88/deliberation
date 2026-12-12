@@ -77,6 +77,13 @@ Fan-out and single-provider:
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.
+  Round 1 asks the reviewers for every blocker they can find; from round 2 they are asked
+  to raise a new one only on what changed since the previous round, or with the concrete
+  failure it causes, and to put other new points under notes. The reply that ends a run
+  carries `carry`: its blockers with their outcome, as text. When you review a new version
+  of the same material, pass that text as `carry` on `init`: the run is then a follow-up,
+  whose reviewers check the earlier blockers first and follow the same rule for new ones
+  from round 1. Without it every run reviews from the start and finds new points.
   A voice that cannot read the repo judges only the plan text and the `files` you pass.
   When it lacks material, its opinion carries `needs[]`: attach it by passing the whole
   file list again as `files` on `submit_revision`, or answer it in the revised plan.

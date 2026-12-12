@@ -59,6 +59,11 @@ const DEFAULT_DECISION = "Is this plan safe and complete enough to start its fir
 const DEFAULT_BAR = "Block only on a point that makes this decision wrong or unsafe unless it is fixed first. Everything else is a note.";
 const FRAME_FIELD_MAX = 2000;
 const LEDGER_PROMPT_MAX = 6000;
+const CARRY_MAX = 6000;
+const DISCOVERY_NOTE = "List every blocker you can find in this round. The rounds after it check the answers; a new blocker then has to concern something that changed since the round before, or state the concrete failure it causes.";
+const CARRY_NOTE = "This run continues an earlier review of the same material. First check each point under \"Raised in earlier runs\" against the plan and the files as they are now, and raise one again only if it is not settled.";
+/** @param {string} since */
+const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What blocks" and either concerns something that changed since ${since}, or states the concrete failure it causes (for code: an input and the wrong result). Put every other new point under NOTES.`;
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
 // From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
@@ -164,6 +169,7 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [closing]  this round is the last: conditions allowed, no revision after it
  * @property {number} [reviewedRound]  the last round a peer answered
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
+ * @property {string} [carry]  the blockers of earlier runs on the same material, with their outcome (decision mode)
  */
 
 /** Throw a clear status-guard error so a driver can recover (expected vs got). */
@@ -197,8 +203,26 @@ function normalizeFrame(raw) {
 }
 
 /**
- * @param {{plan:string, maxRounds?:number, quorumFloor?:number, expert?:string, arbiterMode?:("host"|"provider"), frame?:{decision?:unknown, bar?:unknown, outOfScope?:unknown}}} opts
- *   `frame` (even an empty object) turns decision mode on.
+ * The blockers of earlier runs as prompt text, within CARRY_MAX characters: over the limit
+ * the oldest lines go first, behind a marker line.
+ * @param {unknown} v
+ * @returns {string}
+ */
+function clipCarry(v) {
+  const text = typeof v === "string" ? v.trim() : "";
+  if (text.length <= CARRY_MAX) return text;
+  const marker = "(older entries are not shown)";
+  const lines = text.split("\n");
+  let size = marker.length;
+  let from = lines.length;
+  while (from > 0 && size + lines[from - 1].length + 1 <= CARRY_MAX) { from--; size += lines[from].length + 1; }
+  return [marker].concat(lines.slice(from)).join("\n");
+}
+
+/**
+ * @param {{plan:string, maxRounds?:number, quorumFloor?:number, expert?:string, arbiterMode?:("host"|"provider"), frame?:{decision?:unknown, bar?:unknown, outOfScope?:unknown}, carry?:unknown}} opts
+ *   `frame` (even an empty object) turns decision mode on. `carry` is the text an earlier
+ *   run on the same material returned as `carry`; it makes this run a follow-up (decision mode).
  * @returns {LoopState}
  */
 function initConsensusLoop(opts) {
@@ -223,7 +247,7 @@ function initConsensusLoop(opts) {
     history: [],
     errorStreak: {},
     ...(opts.frame && typeof opts.frame === "object"
-      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], needs: [], closing: maxRounds === 1, reviewedRound: 0 }
+      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], needs: [], closing: maxRounds === 1, reviewedRound: 0, ...(clipCarry(opts.carry) ? { carry: clipCarry(opts.carry) } : {}) }
       : {}),
   };
 }
@@ -394,6 +418,10 @@ function prepareDecisionRound(state) {
     frame.outOfScope ? `## Out of scope\n${frame.outOfScope}` : "",
   ].filter(Boolean).join("\n\n");
   const ledgerBlock = ledger.length ? `## Blockers so far\n${renderLedger(ledger)}` : "";
+  const carryBlock = state.carry ? `## Raised in earlier runs\n${state.carry}` : "";
+  // Round 1 of a fresh run collects the blockers. Every later round, and every round of a
+  // follow-up run, checks answers and takes a new blocker only on what changed or on a shown failure.
+  const newBlockers = state.round > 1 ? lateBlockerRule("the previous round") : state.carry ? lateBlockerRule("the earlier run") : state.closing ? "" : DISCOVERY_NOTE;
   const plan = `## Plan under review\n${state.currentPlan}`;
   const format = state.closing ? CLOSING_FORMAT_INSTRUCTION : DECISION_FORMAT_INSTRUCTION;
   const ask = "Review the plan against the decision above. Judge whether that decision can be signed off, not whether the plan is complete in every detail.";
@@ -402,10 +430,13 @@ function prepareDecisionRound(state) {
     rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
     frameBlock,
     "The plan's author wrote this frame. You may block on the frame itself: a bar that hides a real risk, or a decision that is not the one this plan needs.",
+    carryBlock,
+    state.carry && state.round === 1 ? CARRY_NOTE : "",
     ledgerBlock,
     ledger.length
-      ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its line with its id, for example: - [ops] R1-2: still open because ...   Then raise a new blocker only if it meets \"What blocks\"."
+      ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its line with its id, for example: - [ops] R1-2: still open because ..."
       : "",
+    newBlockers,
     plan,
     ask,
     format,
@@ -414,6 +445,7 @@ function prepareDecisionRound(state) {
     header,
     rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
     frameBlock,
+    carryBlock,
     ledgerBlock,
     plan,
     ask,
@@ -775,8 +807,10 @@ function arbiterPosition(e) {
 /**
  * Decision mode report, written by the engine from the ledger: the frame, the plan, the
  * conditions of approval, the blockers still open with both sides, the settled ones, the notes.
- * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed">} state
- * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[]}}
+ * `carry` is what a follow-up run on the same material starts from: the earlier runs' entries,
+ * then every blocker of this run with its outcome, without ids (a new run numbers its own).
+ * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry">} state
+ * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry:string}}
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
@@ -798,6 +832,9 @@ function finalizeDecision(state) {
       ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
+  // With nothing carried in, join leaves an empty first line and clipCarry trims it.
+  const carry = clipCarry([state.carry].concat(ledger.map((e) =>
+    `- [${e.category}] ${sanitizeDesc(e.description.replace(LEDGER_ID_RE, "").replace(/^[\s:]+/, ""), 300)} -> ${openBlockers.includes(e) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300)}`)).join("\n"));
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,
@@ -806,10 +843,11 @@ function finalizeDecision(state) {
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
     openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
     unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
+    state.carry ? `**Raised in earlier runs**:\n${state.carry}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",
     notes.length ? `**Notes** (${notes.length}):\n${notes.slice(0, 40).map((x) => `- ${x.source} (R${x.round}): ${sanitizeDesc(x.text, 500)}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
-  return { finalReport, confidence, conditions, openBlockers, unmetNeeds };
+  return { finalReport, confidence, conditions, openBlockers, unmetNeeds, carry };
 }
 
 /**
