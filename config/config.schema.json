@@ -172,7 +172,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 1800000,
-          "description": "Global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and returns UNRESOLVED with stopReason \"budget-exhausted\". A provider call still running when the budget ends is cut and reported as a timeout. The host-driven /consensus (consensus-step) path applies the same budget, counted from init, before each dispatch_peers fan-out. Default 1800000 (30 min)."
+          "description": "Global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and returns UNRESOLVED with stopReason \"budget-exhausted\". A provider call still running when the budget ends is cut and reported as a timeout. The host-driven /consensus (consensus-step) path applies the same budget before each dispatch_peers fan-out, to the summed time of its earlier fan-outs: the time the host takes between two calls does not count. Default 1800000 (30 min)."
         },
         "quorumFloor": {
           "type": "integer",

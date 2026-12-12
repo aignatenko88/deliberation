@@ -222,7 +222,7 @@ reviewers only: your own turns between the rounds, and your own tokens, are not 
 /consensus: estimate = 1 to 5 rounds, 1m 16s to 3m 40s of reviewer time each, up to 18m 20s in all (gemini: 12 earlier calls); reviewer cost $0.21 to $2.75
 ```
 - `runMs` is `null` (at least one voice has no earlier call on record): give the limits
-  instead of a time: `no time estimate ([voices with calls: 0] not called yet); at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes`.
+  instead of a time: `no time estimate ([voices with calls: 0] not called yet); at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes of reviewer time`.
   `costUsd` can still hold a figure from the other voices: print it as usual.
   Leave the minutes out when `budgetMs` is `null`.
 - `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
@@ -371,8 +371,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    - The reply can also be TERMINAL without an adjudication: `status: "unresolved"` with
      a `stopReason` of `all-providers-circuit-broken` (every voice was dropped),
      `no-providers` (none configured, or none can answer: `unavailableProviders[]` names
-     them with the reason), or `budget-exhausted` (`consensus.maxWallMs`
-     spent). Report the reason, the `finalReport` and the `spent` totals (as in Final
+     them with the reason), or `budget-exhausted` (the reviewers' time reached
+     `consensus.maxWallMs`; your own time between rounds does not count). Report the reason, the `finalReport` and the `spent` totals (as in Final
      output), then STOP - there is no session left to step.
 
    **Files under review (file-blind voices):** Grok, Gemini on an API key, and the

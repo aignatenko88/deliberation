@@ -1476,9 +1476,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // Stash the ORIGINAL prompt so a terminal record's `question` is the original
         // plan, not the final revision (currentPlan is overwritten each round). Rides
         // through every pure-machine transition via spread, like peerPrompt.
-        // Wall-clock origin for the maxWallMs budget. The host-driven loop is a series
-        // of stateless calls, so unlike runToConvergence there is no enclosing scope to
-        // hold it - it rides the stored state like peerPrompt/originalPrompt.
+        // startedAt is the origin of the run's wall time in `spent`. The host-driven loop is a
+        // series of stateless calls, so it rides the stored state like peerPrompt/originalPrompt.
         // A loop is journaled whole or not at all: decided here, carried on the state, and every
         // later step checks it, so flipping dashboard.enabled mid-loop cannot leave a run with
         // no run_start or no run_end.
@@ -1577,10 +1576,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // server holds this state, so the docs' "report it once" must not be the model's job.
         const announced = Array.isArray(cur.announcedDropped) ? cur.announcedDropped : [];
         const newlyDropped = dropped.filter((/** @type {string} */ name) => !announced.includes(name));
-        // Budget gate: no fan-out starts once the budget is spent. The budget is also the
-        // deadline of the calls of a fan-out (deadlineAt below).
+        // Budget gate: no fan-out starts once the fan-outs so far have spent the budget; the rest of
+        // it is the deadline of this one (deadlineAt below). Host time between calls does not count.
         const budgetMs = wallBudgetMs(dispatchConfig());
-        if (budgetMs !== null && typeof cur.startedAt === "number" && Date.now() - cur.startedAt >= budgetMs) {
+        const reviewerMs = (cur.spent && cur.spent.reviewerMs) || 0;
+        if (budgetMs !== null && reviewerMs >= budgetMs) {
           return terminateLoop(sid, cur, "budget-exhausted", dropped);
         }
         // Only claim the breaker when it is actually why the panel is empty; a config
@@ -1589,7 +1589,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         if (!selected.length) return { ...terminateLoop(sid, cur, dropped.length ? "all-providers-circuit-broken" : "no-providers", dropped), ...(unavailable.length ? { unavailableProviders: unavailable } : {}) };
         if (selected.length < cur.quorumFloor) return terminateLoop(sid, cur, "quorum-lost", dropped);
         /** @type {DelegationRequest} */
-        const peerReq = { prompt: peerPrompt, expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt:budgetMs===null?undefined:cur.startedAt+budgetMs, cwd: hasReview ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
+        const peerReq = { prompt: peerPrompt, expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt:budgetMs===null?undefined:Date.now()+budgetMs-reviewerMs, cwd: hasReview ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
           // Peers keep no conversation: review text must not linger in a provider's thread store.
           retain: false, ...(cur.frame ? { fileBlindNote: loop.FILE_BLIND_NOTE } : {}) };
         const lg = currentLogger();

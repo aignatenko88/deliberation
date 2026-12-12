@@ -64,7 +64,7 @@ Fan-out and single-provider:
   or the round cap. State is held server-side by `sessionId` (ephemeral).
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
-  the round limit `rounds` and the wall budget `budgetMs`), from the earlier calls of the
+  the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
   same voices; the time figures are `null` until every voice has a matching earlier call, the cost
   until a voice with a price has answered with input and output tokens. `dispatch_peers`
   and the reply that ends the run return `spent`: wall time split into reviewer and host
@@ -109,7 +109,7 @@ Fan-out and single-provider:
   after 2 consecutive failed rounds, so they are no longer dispatched or billed; print
   them once, and stop listing them as errored. It can also return a TERMINAL
   `status: "unresolved"` with `stopReason` `all-providers-circuit-broken` (every peer
-  dropped), `no-providers`, or `budget-exhausted` (`consensus.maxWallMs` spent) - report the reason and
+  dropped), `no-providers`, or `budget-exhausted` (the reviewers' time reached `consensus.maxWallMs`; your own time between rounds does not count) - report the reason and
   the `finalReport`, then stop; there is no session left to step.
   When the review is about files, pass the artifact and its sources on `init` as
   `files: [{ path }]` (up to 20, relative to `cwd`, which is then required; duplicates are

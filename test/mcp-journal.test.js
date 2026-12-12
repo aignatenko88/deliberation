@@ -167,11 +167,16 @@ test("MJ10: consensus-step stopped by the wall budget ends with stopReason", asy
   const realNow = Date.now;
   Date.now = () => clock;
   try {
-    const cfg = { ...config, consensus: { maxWallMs: 10 } };
-    const srv = buildServer({ providers: [fakeProvider("codex"), fakeProvider("grok")], getConfig: () => cfg, journal });
+    const cfg = { ...config, consensus: { maxWallMs: 100 } };
+    // The budget counts the fan-outs: the first one takes 100 ms on this clock, the whole budget.
+    const slow = fakeProvider("codex", () => { clock += 100; return "VERDICT: REQUEST_CHANGES"; });
+    const srv = buildServer({ providers: [slow, fakeProvider("grok", () => "VERDICT: REQUEST_CHANGES")], getConfig: () => cfg, journal });
     const sid = (await callTool(srv, "consensus-step", { action: "init", prompt: "p" })).sessionId;
     await callTool(srv, "consensus-step", { action: "record_blind", sessionId: sid, blindVerdict: "x" });
-    clock += 100;
+    assert.equal((await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId: sid })).status, "await_adjudication");
+    await callTool(srv, "consensus-step", { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [] });
+    await callTool(srv, "consensus-step", { action: "submit_revision", sessionId: sid, revisedPlan: "p2", diffSummary: "tried" });
+    await callTool(srv, "consensus-step", { action: "record_blind", sessionId: sid, blindVerdict: "x" });
     const dp = await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId: sid });
     assert.equal(dp.stopReason, "budget-exhausted");
   } finally {

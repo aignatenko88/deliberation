@@ -1460,16 +1460,24 @@ the global wall-time budget (ms) for the server-side provider-arbiter convergenc
 `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and
 returns UNRESOLVED with `stopReason: "budget-exhausted"`. The budget is also the deadline of
 the calls of a round: a call still running when it ends is cut and reported as a `timeout`
-error, and the round then ends as its results decide. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
-`dispatch_peers` ends the loop as UNRESOLVED with the same `stopReason` instead of starting
-another fan-out once the budget, counted from `init`, is spent.
+error, and the round then ends as its results decide. The host-driven `/consensus`
+(`consensus-step`) path applies the same budget
+to the time its reviewers take: `dispatch_peers` ends the loop as UNRESOLVED with the same
+`stopReason` instead of starting another fan-out once the fan-outs so far add up to the
+budget. The time the host takes between two calls (adjudicating, revising, running tests,
+waiting for the user) does not count; `spent` reports it as `hostMs`.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.
-- **Scope.** The provider-arbiter `consensus` tool, and the host-driven `consensus-step`
-  loop, where it is checked before each `dispatch_peers`.
-- The budget is forwarded to `runToConvergence` as `opts.maxWallMs` and checked in
-  `core/consensus-loop.js` at the start of each round (`now() - startedAt >= maxWallMs`).
+- **Scope.** Both drivers. The `consensus` tool counts wall time from its start: the whole
+  loop runs inside one call. `consensus-step` counts the fan-outs only.
+- **`consensus` tool.** The budget is forwarded to `runToConvergence` as `opts.maxWallMs`
+  and checked in `core/orchestrate.js` at the start of each round
+  (`now() - startedAt >= maxWallMs`).
+- **`consensus-step`.** `dispatch_peers` compares the summed fan-out time of the earlier
+  rounds (`spent.reviewerMs`) with the budget, and gives each call what is left of it as
+  its deadline. An idle loop is not kept for ever: the loop store drops a session that no
+  call has touched for 30 minutes.
 
 ### pricing
 
@@ -1783,9 +1791,10 @@ that finished, not the one about to start.
 **starting** a round: once it is spent no round starts, and the loop stops with
 `stopReason: "budget-exhausted"`. It is also the deadline of the calls of a round: a call
 still running when the budget ends is cut and reported as a `timeout` error, and that
-round ends as its results decide. Both hold for both drivers; `consensus-step` carries
-the start time on its stored state, since it is a series of stateless calls with no
-enclosing scope to hold it.
+round ends as its results decide. Both hold for both drivers. The `consensus` tool counts
+wall time from its start. `consensus-step` is a series of calls with the host's own work
+between them, so it counts only the time its fan-outs took, which it carries on its stored
+state; see [`consensus.maxWallMs`](#consensusmaxwallms).
 
 The provider-arbiter loop also stops with `stopReason: "arbiter-revision-failed"` when the
 arbiter's revision leg returns no text (an error, a stub, a timeout): advancing with the
