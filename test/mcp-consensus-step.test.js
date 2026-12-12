@@ -631,3 +631,181 @@ test("CS-V5: a lone voice that stops answering after init ends the loop naming i
   assert.equal(out.stopReason, "no-providers");
   assert.deepEqual(out.unavailableProviders, [{ name: "gemini", reason: "no key" }]);
 });
+
+// --- estimate (init) and spent (dispatch_peers and the reply that ends the run) ---
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * A peer that reports a model, a duration and token counts. `calls` is one entry per call
+ * (the last one repeats): { ms, usage, text, error, wait }.
+ */
+function metered(name, model, calls, configured = model) {
+  let n = 0;
+  return {
+    name,
+    capabilities: { canImplement: false, fileUpload: false, multiTurn: false },
+    resolveSettings: () => (configured ? { model: configured } : {}),
+    async health() { return { ok: true }; },
+    async ask() {
+      const c = calls[Math.min(n++, calls.length - 1)];
+      if (c.wait) await sleep(c.wait);
+      if (c.error) return { provider: name, model, isError: true, errorKind: "timeout", retryable: false, message: "timed out", ms: c.ms };
+      return { provider: name, model, isError: false, text: c.text || "**Verdict**: APPROVE", ms: c.ms, usage: c.usage };
+    },
+  };
+}
+const GEM_USAGE = { promptTokens: 1000, completionTokens: 200, totalTokens: 1500, cachedTokens: 400 };
+const PRICING = { "gem-x": { inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: 0.5 }, "gpt-x": { inputPerMTok: 1, outputPerMTok: 4 } };
+const priced = (extra = {}) => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, pricing: PRICING, ...extra });
+const NO_CALLS = { calls: 0, ms: null, tokens: null, costUsd: null, unpriced: "no-calls" };
+
+test("CS-TC1: init returns an estimate without figures before any voice has answered", async () => {
+  const srv = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 40 }]), metered("grok", "gem-x", [{ ms: 70 }])], getConfig: () => priced({ consensus: { maxRounds: 3, maxWallMs: 60000 } }) });
+  const init = await step(srv, { action: "init", prompt: "ship it" }, 1400);
+  assert.deepEqual(init.estimate, {
+    rounds: 3, roundMs: null, runMs: null, costUsd: null, budgetMs: 60000,
+    voices: [{ source: "codex", model: "gpt-x", ...NO_CALLS }, { source: "grok", model: "gem-x", ...NO_CALLS }],
+  });
+  // No budget in the config: none in the estimate; the round limit is the engine's default.
+  const bare = await step(buildServer({ providers: [approve("codex")], getConfig: () => config }), { action: "init", prompt: "x" }, 1401);
+  assert.equal(bare.estimate.budgetMs, null);
+  assert.equal(bare.estimate.rounds, 5);
+});
+
+test("CS-TC2: dispatch_peers and the closing reply return the totals of the run; the next init estimates from its calls", async () => {
+  const codex = metered("codex", "gpt-x", [{ ms: 40, usage: { totalTokens: 900 }, text: "**Verdict**: REQUEST_CHANGES\n- [ops] thin", wait: 30 }, { ms: 20, usage: { totalTokens: 500 }, wait: 30 }]);
+  const grok = metered("grok", "gem-x", [{ ms: 70, usage: GEM_USAGE }, { ms: 30, usage: GEM_USAGE }]);
+  const cfg = priced({ consensus: { maxRounds: 4 } });
+  const srv = buildServer({ providers: [codex, grok], getConfig: () => cfg });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1410)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1411);
+  const dp1 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1412);
+  assert.equal(dp1.spent.rounds, 1);
+  assert.equal(dp1.spent.costUsd, 0.0064);
+  assert.deepEqual(dp1.spent.voices, [
+    { source: "codex", model: "gpt-x", calls: 1, errors: 0, ms: 40, tokens: { input: null, cachedInput: null, output: null, total: 900 }, costUsd: null, unpriced: "no-split" },
+    { source: "grok", model: "gem-x", calls: 1, errors: 0, ms: 70, tokens: { input: 1000, cachedInput: 400, output: 500, total: 1500 }, costUsd: 0.0064 },
+  ]);
+  // The round took at least as long as its slowest voice waited.
+  assert.ok(dp1.spent.reviewerMs >= 25, `reviewerMs ${dp1.spent.reviewerMs}`);
+  assert.ok(dp1.spent.wallMs >= dp1.spent.reviewerMs);
+  assert.equal(dp1.spent.hostMs, dp1.spent.wallMs - dp1.spent.reviewerMs);
+
+  const adj1 = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: dp1.opinions[0].criticalIssues[0].id, source: "codex", category: "ops", description: "thin", action: "accept" }] }, 1413);
+  assert.equal(adj1.status, "await_revision");
+  assert.equal(adj1.spent, undefined);
+  // The prices of a run are the ones in the config when it started.
+  cfg.pricing = {};
+  await sleep(20);
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "thicker" }, 1414);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1415);
+  const dp2 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1416);
+  assert.equal(dp2.spent.rounds, 2);
+  const end = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] }, 1417);
+  assert.equal(end.converged, true);
+  assert.equal(end.spent.rounds, 2);
+  assert.equal(end.spent.costUsd, 0.0128);
+  assert.deepEqual(end.spent.voices, [
+    { source: "codex", model: "gpt-x", calls: 2, errors: 0, ms: 60, tokens: { input: null, cachedInput: null, output: null, total: 1400 }, costUsd: null, unpriced: "no-split" },
+    { source: "grok", model: "gem-x", calls: 2, errors: 0, ms: 100, tokens: { input: 2000, cachedInput: 800, output: 1000, total: 3000 }, costUsd: 0.0128 },
+  ]);
+  assert.ok(end.spent.reviewerMs >= 50, `reviewerMs ${end.spent.reviewerMs}`);
+  // The time between the rounds is the host's, not the reviewers'.
+  assert.ok(end.spent.hostMs >= 15, `hostMs ${end.spent.hostMs}`);
+  assert.equal(end.spent.wallMs, end.spent.reviewerMs + end.spent.hostMs);
+
+  // A later run on the same server is estimated from those calls, at the prices in the config now.
+  cfg.pricing = PRICING;
+  const next = await step(srv, { action: "init", prompt: "another" }, 1418);
+  assert.deepEqual(next.estimate, {
+    rounds: 4, roundMs: { low: 30, high: 70 }, runMs: { low: 30, high: 280 }, costUsd: { low: 0.0064, high: 0.0256 }, budgetMs: null,
+    voices: [
+      { source: "codex", model: "gpt-x", calls: 2, ms: { low: 20, high: 40 }, tokens: { low: 500, high: 900 }, costUsd: null, unpriced: "no-split" },
+      { source: "grok", model: "gem-x", calls: 2, ms: { low: 30, high: 70 }, tokens: { low: 1500, high: 1500 }, costUsd: { low: 0.0064, high: 0.0064 } },
+    ],
+  });
+  // The estimate covers the voices of the loop only.
+  const lone = await step(srv, { action: "init", prompt: "another", voices: ["codex"] }, 1419);
+  assert.deepEqual(lone.estimate.roundMs, { low: 20, high: 40 });
+  assert.equal(lone.estimate.costUsd, null);
+  assert.deepEqual(lone.estimate.voices.map((v) => v.source), ["codex"]);
+});
+
+test("CS-TC3: an errored call counts its time, adds no tokens and is no basis for an estimate", async () => {
+  const codex = metered("codex", "gpt-x", [{ ms: 15, error: true }]);
+  const grok = metered("grok", "gem-x", [{ ms: 70, usage: GEM_USAGE }], null);
+  const srv = buildServer({ providers: [codex, grok], getConfig: () => priced() });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1420)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1421);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1422);
+  assert.deepEqual(dp.spent.voices[0], { source: "codex", model: "gpt-x", calls: 1, errors: 1, ms: 15, tokens: null, costUsd: null, unpriced: "no-calls" });
+  assert.equal(dp.spent.voices[1].costUsd, 0.0064);
+  const next = await step(srv, { action: "init", prompt: "another" }, 1423);
+  assert.deepEqual(next.estimate.voices[0], { source: "codex", model: "gpt-x", ...NO_CALLS });
+  // A voice whose model the config does not name is matched to the model it last answered with.
+  assert.deepEqual(next.estimate.voices[1], { source: "grok", model: "gem-x", calls: 1, ms: { low: 70, high: 70 }, tokens: { low: 1500, high: 1500 }, costUsd: { low: 0.0064, high: 0.0064 } });
+  assert.equal(next.estimate.roundMs, null);
+});
+
+test("CS-TC4: a run that stops before a fan-out still reports what the earlier rounds took", async () => {
+  const codex = metered("codex", "gpt-x", [{ ms: 40, usage: { totalTokens: 900 }, text: "**Verdict**: REQUEST_CHANGES\n- [ops] thin" }]);
+  const srv = buildServer({ providers: [codex], getConfig: () => priced({ consensus: { maxRounds: 9, maxWallMs: 400 } }) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1430)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1431);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1432);
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: dp.opinions[0].criticalIssues[0].id, source: "codex", category: "ops", description: "thin", action: "accept" }] }, 1433);
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "thicker" }, 1434);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1435);
+  await sleep(450);
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1436);
+  assert.equal(out.stopReason, "budget-exhausted");
+  assert.equal(out.spent.rounds, 1);
+  assert.deepEqual(out.spent.voices, [{ source: "codex", model: "gpt-x", calls: 1, errors: 0, ms: 40, tokens: { input: null, cachedInput: null, output: null, total: 900 }, costUsd: null, unpriced: "no-split" }]);
+  assert.ok(out.spent.wallMs >= 400);
+});
+
+test("CS-TC5: with the debug log on, the first estimate starts from its consensus calls, read once", async () => {
+  const dir = tmpDir();
+  const logPath = path.join(dir, "debug.jsonl");
+  const line = (e) => JSON.stringify({ event: "provider_result", tool: "consensus", provider: "codex", model: "gpt-x", ms: 100, isError: false, ...e }) + "\n";
+  fs.writeFileSync(logPath, [
+    line({ ms: 60000, usage: { totalTokens: 4000 } }),
+    line({ ms: 90000, usage: { totalTokens: 7000 } }),
+    line({ ms: 999000, isError: true }),
+    line({ ms: 1, cached: true }),
+    line({ ms: 2, tool: "ask-all" }),
+    line({ ms: 3, event: "round" }),
+    line({ ms: 4, model: "gpt-old" }),
+    line({ ms: 5, provider: "grok" }),
+    "not json\n",
+  ].join(""));
+  const cfg = priced({ debug: { enabled: true, path: logPath } });
+  const srv = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 40 }])], getConfig: () => cfg });
+  const first = await step(srv, { action: "init", prompt: "ship it" }, 1440);
+  assert.deepEqual(first.estimate.voices, [{ source: "codex", model: "gpt-x", calls: 2, ms: { low: 60000, high: 90000 }, tokens: { low: 4000, high: 7000 }, costUsd: null, unpriced: "no-split" }]);
+  assert.deepEqual(first.estimate.runMs, { low: 60000, high: 450000 });
+  // The log is read once: this process's own calls are added in memory from then on.
+  fs.appendFileSync(logPath, line({ ms: 500000 }));
+  const again = await step(srv, { action: "init", prompt: "ship it" }, 1441);
+  assert.equal(again.estimate.voices[0].calls, 2);
+
+  // With the debug log off the file is not read.
+  const off = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 40 }])], getConfig: () => priced({ debug: { enabled: false, path: logPath } }) });
+  assert.equal((await step(off, { action: "init", prompt: "x" }, 1442)).estimate.voices[0].calls, 0);
+  // A log that is not there yet leaves the estimate empty.
+  const none = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 40 }])], getConfig: () => priced({ debug: { enabled: true, path: path.join(dir, "nope.jsonl") } }) });
+  assert.equal((await step(none, { action: "init", prompt: "x" }, 1443)).estimate.voices[0].calls, 0);
+});
+
+test("CS-TC6: only the end of a long debug log is read for the estimate", async () => {
+  const dir = tmpDir();
+  const logPath = path.join(dir, "debug.jsonl");
+  const line = (provider, ms) => JSON.stringify({ event: "provider_result", tool: "consensus", provider, model: "gpt-x", ms, isError: false, pad: "x".repeat(900) }) + "\n";
+  // Three old codex calls, about 1 MiB of another voice's calls, then two recent codex calls:
+  // the old ones lie before the 512 KiB that is read.
+  fs.writeFileSync(logPath, line("codex", 900000).repeat(3) + line("grok", 1).repeat(1100) + line("codex", 60000) + line("codex", 90000));
+  assert.ok(fs.statSync(logPath).size > 2 * 512 * 1024);
+  const srv = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 40 }])], getConfig: () => priced({ debug: { enabled: true, path: logPath } }) });
+  const init = await step(srv, { action: "init", prompt: "ship it" }, 1450);
+  assert.deepEqual(init.estimate.voices, [{ source: "codex", model: "gpt-x", calls: 2, ms: { low: 60000, high: 90000 }, tokens: null, costUsd: null, unpriced: "no-split" }]);
+});

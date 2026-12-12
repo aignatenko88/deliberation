@@ -56,6 +56,16 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  `init` calls no provider and returns `estimate`: what the run is likely to take and cost
+  on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
+  the round limit `rounds` and the wall budget `budgetMs`), from the earlier calls of the
+  same voices; the figures are `null` until a voice has answered once. `dispatch_peers`
+  and the reply that ends the run return `spent`: wall time split into reviewer and host
+  time, and per voice its calls, tokens and price. A price needs the model under `pricing`
+  in the config (USD per million tokens) and a voice that reports input and output
+  tokens; otherwise the voice is listed in tokens with the reason in `unpriced`. Tell the
+  user the estimate before the first round and the totals at the end. Neither covers
+  your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question
   tied to the next action), with `bar` (what blocks it) and optionally `outOfScope`; the
   reviewers see this frame in every round and may block on the frame itself. Without

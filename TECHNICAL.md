@@ -117,6 +117,19 @@ needs that one peer. An errored or unparsed review does not count as responding.
   words, the open blockers with the arbiter's position on each, the settled blockers and
   the notes. A run cut short after a revision (budget, circuit breaker) labels its plan
   "no reviewer saw this version".
+- **Estimate and totals.** `init` returns `estimate` and calls no provider. For each
+  voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
+  this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
+  reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
+  debug log, once per process. A voice's `ms` and `tokens` span the fastest and the
+  slowest of those calls, `roundMs` is the slowest voice (they run in parallel), and
+  `runMs` runs from one round to `rounds` (the round limit) rounds. The figures are
+  `null` until every voice of the loop has a call on record. `dispatch_peers` and the
+  reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
+  fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
+  `rounds`, and per voice `calls`, `errors`, `ms`, `tokens` and `costUsd`. Prices come
+  from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
+  the host model's own tokens, which the server never sees.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -1425,6 +1438,35 @@ another fan-out once the budget, counted from `init`, is spent.
   has no server-side wall clock; the host controls timing there.
 - The budget is forwarded to `runToConvergence` as `opts.maxWallMs` and checked in
   `core/consensus-loop.js` at the start of each round (`now() - startedAt >= maxWallMs`).
+
+### pricing
+
+`pricing` is an optional map from a model id to its list price in USD per million tokens.
+It is empty by default: Deliberation ships no prices and looks none up.
+
+```json
+"pricing": {
+  "gemini-4-neon": { "inputPerMTok": 3.00, "outputPerMTok": 15.00, "cachedInputPerMTok": 0.30 }
+}
+```
+
+- **Key.** The model id as the voice reports it: the `model` of an entry in `opinions[]`,
+  `spent.voices[]` or `estimate.voices[]`.
+- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers of 0 or more.
+  `cachedInputPerMTok` is optional and prices the input tokens read from the provider's
+  prompt cache; without it they are priced as input. An entry that does not fit is
+  dropped with a config warning and never rejects the config.
+- **Use.** Only `estimate` and `spent` of a `consensus-step` loop read it. A price is
+  never sent to a provider and changes no routing.
+- **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
+  Bedrock, the local providers, and Gemini on an API key. Output is every token that is
+  not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
+  provider leaves out of `completionTokens` are still billed as output. The Codex CLI
+  reports one total, and Gemini through `agy` reports nothing: such a voice is listed in
+  tokens, or without them, and `unpriced` says why (`no-split`, `no-price`, `no-calls`).
+- **Limits.** A voice's `costUsd` is `null` unless every call that answered reported
+  input and output. An errored call reports no tokens, so a provider that bills a failed
+  call is undercounted. Figures are rounded to a hundredth of a cent.
 
 ### camelCase config keys, wire mapping
 

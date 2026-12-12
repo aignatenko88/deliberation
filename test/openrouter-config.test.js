@@ -949,3 +949,39 @@ test("PR4: invalid model record missing both model and preset lands in invalidMo
   assert.match(resolved.openrouter.invalidModels[0].reason, /needs a non-empty model slug or preset/);
   assert.match(resolved.openrouter.invalidModels[1].reason, /preset must be a non-empty string/);
 });
+
+test("C-PR1: pricing resolves to the valid entries; a bad entry is dropped with a warning", () => {
+  const none = validateConfig(base());
+  assert.deepEqual(none.resolved.pricing, {});
+  const cfg = base();
+  cfg.pricing = {
+    "gemini-4-neon": { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 },
+    free: { inputPerMTok: 0, outputPerMTok: 0 },
+    "no-output": { inputPerMTok: 3 },
+    negative: { inputPerMTok: -1, outputPerMTok: 15 },
+    text: { inputPerMTok: "3", outputPerMTok: 15 },
+    "bad-cached": { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: "cheap" },
+    flat: 4,
+  };
+  const { ok, resolved } = validateConfig(cfg);
+  assert.equal(ok, true);
+  assert.deepEqual(resolved.pricing, {
+    "gemini-4-neon": { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 },
+    free: { inputPerMTok: 0, outputPerMTok: 0 },
+    "bad-cached": { inputPerMTok: 3, outputPerMTok: 15 },
+  });
+  const w = resolved.consensusWarnings.filter((x) => x.startsWith("pricing"));
+  assert.deepEqual(w.map((x) => x.split(" ")[0]), ['pricing["no-output"]', 'pricing["negative"]', 'pricing["text"]', 'pricing["bad-cached"].cachedInputPerMTok', 'pricing["flat"]']);
+  assert.match(w[3], /cached input is priced as input/);
+});
+
+test("C-PR2: a pricing block that is not an object sets no prices and never rejects the config", () => {
+  for (const bad of [[], "cheap", 3, null]) {
+    const cfg = base();
+    cfg.pricing = bad;
+    const { ok, resolved } = validateConfig(cfg);
+    assert.equal(ok, true);
+    assert.deepEqual(resolved.pricing, {});
+    assert.equal(resolved.consensusWarnings.filter((x) => x.startsWith("pricing must be an object")).length, 1);
+  }
+});

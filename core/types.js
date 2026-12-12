@@ -69,7 +69,8 @@
 /**
  * Token usage, when the provider reports it. HTTP providers (OpenRouter, Grok)
  * return a `usage` object; the Codex CLI reports only a total and the Gemini CLI
- * nothing. Logged for debugging only - never rendered in command output.
+ * nothing. Written to the debug log, and summed into `estimate` and `spent` of a
+ * consensus-step loop (core/run-cost.js).
  * @typedef {Object} Usage
  * @property {number} [promptTokens]
  * @property {number} [completionTokens]

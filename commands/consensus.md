@@ -54,10 +54,10 @@ the next action:
 
 | Action | You supply | Engine returns | Next |
 |--------|-----------|----------------|------|
-| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt` | write blind, `record_blind` |
+| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls) | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential); or a terminal `status: unresolved` + `stopReason` | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
+| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` | adjudicate, `submit_adjudication` |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
 | `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
@@ -186,9 +186,29 @@ review" below); leave it out for a purely conceptual question.
 `decision`, `bar` and `outOfScope` are the frame from Setup step 5. Keep the plan itself
 in `prompt` (or in `files`), not in the frame.
 It returns `sessionId`, `status: "await_blind"`, `round: 1`, `maxRounds`, `closing`, the
-`frame` as the engine stored it, and `blindPrompt`. Carry the
+`frame` as the engine stored it, `blindPrompt` and `estimate`. Carry the
 `sessionId` through every later call. If it returns an `error` (e.g. `session-expired` on
 a later call), report it and stop - the in-memory state was lost; re-run from `init`.
+
+**Print the estimate** before the first round, on one line. `init` calls no provider, so
+nothing is spent yet. `estimate` is `{ rounds, roundMs, runMs, costUsd, budgetMs, voices[] }`:
+`roundMs`, `runMs` and `costUsd` are `{ low, high }` ranges or `null`, and each voice has
+`{ source, model, calls, ms, tokens, costUsd, unpriced? }`. The figures come from the
+earlier calls of the same voices (`calls` of them; at most the last 20): a round spans the
+fastest and the slowest of them, a run spans one round and `rounds` rounds. They cover the
+reviewers only: your own turns between the rounds, and your own tokens, are not in them.
+```
+/consensus: estimate = 1 to 5 rounds, 1m 16s to 3m 40s of reviewer time each, up to 18m 20s in all (gemini: 12 earlier calls); reviewer cost $0.21 to $2.75
+```
+- `runMs` is `null` (a voice has no earlier call on record): say so and give the limits
+  instead: `no earlier calls to go by; the run ends after [rounds] rounds or [budgetMs as minutes] minutes`.
+  Leave the minutes out when `budgetMs` is `null`.
+- `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
+  and the reason from its `unpriced`: `no-price` -> `no price set for <model>` (the user can
+  add one under `pricing` in the config), `no-split` -> `<source> reports a token total
+  only`, `no-calls` -> `no earlier calls`. For `codex` on a ChatGPT login add that calls
+  count against the plan's limits and have no per-token bill.
+- When `costUsd` covers only some voices, name the ones it leaves out.
 
 ### Round loop (driven by the returned status)
 
@@ -330,8 +350,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      a `stopReason` of `all-providers-circuit-broken` (every voice was dropped),
      `no-providers` (none configured, or none can answer: `unavailableProviders[]` names
      them with the reason), or `budget-exhausted` (`consensus.maxWallMs`
-     spent). Report the reason and the `finalReport`, then STOP - there is no session
-     left to step.
+     spent). Report the reason, the `finalReport` and the `spent` totals (as in Final
+     output), then STOP - there is no session left to step.
 
    **Files under review (file-blind voices):** Grok, Gemini on an API key, and the
    OpenRouter, Bedrock, Ollama and LM Studio delegates do not walk the filesystem; Codex and
@@ -463,9 +483,19 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
 ### Final output
 
 Synthesize from the engine's terminal response (`finalReport`, `confidence`, the round
-count, `conditions[]`, `openBlockers[]`, `unmetNeeds[]`) plus the adjudication decisions you recorded
+count, `conditions[]`, `openBlockers[]`, `unmetNeeds[]`, `spent`) plus the adjudication decisions you recorded
 across the loop. Never paste raw reviewer text, with one exception: conditions of
 approval are given in the reviewer's words, as the engine's report lists them.
+
+`spent` is `{ wallMs, reviewerMs, hostMs, rounds, costUsd, voices[] }`: `wallMs` runs from
+`init` to this reply, `reviewerMs` is the time of the fan-outs, and `hostMs` is the rest,
+which is yours. Each voice has `{ source, model, calls, errors, ms, tokens, costUsd, unpriced? }`;
+`tokens` is `{ input, cachedInput, output, total }` with `null` for what the voice did not
+report (thinking counts as output). `costUsd` is `null` unless the config's `pricing` has
+the voice's model and every answered call reported input and output. An errored call
+reports no tokens, so what it cost is not in the figures: say so when `errors` is not 0.
+Format durations like the round time footer, and print the figures as given: do not
+estimate a price the server did not return.
 
 The run ends in one of three ways. Say which in the first line of your answer:
 - **CONVERGED**: both approve.
@@ -483,7 +513,8 @@ The run ends in one of three ways. Say which in the first line of your answer:
 **Mode**: arbiter-mediated consensus (external voices vote; Claude adjudicates + synthesizes; engine-driven loop)
 **Decision**: [the frame's decision] (blocks: [the bar])
 **Outcome**: CONVERGED in N rounds (confidence: high|medium|low) | CONVERGED WITH CONDITIONS (n) in N rounds (confidence: low) | UNRESOLVED after N rounds (confidence: none)
-**Time**: ~Ns total across N rounds (sum of each round's slowest-voice `ms`; provider time only, excludes your adjudication/revision turns)
+**Time**: [spent.wallMs] in all across N rounds: reviewers [spent.reviewerMs], Claude [spent.hostMs] (blind verdicts, adjudication, revisions and any work between the rounds)
+**Reviewer cost**: [per voice of spent.voices: `$costUsd (input / output tokens)`, or `N tokens` and the reason from `unpriced`]; total [spent.costUsd, when not null]. Claude's own tokens are not included.
 **Final plan**:
 [the engine's finalReport plan]
 

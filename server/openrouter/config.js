@@ -202,6 +202,7 @@ function validateConfig(raw, env = {}) {
   const { sessions, warnings: sessionsWarnings } = resolveSessions(raw.sessions);
   const { debug, warnings: debugWarnings } = resolveDebug(raw.debug);
   const { dashboard, warnings: dashboardWarnings } = resolveDashboard(raw.dashboard);
+  const { pricing, warnings: pricingWarnings } = resolvePricing(raw.pricing);
   const surfaceWarnings = raw.surface === undefined || isSurface(raw.surface) ? [] : [`surface must be "all" or "consensus" (got ${JSON.stringify(raw.surface)}); ignored`];
 
   return {
@@ -218,12 +219,40 @@ function validateConfig(raw, env = {}) {
       sessions,
       debug,
       dashboard,
-      // Defaults-, sessions-, debug-, dashboard-, and models-validation warnings ride the same
+      pricing,
+      // Defaults-, sessions-, debug-, dashboard-, pricing- and models-validation warnings ride the same
       // consensusWarnings channel the bridge already surfaces, so a dropped/degraded
       // value is visible, not silent.
-      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings],
+      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...pricingWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings],
     },
   };
+}
+
+// Resolve the optional `pricing` map: model id -> USD per million tokens. Soft-degrade like
+// resolveSessions: an entry without two non-negative prices is dropped with a warning, and
+// that model is then reported in tokens only.
+// @param {*} raw  the raw pricing block (untrusted)
+// @returns {{pricing:Object<string,{inputPerMTok:number, outputPerMTok:number, cachedInputPerMTok?:number}>, warnings:string[]}}
+function resolvePricing(raw) {
+  const warnings = [];
+  const out = {};
+  if (raw === undefined) return { pricing: out, warnings };
+  if (!isObject(raw)) {
+    warnings.push(`pricing must be an object (got ${JSON.stringify(raw)}); no prices set`);
+    return { pricing: out, warnings };
+  }
+  const price = (v) => Number.isFinite(v) && v >= 0;
+  for (const [model, p] of Object.entries(raw)) {
+    if (!isObject(p) || !price(p.inputPerMTok) || !price(p.outputPerMTok)) {
+      warnings.push(`pricing["${model}"] needs inputPerMTok and outputPerMTok as numbers of 0 or more; entry dropped`);
+      continue;
+    }
+    out[model] = { inputPerMTok: p.inputPerMTok, outputPerMTok: p.outputPerMTok };
+    if (p.cachedInputPerMTok === undefined) continue;
+    if (price(p.cachedInputPerMTok)) out[model].cachedInputPerMTok = p.cachedInputPerMTok;
+    else warnings.push(`pricing["${model}"].cachedInputPerMTok must be a number of 0 or more (got ${JSON.stringify(p.cachedInputPerMTok)}); cached input is priced as input`);
+  }
+  return { pricing: out, warnings };
 }
 
 // Resolve the optional `debug` block (opt-in debug log; default OFF). Soft-degrade

@@ -710,6 +710,23 @@ provider-arbiter loop (`consensus` tool only); when spent, the loop stops before
 round and returns UNRESOLVED with `stopReason: "budget-exhausted"` - it never aborts an
 in-flight call. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
+`/consensus` prints what a run is likely to take before the first round, and what it took
+at the end: wall time split into reviewer time and Claude's own time, and tokens per
+reviewer. The estimate comes from the earlier calls of the same reviewers, so the first
+run after a restart has none unless the debug log is on (`debug.enabled`). To get a price
+as well, add the model's list price under `pricing`, in USD per million tokens:
+
+```json
+"pricing": {
+  "gemini-4-neon": { "inputPerMTok": 3.00, "outputPerMTok": 15.00 }
+}
+```
+
+Use the model id that the run reports for the reviewer, and take the prices from the
+provider's pricing page: Deliberation ships none and looks none up. GPT through the Codex
+CLI reports one token total, so it is listed in tokens even with a price. Claude's own
+tokens are not counted; see [TECHNICAL.md - pricing](TECHNICAL.md#pricing).
+
 For the full schema, the `$schema` / VS Code validation story, apiBase override matrix
 (vLLM, HuggingFace; Ollama and LM Studio use their own blocks, see
 [Local providers](#local-providers-ollama--lm-studio)), file-attachment caps, session model persistence,

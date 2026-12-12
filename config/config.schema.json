@@ -182,6 +182,36 @@
         }
       }
     },
+    "pricing": {
+      "type": "object",
+      "default": {},
+      "description": "List prices per model, in USD per million tokens, keyed by the model id a voice reports (for example \"gemini-4-neon\"). Used only to turn the token counts of a consensus-step run into a price: `estimate` on init and `spent` on dispatch_peers and on the reply that ends the run. Empty by default: Deliberation ships no prices and looks none up, so a model without an entry is reported in tokens. A price is display only and is never sent to a provider. A voice that reports a token total without input and output (the Codex CLI) gets no price even with an entry.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inputPerMTok",
+          "outputPerMTok"
+        ],
+        "properties": {
+          "inputPerMTok": {
+            "type": "number",
+            "minimum": 0,
+            "description": "USD per million input tokens."
+          },
+          "outputPerMTok": {
+            "type": "number",
+            "minimum": 0,
+            "description": "USD per million output tokens. Thinking tokens are counted as output."
+          },
+          "cachedInputPerMTok": {
+            "type": "number",
+            "minimum": 0,
+            "description": "USD per million input tokens read from the provider's prompt cache. Default: the input price."
+          }
+        }
+      }
+    },
     "sessions": {
       "type": "object",
       "description": "Opt-in per-session persistence (decision records + revisit + audit trail). Default OFF; nothing is written to disk unless persist is true.",
