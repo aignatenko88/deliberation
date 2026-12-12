@@ -183,6 +183,28 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   for (const link of ['1. [docs]: guide.md "Guide"', "1. [docs]: guide.md (Guide)"]) {
     assert.equal(parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", link]).criticalIssues[0].description, "the token is logged", `a link definition with a title is not a tag: ${link}`);
   }
+  assert.deepEqual(parse(["VERDICT: REQUEST_CHANGES", "1. [docs] the [ops] rollout and its [security] review are missing"]).criticalIssues.map((c) => c.category), ["ops"], "a line takes the first known category on it");
+  const tail = (line) => parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", line]).criticalIssues.map((c) => c.category);
+  const place40 = `a.js:${"1".repeat(35)}`;
+  for (const [line, category] of [
+    ["1. [auth.js:42] [security] the token is logged", "security"],
+    ["1. [auth.js:42] **[security]** the token is logged", "security"],
+    ["1. **[security]** the token is logged", "security"],
+    ["1. [ security ] the token is logged", "security"],
+    ["1. [ P0 ][security] the token is logged", "security"],
+    ["1. [data_loss] rows are dropped", "ambiguity"],
+    [`1. [${place40}] [security] the token is logged`, "security"],
+    ["1. [a:1] [b:2] [c:3] [security] the token is logged", "security"],
+  ]) assert.deepEqual(tail(line), [category], `a numbered line that leads with its tag replaces the earlier bullets: ${line}`);
+  for (const [line, category] of [
+    [`1. [${place40}1] [security] the token is logged`, "security"],
+    ["1. [a:1] [b:2] [c:3] [d:4] [security] the token is logged", "security"],
+    ["1. [see [docs] [security] the token is logged", "security"],
+    ["1. [v2] see [docs] for the fix", "ambiguity"],
+    ["10. See [docs] for the fix", "ambiguity"],
+  ]) assert.deepEqual(tail(line), ["scope", category], `a numbered line that does not lead with its tag keeps the earlier bullets: ${line}`);
+  assert.deepEqual(parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", "- [ops]", "4.8.0 breaks the rollout"]).criticalIssues,
+    [{ category: "ops", description: "4.8.0 breaks the rollout" }], "text that only starts with a number is not a numbered line, so the bullet above it replaces");
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });
