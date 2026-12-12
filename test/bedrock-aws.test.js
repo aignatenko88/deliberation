@@ -162,12 +162,12 @@ test("BA8: with auth, the Bedrock provider signs the exact body it sends and sen
     const signer = makeAwsSigner({ region: "us-west-2", credentials: makeAwsCredentials({ env: { ...ENV_KEYS, AWS_SESSION_TOKEN: "session-token" } }) });
     const provider = bedrockOver(base, signer);
     assert.deepEqual(await provider.health(), { ok: true });
-    const res = await provider.ask({ prompt: "héllo", model: "global.openai.gpt-6.2-astra", reasoningEffort: "high", maxTokens: 4096 });
+    const res = await provider.ask({ prompt: "héllo", model: "global.openai.gpt-6.3-astra", reasoningEffort: "high", maxTokens: 4096 });
     assert.equal(res.isError, false, res.message);
     assert.equal(res.text, "signed and answered");
     const [{ headers, raw, body, url }] = seen;
     assert.equal(url, "/openai/v1/chat/completions");
-    assert.equal(body.model, "global.openai.gpt-6.2-astra");
+    assert.equal(body.model, "global.openai.gpt-6.3-astra");
     assert.equal(body.reasoning_effort, "high");
     assert.equal(body.max_completion_tokens, 4096);
     assert.equal(headers["x-amz-security-token"], "session-token");
@@ -301,7 +301,7 @@ test("BA14: a new config seats GPT on Bedrock when there is no codex, or when --
   assert.deepEqual(noCodex.changes, [
     "providers.bedrock.enabled: true",
     "providers.bedrock: the Bedrock API key in AWS_BEARER_TOKEN_BEDROCK",
-    "models.astra: global.openai.gpt-6.2-astra through bedrock (effort high)",
+    "models.astra: global.openai.gpt-6.3-astra through bedrock (effort high)",
     "models.sol: global.openai.gpt-6.2-sol through bedrock (effort high)",
     "providers.codex.enabled: false",
     "providers.gemini.enabled: false",
@@ -346,7 +346,7 @@ test("BA15: on an existing config --bedrock makes providers.bedrock match the fl
     "providers.bedrock.auth: aws",
     "providers.bedrock.region: us-west-2 -> eu-west-1",
     "providers.bedrock.profile: work",
-    "models.astra: global.openai.gpt-6.2-astra through bedrock (effort high)",
+    "models.astra: global.openai.gpt-6.3-astra through bedrock (effort high)",
     "models.sol-bedrock: global.openai.gpt-6.2-sol through bedrock (effort high)",
     "providers.codex.enabled: false (no codex CLI here; ask-gpt answers through Bedrock)",
   ]);
@@ -403,13 +403,13 @@ test("BA16: init --bedrock on a machine without codex writes the panel, pings bo
     assert.equal(credentialOpts[0].profile, "work");
     assert.match(text, /found: Amazon Bedrock/);
     assert.match(text, /\+ providers\.bedrock: AWS credentials of profile work, region eu-west-1/);
-    assert.match(text, /ping GPT \(bedrock:astra\) global\.openai\.gpt-6\.2-astra: OK/);
+    assert.match(text, /ping GPT \(bedrock:astra\) global\.openai\.gpt-6\.3-astra: OK/);
     assert.match(text, /ping GPT \(bedrock:sol\) global\.openai\.gpt-6\.2-sol: OK/);
     assert.match(text, /demo verdict: APPROVE/);
     assert.match(text, /arbiter: bedrock:astra\n\s+voices: bedrock:sol APPROVE/);
     // The pings come first, at each voice's own effort and output limit, signed for the saved Region.
     const pings = seen.slice(0, 2);
-    assert.deepEqual(pings.map((r) => r.body.model).sort(), ["global.openai.gpt-6.2-astra", "global.openai.gpt-6.2-sol"]);
+    assert.deepEqual(pings.map((r) => r.body.model).sort(), ["global.openai.gpt-6.2-sol", "global.openai.gpt-6.3-astra"]);
     for (const r of pings) {
       assert.equal(r.body.reasoning_effort, "high");
       assert.equal(r.body.max_completion_tokens, MAX_TOKENS);
@@ -450,7 +450,7 @@ test("BA17: init says why --bedrock found nothing, and prints AWS's reason when 
   lines.length = 0;
   deps.awsCredentials = () => /** @type {any} */ ({ available: () => ({ ok: true }), get: async () => KEYS, region: async () => undefined, source: () => "AWS CLI" });
   assert.equal(await runInit(["--bedrock", "--no-demo"], deps), 1);
-  assert.match(lines.join("\n"), /ping GPT \(bedrock:astra\) global\.openai\.gpt-6\.2-astra: FAIL auth 0\.0s\n\s+Bedrock API error 403: Model access is denied for this account\./);
+  assert.match(lines.join("\n"), /ping GPT \(bedrock:astra\) global\.openai\.gpt-6\.3-astra: FAIL auth 0\.0s\n\s+Bedrock API error 403: Model access is denied for this account\./);
   assert.match(lines.join("\n"), /No provider answered/);
 });
 
@@ -466,7 +466,7 @@ test("BA18: ask-gpt answers through the Bedrock GPT record when codex is off or 
     const viaBedrock = await ask(off, config({ codex: { enabled: false }, bedrock: panel.provider }));
     assert.equal(viaBedrock.isError, false, viaBedrock.message);
     assert.equal(viaBedrock.provider, "bedrock:astra");
-    assert.equal(viaBedrock.model, "global.openai.gpt-6.2-astra");
+    assert.equal(viaBedrock.model, "global.openai.gpt-6.3-astra");
     assert.equal(viaBedrock.text, "answer from bedrock");
     assert.equal(viaBedrock.reasoningEffort, "high");
     assert.deepEqual(off.calls, []);
@@ -525,7 +525,7 @@ test("BA20: doctor reports the AWS-credential mode, its fix, and where ask-gpt g
   assert.equal(config.status, "ok", config.message);
   assert.equal(ok.status, "ok");
   assert.match(ok.message, /^Bedrock signs requests with AWS credentials \(profile work\), 2 model record\(s\) configured/);
-  assert.deepEqual(route, { check: "provider:bedrock", status: "info", message: "ask-gpt answers through bedrock:astra (global.openai.gpt-6.2-astra): codex is turned off in config" });
+  assert.deepEqual(route, { check: "provider:bedrock", status: "info", message: "ask-gpt answers through bedrock:astra (global.openai.gpt-6.3-astra): codex is turned off in config" });
   // A named profile is read through the CLI only, so environment keys are not offered as the fix.
   const [, warn] = await find({ ok: false, reason: "the AWS CLI (aws) is not on PATH" });
   assert.equal(warn.status, "warn");
@@ -670,9 +670,9 @@ test("BA27: when Bedrock answers the pings and then denies the models, the demo 
   });
   const text = lines.join("\n");
   assert.equal(code, 0, text);
-  assert.match(text, /ping GPT \(bedrock:astra\) global\.openai\.gpt-6\.2-astra: OK/);
+  assert.match(text, /ping GPT \(bedrock:astra\) global\.openai\.gpt-6\.3-astra: OK/);
   assert.match(text, /demo: FAIL, no voice answered \(arbiter-revision-failed\)\n\s+arbiter: bedrock:astra\n\s+voices: bedrock:sol \(FAIL auth\)/);
   assert.doesNotMatch(text, /demo verdict:/);
   assert.match(text, /\n {2}global\.openai\.gpt-6\.2-sol: Bedrock API error 403: \{"message":"Model access is denied due to This offer is not available to accept in this country, or it is not targeted to the caller account\. Your AWS Marketplace subscription/);
-  assert.match(text, /\n {2}global\.openai\.gpt-6\.2-astra: Bedrock API error 403/);
+  assert.match(text, /\n {2}global\.openai\.gpt-6\.3-astra: Bedrock API error 403/);
 });

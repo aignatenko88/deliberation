@@ -344,7 +344,7 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
           "examples": [
-            "gpt-6.2-astra"
+            "gpt-6.3-astra"
           ],
           "description": "Codex model id, passed to `codex exec --model` so it wins over the `model` key in ~/.codex/config.toml. Which ids work depends on the codex login (a ChatGPT plan or an API key). A value that does not match the pattern is ignored. Read once at MCP startup, so a change needs a restart."
         },
@@ -850,7 +850,7 @@
       "providers": {
         "codex": {
           "enabled": true,
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.3-astra",
           "reasoningEffort": "high",
           "consensusReasoningEffort": "high"
         },

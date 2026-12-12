@@ -106,7 +106,7 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 
 | Reviewer | Claude picks it when |
 | --- | --- |
-| `gpt-6.2-astra` | The work is complex or risky |
+| `gpt-6.3-astra` | The work is complex or risky |
 | `gpt-6.2-sol` | The work is routine |
 | Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
 
