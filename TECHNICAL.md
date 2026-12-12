@@ -122,12 +122,32 @@ needs that one peer. An errored or unparsed review does not count as responding.
   the earlier ones again. `/consensus` then closes the loop early.
 - **Where blockers are read from.** The format asks for the blockers after the `VERDICT:`
   line, one point per line with the place it concerns. Reviewers also write bracketed
-  bullets while they reason, so `parseReview` (`blockersOf`) takes the bullets after the
-  last `VERDICT:` line and drops the ones before it. With none after that line, a verdict
-  other than APPROVE keeps every bullet. An APPROVE then keeps only a bullet that leads
-  with a known category (`- [ops] ...`, `- [P0] [security] ...`), so a blocker or a
-  `CONDITION:` written in the blocker format still counts; any other bracketed bullet is
-  returned as a note. A reply with no `VERDICT:` line keeps every bullet.
+  bullets while they reason, so `parseReview` (`blockersOf`) reads the bullets after the
+  last `VERDICT:` line and, when one of them replaces the earlier ones, drops the bullets
+  before that line. A bullet replaces the earlier ones when it yields an issue (a repeat
+  of an earlier bullet after that line counts too), does not take its text from a numbered
+  line below it (`- [ops]` then `1. Back up first`), and is either not numbered
+  (`- [ops] ...`, `* [ops] ...`, or a line that starts with its bracket, `[ops] ...`), or
+  numbered and leading with a tag (`1. [ops] ...`, `1. [P0] [bug] ...`), or numbered and
+  stating a condition (its text after the tag starts with `CONDITION:` or `CONDITION -`,
+  in any case). A markdown link in the lead
+  of a numbered line is not a leading tag, whatever its label: `[ops](url)`, `[docs][ops]`,
+  `[docs]: guide.md`; two brackets with no space between them are a link unless the first
+  is a severity label, as in `1. [P0][security] ...`. A bracket of the link still gives
+  the line its category (the first known category on the line, else `ambiguity`), so the
+  line counts as a blocker, and it replaces the earlier ones only when it states a
+  condition (`1. [docs][ops] CONDITION - take a backup`). A numbered line
+  of prose that holds a bracket (`1. See [docs] ...`) counts as a blocker too and, unless
+  it states a condition, drops nothing; a bullet that takes its text from a numbered line
+  below it counts and drops nothing; a bullet with a tag and no text at all
+  yields no issue and drops nothing. With no bullet after
+  that line that replaces the earlier ones, a verdict other than APPROVE keeps every
+  bullet. An APPROVE then keeps every bullet after the `VERDICT:` line and, up to that
+  line, only a bullet that leads with a known category (`- [ops] ...`,
+  `- [P0] [security] ...`), so a blocker or a `CONDITION:` written in the blocker format
+  still counts; any other bracketed bullet up to that line is returned as a note, and a
+  note never makes a later blocker with the same text a repeat. A reply with no
+  `VERDICT:` line keeps every bullet.
 - **A reviewer that cannot read the repo.** `dispatch_peers` puts a note first in the
   prompt of every voice whose `walksFilesystem` is not `true` (`FILE_BLIND_NOTE`, added in
   `withOrientation` from the request's `fileBlindNote`, which is removed before the
@@ -170,7 +190,10 @@ template cannot hijack the verdict), then resolves the verdict via a 4-tier ladd
 sentinel, a same-line `Verdict: <token>`, a `Verdict` heading with the token on a following line, or a
 bare standalone token line - and joins a category heading to a description on the next line when the
 bullet itself has none. A numbered item (`1. [ops] ...`, `2) [ops] ...`) is read as a bullet too, so
-a blocker or a `CONDITION:` in a numbered list is not lost. A repeated issue (same category, same text ignoring case and whitespace)
+a blocker or a `CONDITION:` in a numbered list is not lost. Under a category heading a numbered line is the
+description (`**[security]**` then `1. The token is logged`), unless it has a tag and text of its own and
+either holds a known category (`1. [ops] ...`, `1. CONDITION: [ops] ...`), leads with its tag (`1. [bug] ...`) or states a condition (`1. See [bug] CONDITION: ...`, with a colon or a hyphen after the word): then it is a bullet of its own. One exception keeps a reply blocking: before the `VERDICT:` line of an approval, such a line that does not lead with a known category would only be a note, so the line above keeps it as its description. A line taken as the description is not read again as a bullet, except one that holds a tag
+and no text after it (`1. [ops]`, `1. CONDITION: [ops]`), which is still a bullet and takes its text from the line below it. A verdict line, in any form the verdict is read from, takes as its text no numbered line that has a tag and text of its own, with the same exception; where notes are returned (`opts.notes`), the `VERDICT:` line of an approval takes no text from the lines after it at all. A repeated issue (same category, same text ignoring case and whitespace)
 is kept once: models often list their issues in the body and again after the `VERDICT:` line, and the
 repeat must not inflate the issue count. An unparsed verdict stays `null` (treated as "not APPROVE"), so a parse miss
 never false-approves into convergence.

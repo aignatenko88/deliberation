@@ -213,6 +213,7 @@ const REVIEW_FALLBACK_CATEGORY = "ambiguity";
 // echoed instruction line cannot hijack the verdict.
 const VERDICT_RE = /\bverdict\b[^A-Za-z0-9]*\b(APPROVE|REJECT|REQUEST[_\s]CHANGES)\b/i;
 const BULLET_RE = /^([-*+•]|\d+[.)]\s|`?\[)/;
+const NUMBERED_RE = /^\d+[.)]\s/;
 const BRACKET_CAT_RE = /\[\s*([A-Za-z_]+)\s*\]/g; // /g: consumed ONLY via matchAll (does not touch lastIndex); do NOT .exec()/.test() this
 
 // Verdict-line shapes (all anchored / bounded - no backtracking):
@@ -280,6 +281,42 @@ const MAX_NEEDS = 10;
 const MAX_NEED_CHARS = 300;
 // A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
 const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
+// What follows the bracket of a markdown link, whatever its label: `[text](url)`, `[text][ref]`, `[text]: target`.
+const NOT_LINK = "(?![(\\[]|:\\s*(?:(?:<[^>]*>|\\S+)\\s*(?:[\"'(].*)?)?$)";
+const SEVERITY = "(?:p\\d|s\\d|sev[- ]?\\d|blocker|critical|high|medium|low|major|minor)";
+// A bullet that leads with a tag of its own and not with a link (`- [bug] ...`, `1. [P0] [bug] ...`). Two brackets
+// with no space between them are a reference link, unless the first is a severity label (`1. [P0][security] ...`).
+const LEAD_TAG_RE = new RegExp("^(?:(?:[-*+•]|\\d+[.)])\\s*)?[*_`\\s]*(?:\\[[^\\][]{0,40}\\][*_`\\s]+|\\[\\s*" + SEVERITY + "\\s*\\][*_`\\s]*){0,3}?\\[\\s*[A-Za-z_]+\\s*\\]" + NOT_LINK, "i");
+// The marker the consensus loop reads a closing-round condition from (CONDITION_RE in consensus-loop.js).
+const CONDITION_TEXT_RE = /^CONDITION\s*[:\-]/i;
+// After the VERDICT line a dashed bullet opens the blocker list, and a numbered line does when it leads with a tag
+// or states a condition. A bullet whose text was taken from a numbered line below it counts, and never replaces
+// the earlier ones.
+/** @param {string} trimmed @param {boolean} borrowed @param {string} description */
+const replacesEarlier = (trimmed, borrowed, description) =>
+  !borrowed && (!NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed) || CONDITION_TEXT_RE.test(description));
+/** @param {string} trimmed  a line in any form the verdict is read from */
+const verdictLine = (trimmed) => SENTINEL_RE.test(trimmed) || VERDICT_WORD_RE.test(trimmed) || VERDICT_RE.test(trimmed);
+
+/**
+ * The tag a bullet is filed under and the text after it: the first bracket that is a known
+ * category, else the first bracket (filed as `ambiguity`). No bracket tag -> null.
+ * @param {string} trimmed
+ * @returns {({category:ReviewCriticalIssue["category"], description:string, known:boolean}|null)}
+ */
+function tagOf(trimmed) {
+  let chosen = null;
+  for (const mm of trimmed.matchAll(BRACKET_CAT_RE)) {
+    if (REVIEW_CATEGORIES.includes(mm[1].toLowerCase())) { chosen = mm; break; }
+    if (chosen === null) chosen = mm;
+  }
+  if (!chosen) return null;
+  const cat = chosen[1].toLowerCase();
+  const known = REVIEW_CATEGORIES.includes(cat);
+  const category = /** @type {ReviewCriticalIssue["category"]} */ (known ? cat : REVIEW_FALLBACK_CATEGORY);
+  const text = trimmed.slice(chosen.index + chosen[0].length).replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
+  return { category, description: text && !ARTIFACT_RE.test(text) ? text : "", known };
+}
 
 /**
  * Split a reply into the lines that may carry blockers, its NOTES block and its NEEDS block.
@@ -312,10 +349,13 @@ function splitSections(lines) {
 /**
  * The blockers of a reply in the decision format, which asks for them after the VERDICT line.
  * Reviewers also write bracketed bullets while they reason, so:
- * - bullets after the last VERDICT line are the blockers, and the ones before it are dropped;
- * - with none after it and a verdict other than APPROVE, every bullet counts;
- * - with none after it and APPROVE, only a bullet that leads with a known category counts
- *   (so the approval is still read as REQUEST_CHANGES); the rest come back as `asides`.
+ * - when a dashed bullet follows the last VERDICT line, or a numbered one that leads with a tag or
+ *   states a condition (replacesEarlier), the bullets after that line are the blockers, and the ones
+ *   before it are dropped;
+ * - otherwise, with a verdict other than APPROVE, every bullet counts;
+ * - otherwise, with APPROVE, every bullet after the VERDICT line counts, and before it only a
+ *   bullet that leads with a known category (so the approval is still read as
+ *   REQUEST_CHANGES); the rest come back as `asides`.
  * A reply with no VERDICT line keeps every bullet.
  * @param {string[]} body  the reply without its NOTES and NEEDS blocks
  * @param {ParsedReview["verdict"]} verdict
@@ -325,11 +365,12 @@ function blockersOf(body, verdict) {
   let last = -1;
   for (let i = 0; i < body.length; i++) if (SENTINEL_RE.test(body[i].trim())) last = i;
   if (last < 0) return { issues: resolveIssues(body), asides: [] };
-  const after = resolveIssues(body.slice(last + 1));
-  if (after.length) return { issues: after, asides: [] };
+  let replaces = false;
+  const after = resolveIssues(body.slice(last + 1), undefined, undefined, (...bullet) => { replaces = replaces || replacesEarlier(...bullet); });
+  if (replaces) return { issues: after, asides: [] };
   if (verdict !== "APPROVE") return { issues: resolveIssues(body), asides: [] };
   /** @type {string[]} */ const asides = [];
-  return { issues: resolveIssues(body, asides), asides };
+  return { issues: resolveIssues(body, asides, last + 1), asides };
 }
 
 /**
@@ -374,33 +415,48 @@ function resolveVerdict(lines) {
  * @param {string[]} lines
  * @param {string[]} [asides]  when given, a bullet that does not lead with a known category
  *   is appended here as `[category] description` and left out of the result
+ * @param {number} [asideEnd]  only lines before this index can become asides
+ * @param {(trimmed:string, borrowed:boolean, description:string)=>void} [onIssue]  called for every bullet
+ *   that yields an issue, a repeat included; `borrowed` says that the bullet took its text from a numbered
+ *   line below it
  * @returns {ReviewCriticalIssue[]}
  */
-function resolveIssues(lines, asides) {
+function resolveIssues(lines, asides, asideEnd = lines.length, onIssue) {
   /** @type {ReviewCriticalIssue[]} */
   const out = [];
   const seen = new Set();
+  const seenAsides = new Set();
   for (let i = 0; i < lines.length; i++) {
+    const at = i;
     const trimmed = lines[i].trim();
     if (!BULLET_RE.test(trimmed)) continue;
-    let chosen = null;
-    for (const mm of trimmed.matchAll(BRACKET_CAT_RE)) {
-      if (REVIEW_CATEGORIES.includes(mm[1].toLowerCase())) { chosen = mm; break; }
-      if (chosen === null) chosen = mm;
-    }
-    if (!chosen) continue;
-    const cat = chosen[1].toLowerCase();
-    const category = /** @type {ReviewCriticalIssue["category"]} */ (
-      REVIEW_CATEGORIES.includes(cat) ? cat : REVIEW_FALLBACK_CATEGORY
-    );
-    let description = trimmed.slice(chosen.index + chosen[0].length).replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
-    if (!description || ARTIFACT_RE.test(description)) {
+    const tag = tagOf(trimmed);
+    if (!tag) continue;
+    const category = tag.category;
+    let description = tag.description;
+    let borrowed = false;
+    if (!description) {
       for (let j = i + 1; j < lines.length; j++) {
+        if (asides && at < asideEnd && j >= asideEnd) break; // a line that can be a note takes no text from past its range
         const nt = lines[j].trim();
         if (!nt) break;                                  // blank -> stop
-        if (BULLET_RE.test(nt) || HEADING_RE.test(nt)) break;  // next bullet/heading -> stop
-        if (SENTINEL_RE.test(nt) || VERDICT_WORD_RE.test(nt) || VERDICT_RE.test(nt)) break; // verdict line -> stop
+        // A numbered line is the description of the category-only line above it, unless it leads with its own
+        // category and has text. One with a tag and no text after it ("1. [ops]", "1. CONDITION: [ops]") is both:
+        // the description, and still a bullet, so that it can take its own text from the line below it.
+        const numbered = NUMBERED_RE.test(nt);
+        const own = numbered ? tagOf(nt) : null;
+        const tagsOnly = !!own && !own.description;
+        // A numbered line stays a bullet of its own when it has a tag and text, and either a known category, the
+        // tag in the lead, a condition as its text, or a verdict line above it. Where it would only be a note on
+        // its own, the line above keeps it as its description, so the reply still blocks.
+        const noteOnly = !!asides && j < asideEnd && !LEAD_CAT_RE.test(nt);
+        const ownIssue = !!own && !tagsOnly && !noteOnly
+          && (own.known || LEAD_TAG_RE.test(nt) || CONDITION_TEXT_RE.test(own.description) || verdictLine(trimmed));
+        if ((BULLET_RE.test(nt) && !(numbered && !ownIssue)) || HEADING_RE.test(nt)) break;  // next bullet/heading -> stop
+        if (verdictLine(nt)) break;                      // verdict line -> stop
         description = nt.replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
+        borrowed = numbered;
+        if (!tagsOnly) i = j;                            // the line is used up: it is not a bullet of its own
         break;                                           // take the first usable continuation line
       }
     }
@@ -408,12 +464,16 @@ function resolveIssues(lines, asides) {
     // Models often list their issues in the body and again after the VERDICT line; the
     // repeat must not double the issue count. Same category + normalized text = one issue.
     const key = `${category}\0${description.replace(/\s+/g, " ").toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (asides && !LEAD_CAT_RE.test(trimmed)) {
+    if (asides && at < asideEnd && !LEAD_CAT_RE.test(trimmed)) {
+      // Kept apart from `seen`: an aside must not make a later blocker with the same text a repeat.
+      if (seen.has(key) || seenAsides.has(key)) continue;
+      seenAsides.add(key);
       asides.push(`[${category}] ${description.length <= MAX_NOTE_CHARS ? description : `${description.slice(0, MAX_NOTE_CHARS)}...`}`);
       continue;
     }
+    if (onIssue) onIssue(trimmed, borrowed, description);
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push({ category, description });
   }
   return out;
