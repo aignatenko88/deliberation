@@ -184,6 +184,9 @@ test("FBP7: a numbered line under a category-only line is its description, and s
     assert.equal(parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", link]).criticalIssues[0].description, "the token is logged", `a link definition with a title is not a tag: ${link}`);
   }
   assert.deepEqual(parse(["VERDICT: REQUEST_CHANGES", "1. [docs] the [ops] rollout and its [security] review are missing"]).criticalIssues.map((c) => c.category), ["ops"], "a line takes the first known category on it");
+  const repeats = parse(["- [ops] no rollback step", "- see [ops] no rollback step", "- see [docs] for the fix", "- see [docs] for the fix", "VERDICT: APPROVE"]);
+  assert.deepEqual(repeats.criticalIssues, [{ category: "ops", description: "no rollback step" }], "a note that repeats a blocker does not double it");
+  assert.deepEqual(repeats.notes, ["[ambiguity] for the fix"], "a note that repeats a blocker or another note is listed once");
   const tail = (line) => parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", line]).criticalIssues.map((c) => c.category);
   const place40 = `a.js:${"1".repeat(35)}`;
   for (const [line, category] of [
