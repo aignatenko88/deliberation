@@ -187,6 +187,7 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   const repeats = parse(["- [ops] no rollback step", "- see [ops] no rollback step", "- see [docs] for the fix", "- see [docs] for the fix", "VERDICT: APPROVE"]);
   assert.deepEqual(repeats.criticalIssues, [{ category: "ops", description: "no rollback step" }], "a note that repeats a blocker does not double it");
   assert.deepEqual(repeats.notes, ["[ambiguity] for the fix"], "a note that repeats a blocker or another note is listed once");
+  assert.deepEqual(parse(["- [security] the token is logged", "VERDICT: APPROVE", "1. [docs][ops] for the previous CONDITION: take a backup"]).criticalIssues.map((c) => c.category), ["security", "ops"], "a condition marker inside the text does not make the line a condition");
   const tail = (line) => parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", line]).criticalIssues.map((c) => c.category);
   const place40 = `a.js:${"1".repeat(35)}`;
   for (const [line, category] of [
@@ -206,6 +207,8 @@ test("FBP7: a numbered line under a category-only line is its description, and s
     ["1. [v2] see [docs] for the fix", "ambiguity"],
     ["10. See [docs] for the fix", "ambiguity"],
   ]) assert.deepEqual(tail(line), ["scope", category], `a numbered line that does not lead with its tag keeps the earlier bullets: ${line}`);
+  assert.deepEqual(tail("- see step 2. of the [ops] rollout"), ["ops"], "a number inside a dashed bullet does not make it a numbered line");
+  assert.deepEqual(tail("1. [bug]: the token is logged twice"), ["ambiguity"], "a tag with a colon and a sentence after it is a tag, not a link definition");
   assert.deepEqual(parse(["- [security] the token is logged", "VERDICT: REQUEST_CHANGES", "- [ops]", "4.8.0 breaks the rollout"]).criticalIssues,
     [{ category: "ops", description: "4.8.0 breaks the rollout" }], "text that only starts with a number is not a numbered line, so the bullet above it replaces");
   const format = parse(["- [scope] thinking aloud", "VERDICT: REQUEST_CHANGES", "1. [security] the token is logged"]);
