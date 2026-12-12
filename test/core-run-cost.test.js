@@ -46,6 +46,10 @@ test("RC2: tokensOf counts everything that is not input as output", () => {
   // A total below the input contradicts itself: it invents no output of 0.
   assert.deepEqual(cost.tokensOf({ promptTokens: 1000, totalTokens: 900 }), { input: 1000, cachedInput: null, output: null, total: null });
   assert.deepEqual(cost.tokensOf({ promptTokens: 1000, completionTokens: 200, totalTokens: 900 }), { input: 1000, cachedInput: null, output: 200, total: 1200 });
+  // The same for a total below the output, with no input to go by.
+  assert.deepEqual(cost.tokensOf({ completionTokens: 1000, totalTokens: 900 }), { input: null, cachedInput: null, output: 1000, total: null });
+  assert.deepEqual(cost.tokensOf({ completionTokens: 900, totalTokens: 900 }), { input: null, cachedInput: null, output: 900, total: 900 });
+  assert.deepEqual(cost.tokensOf({ promptTokens: 100, completionTokens: 1000, totalTokens: 900 }), { input: 100, cachedInput: null, output: 1000, total: 1100 });
   assert.deepEqual(cost.tokensOf({ totalTokens: 900 }), { input: null, cachedInput: null, output: null, total: 900 });
   // A count is a whole number from 0 to 10^9; anything else is taken as not reported.
   assert.deepEqual(cost.tokensOf({ promptTokens: 1e9, completionTokens: 1e9 + 1, totalTokens: 1.5, cachedTokens: -1 }), { input: 1e9, cachedInput: null, output: null, total: null });
@@ -340,7 +344,10 @@ test("RC18: a cost just under a rounding boundary stays under it", () => {
   const est = cost.estimateRun({ voices: [{ source: "gemini", model: "g" }], samples, pricing, maxRounds: 1 });
   assert.deepEqual(est.costUsd, { low: 0.0001, high: 0.0001 });
   assert.equal(cost.summarizeSpent(cost.addRound(undefined, 10, [{ source: "gemini", model: "g", ms: 10, usage }]), { now: 0, pricing }).costUsd, 0.0001);
-  // Prices are read as the config writes them, exponent form included; half a unit rounds up.
+  // A price is the number the JSON parser made of it: one written with more digits than a number holds is the nearest number.
+  assert.equal(cost.costOf(cost.tokensOf({ promptTokens: 100, completionTokens: 0 }), JSON.parse('{"inputPerMTok":0.49999999999999999,"outputPerMTok":0}')), 0.0001);
+  assert.equal(cost.costOf(cost.tokensOf({ promptTokens: 100, completionTokens: 0 }), JSON.parse('{"inputPerMTok":0.4999999999999999,"outputPerMTok":0}')), 0);
+  // Prices in exponent form are read exactly too; half a unit rounds up.
   assert.equal(cost.costOf({ input: 1e9, cachedInput: null, output: 0, total: 1e9 }, { inputPerMTok: 1.5e-7, outputPerMTok: 0 }), 0.0002);
   assert.equal(cost.costOf({ input: 5e8, cachedInput: null, output: 0, total: 5e8 }, { inputPerMTok: 1e-7, outputPerMTok: 0 }), 0.0001);
   assert.equal(cost.costOf({ input: 4.99e8, cachedInput: null, output: 0, total: 4.99e8 }, { inputPerMTok: 1e-7, outputPerMTok: 0 }), 0);
@@ -403,6 +410,9 @@ test("RC21: a failed first attempt goes to the model that answered last, not to 
   // No answer yet: each failed attempt stands under the model it reports, and both join the model that answers.
   const p1 = cost.addRound(undefined, 119, [{ source: "or", model: "unknown", ms: 77, isError: true, retried: { ms: 42, model: "@preset/a" } }]);
   assert.deepEqual(cost.summarizeSpent(p1, { now: 0 }).voices.map((v) => [v.model, v.calls, v.errors, v.ms]), [["@preset/a", 1, 1, 42], ["unknown", 1, 1, 77]]);
+  // A first attempt that names no model stands under no model, not under the retry's.
+  const p0 = cost.addRound(undefined, 100, [{ source: "ol", model: "unknown", ms: 78, isError: true, retried: { ms: 22, model: "" } }]);
+  assert.deepEqual(cost.summarizeSpent(p0, { now: 0 }).voices.map((v) => [v.model, v.calls, v.errors, v.ms]), [[null, 1, 1, 22], ["unknown", 1, 1, 78]]);
   assert.deepEqual(p1.last, {});
   const p2 = cost.addRound(p1, 5, [{ source: "or", model: "@preset/b", ms: 5, usage: { totalTokens: 3 } }, { source: "other", model: "unknown", ms: 1, isError: true }]);
   assert.deepEqual(cost.summarizeSpent(p2, { now: 0 }).voices.map((v) => [v.source, v.model, v.calls, v.errors, v.ms]), [["or", "@preset/b", 3, 2, 124], ["other", "unknown", 1, 1, 1]]);

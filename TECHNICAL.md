@@ -1439,8 +1439,8 @@ another fan-out once the budget, counted from `init`, is spent.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.
-- **Scope.** Provider-arbiter `consensus` tool only. The host-driven `consensus-step` path
-  has no server-side wall clock; the host controls timing there.
+- **Scope.** The provider-arbiter `consensus` tool, and the host-driven `consensus-step`
+  loop, where it is checked before each `dispatch_peers`.
 - The budget is forwarded to `runToConvergence` as `opts.maxWallMs` and checked in
   `core/consensus-loop.js` at the start of each round (`now() - startedAt >= maxWallMs`).
 
@@ -1469,7 +1469,7 @@ It is empty by default: Deliberation ships no prices and looks none up.
   not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
   provider leaves out of `completionTokens` are still billed as output. A count that is
   not a whole number from 0 to 10^9 is taken as not reported, and so is a total below
-  the input. The Codex CLI reports one total, and Gemini through `agy` reports nothing:
+  the input or below `completionTokens`. The Codex CLI reports one total, and Gemini through `agy` reports nothing:
   such a voice has no cost, and `unpriced` says why: `no-split` (its calls did not all
   report input and output), `no-price`, `no-calls`.
 - **What is complete.** The three figures have different rules:
@@ -1490,8 +1490,10 @@ It is empty by default: Deliberation ships no prices and looks none up.
     `costUsd` is `null` unless input and output are both there. Cached input that only some calls reported is still priced at
     the cached rate. The run's `costUsd` sums the entries that have one.
 - **Limits.** An errored call reports no tokens, so a provider that bills a failed call
-  is undercounted. Costs are computed in exact decimal arithmetic from the prices as the
-  config writes them, and summed first; each returned figure is then rounded half up to
+  is undercounted. Costs are computed in exact decimal arithmetic from each price as the
+  config loader read it (a JSON number: `0.1` is exactly 0.1, and a price written with
+  more digits than a number holds is the nearest number, so `0.49999999999999999` is
+  0.5), and summed first; each returned figure is then rounded half up to
   a hundredth of a cent, so an entry's figure can read 0 while it adds to the run's total.
   The limits on prices and token counts keep that rounding exact for a run of up to
   25,000 priced calls.

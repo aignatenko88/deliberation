@@ -45,7 +45,7 @@ const SAMPLE_CAP = 20;
  */
 /**
  * An exact decimal: the integer `d` at `p` decimal places. Costs are computed in these, from
- * the prices as the config writes them, so no product or sum picks up binary float noise.
+ * the shortest decimal that names each price, so no product or sum picks up binary float noise.
  * @typedef {{d:bigint, p:number}} Dec
  */
 
@@ -118,9 +118,9 @@ function priceOf(pricing, model) {
 function tokensOf(usage) {
   const u = usage && typeof usage === "object" ? usage : {};
   const input = tokenCount(u.promptTokens), completion = tokenCount(u.completionTokens), cached = tokenCount(u.cachedTokens);
-  // A total below the input contradicts itself: it is taken as not reported.
+  // A total below one of its parts contradicts itself: it is taken as not reported.
   const reported = tokenCount(u.totalTokens);
-  const sum = input !== null && reported !== null && reported < input ? null : reported;
+  const sum = reported !== null && reported < Math.max(input ?? 0, completion ?? 0) ? null : reported;
   const rest = input !== null && sum !== null ? sum - input : null;
   const output = rest !== null ? Math.max(completion ?? 0, rest) : completion;
   return {

@@ -360,6 +360,8 @@ test("RT2: an empty (non-answer) result is retried once", async () => {
   assert.equal(r.isError, false);
   // The result names the failed first attempt, so a caller can count both.
   assert.deepEqual(r.retried, { ms: 75, errorKind: "empty", model: "m" });
+  const blank = await askOne(countingProvider([{ ...errResult({ errorKind: "empty", ms: 5 }), model: "" }, okResult]), { prompt: "x" });
+  assert.deepEqual(blank.retried, { ms: 5, errorKind: "empty", model: "" });
   assert.equal("retried" in (await askOne(countingProvider([okResult]), { prompt: "x" })), false);
 });
 
