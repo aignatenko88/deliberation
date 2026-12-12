@@ -196,14 +196,16 @@ nothing is spent yet. `estimate` is `{ rounds, roundMs, runMs, costUsd, budgetMs
 `{ source, model, calls, ms, tokens, costUsd, unpriced? }`; a voice's `ms`, `tokens` and
 `costUsd` are each a range or `null`. `tokens` is the range of the token totals of its
 earlier calls, and `null` when none of them has a total. The figures come from the
-earlier calls of the same voices (`calls` of them; at most the last 20): a round spans the
-fastest and the slowest of them, a run spans one round and `rounds` rounds. They cover the
+earlier calls of the same voices (`calls` of them; at most the last 20): a voice's time
+spans its fastest and its slowest call, a round takes as long as its slowest voice (`roundMs`
+holds the largest `low` and the largest `high` among the voices), and a run spans one round
+and `rounds` rounds. They cover the
 reviewers only: your own turns between the rounds, and your own tokens, are not in them.
 ```
 /consensus: estimate = 1 to 5 rounds, 1m 16s to 3m 40s of reviewer time each, up to 18m 20s in all (gemini: 12 earlier calls); reviewer cost $0.21 to $2.75
 ```
 - `runMs` is `null` (a voice has no earlier call on record): say so and give the limits
-  instead: `no earlier calls to go by; the run ends after [rounds] rounds or [budgetMs as minutes] minutes`.
+  instead: `no earlier calls to go by; at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes`.
   Leave the minutes out when `budgetMs` is `null`.
 - `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
   and the reason from its `unpriced`: `no-price` -> `no price set for <model>` (the user can

@@ -125,7 +125,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   of its preset when it has no model (`@preset/<id>`), else of the model its last call
   reported. A voice's `ms` spans the fastest and the slowest of those calls, and its
   `tokens` the smallest and the largest token total among them;
-  `roundMs` is the slowest voice (they run in parallel), and `runMs` runs from one round
+  `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
   to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
   voice of the loop has a call on record. `costUsd` needs less: it sums the voices that
   have a priced call on record, and is `null` when none has. `dispatch_peers` and the
@@ -1457,7 +1457,7 @@ It is empty by default: Deliberation ships no prices and looks none up.
 
 - **Key.** The model id as the voice reports it: the `model` of an entry in `opinions[]`,
   `spent.voices[]` or `estimate.voices[]`.
-- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers from 0 to 1000000.
+- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers from 0 to 10000.
   `cachedInputPerMTok` is optional and prices the input tokens read from the provider's
   prompt cache; without it they are priced as input. An entry that does not fit (a
   required price missing or outside that range, a `cachedInputPerMTok` outside it, or a field other
@@ -1468,7 +1468,7 @@ It is empty by default: Deliberation ships no prices and looks none up.
   Bedrock, the local providers, and Gemini on an API key. Output is every token that is
   not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
   provider leaves out of `completionTokens` are still billed as output. A count that is
-  not a whole number from 0 to 10^12 is taken as not reported, and so is a total below
+  not a whole number from 0 to 10^9 is taken as not reported, and so is a total below
   the input. The Codex CLI reports one total, and Gemini through `agy` reports nothing:
   such a voice has no cost, and `unpriced` says why: `no-split` (its calls did not all
   report input and output), `no-price`, `no-calls`.
@@ -1482,8 +1482,9 @@ It is empty by default: Deliberation ships no prices and looks none up.
     one, and a voice without one says why in `unpriced`.
   - `spent`: `voices[]` has one entry per voice and model. Answers that report another
     model get an entry and a price of their own; a failed call is counted with the voice's
-    last answer, or under the model it reports while the voice has not answered; the
-    failed first attempt of a retried call is such a call. Each of an entry's token
+    last answer, or under the model it reports while the voice has not answered, and
+    joins the model that answers first; the failed first attempt of a retried call is
+    such a call. Each of an entry's token
     counts (`input`, `cachedInput`, `output`, `total`) is `null` unless every call that
     answered reported it, `tokens` itself is `null` when that leaves no count, and its
     `costUsd` is `null` unless input and output are both there. Cached input that only some calls reported is still priced at
@@ -1492,6 +1493,8 @@ It is empty by default: Deliberation ships no prices and looks none up.
   is undercounted. Costs are computed in exact decimal arithmetic from the prices as the
   config writes them, and summed first; each returned figure is then rounded half up to
   a hundredth of a cent, so an entry's figure can read 0 while it adds to the run's total.
+  The limits on prices and token counts keep that rounding exact for a run of up to
+  25,000 priced calls.
 
 ### camelCase config keys, wire mapping
 

@@ -978,7 +978,7 @@ test("C-PR1: pricing resolves to the valid entries; a bad entry is dropped with 
   assert.deepEqual(w.map((x) => x.split(" ")[0]), ['pricing["no-output"]', 'pricing["negative"]', 'pricing["text"]', 'pricing["bad-cached"].cachedInputPerMTok', 'pricing["negative-cached"].cachedInputPerMTok', 'pricing["huge"]', 'pricing["huge-cached"].cachedInputPerMTok', 'pricing["extra"]', 'pricing["flat"]']);
   for (const x of w) assert.match(x, /entry dropped$/);
   assert.match(w[7], /unknown field\(s\) perRequest/);
-  assert.match(w[5], /from 0 to 1000000/);
+  assert.match(w[5], /from 0 to 10000;/);
 });
 
 test("C-PR3: the model id __proto__ is kept as a key of its own", () => {

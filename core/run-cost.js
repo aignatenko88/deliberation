@@ -40,7 +40,7 @@ const SAMPLE_CAP = 20;
  * @property {number} total
  */
 /**
- * `voices` is keyed by voice and model; `last` names, per voice, the entry its failed calls go to.
+ * `voices` is keyed by voice and model; `last` names, per voice, the entry of its last answer.
  * @typedef {{rounds:number, reviewerMs:number, voices:Record<string, VoiceSpent>, last:Record<string, string>}} Spent
  */
 /**
@@ -51,10 +51,13 @@ const SAMPLE_CAP = 20;
 
 /** @param {unknown} v @returns {(number|null)} */
 const count = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
-/** The highest price `pricing` takes, in USD per million tokens. With TOKENS_MAX it keeps every sum exact and finite. */
-const PRICE_MAX = 1e6;
-/** The highest token count taken from one call; a larger one is no real count. */
-const TOKENS_MAX = 1e12;
+/**
+ * The highest price `pricing` takes, in USD per million tokens, and the highest token count
+ * taken from one call. A call then costs 2e7 USD at most, and 25,000 of them stay below 2^39,
+ * where a number still tells two hundredths of a cent apart.
+ */
+const PRICE_MAX = 1e4;
+const TOKENS_MAX = 1e9;
 /** @param {unknown} v @returns {(number|null)} */
 const tokenCount = (v) => (Number.isInteger(v) && /** @type {number} */ (v) >= 0 && /** @type {number} */ (v) <= TOKENS_MAX ? /** @type {number} */ (v) : null);
 /** @param {unknown} v @returns {(number|null)} */
@@ -102,6 +105,7 @@ function priceOf(pricing, model) {
   const input = priceCount(p.inputPerMTok), output = priceCount(p.outputPerMTok);
   if (input === null || output === null) return null;
   const cached = priceCount(p.cachedInputPerMTok);
+  if (cached === null && p.cachedInputPerMTok !== undefined) return null;
   return { inputPerMTok: input, outputPerMTok: output, ...(cached === null ? {} : { cachedInputPerMTok: cached }) };
 }
 
@@ -198,7 +202,7 @@ const NOTHING = { d: BigInt(0), p: 6 };
 
 /**
  * What a run of these voices is likely to take and cost, from their earlier calls: one
- * round spans the fastest and the slowest call on record, a run spans one round and
+ * round takes as long as its slowest voice, from that voice's fastest to its slowest call on record, a run spans one round and
  * `maxRounds` rounds. Reviewer time only: the host's own turns are not predictable.
  * @param {{voices:{source:string, model:(string|null)}[], samples:Samples, pricing?:unknown, maxRounds:number}} o
  * @returns {{rounds:number, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
@@ -246,7 +250,7 @@ function newSpent() {
  * A reply served from the result cache cost nothing and adds no time or tokens.
  * @param {(Spent|null|undefined)} spent
  * @param {number} wallMs  how long the whole fan-out took
- * @param {{source:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, usage?:(import("./types.js").Usage|undefined), retried?:({ms?:number}|undefined)}[]} results
+ * @param {{source:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, usage?:(import("./types.js").Usage|undefined), retried?:({ms?:number, model?:(string|null)}|undefined)}[]} results
  * @returns {Spent}
  */
 function addRound(spent, wallMs, results) {
@@ -262,25 +266,23 @@ function addRound(spent, wallMs, results) {
   };
   for (const r of Array.isArray(results) ? results : []) {
     if (!r || typeof r.source !== "string" || r.cached) continue;
-    const reported = typeof r.model === "string" ? r.model : "";
+    const named = (/** @type {unknown} */ m) => (typeof m === "string" ? m : "");
     // A failed call goes to the voice's last answer. It often names no model ("unknown"), so
     // it stands under what it reports only while the voice has not answered.
-    const fail = (/** @type {unknown} */ ms) => {
-      if (last[r.source] === undefined) last[r.source] = entry(r.source, reported);
-      const f = voices[last[r.source]];
+    const fail = (/** @type {unknown} */ model, /** @type {unknown} */ ms) => {
+      const f = voices[last[r.source] ?? entry(r.source, named(model))];
       f.calls += 1; f.errors += 1; f.ms += count(ms) ?? 0;
     };
     // A call that was retried is two calls: the failed first attempt, then this result.
-    if (r.retried && typeof r.retried === "object") fail(r.retried.ms);
-    if (r.isError) { fail(r.ms); continue; }
+    if (r.retried && typeof r.retried === "object") fail(r.retried.model ?? r.model, r.retried.ms);
+    if (r.isError) { fail(r.model, r.ms); continue; }
     // An answer is counted under the model it reports, and priced at that model's rate.
-    const before = last[r.source];
-    const k = last[r.source] = entry(r.source, reported);
-    const held = before !== k ? voices[before] : undefined;
+    const k = last[r.source] = entry(r.source, named(r.model));
     // Calls that failed before the voice's first answer belong to the model that answered.
-    if (held && held.calls === held.errors) {
+    for (const [pending, held] of Object.entries(voices)) {
+      if (pending === k || held.source !== r.source || held.calls !== held.errors) continue;
       voices[k].calls += held.calls; voices[k].errors += held.errors; voices[k].ms += held.ms;
-      delete voices[before];
+      delete voices[pending];
     }
     const v = voices[k];
     v.calls += 1;
