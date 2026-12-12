@@ -66,11 +66,11 @@ Fan-out and single-provider:
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the wall budget `budgetMs`), from the earlier calls of the
   same voices; the time figures are `null` until every voice has answered once, the cost
-  until one voice with a price has. `dispatch_peers`
+  until a voice with a price has answered with input and output tokens. `dispatch_peers`
   and the reply that ends the run return `spent`: wall time split into reviewer and host
-  time, and per voice its calls, tokens and price. A price needs the model under `pricing`
-  in the config (USD per million tokens) and a voice that reports input and output
-  tokens; otherwise the voice is listed in tokens with the reason in `unpriced`. Tell the
+  time, and per voice and model its calls, tokens and price. A price needs the model under
+  `pricing` in the config (USD per million tokens) and calls that report input and output
+  tokens; otherwise the entry has no price, and `unpriced` gives the reason. Tell the
   user the estimate before the first round and the totals at the end. Neither covers
   your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question

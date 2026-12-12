@@ -130,7 +130,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   have a priced call on record, and is `null` when none has. `dispatch_peers` and the
   reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
   fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
-  `rounds`, and per voice `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
+  `rounds`, and per voice and model `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
   was retried counts as two calls, one of them an error, with the time of both attempts.
   Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
   the host model's own tokens, which the server never sees.
@@ -1465,23 +1465,31 @@ It is empty by default: Deliberation ships no prices and looks none up.
   never sent to a provider and changes no routing.
 - **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
   Bedrock, the local providers, and Gemini on an API key. Output is every token that is
-  not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
-  provider leaves out of `completionTokens` are still billed as output. The Codex CLI
-  reports one total, and Gemini through `agy` reports nothing: such a voice is listed in
-  tokens, or with `tokens: null`, and `unpriced` says why: `no-split` (input and output
-  were not reported: a total at most, or no usage at all), `no-price`, `no-calls`.
+  not input (`max(completionTokens, totalTokens - promptTokens)`; a total below the input
+  is ignored), so thinking tokens a provider leaves out of `completionTokens` are still
+  billed as output. The Codex CLI reports one total, and Gemini through `agy` reports
+  nothing: such a voice has no cost, and `unpriced` says why: `no-split` (its calls did
+  not all report input and output; `tokens` holds what they did report, which may be a
+  total, a part, or `null`), `no-price`, `no-calls`.
 - **What is complete.** The three figures have different rules:
   - Time in `estimate` (`roundMs`, `runMs`): every voice of the loop needs a call on record.
+  - Tokens in `estimate`: a voice's range spans the token totals of its calls on record.
+    A call without a total (no usage, or only a part of it) is left out, and the range is
+    `null` when no call has one.
   - Cost in `estimate`: a voice's range spans its calls on record that reported input and
     output, whatever its other calls reported; the run's range sums the voices that have
     one, and a voice without one says why in `unpriced`.
-  - `spent`: each of a voice's token counts (`input`, `cachedInput`, `output`, `total`) is
-    `null` unless every call that answered reported it, and its `costUsd` is `null` unless
-    that holds for input and output. Cached input that only some calls reported is still
-    priced at the cached rate. The run's `costUsd` sums the voices that have one.
+  - `spent`: `voices[]` has one entry per voice and model. Answers that report another
+    model get an entry and a price of their own; a failed call is counted with the voice's
+    last answer, or under the model it reports while the voice has not answered. Each of
+    an entry's token counts (`input`, `cachedInput`, `output`, `total`) is `null` unless
+    every call that answered reported it, and its `costUsd` is `null` unless that holds
+    for input and output. Cached input that only some calls reported is still priced at
+    the cached rate. The run's `costUsd` sums the entries that have one.
 - **Limits.** An errored call reports no tokens, so a provider that bills a failed call
-  is undercounted. Costs are summed first; each returned figure is then rounded to a
-  hundredth of a cent, so a voice's figure can read 0 while it adds to the run's total.
+  is undercounted. Costs are computed in exact decimal arithmetic from the prices as the
+  config writes them, and summed first; each returned figure is then rounded half up to
+  a hundredth of a cent, so an entry's figure can read 0 while it adds to the run's total.
 
 ### camelCase config keys, wire mapping
 
