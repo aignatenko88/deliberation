@@ -88,9 +88,10 @@ Fan-out and single-provider:
   (`[{id, change}]`), which the next round shows next to each blocker.
   Round 1 asks the reviewers for every blocker they can find; from round 2 they are asked
   to raise a new one only on what changed since the previous round, or with the concrete
-  failure it causes, and to put other new points under notes. A voice that answers for
-  the first time in a later round is still asked for every blocker, and its opinion
-  carries `firstLook: true`: do not defer its blockers as late. The reply that ends a run
+  failure it causes, and to put other new points under notes. A voice that returns its
+  first verdict in a later round is not held to that rule, and its opinion carries
+  `firstLook: true`: do not defer its blockers as late. A follow-up run has no such
+  exception. The reply that ends a run
   carries `carry`: its blockers with their outcome, as text. When you review a new version
   of the same material, pass that text as `carry` on `init`: the run is then a follow-up,
   whose reviewers check the earlier blockers first and follow the same rule for new ones

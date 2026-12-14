@@ -445,7 +445,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    to. A late blocker that shows a concrete failure is judged by the bar like any other.
    A voice whose opinion has `firstLook: true` returns its first verdict in this run (it
    errored before, or its login came later) and was asked for every blocker: none of its
-   blockers is late, also when no voice answered in round 1.
+   blockers is late, also when no voice answered in round 1 and also in the closing
+   round. A follow-up run (one started with `carry`) has no `firstLook`.
    **No silent dismissal**: the engine THROWS if any `dismiss`/`defer` decision lacks a
    `reason`, surfacing as a structured error - so always include one. It also throws on
    an `id` that is not a blocker of this round.

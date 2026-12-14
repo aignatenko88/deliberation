@@ -331,13 +331,13 @@ function buildRoundDigest(record) {
  * their round for new blockers. `voices`: those of them that get FIRST_LOOK_NOTE, because others
  * answered before and the shared prompt asks only for late blockers.
  * A follow-up run has no first look: its material was reviewed in the earlier run.
- * @param {Pick<LoopState,"round"|"closing"|"carry"|"answered"|"frame">} state
+ * @param {Pick<LoopState,"round"|"carry"|"answered"|"frame">} state
  * @param {string[]} names
  * @returns {{note:string, voices:string[], first:string[]}}
  */
 function firstLookVoices(state, names) {
   const answered = state.answered || [];
-  const first = !!state.frame && state.round > 1 && !state.carry && !state.closing ? names.filter((n) => !answered.includes(n)) : [];
+  const first = !!state.frame && state.round > 1 && !state.carry ? names.filter((n) => !answered.includes(n)) : [];
   return { note: FIRST_LOOK_NOTE, voices: answered.length ? first : [], first };
 }
 
@@ -855,8 +855,9 @@ function finalizeDecision(state) {
       ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
-  // The carried text has no ids: a later run numbers its own blockers. A blocker and every time it was raised
-  // again are one line, and an id inside a text becomes the start of the blocker it names (clipCarry takes the rest).
+  // The carried text has no ids: a later run numbers its own blockers. A blocker and the earlier rounds that raised
+  // it again are one line per ruling of the last such round, and an id inside a text becomes the start of the
+  // blocker it names (clipCarry takes the rest).
   const byId = new Map(ledger.map((e) => [e.id, e]));
   /** @type {(e:LedgerEntry) => LedgerEntry} */
   const origin = (e) => {
@@ -869,10 +870,11 @@ function finalizeDecision(state) {
     const e = byId.get(m.replace(/[()]/g, ""));
     return e ? `"${sanitizeDesc(origin(e).description, 60)}"` : m;
   });
-  const lastOf = new Map(ledger.map((e) => [origin(e).id, e]));
-  const carried = ledger.filter((e) => lastOf.get(origin(e).id) === e).map((last) => {
-    const text = ledger.filter((e) => origin(e) === origin(last)).map((e, i) => {
-      const t = sanitizeDesc(named(own(e)), 300);
+  const lastRound = new Map(ledger.map((e) => [origin(e).id, e.round]));
+  const carried = ledger.filter((e) => lastRound.get(origin(e).id) === e.round).map((last) => {
+    // Cut before the ids are replaced, so that a quoted blocker never pushes the end of the text out.
+    const text = ledger.filter((e) => origin(e) === origin(last) && (e === last || e.round < last.round)).map((e, i) => {
+      const t = named(sanitizeDesc(own(e), 600));
       return i ? `raised again${t ? `: ${t}` : ""}` : t;
     }).join("; ");
     const outcome = openBlockers.includes(last) ? `open when the run ended; arbiter: ${arbiterPosition(last)}` : ledgerOutcome(last, 300);

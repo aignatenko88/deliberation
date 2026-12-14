@@ -562,11 +562,14 @@ test("FU8: a reviewer's first answer is its round for new blockers, whatever the
   assert.deepEqual(both.answered, ["grok", "codex"]);
   assert.deepEqual(loop.firstLookVoices(both, ["codex", "grok"]).first, []);
 
-  // No first look in round 1, in the closing round, in a follow-up run, or without a frame.
-  for (const s of [start({ maxRounds: 4 }), { ...mixed, closing: true }, { ...mixed, carry: "- [ops] old point -> accepted" }, { ...mixed, frame: undefined }]) {
+  // No first look in round 1, in a follow-up run, or without a frame.
+  for (const s of [start({ maxRounds: 4 }), { ...mixed, carry: "- [ops] old point -> accepted" }, { ...mixed, frame: undefined }]) {
     const f = loop.firstLookVoices(s, ["codex"]);
     assert.deepEqual([f.voices, f.first], [[], []]);
   }
+  // A closing round is no exception: a voice that has not reviewed yet is not held to the rule for late blockers.
+  const closing = loop.firstLookVoices({ ...mixed, closing: true }, ["codex", "grok"]);
+  assert.deepEqual([closing.voices, closing.first], [["codex"], ["codex"]]);
 });
 
 test("FU9: carry keeps a description whole, names a reopening by its first wording, and has one line per blocker", () => {
@@ -602,4 +605,22 @@ test("FU9: carry keeps a description whole, names a reopening by its first wordi
   const twice = "- [scope] No rollback for the queue; raised again: still open; raised again: test rollback before deployment -> kept as a condition of approval";
   assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "R1-1: still open"]], [["scope", "CONDITION: R1-1: test rollback before deployment"]]]), [twice]);
   assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "R1-1: still open"]], [["scope", "CONDITION: R2-1: test rollback before deployment"]]]), [twice]);
+
+  // Raised twice in the last round with two rulings: a line for each, both with the earlier wording.
+  const s2 = revisedRound(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["ops", "No rollback for the queue"]])]);
+  const last = reviewed(s2, [review("codex", "APPROVE", [["ops", "CONDITION: R1-1: rehearse recovery before staging"], ["ops", "CONDITION: R1-1: test replay before production"]])]);
+  const end = loop.submitAdjudication(last, { verdict: "APPROVE", decisions: [
+    { id: "R2-1", source: "codex", category: "ops", description: "", action: "dismiss", reason: "staging is disposable" },
+    { id: "R2-2", source: "codex", category: "ops", description: "", action: "condition", reason: "kept" },
+  ] });
+  assert.deepEqual(/** @type {any} */ (loop.finalize(end)).carry.split("\n"), [
+    "- [ops] (condition) No rollback for the queue; raised again: rehearse recovery before staging -> open when the run ended; arbiter: dismissed: staging is disposable",
+    "- [ops] No rollback for the queue; raised again: test replay before production -> open when the run ended; arbiter: kept as a condition of approval",
+  ]);
+
+  // A wording is cut at 600 characters before its ids are replaced, so the quoted blockers never cost it its end.
+  const long = (/** @type {string} */ c) => `${c.repeat(70)} tail`;
+  const refs = run([[["ops", long("a")], ["ops", long("b")], ["ops", long("c")], ["ops", long("d")]], [["ops", `CONDITION: Verify the fixes for R1-1, R1-2, R1-3 and R1-4 in staging ${"x".repeat(330)} before disabling the legacy queue in production.`]]]);
+  assert.equal(refs[4], `- [ops] Verify the fixes for ${["a", "b", "c", "d"].map((c) => `"${c.repeat(60)}..."`).join(", ").replace(/, ("d+\.\.\.")$/, " and $1")} in staging ${"x".repeat(330)} before disabling the legacy queue in production. -> kept as a condition of approval`);
+  assert.equal(run([[["ops", "z".repeat(700)]], [["ops", "CONDITION: fine"]]])[0], `- [ops] ${"z".repeat(600)}... -> accepted; answered: fix of round 1`);
 });
