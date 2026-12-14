@@ -247,20 +247,24 @@ test("S13: SSE drops a client whose buffer never drains", async () => {
     },
     close() {},
   });
+  /** @type {http.ClientRequest | undefined} */ let r;
   try {
-    const ended = await new Promise((resolve) => {
-      const r = http.get({ host: "127.0.0.1", port: p, path: "/api/events", headers: { Host: `127.0.0.1:${p}`, Cookie: `dlb_dash=${TOKEN}` } }, (res) => {
-        res.pause(); // never read: the server-side buffer only grows
-        res.on("close", () => resolve(true));
-        res.on("error", () => resolve(true));
-      });
-      r.on("error", () => resolve(true));
-      setTimeout(() => resolve(false), 5000);
+    r = http.get({ host: "127.0.0.1", port: p, path: "/api/events", headers: { Host: `127.0.0.1:${p}`, Cookie: `dlb_dash=${TOKEN}` } }, (res) => {
+      res.pause(); // never read: the server-side buffer only grows
+      res.on("error", () => {});
     });
-    assert.equal(ended, true);
-    for (let i = 0; i < 50 && !st.unsubscribed; i++) await new Promise((r) => setTimeout(r, 10));
+    r.on("error", () => {});
+    // The drop is checked on the server: a client that has stopped reading may never see its socket close.
+    for (let i = 0; i < 500 && !st.unsubscribed; i++) await new Promise((done) => setTimeout(done, 10));
     assert.equal(st.unsubscribed, true);
+    let open = -1;
+    for (let i = 0; i < 100 && open !== 0; i++) {
+      open = await new Promise((resolve) => s.getConnections((_e, n) => resolve(n)));
+      if (open !== 0) await new Promise((done) => setTimeout(done, 10));
+    }
+    assert.equal(open, 0);
   } finally {
+    if (r) r.destroy();
     s.closeAllConnections();
     s.close();
   }

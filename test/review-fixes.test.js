@@ -69,8 +69,9 @@ test('legacy session evidence counts without synthetic elapsed or quality sample
 
 test('Gemini effort metadata follows the fused model for ask and consensus, independent of ignored overrides',()=>{
  const c={providers:{gemini:{model:'gemini-3.8-flash-high',consensusReasoningEffort:'medium'}}};
- for(const context of ['ask','consensus']){const s=resolveSettings('gemini',c,{context,reasoningEffort:'low',model:'ignored'});assert.equal(s.model,'gemini-3.8-flash-high');assert.equal(s.reasoningEffort,'high');assert.equal(s.consensusEffort,'high');}
- assert.equal(resolveSettings('gemini',{providers:{gemini:{model:'auto-gemini-3'}}},{reasoningEffort:'high'}).reasoningEffort,undefined);
+ // An empty environment: with GEMINI_API_KEY set, Gemini resolves to the API transport and its own model.
+ for(const context of ['ask','consensus']){const s=resolveSettings('gemini',c,{context,reasoningEffort:'low',model:'ignored'},{});assert.equal(s.model,'gemini-3.8-flash-high');assert.equal(s.reasoningEffort,'high');assert.equal(s.consensusEffort,'high');}
+ assert.equal(resolveSettings('gemini',{providers:{gemini:{model:'auto-gemini-3'}}},{reasoningEffort:'high'},{}).reasoningEffort,undefined);
 });
 
 test('composed cancellation releases listeners on settle and preserves preexisting abort',()=>{
@@ -81,6 +82,8 @@ test('composed cancellation releases listeners on settle and preserves preexisti
 
 test('progressive Gemini provenance retains the actual model pin despite unsupported request overrides',async t=>{
  const c={...cfg,providers:{gemini:{model:'gemini-3.8-flash-high',consensusReasoningEffort:'medium'}}};
+ // The server reads the process environment: a key there would move Gemini to the API transport.
+ const key=process.env.GEMINI_API_KEY;delete process.env.GEMINI_API_KEY;t.after(()=>{if(key!==undefined)process.env.GEMINI_API_KEY=key;});
  let pin;
  const gemini=require('../core/providers/antigravity.js').makeAntigravityProvider({model:c.providers.gemini.model,bridge:{buildAgyArgs:args=>{pin=args.model;return [];},runGemini:async()=>({response:'answer'})}});
  const srv=buildServer({providers:[gemini],getConfig:()=>c});t.after(()=>srv.close());

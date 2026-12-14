@@ -75,9 +75,13 @@ test("PRJ3: a submodule (.git file, no commondir) is its own project", () => {
   assert.notEqual(s.id, m.id);
 });
 
-test("PRJ4: no git falls back to the directory itself", () => {
+test("PRJ4: no git falls back to the directory itself", (t) => {
   const dir = path.join(tmp(), "plain");
   fs.mkdirSync(dir);
+  // The walk goes up to the filesystem root: a `.git` above the temp directory is then the project.
+  for (let cur = dir; path.dirname(cur) !== cur; cur = path.dirname(cur)) {
+    if (fs.existsSync(path.join(path.dirname(cur), ".git"))) return t.skip(`a .git entry above ${dir}`);
+  }
   const p = resolveProject(dir);
   assert.ok(p);
   assert.equal(p.name, "plain");

@@ -352,31 +352,37 @@ test("O13: openrouter-list returns object with error (not error envelope) on bad
 });
 
 test("O14: concurrent tools/call to one bridge run in parallel, not serialized", async () => {
-  const DELAY = 300;
-  let inFlight = 0, maxInFlight = 0;
-  const { server, base } = await startMock((req, res) => {
-    inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
-    setTimeout(() => { inFlight--; reply(res, 200, { choices: [{ message: { content: "ok" } }] }); }, DELAY);
-  });
-  const file = writeConfig({ version: 1, openrouter: { enabled: true, apiBase: base, models: [
+  // No clock decides the result. The bridge runs with a fetch that counts the calls in flight and answers
+  // on the next turn of its event loop with the highest count it has seen. Both requests reach the bridge
+  // in one stdin chunk: a bridge that dispatches both has called fetch twice by that turn, a serialized one once.
+  const stub = pathx.join(fsx.mkdtempSync(pathx.join(osx.tmpdir(), "cdg-orfetch-")), "fetch-stub.js");
+  fsx.writeFileSync(stub, [
+    "let inFlight = 0, peak = 0;",
+    "globalThis.fetch = () => new Promise((resolve) => {",
+    "  inFlight++; peak = Math.max(peak, inFlight);",
+    "  setImmediate(() => { inFlight--; resolve(new Response(JSON.stringify({ choices: [{ message: { content: 'peak ' + peak } }] }), { status: 200, headers: { 'content-type': 'application/json' } })); });",
+    "});",
+  ].join("\n"));
+  const file = writeConfig({ version: 1, openrouter: { enabled: true, apiBase: "http://127.0.0.1:9", models: [
     { alias: "m1", model: "a/m1" }, { alias: "m2", model: "a/m2" },
   ] } });
-  const child = startBridge({ DELIBERATION_CONFIG: file });
+  const child = spawn(process.execPath, ["--require", stub, BRIDGE], { env: { ...process.env, DELIBERATION_CONFIG: file }, stdio: ["pipe", "pipe", "pipe"] });
   const c = rpc(child);
   try {
     await c.request({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
-    const t0 = Date.now();
-    // Fire both without awaiting the first - a serialized bridge would run them back-to-back.
-    const [a, b] = await Promise.all([
-      c.request({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "openrouter", arguments: { alias: "m1", prompt: "q" } } }),
-      c.request({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "openrouter", arguments: { alias: "m2", prompt: "q" } } }),
-    ]);
-    const elapsed = Date.now() - t0;
-    assert.equal(a.result.content[0].text, "ok");
-    assert.equal(b.result.content[0].text, "ok");
-    assert.equal(maxInFlight, 2, "both requests should be in flight at the mock simultaneously");
-    assert.ok(elapsed < DELAY * 2, `expected overlap (<${DELAY * 2}ms), got ${elapsed}ms`);
-  } finally { child.kill(); server.close(); }
+    const call = (/** @type {number} */ id, /** @type {string} */ alias) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "openrouter", arguments: { alias, prompt: "q" } } });
+    /** @type {Map<number, any>} */ const replies = new Map();
+    let out = "";
+    const both = new Promise((resolve) => child.stdout.on("data", (d) => {
+      out += d.toString();
+      for (const line of out.split("\n")) { let m; try { m = JSON.parse(line); } catch (_) { continue; } if (m.id === 2 || m.id === 3) replies.set(m.id, m); }
+      if (replies.size === 2) resolve(undefined);
+    }));
+    child.stdin.write(call(2, "m1") + "\n" + call(3, "m2") + "\n");
+    await both;
+    assert.equal(replies.get(2).result.content[0].text, "peak 2", "both calls should be in flight before either is answered");
+    assert.equal(replies.get(3).result.content[0].text, "peak 2");
+  } finally { child.kill(); }
 });
 
 test("O-notes: undelivered attachments ride the content text as one bounded trailing line, plus fileNotes", async () => {

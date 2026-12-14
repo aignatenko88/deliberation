@@ -72,8 +72,9 @@ test('effective effort precedence and model-encoded Gemini introspection are dis
  const cfg=config('m');cfg.openrouter.models=[{alias:'x',model:'or-model',reasoning_effort:'low',consensus_reasoning_effort:'high',temperature:0.4,timeout:123}];
  assert.equal(resolveSettings('codex',cfg).askEffort,'high');assert.equal(resolveSettings('codex',cfg,{context:'consensus'}).reasoningEffort,'medium');
  assert.equal(resolveSettings('openrouter:x',cfg,{context:'consensus'}).reasoningEffort,'high');assert.equal(resolveSettings('openrouter:x',cfg,{context:'consensus',reasoningEffort:'none'}).reasoningEffort,'none');
- assert.equal(resolveSettings('gemini',{providers:{gemini:{model:'gemini-3.8-flash-high'}}}).askEffort,'high');
- assert.equal(resolveSettings('gemini',{}).askEffort,'inherited / unknown');
+ // An empty environment: with GEMINI_API_KEY set, Gemini resolves to the API transport and its own model.
+ assert.equal(resolveSettings('gemini',{providers:{gemini:{model:'gemini-3.8-flash-high'}}},{},{}).askEffort,'high');
+ assert.equal(resolveSettings('gemini',{},{},{}).askEffort,'inherited / unknown');
 });
 
 test('longest peer gives shorter peer time to finish; per-provider retains its ceiling',async()=>{
