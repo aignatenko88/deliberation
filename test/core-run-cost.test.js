@@ -169,7 +169,7 @@ test("RC8: estimateRun matches a voice without a configured model to the model o
   assert.equal(cost.estimateRun({ voices: [], samples: s, maxRounds: 4.9 }).rounds, 4);
 });
 
-test("formatEstimate gives reviewer time, call count and cost rounded to cents", () => {
+test("formatEstimate gives review time and cost rounded to cents", () => {
   const samples = cost.newSamples();
   cost.addSample(samples, "gemini", "g", { ms: 76000, usage: { promptTokens: 100000, completionTokens: 500 } });
   for (let i = 1; i < 12; i++) {
@@ -177,7 +177,7 @@ test("formatEstimate gives reviewer time, call count and cost rounded to cents",
   }
   const estimate = cost.estimateRun({ voices: [{ source: "gemini", model: "g" }], samples, pricing: { g: PRICE }, maxRounds: 5 });
   assert.equal(cost.formatEstimate({ ...estimate, budgetMs: 1800000 }),
-    "Consensus ▸ estimate · up to 5 rounds · 1m 16s–3m 40s per round · ≤ 18m 20s in all · from 12 earlier gemini calls · cost $0.21–$2.75");
+    "Consensus review: Gemini (g) checks the plan; Claude fixes what it finds. Expect 1 to 5 rounds of 1m 16s–3m 40s each, at most 18m 20s. Hard stop at 30 minutes. Cost: about $0.21–$2.75.");
 });
 
 test("formatEstimate explains why a missing token split prevents pricing", () => {
@@ -186,7 +186,7 @@ test("formatEstimate explains why a missing token split prevents pricing", () =>
   cost.addSample(samples, "codex", "a", { ms: 40000, usage: { totalTokens: 70000 } });
   const estimate = cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples, pricing: { a: PRICE }, maxRounds: 3 });
   assert.equal(cost.formatEstimate({ ...estimate, budgetMs: null }),
-    "Consensus ▸ estimate · up to 3 rounds · 20s–40s per round · ≤ 2m in all · from 2 earlier codex calls · cost not priced (codex reports no token split)");
+    "Consensus review: GPT (a) checks the plan; Claude fixes what it finds. Expect 1 to 3 rounds of 20s–40s each, at most 2 minutes. Cost: not priced (GPT reports no token split).");
 });
 
 test("formatEstimate caps the total at the reviewer budget and agrees with the first progress line", () => {
@@ -194,23 +194,23 @@ test("formatEstimate caps the total at the reviewer budget and agrees with the f
   cost.addSample(samples, "codex", "a", { ms: 45000, usage: { totalTokens: 40000 } });
   const estimate = { ...cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples, maxRounds: 5 }), budgetMs: 60000 };
   assert.equal(cost.formatEstimate(estimate),
-    "Consensus ▸ estimate · up to 5 rounds · 45s per round · ≤ 1m in all (budget) · from 1 earlier codex call · cost not priced (no price set for a)");
+    "Consensus review: GPT (a) checks the plan; Claude fixes what it finds. Expect 1 to 5 rounds of 45s each, at most 1 minute (the time limit). Cost: not priced (no price set for a).");
   const progress = cost.progressOf({ round: 1, maxRounds: 5, status: "await_peers", spent: { rounds: 0, reviewerMs: 0, hostMs: 1000 }, budgetMs: 60000, roundMs: estimate.roundMs, ledger: [] });
   assert.equal(progress.leftMs?.high, 60000);
   const slow = cost.newSamples();
   cost.addSample(slow, "codex", "a", { ms: 90000, usage: { totalTokens: 40000 } });
   cost.addSample(slow, "codex", "a", { ms: 120000, usage: { totalTokens: 40000 } });
   const short = { ...cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples: slow, maxRounds: 1 }), budgetMs: 60000 };
-  assert.match(cost.formatEstimate(short), /· 1m per round · ≤ 1m in all \(budget\) · /);
+  assert.match(cost.formatEstimate(short), /Expect 1 round of 1m, at most 1 minute \(the time limit\)\./);
   const roomy = { ...estimate, budgetMs: 1800000 };
-  assert.match(cost.formatEstimate(roomy), /≤ 3m 45s in all · /);
+  assert.match(cost.formatEstimate(roomy), /at most 3m 45s\. Hard stop at 30 minutes\./);
 });
 
 test("formatEstimate gives the time budget and names every voice without earlier calls", () => {
   const voices = [{ source: "codex", model: null }, { source: "gemini", model: "g" }];
   const estimate = cost.estimateRun({ voices, samples: cost.newSamples(), maxRounds: 5 });
   assert.equal(cost.formatEstimate({ ...estimate, budgetMs: 1800000 }),
-    "Consensus ▸ estimate · no time data yet (codex, gemini not called before) · up to 5 rounds · stops after 30m of reviewer time");
+    "Consensus review: GPT and Gemini (g) check the plan; Claude fixes what they find. No timing data for GPT and Gemini yet. Up to 5 rounds; hard stop at 30 minutes.");
 });
 
 test("formatEstimate omits a null budget and keeps the price of a voice that has answered", () => {
@@ -219,10 +219,10 @@ test("formatEstimate omits a null budget and keeps the price of a voice that has
   cost.addSample(samples, "gemini", "g", { ms: 2000, usage: { promptTokens: 50000, completionTokens: 0 } });
   const estimate = cost.estimateRun({ voices, samples, pricing: { g: PRICE }, maxRounds: 3 });
   assert.equal(cost.formatEstimate({ ...estimate, budgetMs: null }),
-    "Consensus ▸ estimate · no time data yet (codex not called before) · up to 3 rounds · partial cost $0.10–$0.30");
+    "Consensus review: GPT and Gemini (g) check the plan; Claude fixes what they find. No timing data for GPT yet. Up to 3 rounds. Cost: about $0.10–$0.30 for Gemini; GPT not priced.");
 });
 
-test("formatEstimate sums call counts and labels partial pricing", () => {
+test("formatEstimate names the voices covered by partial pricing", () => {
   const samples = cost.newSamples();
   const voices = [{ source: "codex", model: "a" }, { source: "gemini", model: "g" }];
   cost.addSample(samples, "codex", "a", { ms: 1000, usage: { totalTokens: 2000 } });
@@ -230,7 +230,7 @@ test("formatEstimate sums call counts and labels partial pricing", () => {
   cost.addSample(samples, "gemini", "g", { ms: 3000, usage: { promptTokens: 50000, completionTokens: 0 } });
   const estimate = cost.estimateRun({ voices, samples, pricing: { g: PRICE }, maxRounds: 2 });
   assert.equal(cost.formatEstimate({ ...estimate, budgetMs: null }),
-    "Consensus ▸ estimate · up to 2 rounds · 2s–3s per round · ≤ 6s in all · from 3 earlier calls · partial cost $0.10–$0.20");
+    "Consensus review: GPT (a) and Gemini (g) check the plan; Claude fixes what they find. Expect 1 to 2 rounds of 2s–3s each, at most 6s. Cost: about $0.10–$0.20 for Gemini; GPT not priced.");
 });
 
 test("formatEstimate falls back to one line on missing or malformed input", () => {
@@ -238,37 +238,38 @@ test("formatEstimate falls back to one line on missing or malformed input", () =
   for (const bad of [undefined, null, {}, { ...estimate, voices: [] }, { ...estimate, voices: [null] },
     { ...estimate, voices: [{ ...estimate.voices[0], source: "two\nlines" }] },
     { ...estimate, costUsd: { low: 0, high: NaN } }, { ...estimate, rounds: -1 }]) {
-    assert.equal(cost.formatEstimate(/** @type {any} */ (bad)), "Consensus ▸ estimate · not available");
+    assert.equal(cost.formatEstimate(/** @type {any} */ (bad)), "Consensus review: estimate not available.");
   }
 });
 
-test("formatEstimate matches the reviewer history and keeps long voice lists on one short line", () => {
+test("formatEstimate matches the call history and names a large panel", () => {
   const samples = cost.newSamples();
   const voices = [{ source: "codex", model: "a" }];
   for (let i = 0; i < 20; i++) cost.addSample(samples, "codex", "a", { ms: i ? 182000 : 41000 });
   const estimate = cost.estimateRun({ voices, samples, pricing: { a: PRICE }, maxRounds: 5 });
   assert.equal(cost.formatEstimate({ ...estimate, budgetMs: 1800000 }),
-    "Consensus ▸ estimate · up to 5 rounds · 41s–3m 02s per round · ≤ 15m 10s in all · from 20 earlier codex calls · cost not priced (codex reports no token split)");
+    "Consensus review: GPT (a) checks the plan; Claude fixes what it finds. Expect 1 to 5 rounds of 41s–3m 02s each, at most 15m 10s. Hard stop at 30 minutes. Cost: not priced (GPT reports no token split).");
   const many = Array.from({ length: 20 }, (_, i) => ({ source: `reviewer-${i}`, model: null }));
   const cold = cost.estimateRun({ voices: many, samples, maxRounds: 5 });
+  const panel = `20 models (${many.map(v => v.source).join(", ")})`;
   assert.equal(cost.formatEstimate({ ...cold, budgetMs: 1800000 }),
-    "Consensus ▸ estimate · no time data yet · up to 5 rounds · stops after 30m of reviewer time");
+    `Consensus review: ${panel} check the plan; Claude fixes what they find. No timing data for ${panel} yet. Up to 5 rounds; hard stop at 30 minutes.`);
 });
 
 const start = {
-  round: 1, maxRounds: 5, closing: false, status: "await_peers", ledger: [],
+  voices: ["codex"], round: 1, maxRounds: 5, closing: false, status: "await_peers", ledger: [],
   spent: { rounds: 0, reviewerMs: 0, hostMs: null }, budgetMs: null, roundMs: null,
 };
 
 test("formatProgress starts at the first filled cell without guessing a duration", () => {
   const progress = cost.progressOf(start);
   assert.equal(progress.leftMs, null);
-  assert.equal(cost.formatProgress(progress), "Consensus ▸ round 1/5 ■□□□□ · no blockers yet");
+  assert.equal(cost.formatProgress(progress), "Round 1 of 5 ■□□□□  Sending the plan to GPT for review (no timing data yet)…");
 });
 
 test("formatProgress shows no reviewer time yet as whole seconds, never in milliseconds", () => {
   const line = cost.formatProgress(cost.progressOf({ ...start, spent: { rounds: 0, reviewerMs: 0, hostMs: 19998 }, budgetMs: 1800000 }));
-  assert.equal(line, "Consensus ▸ round 1/5 ■□□□□ · reviewers 0s of 30m · Claude 20s · no blockers yet");
+  assert.equal(line, "Round 1 of 5 ■□□□□  Sending the plan to GPT for review (no timing data yet)…" + " ".repeat(21) + "Time: GPT 0s, Claude 20s.");
   assert.match(cost.formatProgress(cost.progressOf({ ...start, spent: { rounds: 0, reviewerMs: 0, hostMs: 700 } })), /Claude 1s/);
 });
 
@@ -276,24 +277,27 @@ test("a positive budget under one second never shows as 0s", () => {
   const samples = cost.newSamples();
   cost.addSample(samples, "codex", "a", { ms: 2000, usage: { totalTokens: 1000 } });
   const warm = { ...cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples, maxRounds: 1 }), budgetMs: 249 };
-  assert.match(cost.formatEstimate(warm), /· 1s per round · ≤ 1s in all \(budget\) · /);
+  assert.match(cost.formatEstimate(warm), /1 round of 1s, at most 1s \(the time limit\)\./);
   const cold = { ...cost.estimateRun({ voices: [{ source: "codex", model: "b" }], samples, maxRounds: 1 }), budgetMs: 249 };
-  assert.match(cost.formatEstimate(cold), /stops after 1s of reviewer time/);
+  assert.match(cost.formatEstimate(cold), /hard stop at 1s/);
   const progress = cost.progressOf({ round: 1, maxRounds: 1, closing: true, status: "await_peers", spent: { rounds: 0, reviewerMs: 0, hostMs: 0 }, budgetMs: 249, roundMs: warm.roundMs, ledger: [] });
   assert.equal(progress.leftMs?.high, 249);
-  assert.match(cost.formatProgress(progress), /reviewers 0s of 1s · no blockers yet · ≤ 1s left$/);
+  assert.match(cost.formatProgress(progress), /Time: the reviewer 0s\. At most 1s more; hard stop at 1s\.$/);
 });
 
 test("formatProgress counts the ledger across rounds and includes only the remaining fan-outs", () => {
   const progress = cost.progressOf({
     ...start, round: 2, status: "await_adjudication", budgetMs: 1800000, roundMs: { low: 41000, high: 190000 },
+    results: [{ source: "codex", verdict: "REQUEST_CHANGES", isError: false,
+      criticalIssues: [{ category: "scope", description: "one" }, { category: "scope", description: "two" }] }],
     spent: { rounds: 2, reviewerMs: 190000, hostMs: 242000 },
     ledger: [{ action: "accept" }, { action: "accept" }, { action: "accept" }, { action: "dismiss" },
       { action: "defer" }, { action: null }, { action: null }],
   });
   assert.deepEqual(progress.leftMs, { low: 41000, high: 570000 });
   assert.equal(cost.formatProgress(progress),
-    "Consensus ▸ round 2/5 ■■□□□ · reviewers 3m 10s of 30m · Claude 4m 02s · blockers 7: 3 accepted, 1 dismissed, 1 deferred, 2 pending · ≤ 9m 30s left");
+    "Round 2 of 5 ■■□□□  GPT asked for changes: 2 problems that must be fixed before it says yes. Claude is deciding on them." +
+    " ".repeat(21) + "Time: GPT 3m 10s, Claude 4m 02s. At most 9m 30s more if it goes all 5 rounds; hard stop at 30 minutes.");
 });
 
 test("formatProgress marks the closing round, counts conditions and omits a missing budget", () => {
@@ -302,7 +306,8 @@ test("formatProgress marks the closing round, counts conditions and omits a miss
     spent: { rounds: 5, reviewerMs: 23000, hostMs: 0 }, ledger: [{ action: "condition" }, { action: "condition" }],
   });
   assert.equal(progress.leftMs, null);
-  assert.equal(cost.formatProgress(progress), "Consensus ▸ round 5/5 (closing) ■■■■■ · reviewers 23s · blockers 2: 2 conditions");
+  assert.equal(cost.formatProgress(progress), "Round 5 of 5 (last round) ■■■■■  Done: GPT and Claude agree after 5 rounds with 2 conditions." +
+    " ".repeat(34) + "Time: GPT 23s in total.");
 });
 
 test("progressOf includes the upcoming dispatch, respects early closing and caps both ends at the remaining budget", () => {
@@ -311,7 +316,7 @@ test("progressOf includes the upcoming dispatch, respects early closing and caps
   assert.deepEqual(cost.progressOf({ ...state, closing: true }).leftMs, { low: 10000, high: 15000 });
   const progress = cost.progressOf({ ...state, budgetMs: 60000 });
   assert.deepEqual(progress.leftMs, { low: 6000, high: 6000 });
-  assert.match(cost.formatProgress(progress), /reviewers 54s of 1m · Claude 30s · no blockers yet · ≤ 6s left$/);
+  assert.match(cost.formatProgress(progress), /Time: GPT 54s, Claude 30s\. At most 6s more if it goes all 5 rounds; hard stop at 1 minute\.$/);
   assert.deepEqual(cost.progressOf({ ...state, budgetMs: 50000 }).leftMs, { low: 0, high: 0 });
   assert.equal(cost.progressOf({ ...state, status: "converged" }).leftMs, null);
 });
@@ -321,7 +326,7 @@ test("formatProgress falls back to a single line for bad input", () => {
   for (const bad of [undefined, null, {}, { ...p, round: 0 }, { ...p, round: 6 }, { ...p, maxRounds: Infinity },
     { ...p, reviewerMs: NaN }, { ...p, hostMs: -1 }, { ...p, budgetMs: -1 }, { ...p, leftMs: { low: 8, high: 2 } },
     { ...p, blockers: null }, { ...p, blockers: { ...p.blockers, raised: 1 } }]) {
-    assert.equal(cost.formatProgress(/** @type {any} */ (bad)), "Consensus ▸ progress not available");
+    assert.equal(cost.formatProgress(/** @type {any} */ (bad)), "Consensus review: progress not available.");
   }
 });
 
@@ -624,13 +629,109 @@ test("RC23: a voice with the same config as at its last call goes by the model t
   assert.equal(samples.lastConfig.has("gemini"), false);
 });
 
-test("formatProgress keeps a full 50-round bar and the pending count on one short line", () => {
+test("formatProgress keeps a full 50-round bar and aligns the time below the sentence", () => {
   const progress = cost.progressOf({
     ...start, round: 33, maxRounds: 50, spent: { rounds: 32, reviewerMs: 210000, hostMs: 151000 },
     budgetMs: 1800000, roundMs: { low: 20000, high: 30000 },
     ledger: [{ action: "accept" }, { action: "dismiss" }, { action: "defer" }, { action: null }],
   });
   const line = cost.formatProgress(progress);
-  assert.match(line, /^Consensus ▸ round 33\/50 ■{33}□{17} .*blockers 4: .*1 pending · ≤ 9m left$/);
-  assert.ok(line.length <= 160);
+  assert.match(line, /^Round 33 of 50 ■{33}□{17}  Sending the plan .*At most 9 minutes more if it goes all 50 rounds; hard stop at 30 minutes\.$/);
+  const [sentence, time] = cost.formatProgressLines(progress);
+  assert.equal(time.indexOf("Time:"), sentence.indexOf("Sending"));
+});
+
+test("estimate lines name the models and cap both ends of a slow round", () => {
+  const samples = cost.newSamples();
+  const voices = [{ source: "codex:sol", model: "fast" }];
+  const estimate = () => ({ ...cost.estimateRun({ voices, samples, maxRounds: 1 }), budgetMs: 60000 });
+  assert.deepEqual(cost.formatEstimateLines(estimate()), [
+    "Consensus review: GPT (fast) checks the plan; Claude fixes what it finds.",
+    "No timing data for GPT yet. Up to 1 round; hard stop at 1 minute.",
+  ]);
+  for (const ms of [90000, 180000]) cost.addSample(samples, "codex:sol", "fast", { ms });
+  assert.deepEqual(cost.formatEstimateLines(estimate(), "Claude Fable 5.2"), [
+    "Consensus review: GPT (fast) checks the plan; Claude Fable 5.2 fixes what it finds.",
+    "Expect 1 round of 1m, at most 1 minute (the time limit). Cost: not priced (no price set for fast).",
+  ]);
+});
+
+test("sending names the pinned voices, even before any answers", () => {
+  for (const [names, label] of /** @type {[string[], string][]} */ ([
+    [["codex"], "GPT"], [["codex:sol"], "GPT"], [["gemini"], "Gemini"], [["openrouter:fast"], "fast"],
+    [["bedrock:primary"], "bedrock:primary"], [["local"], "local"], [["codex", "gemini"], "GPT and Gemini"],
+    [["codex", "gemini", "grok"], "3 reviewers (GPT, Gemini, Grok)"],
+  ])) {
+    const p = cost.progressOf({ ...start, pinnedProviders: names.map(name => ({ name })), roundMs: { low: 32000, high: 180000 } });
+    assert.equal(p.reviewer, label);
+    const printed = names.length > 2 ? "3 models (GPT, Gemini, Grok)" : label;
+    assert.equal(cost.formatProgressLines(p)[0], `Round 1 of 5 ■□□□□  Sending the plan to ${printed} for review (usually 32s–3m)…`);
+  }
+  const next = cost.progressOf({ ...start, voices: ["codex", "gemini"], errorStreak: { codex: 2 } });
+  assert.equal(next.reviewer, "Gemini");
+});
+
+/** @param {import("../core/consensus-loop.js").ReviewResult["verdict"]} verdict */
+function review(verdict, n = 0, condition = false, source = "codex") {
+  return { source, verdict, isError: verdict === null,
+    criticalIssues: Array.from({ length: n }, () => ({ category: /** @type {const} */ ("scope"), description: "example", condition })) };
+}
+
+test("dispatch describes this round's effective opinions and who decides next", () => {
+  /** @param {ReturnType<typeof review>[]} results */
+  function report(results, closing = false) {
+    const p = cost.progressOf({ ...start, status: "await_adjudication", closing, results });
+    return cost.formatProgressLines(p)[0];
+  }
+  const first = "Round 1 of 5 ■□□□□  ";
+  const last = "Round 1 of 5 (last round) ■□□□□  ";
+  assert.equal(report([review("APPROVE")]), first + "GPT approved.");
+  assert.equal(report([review("REQUEST_CHANGES", 1)]), first + "GPT asked for changes: 1 problem that must be fixed before it says yes. Claude is deciding on it.");
+  assert.equal(report([review("REQUEST_CHANGES", 3)]), first + "GPT asked for changes: 3 problems that must be fixed before it says yes. Claude is deciding on them.");
+  assert.equal(report([review("APPROVE", 1)]), report([review("REQUEST_CHANGES", 1)]));
+  assert.equal(report([review("REQUEST_CHANGES")]), first + "GPT asked for changes. Claude is considering the feedback.");
+  assert.equal(report([review("REJECT", 2)]), first + "GPT rejected the plan: 2 problems. Claude is deciding on them.");
+  assert.equal(report([review("APPROVE", 1, true)], true), last + "GPT approves if 1 condition is met. Claude is deciding on it.");
+  assert.equal(report([review("APPROVE", 2, true)], true), last + "GPT approves if 2 conditions are met. Claude is deciding on them.");
+  assert.equal(report([review(null)]), first + "GPT did not answer this round.");
+  assert.equal(report([review("APPROVE"), review("REQUEST_CHANGES", 1, false, "gemini")]),
+    first + "GPT approved. Gemini asked for changes: 1 problem. Claude is deciding on it.");
+});
+
+test("revision reports only this round's choices, agreement uses the responding voices", () => {
+  const ledger = /** @type {const} */ ([{ round: 1, action: "accept" }, { round: 2, action: "dismiss" },
+    { round: 2, action: "defer" }, { round: 2, action: "accept" }]);
+  const state = { ...start, status: "await_revision", round: 2, host: "Claude Opus 5.5", ledger: [...ledger] };
+  const prefix = "Round 2 of 5 ■■□□□  Claude Opus 5.5 ";
+  assert.equal(cost.formatProgress(cost.progressOf(state)), prefix + "agreed with 1, rejected 1, postponed 1 and is fixing the plan. Next: GPT checks the fix.");
+  assert.equal(cost.formatProgress(cost.progressOf({ ...state, ledger: ledger.slice(0, 2) })),
+    prefix + "rejected 1 and is revising the plan. Next: GPT checks the fix.");
+  const results = [review("APPROVE"), review(null, 0, false, "gemini")];
+  assert.equal(cost.formatProgress(cost.progressOf({ ...start, status: "converged", results })),
+    "Round 1 of 5 ■□□□□  Done: GPT and Claude agree after 1 round.");
+  assert.equal(cost.formatProgress(cost.progressOf({ ...start, status: "converged", closing: true, ledger: [{ action: "condition" }] })),
+    "Round 1 of 5 (last round) ■□□□□  Done: GPT and Claude agree after 1 round with 1 condition.");
+});
+
+test("unresolved runs distinguish open problems from early stops", () => {
+  const state = { ...start, round: 2, status: "unresolved", budgetMs: 1800000 };
+  assert.equal(cost.formatProgress(cost.progressOf({ ...state, closing: true, openProblems: 1, stopReason: "closing-round" })),
+    "Round 2 of 5 (last round) ■■□□□  Done without agreement after 2 rounds: 1 problem still open.");
+  for (const [stopReason, reason] of Object.entries({
+    "budget-exhausted": "the 30-minute review time limit was reached.",
+    "all-providers-circuit-broken": "GPT failed two rounds in a row.",
+    "no-providers": "no reviewer could answer.",
+    "quorum-lost": "too few models could answer.",
+  })) {
+    assert.equal(cost.formatProgress(cost.progressOf({ ...state, stopReason })), "Round 2 of 5 ■■□□□  Stopped: " + reason);
+  }
+});
+
+test("malformed inputs return a single safe line", () => {
+  const p = cost.progressOf(start);
+  for (const bad of [null, {}, { ...p, host: "a\nb" }, { ...p, step: "other" }, { ...p, reviewer: "\u009b" },
+    { ...p, opinions: [{ name: "GPT", count: -1, verdict: "REJECT" }] }]) {
+    assert.deepEqual(cost.formatProgressLines(/** @type {any} */ (bad)), ["Consensus review: progress not available."]);
+  }
+  assert.deepEqual(cost.formatEstimateLines(/** @type {any} */ (null)), ["Consensus review: estimate not available."]);
 });

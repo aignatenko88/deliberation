@@ -1,7 +1,7 @@
 ---
 name: consensus
 description: Arbiter-mediated consensus - Claude commits a blind verdict, one external model reviews (GPT when it can answer, otherwise Gemini; the whole panel on request), then Claude adjudicates and revises. Converges only with cross-model agreement. Driven by the consensus-step engine.
-allowed-tools: mcp__deliberation__consensus-step, mcp__deliberation__panel, mcp__deliberation__codex-login, AskUserQuestion
+allowed-tools: mcp__deliberation__consensus-step, mcp__deliberation__panel, mcp__deliberation__codex-login, AskUserQuestion, Agent
 timeout: 900000
 ---
 
@@ -54,10 +54,10 @@ the next action:
 
 | Action | You supply | Engine returns | Next |
 |--------|-----------|----------------|------|
-| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls), `estimateLine` | print `estimateLine`, write blind, `record_blind` |
-| `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers`, `progress`, `progressLine` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `progress`, `progressLine`, `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `progress`, `progressLine`, `converged: true` + `finalReport` + `confidence` + `evidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
+| `init` | `prompt` (the plan), `expert`, `cwd`, `host`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls), `estimateLines` | print `estimateLines`, write blind, `record_blind` |
+| `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers`, `progress`, `progressLines` | `dispatch_peers` |
+| `dispatch_peers` | `sessionId` | `progress`, `progressLines`, `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `progress`, `progressLines`, `converged: true` + `finalReport` + `confidence` + `evidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
 | `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
@@ -88,7 +88,8 @@ re-implement any of that here.
 2. **Set cwd**: use `process.cwd()` as the MCP `cwd` on `init` AND on `dispatch_peers`.
    On `init` it is the root the `files` resolve against; on `dispatch_peers` it is where
    peers run, and with `files` it must be the same directory as on `init`. The other
-   actions do not need it.
+   actions do not need it. On every `init`, pass `host` as "Claude <your own model name>",
+   for example "Claude Opus 5.5" or "Claude Fable 5.2".
 3. **Log GPT in first.** Call `mcp__deliberation__panel({ for: "consensus", expert: "[expert]", cwd: "[cwd]" })`
    and check its `needsLogin` (step 4 reads `providers` and `models` from the same result).
    If it contains `codex`, GPT has no ChatGPT login on this machine yet. Log it in now, before `init`, so GPT votes from round 1 (a codex voice that
@@ -186,28 +187,33 @@ re-implement any of that here.
    ```
    /consensus: follow-up of the earlier run ([n] earlier blockers carried over)
    ```
-7. **Pre-review a diff with a fresh reader.** Do this only when the run reviews a diff
-   (expert `code-reviewer`, with the diff as a file) and your host can start a subagent
-   that does not share this conversation. Skip it when the user asked for a quick run or
-   said to leave it out, when the diff is under about 50 changed lines, and in a
-   follow-up run whose earlier run had one; print `/consensus: pre-review skipped
-   ([reason])`. Why it exists: you wrote or fixed this code, so your blind verdict reads
-   it the way its author does. A reader without that history finds what you no longer
-   see, and every finding fixed here is a round the external reviewer does not spend.
-   It is not a vote and replaces no round.
+7. **Pre-review with a fresh reader, only when the user asks.** Run this step only when
+   the user asked for it ("with a fresh reader", "pre-review", "fresh Fable read") and
+   your host can start a subagent that does not share this conversation. It works on a
+   plan or a diff. Otherwise skip it without a line: it adds 15–25 minutes and its value
+   is not measured yet. Skip it also on a follow-up whose earlier run had one.
 
-   Start ONE subagent on your own model. Never use another vendor's model for it: the
+   Before starting, print (use "diff" for a diff):
+   ```
+   Before round 1: a fresh Claude Fable 5.2 reader checks the plan first (usually 15–25 minutes)…
+   ```
+   Start ONE fresh reader with the Agent tool's `model: "fable"`. It is not a vote and
+   replaces no round. Only if the host cannot start Fable, start it on your own model
+   and name that model in the line above. Never use another vendor's model for it: the
    external reviewers are the only other models in a run, and they are called only by
-   `dispatch_peers`. Print `/consensus: pre-review started (a fresh reader; expect 15 to
-   25 minutes for a diff of several hundred lines)`. Give the subagent:
-   - the repository root and the path of the diff file (every part, when the diff is
-     split), with the rule that it changes no
-     tracked file and keeps its scripts in a directory of its own under `.review/`;
-   - the frame word for word: `decision`, `bar`, `outOfScope`;
-   - the `carry` text, when Setup step 6 applies;
+   `dispatch_peers`.
+
+   Give the subagent:
+   - the repository root and the plan or paths to all diff parts, with the rule that it
+     changes no tracked file and keeps its scripts in its own directory under `.review/`;
+   - the frame word for word (`decision`, `bar`, `outOfScope`) and any `carry` from step 6;
    - NOT your blind verdict, your opinion of the change, or what you expect it to find.
 
-   Its task, in this order:
+   Its task **for a plan** is to read the plan and every file it cites. Find a step that
+   fails or a fact the code contradicts. Report each finding with evidence (file and line,
+   or the command and its output). A point without evidence is a note.
+
+   Its task **for a diff**, in this order:
    1. Read the whole diff, then every changed function in full in its file.
    2. For each changed rule, look for an input that gives a wrong result, and run it. A
       finding counts only with the input, the result it gave and the result it should
@@ -220,17 +226,15 @@ re-implement any of that here.
       it ran, with results; and what it did not check.
 
    When it reports, run each reproduction yourself before you act on it: the report is
-   a claim, not evidence. Fix the findings that hold, rerun the checks, and write a
-   diff file for the new head. When the change is not yours to edit (the user asked only
-   for a review), fix nothing and list those findings as open. Drop the others with a
-   one-line reason. Then put a
-   section "Found before this run" into the `prompt`, one line per finding with how it
-   was settled, so the reviewer starts from them. Print:
+   a claim, not evidence. Check file citations yourself too. Fix confirmed findings in
+   the plan or code, rerun checks and refresh the diff for the new head if applicable.
+   For a review-only request leave them open. Drop others with a one-line reason.
+   Add "Found before this run" to the `prompt`, one line per finding and its outcome.
+   Print:
    ```
-   /consensus: pre-review = [n] findings ([m] fixed, [k] dropped), [t] min
+   Fresh reader: N problems found (M fixed, K dropped) in T minutes.
    ```
-   If the subagent cannot be started or does not report, say so in one line and go on:
-   the run does not depend on it.
+   If no fresh reader can start or it does not report, say so and go on.
 8. Print:
    ```
    /consensus: starting consensus loop (engine-driven, expert=[expert])
@@ -240,7 +244,7 @@ re-implement any of that here.
 
 Call `consensus-step` with `action: "init"`:
 ```
-mcp__deliberation__consensus-step({ action: "init", prompt: "$ARGUMENTS", decision: "[decision]", bar: "[what blocks]", outOfScope: "[out of scope]", expert: "[expert]", cwd: "[cwd]", voices: ["[voice]"], files: [{ path: "docs/plan.md" }, { path: "src/server.js" }] })
+mcp__deliberation__consensus-step({ action: "init", host: "Claude [your own model name]", prompt: "$ARGUMENTS", decision: "[decision]", bar: "[what blocks]", outOfScope: "[out of scope]", expert: "[expert]", cwd: "[cwd]", voices: ["[voice]"], files: [{ path: "docs/plan.md" }, { path: "src/server.js" }] })
 ```
 `voices` is the one name from Setup step 4; leave it out only for a whole-panel run. An
 `error` of `voices-unavailable` lists the names that can answer in `available`: pick again
@@ -251,14 +255,12 @@ review" below); leave it out for a purely conceptual question.
 in `prompt` (or in `files`), not in the frame.
 `carry` is the text from Setup step 6; leave it out for a first run.
 It returns `sessionId`, `status: "await_blind"`, `round: 1`, `maxRounds`, `closing`, the
-`frame` as the engine stored it, `blindPrompt`, `estimate` and `estimateLine`. Carry the
+`frame` as the engine stored it, `blindPrompt`, `estimate` and `estimateLines`. Carry the
 `sessionId` through every later call. If it returns an `error` (e.g. `session-expired` on
 a later call), report it and stop - the in-memory state was lost; re-run from `init`.
 
-**Your FIRST text after `init` returns must be `estimateLine` printed word for word on
-its own line**, before you read any file or write the blind verdict. Do not rebuild or
-reword it. The figures cover reviewers only and use up to 20 of each voice's most
-recent calls, excluding Claude's own turns and tokens.
+**As your first text after `init`, print every entry of `estimateLines` word for word,
+one per line**, before reading files or writing your blind verdict.
 
 ### Round loop (driven by the returned status)
 
@@ -269,12 +271,9 @@ assume a fixed count. **If any call returns an `error`** (e.g. `session-expired`
 in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running from
 `init`.
 
-1. **Print the round header** using the returned `round`. When the response that opened
-   the round has `closing: true`, this is the closing round: say so in the header.
-   ```
-   --- Round R ---
-   --- Round R (closing round) ---
-   ```
+1. Read the returned `round` and `closing`. After **each** `record_blind`, `dispatch_peers`
+   and `submit_adjudication`, immediately print every entry of `progressLines` word for word,
+   one per line, including on terminal replies.
 
 2. **Commit the blind verdict BEFORE revealing the panel.** In a message of its OWN,
    BEFORE the message that calls `record_blind`, Claude writes its own verdict from the
@@ -291,7 +290,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    `performance`, `ops`. Judge the decision in the frame, by its bar: a point that does
    not block that decision is not a critical issue. Print:
    ```
-   Claude blind (R{R}): APPROVE | REQUEST CHANGES | REJECT (N critical)
+   Claude's own reading first (before seeing <reviewer>): approve | request changes | reject, N problems
    ```
    Emitting it in an earlier message than `record_blind` makes the pre-commitment visible
    in the transcript. Do NOT edit it after seeing the panel; it appears verbatim in the
@@ -302,17 +301,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    mcp__deliberation__consensus-step({ action: "record_blind", sessionId: "[sid]", blindVerdict: "[your full blind verdict text]" })
    ```
 
-4. **Dispatch the panel** (pass `cwd` here). First print `progressLine` from `record_blind`
-   word for word. Never rebuild or reword a `progressLine`. Then print this line before the call.
-   ```
-   Round R of [maxRounds]: dispatching the panel in parallel...
-   ```
-   From round 2 on, append the previous round's measured time (its slowest voice's `ms`,
-   formatted like the round time footer) so the estimate is real, not a guess:
-   ```
-   Round R of [maxRounds]: dispatching the panel in parallel... (last round: 4m 42s, slowest: grok)
-   ```
-   Then call:
+4. **Dispatch the panel** (pass `cwd` here).
    ```
    mcp__deliberation__consensus-step({ action: "dispatch_peers", sessionId: "[sid]", cwd: "[cwd]" })
    ```
@@ -331,13 +320,13 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    `countsAs: "REQUEST_CHANGES"` marks an
    APPROVE that still lists a blocker: it contradicts itself, and the engine counts it as
    a request for changes whatever you decide about that blocker.
-   - On **round 1 only**, print the panel block (one line per voice from `opinions[]`),
+   - For **multiple voices on round 1 only**, print the panel block (one line per voice from `opinions[]`),
      showing the real reasoning effort - `reasoningEffort` when it is set (Grok,
      OpenRouter, and Gemini on an API key with an effort in the config). When it is
      `null`, print `n/a (CLI)` for `codex` and `default` for `gemini` (the model's own
      thinking level):
      ```
-     Consensus panel (round 1, typical 30-60s/round):
+     Consensus panel (round 1):
        - codex                          (built-in)    reasoning: n/a (CLI)
        - gemini                         (built-in)    reasoning: default
        - grok                           (built-in)    reasoning: high
@@ -345,41 +334,34 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      ```
      If `opinions[]` has > 3 voices, also print:
      `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`
-   - Print a status line per voice (`isError: true` -> ERRORED, excluded from the bar):
+   - Only for a panel with more than one voice, print a status line per voice (`isError: true` -> ERRORED, excluded from the bar):
      ```
      codex (R{R}): APPROVE (2 notes)
-     gemini (R{R}): REQUEST CHANGES (3 blockers, 1 note)
+     gemini (R{R}): REQUEST CHANGES (3 problems, 1 note)
      codex:sol (R{R}): APPROVE WITH CONDITIONS (2 conditions)
      grok (R{R}): ERRORED (missing-auth)
      ```
      Leave the counts out when they are zero. `APPROVE WITH CONDITIONS` is an APPROVE in
      the closing round whose blockers all have `condition: true`. For a voice with
-     `countsAs`, print `APPROVE, counted as REQUEST CHANGES (1 blocker)`.
-     An ERRORED codex voice whose `message` carries a login link and one-time code has no
+     `countsAs`, print `APPROVE, counted as REQUEST CHANGES (1 problem)`.
+   - An ERRORED codex voice whose `message` carries a login link and one-time code has no
      ChatGPT login yet; Deliberation started `codex login --device-auth`. Print that message
-     in full under its status line: once the user approves, GPT joins from the next round.
+     in full even for a single voice: once the user approves, GPT joins from the next round.
      This is the fallback for a login that Setup step 3 cannot see (a spent `auth.json`).
      Never skip or work around the codex voice because it looks logged out; the dispatch is
      what starts the login and returns the code (`/deliberation:codex-login` does only the login).
    - **A lone voice that ERRORED on round 1:** a one-voice run has no second reviewer, so
-     after its status line (and login message, if any) start over ONCE with a DIFFERENT
+     after any login message start over ONCE with a DIFFERENT
      voice from `providers`, by the order of Setup step 4: another GPT voice (not a
      `codex` one when the error is a missing login), otherwise `gemini`. Print
      `Switching to <name>: <first voice> did not answer.`, call `init` again with the same
-     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd`, `files` and `carry`
+     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd`, `host`, `files` and `carry`
      and the new `voices`, record the SAME blind
      verdict (you have seen no review), and dispatch. Do NOT start over when
      `workspaceMutated[]` names the errored voice: the files may have changed under your
      blind verdict, so report it and stop. With no different voice to switch to, or when
      the second voice errors too, stay in the loop you have; the engine ends it.
-   - Use `or:<alias>` for human labels and canonical IDs in tool arguments. Round
-     durations >=1s to whole seconds with minute/hour carry; retain ms below 1s.
-   - After the per-voice lines, print a one-line round time footer from the voices' `ms`
-     (the fan-out is parallel, so the round wall time ~ the slowest voice):
-     ```
-     Round time: 52s (slowest: gemini 52s)
-     ```
-   - Immediately below the footer, print `progressLine` from `dispatch_peers` word for word.
+   - Use `or:<alias>` for human labels and canonical IDs in tool arguments.
    - Then, when `fileBlind[]` is non-empty, print it on one line. These responding voices
      cannot be shown to have the files: with `files`, they did not get every file under
      review (each opinion's `fileNotes` says why) or their run changed the workspace;
@@ -496,7 +478,6 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      decisions: [ { id, source, category, description, action: "accept"|"dismiss"|"defer"|"condition", reason } ]
    })
    ```
-   Print `progressLine` from every `submit_adjudication` reply word for word, even when it ends the run.
 
    - If the response has `converged: true`, the loop is done - go to Final output (use the
      returned `finalReport` + `confidence`, and `conditions[]` when present). The engine
@@ -560,8 +541,7 @@ output; `tokens` shows what they did report. `costUsd` is `null` unless the conf
 the voice's model and every answered call reported input and output. A call that was
 retried counts as two calls, the first of them an error. An errored call
 reports no tokens, so what it cost is not in the figures: say so when `errors` is not 0.
-Format durations like the round time footer, and print the figures as given: do not
-estimate a price the server did not return.
+Print the figures as given. Use only prices the server returned.
 
 `confidence` says how much stands behind the outcome, not how fast the run settled. The
 engine sets it from `evidence`, by the first line that applies:
@@ -608,8 +588,8 @@ The run ends in one of three ways. Say which in the first line of your answer:
 **Decision**: [the frame's decision] (blocks: [the bar])
 **Outcome**: CONVERGED in N rounds (confidence: high|medium|low) | CONVERGED WITH CONDITIONS (n) in N rounds (confidence: low) | UNRESOLVED after N rounds (confidence: none)
 **Evidence**: [the evidence lines of `finalReport`]
-**Time**: [spent.wallMs] in all across N rounds: reviewers [spent.reviewerMs], Claude [spent.hostMs] (blind verdicts, adjudication, revisions and any work between the rounds)
-[print the last `progressLine` word for word]
+**Total time**: [spent.wallMs] across N rounds
+[print every entry of the last `progressLines` word for word, one per line]
 **Reviewer cost**: [per entry of spent.voices: `$costUsd (input / output tokens)`, or the counts its `tokens` holds, if any, and the reason from `unpriced`]; total [spent.costUsd, when not null]. Claude's own tokens are not included.
 **Final plan**:
 [the engine's finalReport plan]
@@ -646,9 +626,6 @@ The run ends in one of three ways. Say which in the first line of your answer:
 - **A later run continues the earlier one** - a run on a new version of material an
   earlier run reviewed takes that run's `carry` on `init`. Its reviewer checks the earlier
   blockers first and raises a new one only on what changed or on a shown failure.
-- **A fresh reader before a diff review** - Setup step 7 has a subagent on your own
-  model review the diff first, with the frame and without your verdict. Its findings
-  count only once you have reproduced them. It is not a vote and not a round.
 - **One decision per run** - the frame from Setup step 5 heads every prompt. The reviewer
   may block on the frame itself, and the final report prints it.
 - **The last round closes the run** - the round at the cap (or the round after a
@@ -679,8 +656,6 @@ The run ends in one of three ways. Say which in the first line of your answer:
   from the `dispatch_peers` call (where the peers run) to resolve each provider's working
   directory. init's `cwd` is not carried forward to the fan-out.
 - **Synthesize, never paste raw** - reviewer output never appears verbatim in the report.
-- **Report as you go** - print the round header, the blind line, the panel block (round 1),
-  and a per-voice status line each round. Long silences look like a hang.
 
 ## Heuristics for Claude's per-issue decisions
 
@@ -705,6 +680,3 @@ host-side step. It is intentionally NOT part of this engine-driven driver: the c
 (`consensus-step`) has no Stage 2 model, and keeping it here would re-introduce the prose
 reimplementation this rewrite removes. If anonymized cross-review proves valuable, it
 should return as an engine feature (a `consensus-step` action), not as command prose.
-The pre-review of Setup step 7 is command prose for a different reason: it needs a
-session of the host's own model that has not seen this conversation, and only the host
-can start one. It happens before `init` and touches none of the loop.

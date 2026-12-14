@@ -34,15 +34,17 @@ test("RO4: rules/ holds the consensus rule alone, and it runs only on request", 
   assert.doesNotMatch(rule, /PROACTIVE|every message|automatically/i);
 });
 
-test("RO5: the pre-review of /consensus stays on the host's own model, hides the host's verdict and asks for a reproduction", () => {
+test("RO5: the pre-review of /consensus runs only on request, on Fable or the host model, hides the host's verdict and asks for a reproduction", () => {
   const cmd = read("commands/consensus.md");
-  const at = cmd.indexOf("7. **Pre-review a diff with a fresh reader.**");
+  const at = cmd.indexOf("7. **Pre-review with a fresh reader, only when the user asks.**");
   const end = cmd.indexOf("\n8. Print:", at);
   assert.ok(at > 0 && end > at);
   const step = cmd.slice(at, end).replace(/\s+/g, " ");
   // Each sentence is matched from its start, so a negation in front of it fails the test.
-  assert.match(step, /and your host can start a subagent that does not share this conversation\. Skip it /);
-  assert.match(step, /\. It is not a vote and replaces no round\. Start ONE subagent on your own model\. Never use another vendor's model for it: the external reviewers are the only other models in a run, and they are called only by `dispatch_peers`\./);
+  assert.match(step, /^7\. \*\*Pre-review with a fresh reader, only when the user asks\.\*\* Run this step only when the user asked for it /);
+  assert.match(step, /\. Otherwise skip it without a line: /);
+  assert.match(step, /Start ONE fresh reader with the Agent tool's `model: "fable"`\. It is not a vote and replaces no round\. Only if the host cannot start Fable, start it on your own model /);
+  assert.match(step, /\. Never use another vendor's model for it: the external reviewers are the only other models in a run, and they are called only by `dispatch_peers`\./);
   assert.match(step, /Give the subagent: - .* - NOT your blind verdict, your opinion of the change, or what you expect it to find\. Its task/);
   assert.match(step, /, and run it\. A finding counts only with the input, the result it gave and the result it should give\./);
   assert.match(step, /what it did not check\. When it reports, run each reproduction yourself before you act on it: the report is a claim, not evidence\./);

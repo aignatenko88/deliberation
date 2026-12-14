@@ -7,6 +7,7 @@
  *
  * Only the reviewers are counted. The host model's own tokens never reach the server.
  */
+const { effectiveVerdict, trippedProviders, VERDICTS } = require("./consensus-loop.js");
 const { formatDuration } = require("./display.js");
 
 /** Calls kept per voice and model: an estimate spans the fastest and the slowest of them. */
@@ -256,16 +257,59 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD",
 /** @param {Range|null} r */
 const validRange = (r) => r === null || (count(r.low) !== null && count(r.high) !== null && r.low <= r.high);
 /** @param {string} s */
-const validLabel = (s) => typeof s === "string" && s.trim().length > 0 && !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(s);
+const validLabel = (s) => typeof s === "string" && s.trim().length > 0 && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(s);
 
 /** @param {number} ms */
 const duration = (ms) => (ms < 1000 ? (ms > 0 ? "1s" : "0s") : formatDuration(ms).replace(/ 00s$/, "").replace(/h 00m$/, "h"));
-const LINE_LIMIT = 160;
 
-/** @param {ReturnType<typeof estimateRun> & {budgetMs:number|null}} estimate */
-function formatEstimate(estimate) {
-  const prefix = "Consensus ▸ estimate";
-  const unavailable = prefix + " · not available";
+/** @param {unknown} value */
+function hostLabel(value) {
+  if (typeof value !== "string" || !validLabel(value)) return "Claude";
+  const name = value.trim();
+  return [...name].length <= 40 ? name : "Claude";
+}
+
+/** @param {string} source */
+function voiceLabel(source) {
+  if (source === "codex" || source.startsWith("codex:")) return "GPT";
+  if (source === "gemini") return "Gemini";
+  if (source === "grok") return "Grok";
+  return source.replace(/^openrouter:/, "");
+}
+
+/** @param {string[]} names @param {string} [group] */
+function panelLabel(names, group = "models") {
+  if (!names.length) return "the reviewer";
+  return names.length > 2 ? `${names.length} ${group} (${names.join(", ")})` : names.join(" and ");
+}
+
+/** @param {number} n @param {string} word */
+const quantity = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** @param {number} ms */
+const timeSpan = ms => duration(ms).replace(/^(\d+)m$/, (_, n) => quantity(Number(n), "minute"));
+/** @param {Range} range @param {number|null} budget */
+function roundTime(range, budget) {
+  const low = duration(Math.min(range.low, budget ?? Infinity));
+  const high = duration(Math.min(range.high, budget ?? Infinity));
+  return low === high ? low : low + "–" + high;
+}
+
+/** @typedef {ReturnType<typeof estimateRun> & {budgetMs:number|null}} Estimate */
+/** @param {Estimate} estimate */
+function priceText({ costUsd, voices }) {
+  const names = (/** @type {boolean} */ priced) => panelLabel(voices.filter(v => !!v.costUsd === priced).map(v => voiceLabel(v.source)));
+  if (costUsd) {
+    const price = `about ${usd.format(costUsd.low)}–${usd.format(costUsd.high)}`;
+    return voices.every(v => v.costUsd) ? price : `${price} for ${names(true)}; ${names(false)} not priced`;
+  }
+  const reasons = voices.map(v => v.unpriced === "no-split" ? `${voiceLabel(v.source)} reports no token split`
+    : v.unpriced === "no-price" ? `no price set for ${v.model || voiceLabel(v.source)}` : "").filter(Boolean);
+  return reasons.length ? `not priced (${reasons.join("; ")})` : "";
+}
+
+/** @param {Estimate} estimate @param {string} [host] */
+function formatEstimateLines(estimate, host) {
+  const unavailable = ["Consensus review: estimate not available."];
   try {
     const { rounds, roundMs, runMs, budgetMs, costUsd, voices } = estimate;
     if (!Number.isInteger(rounds) || rounds < 1 || !Array.isArray(voices) || !voices.length ||
@@ -273,67 +317,74 @@ function formatEstimate(estimate) {
         !validRange(roundMs) || !validRange(runMs) || !validRange(costUsd)) return unavailable;
 
     const missing = [];
-    let priced = 0, totalCalls = 0;
     for (const { source, model, calls, ms, tokens, costUsd: price, unpriced } of voices) {
-      if (!validLabel(source) || (model !== null && !validLabel(model)) ||
+      if (!validLabel(source) || !validLabel(voiceLabel(source)) || (model !== null && !validLabel(model)) ||
           !Number.isInteger(calls) || calls < 0 || !validRange(ms) || !validRange(tokens) || !validRange(price)) return unavailable;
       if (calls === 0) {
         if (ms || tokens || price || unpriced !== "no-calls") return unavailable;
-        missing.push(source);
-        continue;
-      }
-      if (!ms) return unavailable;
-      totalCalls += calls;
-      if (price) {
-        if (unpriced !== undefined) return unavailable;
-        priced++;
-      } else if (unpriced !== "no-price" && unpriced !== "no-split") return unavailable;
+        missing.push(voiceLabel(source));
+      } else if (!ms || (price ? unpriced !== undefined : unpriced !== "no-price" && unpriced !== "no-split")) return unavailable;
     }
-    if (!!priced !== !!costUsd) return unavailable;
+    const timed = missing.length === 0;
+    if (voices.some(v => v.costUsd) !== !!costUsd || timed !== !!roundMs || timed !== !!runMs) return unavailable;
 
-    const limit = `up to ${rounds} round${rounds === 1 ? "" : "s"}`;
-    const voice = voices.length === 1 ? voices[0] : null;
-    const price = costUsd ? `${priced < voices.length ? "partial " : ""}cost ${usd.format(costUsd.low)}–${usd.format(costUsd.high)}` : "";
-    if (!runMs && !roundMs && missing.length) {
-      const budget = budgetMs === null ? "" : `stops after ${duration(budgetMs)} of reviewer time`;
-      const details = [limit, budget, price].filter(Boolean).join(" · ");
-      const cold = prefix + " · no time data yet";
-      const line = `${cold} (${missing.join(", ")} not called before) · ${details}`;
-      return line.length <= LINE_LIMIT ? line : `${cold} · ${details}`;
+    const panel = panelLabel(voices.map(v => voiceLabel(v.source) + (v.model ? ` (${v.model})` : "")));
+    const check = voices.length === 1 ? "checks" : "check";
+    const intro = `Consensus review: ${panel} ${check} the plan; ${hostLabel(host)} fixes what ${voices.length === 1 ? "it finds" : "they find"}.`;
+    let timing;
+    if (roundMs && runMs) {
+      const capped = budgetMs !== null && budgetMs < runMs.high;
+      const total = capped ? timeSpan(budgetMs) + " (the time limit)" : timeSpan(runMs.high);
+      const span = rounds === 1 ? "1 round" : `1 to ${rounds} rounds`;
+      timing = `Expect ${span} of ${roundTime(roundMs, budgetMs)}${rounds === 1 ? "" : " each"}, at most ${total}.`;
+      if (budgetMs !== null && !capped) timing += ` Hard stop at ${timeSpan(budgetMs)}.`;
+    } else {
+      const limit = budgetMs === null ? "" : `; hard stop at ${timeSpan(budgetMs)}`;
+      timing = `No timing data for ${panelLabel(missing)} yet. Up to ${quantity(rounds, "round")}${limit}.`;
     }
-    if (!runMs || !roundMs || missing.length) return unavailable;
-
-    const cap = (/** @type {number} */ ms) => (budgetMs === null ? ms : Math.min(ms, budgetMs));
-    const low = duration(cap(roundMs.low)), high = duration(cap(roundMs.high));
-    const capped = budgetMs !== null && budgetMs < runMs.high;
-    const total = `≤ ${duration(capped ? budgetMs : runMs.high)} in all${capped ? " (budget)" : ""}`;
-    const time = `${prefix} · ${limit} · ${low === high ? low : low + "–" + high} per round · ${total}`;
-    const history = `from ${totalCalls} earlier ${voice ? voice.source + " " : ""}call${totalCalls === 1 ? "" : "s"}`;
-    const reason = voice?.unpriced === "no-split" ? ` (${voice.source} reports no token split)`
-      : voice?.unpriced === "no-price" ? ` (no price set for ${voice.model || voice.source})` : "";
-    const cost = price || "cost not priced";
-    const line = `${time} · ${history} · ${cost}${reason}`;
-    return line.length <= LINE_LIMIT ? line : `${time} · ${cost}`;
+    const price = priceText(estimate);
+    return [intro, timing + (price ? ` Cost: ${price}.` : "")];
   } catch {
     return unavailable;
   }
 }
 
+/** @param {Estimate} estimate @param {string} [host] */
+const formatEstimate = (estimate, host) => formatEstimateLines(estimate, host).join(" ");
+
+/** @typedef {Pick<import("./consensus-loop.js").LedgerEntry, "action"> & {round?:number}} Ruling */
+/** @param {Ruling[]} ledger */
+function countRulings(ledger) {
+  const counts = { raised: ledger.length, accepted: 0, dismissed: 0, deferred: 0, conditions: 0, pending: 0 };
+  for (const { action } of ledger) {
+    if (action === "accept") counts.accepted++;
+    else if (action === "dismiss") counts.dismissed++;
+    else if (action === "defer") counts.deferred++;
+    else if (action === "condition") counts.conditions++;
+    else counts.pending++;
+  }
+  return counts;
+}
+
 /**
  * @param {{round:number, maxRounds:number, closing?:boolean, status:string,
  *   spent:Pick<ReturnType<typeof summarizeSpent>, "rounds"|"reviewerMs"|"hostMs">,
- *   budgetMs:number|null, roundMs:Range|null, ledger:Pick<import("./consensus-loop.js").LedgerEntry, "action">[]}} state
+ *   budgetMs:number|null, roundMs:Range|null, ledger:Ruling[], host?:string, stopReason?:string,
+ *   pinnedProviders?:{name:string}[], voices?:string[], results?:import("./consensus-loop.js").ReviewResult[],
+ *   errorStreak?:Record<string, number>, openProblems?:number}} state
  */
-function progressOf({ round, maxRounds, closing = false, status, spent, budgetMs, roundMs, ledger }) {
+function progressOf(state) {
+  const { round, maxRounds, closing = false, status, spent, budgetMs, roundMs, ledger, stopReason = null } = state;
   const { reviewerMs, hostMs } = spent;
-  const blockers = { raised: ledger.length, accepted: 0, dismissed: 0, deferred: 0, conditions: 0, pending: 0 };
-  for (const { action } of ledger) {
-    if (action === "accept") blockers.accepted++;
-    else if (action === "dismiss") blockers.dismissed++;
-    else if (action === "defer") blockers.deferred++;
-    else if (action === "condition") blockers.conditions++;
-    else blockers.pending++;
-  }
+  const blockers = countRulings(ledger);
+  const rulings = countRulings(ledger.filter(e => e.round === undefined || e.round === round));
+  const opinions = (state.results || []).map(r => ({
+    name: voiceLabel(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
+  }));
+  const pinned = state.pinnedProviders?.map(p => p.name) ?? state.voices ?? [];
+  const dropped = trippedProviders(state.errorStreak);
+  const active = pinned.filter(name => !dropped.includes(name));
+  const panel = opinions.length && !stopReason ? opinions.map(o => o.name) : (active.length ? active : pinned).map(voiceLabel);
   // A blind verdict starts a round, but its fan-out still lies ahead.
   const done = status === "converged" || status === "unresolved";
   const remaining = done ? 0 : (closing ? round : maxRounds) - spent.rounds;
@@ -343,41 +394,112 @@ function progressOf({ round, maxRounds, closing = false, status, spent, budgetMs
     const high = Math.min(roundMs.high * remaining, budgetLeft);
     leftMs = { low: Math.min(roundMs.low, high), high };
   }
-  return { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs };
+  return { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs,
+    step: status, reviewer: panelLabel(panel, "reviewers"), panel, host: hostLabel(state.host),
+    roundMs, opinions, rulings, openProblems: state.openProblems ?? (status === "unresolved" ? rulings.raised : 0), stopReason };
 }
 
-/** @param {ReturnType<typeof progressOf>} progress */
-function formatProgress(progress) {
-  const unavailable = "Consensus ▸ progress not available";
+/** @typedef {ReturnType<typeof progressOf>} Progress */
+/** @param {Progress} p @param {string} reviewer */
+function opinionText({ opinions, host }, reviewer) {
+  if (!opinions.length) return "";
+  if (opinions.every(o => o.verdict === null)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === "APPROVE" && !o.count)) return `${reviewer} approved.`;
+  const mixed = opinions.length > 1;
+  const reports = opinions.map(({ name, verdict, count }) => {
+    if (!verdict) return `${name} did not answer this round.`;
+    if (verdict === "APPROVE") return count ? `${name} approves if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved.`;
+    const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";
+    const detail = !mixed && verdict === "REQUEST_CHANGES" ? " that must be fixed before it says yes" : "";
+    return `${name} ${request}${count ? ": " + quantity(count, "problem") + detail : ""}.`;
+  });
+  const points = opinions.reduce((sum, o) => sum + o.count, 0);
+  if (points) reports.push(`${host} is deciding on ${points === 1 ? "it" : "them"}.`);
+  else if (opinions.some(o => o.verdict === "REQUEST_CHANGES" || o.verdict === "REJECT")) reports.push(`${host} is considering the feedback.`);
+  return reports.join(" ");
+}
+
+/** @param {Progress} p @param {string} reviewer */
+function stepText(p, reviewer) {
+  const { step, host, panel, round, roundMs, budgetMs, rulings, stopReason, openProblems } = p;
+  const rounds = quantity(round, "round");
+  switch (step) {
+    case "await_peers": {
+      const timing = roundMs ? "usually " + roundTime(roundMs, budgetMs) : "no timing data yet";
+      return `Sending the plan to ${reviewer} for review (${timing})…`;
+    }
+    case "await_adjudication": return opinionText(p, reviewer);
+    case "await_revision": {
+      const { accepted, dismissed, deferred } = rulings;
+      const choices = [accepted && `agreed with ${accepted}`, dismissed && `rejected ${dismissed}`, deferred && `postponed ${deferred}`].filter(Boolean);
+      const result = choices.length ? choices.join(", ") + " and " : "";
+      return `${host} ${result}is ${accepted ? "fixing" : "revising"} the plan. Next: ${reviewer} ${panel.length > 1 ? "check" : "checks"} the fix.`;
+    }
+    case "converged": {
+      const conditions = rulings.conditions ? " with " + quantity(rulings.conditions, "condition") : "";
+      const approved = p.opinions.filter(o => o.verdict === "APPROVE").map(o => o.name);
+      const who = approved.length ? panelLabel(approved) : reviewer;
+      return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
+    }
+    case "unresolved":
+      switch (stopReason) {
+        case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
+        case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;
+        case "no-providers": return "Stopped: no reviewer could answer.";
+        case "quorum-lost": return "Stopped: too few models could answer.";
+        case null:
+        case "closing-round": return `Done without agreement after ${rounds}${openProblems ? ": " + quantity(openProblems, "problem") + " still open" : ""}.`;
+      }
+  }
+  return "";
+}
+
+/** @param {ReturnType<typeof countRulings>} counts */
+function validCounts({ raised, accepted, dismissed, deferred, conditions, pending }) {
+  return [raised, accepted, dismissed, deferred, conditions, pending].every(n => Number.isInteger(n) && n >= 0) &&
+    raised === accepted + dismissed + deferred + conditions + pending;
+}
+
+/** @param {Progress} progress */
+function formatProgressLines(progress) {
+  const unavailable = ["Consensus review: progress not available."];
   try {
-    const { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs } = progress;
-    const { raised, accepted, dismissed, deferred, conditions, pending } = blockers;
+    const { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs, host, panel, step, openProblems } = progress;
     if (!Number.isInteger(round) || !Number.isInteger(maxRounds) || round < 1 || round > maxRounds || maxRounds > 50 ||
         typeof closing !== "boolean" || count(reviewerMs) === null || (hostMs !== null && count(hostMs) === null) ||
         (budgetMs !== null && (!Number.isInteger(budgetMs) || budgetMs <= 0)) || !validRange(leftMs) ||
-        ![raised, accepted, dismissed, deferred, conditions, pending].every(n => Number.isInteger(n) && n >= 0) ||
-        raised !== accepted + dismissed + deferred + conditions + pending) return unavailable;
+        !validRange(progress.roundMs) || !panel.every(validLabel) || !validLabel(progress.reviewer) || !validLabel(host) || hostLabel(host) !== host ||
+        !validCounts(blockers) || !validCounts(progress.rulings) || !Number.isInteger(openProblems) || openProblems < 0 ||
+        !progress.opinions.every(o => validLabel(o.name) && Number.isInteger(o.count) && o.count >= 0 &&
+          (o.verdict === null || VERDICTS.includes(o.verdict)))) return unavailable;
 
+    const reviewer = panelLabel(panel);
+    const sentence = stepText(progress, reviewer);
+    if (!sentence) return unavailable;
     const bar = "■".repeat(round) + "□".repeat(maxRounds - round);
-    const parts = [`Consensus ▸ round ${round}/${maxRounds}${closing ? " (closing)" : ""} ${bar}`];
-    if (reviewerMs || budgetMs) parts.push(`reviewers ${duration(reviewerMs)}` + (budgetMs ? ` of ${duration(budgetMs)}` : ""));
-    if (hostMs) parts.push(`Claude ${duration(hostMs)}`);
-    const rulings = [
-      accepted && `${accepted} accepted`, dismissed && `${dismissed} dismissed`, deferred && `${deferred} deferred`,
-      conditions && `${conditions} condition${conditions === 1 ? "" : "s"}`, pending && `${pending} pending`,
-    ].filter(Boolean);
-    const summary = raised ? `blockers ${raised}: ${rulings.join(", ")}` : "no blockers yet";
-    const left = leftMs ? ` · ≤ ${duration(leftMs.high)} left` : "";
-    const line = `${parts.join(" · ")} · ${summary}${left}`;
-    if (line.length <= LINE_LIMIT) return line;
-    const compact = line.replace(/(\d[hm]) (\d)/g, "$1$2").replace(/ · /g, "·").replace(/, /g, ",");
-    if (compact.length <= LINE_LIMIT || !raised) return compact;
-    const open = conditions ? `${conditions} condition${conditions === 1 ? "" : "s"}, ` : "";
-    return `${parts.join(" · ")} · blockers ${raised}: ${open}${pending} pending${left}`;
+    const prefix = `Round ${round} of ${maxRounds}${closing ? " (last round)" : ""} ${bar}  `;
+    const lines = [prefix + sentence];
+    const done = step === "converged" || step === "unresolved";
+    const times = [];
+    if (reviewerMs || leftMs || hostMs) times.push(`${reviewer} ${duration(reviewerMs)}`);
+    if (hostMs) times.push(`${host} ${duration(hostMs)}`);
+    if (times.length) {
+      let time = `Time: ${times.join(", ")}${done ? " in total" : ""}.`;
+      if (!done && leftMs) {
+        const full = closing ? "" : ` if it goes all ${quantity(maxRounds, "round")}`;
+        const stop = budgetMs === null ? "" : `; hard stop at ${timeSpan(budgetMs)}`;
+        time += ` At most ${timeSpan(leftMs.high)} more${full}${stop}.`;
+      }
+      lines.push(" ".repeat(prefix.length) + time);
+    }
+    return lines;
   } catch {
     return unavailable;
   }
 }
+
+/** @param {Progress} progress */
+const formatProgress = progress => formatProgressLines(progress).join(" ");
 
 /** @returns {Spent} */
 function newSpent() {
@@ -471,4 +593,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, formatEstimate, progressOf, formatProgress, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
