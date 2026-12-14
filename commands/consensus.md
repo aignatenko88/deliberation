@@ -186,7 +186,52 @@ re-implement any of that here.
    ```
    /consensus: follow-up of the earlier run ([n] earlier blockers carried over)
    ```
-7. Print:
+7. **Pre-review a diff with a fresh reader.** Do this only when the run reviews a diff
+   (expert `code-reviewer`, with the diff as a file) and your host can start a subagent
+   that does not share this conversation. Skip it when the user asked for a quick run or
+   said to leave it out, when the diff is under about 50 changed lines, and in a
+   follow-up run whose earlier run had one; print `/consensus: pre-review skipped
+   ([reason])`. Why it exists: you wrote or fixed this code, so your blind verdict reads
+   it the way its author does. A reader without that history finds what you no longer
+   see, and every finding fixed here is a round the external reviewer does not spend.
+   It is not a vote and replaces no round.
+
+   Start ONE subagent on your own model. Never use another vendor's model for it: the
+   external reviewers are the only other models in a run, and they are called only by
+   `dispatch_peers`. Print `/consensus: pre-review started (a fresh reader; expect 15 to
+   25 minutes for a diff of several hundred lines)`. Give the subagent:
+   - the repository root and the path of the diff file (every part, when the diff is
+     split), with the rule that it changes no
+     tracked file and keeps its scripts in a directory of its own under `.review/`;
+   - the frame word for word: `decision`, `bar`, `outOfScope`;
+   - the `carry` text, when Setup step 6 applies;
+   - NOT your blind verdict, your opinion of the change, or what you expect it to find.
+
+   Its task, in this order:
+   1. Read the whole diff, then every changed function in full in its file.
+   2. For each changed rule, look for an input that gives a wrong result, and run it. A
+      finding counts only with the input, the result it gave and the result it should
+      give. A point it could not run is a note.
+   3. Run the project's own checks (tests, typecheck, generated-file checks) and report
+      each command with its exit code.
+   4. Read every changed sentence of documentation against the code: one finding for
+      each statement the code contradicts.
+   5. Report the findings that meet the bar, each with its reproduction; the notes; what
+      it ran, with results; and what it did not check.
+
+   When it reports, run each reproduction yourself before you act on it: the report is
+   a claim, not evidence. Fix the findings that hold, rerun the checks, and write a
+   diff file for the new head. When the change is not yours to edit (the user asked only
+   for a review), fix nothing and list those findings as open. Drop the others with a
+   one-line reason. Then put a
+   section "Found before this run" into the `prompt`, one line per finding with how it
+   was settled, so the reviewer starts from them. Print:
+   ```
+   /consensus: pre-review = [n] findings ([m] fixed, [k] dropped), [t] min
+   ```
+   If the subagent cannot be started or does not report, say so in one line and go on:
+   the run does not depend on it.
+8. Print:
    ```
    /consensus: starting consensus loop (engine-driven, expert=[expert])
    ```
@@ -253,7 +298,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
 
 2. **Commit the blind verdict BEFORE revealing the panel.** In a message of its OWN,
    BEFORE the message that calls `record_blind`, Claude writes its own verdict from the
-   returned `blindPrompt` only (it has not seen any reviewer output). When `blindPrompt`
+   returned `blindPrompt` only (it has not seen any panel output). When `blindPrompt`
    lists files under review, open and read each listed file first and judge them too. Use the strict
    shape so it is comparable to the panel:
    ```
@@ -592,6 +637,9 @@ The run ends in one of three ways. Say which in the first line of your answer:
 - **A later run continues the earlier one** - a run on a new version of material an
   earlier run reviewed takes that run's `carry` on `init`. Its reviewer checks the earlier
   blockers first and raises a new one only on what changed or on a shown failure.
+- **A fresh reader before a diff review** - Setup step 7 has a subagent on your own
+  model review the diff first, with the frame and without your verdict. Its findings
+  count only once you have reproduced them. It is not a vote and not a round.
 - **One decision per run** - the frame from Setup step 5 heads every prompt. The reviewer
   may block on the frame itself, and the final report prints it.
 - **The last round closes the run** - the round at the cap (or the round after a
@@ -648,3 +696,6 @@ host-side step. It is intentionally NOT part of this engine-driven driver: the c
 (`consensus-step`) has no Stage 2 model, and keeping it here would re-introduce the prose
 reimplementation this rewrite removes. If anonymized cross-review proves valuable, it
 should return as an engine feature (a `consensus-step` action), not as command prose.
+The pre-review of Setup step 7 is command prose for a different reason: it needs a
+session of the host's own model that has not seen this conversation, and only the host
+can start one. It happens before `init` and touches none of the loop.
