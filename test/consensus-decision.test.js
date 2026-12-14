@@ -547,7 +547,8 @@ test("FU8: a reviewer's first answer is its round for new blockers, whatever the
   assert.deepEqual(none.answered, []);
   const p2 = loop.prepareRound(none).peerPrompt;
   assert.ok(p2.includes(DISCOVERY) && !p2.includes("Raise a new blocker only if"));
-  assert.deepEqual(loop.firstLookVoices(none, ["codex", "grok"]).voices, []);
+  // Whoever answers now has its first look, and needs no note: the shared prompt already collects.
+  assert.deepEqual(loop.firstLookVoices(none, ["codex", "grok"]), { note: loop.firstLookVoices(none, []).note, voices: [], first: ["codex", "grok"] });
 
   // One voice answered, the other joins in round 2: the shared prompt has the late rule, and the newcomer gets the note.
   const mixed = adjudicate(reviewed(start({ maxRounds: 4 }), [err, review("grok", "REQUEST_CHANGES")]));
@@ -555,14 +556,50 @@ test("FU8: a reviewer's first answer is its round for new blockers, whatever the
   assert.ok(loop.prepareRound(mixed).peerPrompt.includes(LATE("the previous round")));
   const first = loop.firstLookVoices(mixed, ["codex", "grok", "gemini"]);
   assert.deepEqual(first.voices, ["codex", "gemini"]);
+  assert.deepEqual(first.first, ["codex", "gemini"]);
   assert.ok(first.note.includes("first review in this run") && first.note.includes("list every blocker"));
   const both = adjudicate(reviewed(mixed, [review("codex", "REQUEST_CHANGES"), review("grok", "REQUEST_CHANGES")]));
   assert.deepEqual(both.answered, ["grok", "codex"]);
-  assert.deepEqual(loop.firstLookVoices(both, ["codex", "grok"]).voices, []);
+  assert.deepEqual(loop.firstLookVoices(both, ["codex", "grok"]).first, []);
 
   // No first look in round 1, in the closing round, in a follow-up run, or without a frame.
-  assert.deepEqual(loop.firstLookVoices(start({ maxRounds: 4 }), ["codex"]).voices, []);
-  assert.deepEqual(loop.firstLookVoices({ ...mixed, closing: true }, ["codex"]).voices, []);
-  assert.deepEqual(loop.firstLookVoices({ ...mixed, carry: "- [ops] old point -> accepted" }, ["codex"]).voices, []);
-  assert.deepEqual(loop.firstLookVoices({ ...mixed, frame: undefined }, ["codex"]).voices, []);
+  for (const s of [start({ maxRounds: 4 }), { ...mixed, closing: true }, { ...mixed, carry: "- [ops] old point -> accepted" }, { ...mixed, frame: undefined }]) {
+    const f = loop.firstLookVoices(s, ["codex"]);
+    assert.deepEqual([f.voices, f.first], [[], []]);
+  }
+});
+
+test("FU9: carry keeps a description whole, names a reopening by its first wording, and has one line per blocker", () => {
+  /** @param {[string, string][][]} rounds  the blockers of each round; the last round is the closing one */
+  const run = (rounds) => {
+    let s = start({ maxRounds: rounds.length });
+    for (const issues of rounds.slice(0, -1)) s = revisedRound(s, [review("codex", "REQUEST_CHANGES", issues)]);
+    const last = reviewed(s, [review("codex", "APPROVE", rounds[rounds.length - 1])]);
+    const decisions = last.results[0].criticalIssues.map((/** @type {any} */ ci) => ({ id: ci.id, source: "codex", category: ci.category, description: ci.description, action: "condition", reason: "kept" }));
+    return /** @type {any} */ (loop.finalize(loop.submitAdjudication(last, { verdict: "APPROVE", decisions }))).carry.split("\n");
+  };
+  // A description that starts with a hyphen or a colon is not a reopening: nothing is cut from it.
+  assert.deepEqual(run([[["ops", "--force is passed to the cleanup"], ["ops", ": is not escaped in the key"]], [["ops", "CONDITION: -1 must disable retention cleanup before rollout"]]]), [
+    "- [ops] --force is passed to the cleanup -> accepted; answered: fix of round 1",
+    "- [ops] : is not escaped in the key -> accepted; answered: fix of round 1",
+    "- [ops] -1 must disable retention cleanup before rollout -> kept as a condition of approval",
+  ]);
+  // After the id of a reopening, one separator goes and the wording stays.
+  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1: -1 must still disable the cleanup"]]])[0],
+    "- [ops] retention is off by one; raised again: -1 must still disable the cleanup -> kept as a condition of approval");
+  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1 -1 must still disable the cleanup"]]])[0],
+    "- [ops] retention is off by one; raised again: -1 must still disable the cleanup -> kept as a condition of approval");
+
+  // An id that names a reopening stands for the blocker in its first wording, also when the reopening gave the id alone.
+  assert.deepEqual(run([[["security", "first point"], ["security", "Tokens visible in logs"]], [["ops", "something new"], ["security", "R1-2"]], [["ops", "CONDITION: Verify the fix for R2-2 in staging before deployment"]]]), [
+    "- [security] first point -> accepted; answered: fix of round 1",
+    "- [ops] something new -> accepted; answered: fix of round 2",
+    "- [security] Tokens visible in logs; raised again -> accepted; answered: fix of round 2",
+    "- [ops] Verify the fix for \"Tokens visible in logs\" in staging before deployment -> kept as a condition of approval",
+  ]);
+
+  // Raised again twice, by the first id or through the reopening: still one line, with the last category and outcome.
+  const twice = "- [scope] No rollback for the queue; raised again: still open; raised again: test rollback before deployment -> kept as a condition of approval";
+  assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "R1-1: still open"]], [["scope", "CONDITION: R1-1: test rollback before deployment"]]]), [twice]);
+  assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "R1-1: still open"]], [["scope", "CONDITION: R2-1: test rollback before deployment"]]]), [twice]);
 });

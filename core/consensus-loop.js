@@ -327,17 +327,18 @@ function buildRoundDigest(record) {
 }
 
 /**
- * The voices of a fan-out that review for the first time while others are past their first
- * round: they get FIRST_LOOK_NOTE, because the shared prompt asks only for late blockers.
+ * `first`: the voices of a fan-out after round 1 that have returned no verdict yet, so this is
+ * their round for new blockers. `voices`: those of them that get FIRST_LOOK_NOTE, because others
+ * answered before and the shared prompt asks only for late blockers.
  * A follow-up run has no first look: its material was reviewed in the earlier run.
- * @param {Pick<LoopState,"closing"|"carry"|"answered"|"frame">} state
+ * @param {Pick<LoopState,"round"|"closing"|"carry"|"answered"|"frame">} state
  * @param {string[]} names
- * @returns {{note:string, voices:string[]}}
+ * @returns {{note:string, voices:string[], first:string[]}}
  */
 function firstLookVoices(state, names) {
   const answered = state.answered || [];
-  const late = !!state.frame && answered.length > 0 && !state.carry && !state.closing;
-  return { note: FIRST_LOOK_NOTE, voices: late ? names.filter((n) => !answered.includes(n)) : [] };
+  const first = !!state.frame && state.round > 1 && !state.carry && !state.closing ? names.filter((n) => !answered.includes(n)) : [];
+  return { note: FIRST_LOOK_NOTE, voices: answered.length ? first : [], first };
 }
 
 /**
@@ -854,24 +855,31 @@ function finalizeDecision(state) {
       ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
-  // The carried text has no ids: a later run numbers its own blockers. A blocker raised again is one
-  // line with its first wording, and an id inside a text becomes the start of the point it names (clipCarry takes the rest).
+  // The carried text has no ids: a later run numbers its own blockers. A blocker and every time it was raised
+  // again are one line, and an id inside a text becomes the start of the blocker it names (clipCarry takes the rest).
   const byId = new Map(ledger.map((e) => [e.id, e]));
-  const raisedAgain = new Set(ledger.map((e) => e.reopens).filter(Boolean));
-  const own = (/** @type {LedgerEntry} */ e) => e.description.replace(LEDGER_ID_RE, "").replace(/^[\s:\-]+/, "");
+  /** @type {(e:LedgerEntry) => LedgerEntry} */
+  const origin = (e) => {
+    const first = e.reopens ? byId.get(e.reopens) : undefined;
+    return first && first !== e ? origin(first) : e;
+  };
+  // Only a reopening starts with an id that is not its wording; "-1 must stay" is kept whole.
+  const own = (/** @type {LedgerEntry} */ e) => (e.reopens ? e.description.replace(LEDGER_ID_RE, "").replace(/^\s*(?::|-(?=\s))?\s*/, "") : e.description);
   const named = (/** @type {string} */ s) => s.replace(ANY_LEDGER_ID_RE, (m) => {
     const e = byId.get(m.replace(/[()]/g, ""));
-    return e ? `"${sanitizeDesc(own(e), 60)}"` : m;
+    return e ? `"${sanitizeDesc(origin(e).description, 60)}"` : m;
   });
-  /** @type {(e:LedgerEntry) => string} */
-  const wording = (e) => {
-    const first = e.reopens ? byId.get(e.reopens) : undefined;
-    const text = sanitizeDesc(named(own(e)), 300);
-    return first && first !== e ? `${wording(first)}; raised again${text ? `: ${text}` : ""}` : text;
-  };
+  const lastOf = new Map(ledger.map((e) => [origin(e).id, e]));
+  const carried = ledger.filter((e) => lastOf.get(origin(e).id) === e).map((last) => {
+    const text = ledger.filter((e) => origin(e) === origin(last)).map((e, i) => {
+      const t = sanitizeDesc(named(own(e)), 300);
+      return i ? `raised again${t ? `: ${t}` : ""}` : t;
+    }).join("; ");
+    const outcome = openBlockers.includes(last) ? `open when the run ended; arbiter: ${arbiterPosition(last)}` : ledgerOutcome(last, 300);
+    return `- [${last.category}] ${last.condition && last.action !== "condition" ? "(condition) " : ""}${text} -> ${named(outcome)}`;
+  });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
-  const carry = clipCarry([state.carry].concat(ledger.filter((e) => !raisedAgain.has(e.id)).map((e) =>
-    `- [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${wording(e)} -> ${named(openBlockers.includes(e) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300))}`)).join("\n"));
+  const carry = clipCarry([state.carry].concat(carried).join("\n"));
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,

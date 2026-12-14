@@ -1048,3 +1048,22 @@ test("CS-FL1: a voice that answers for the first time in round 2 is asked for ev
   assert.ok(!prompts.codex[2].includes(first) && prompts.codex[2].includes(late));
   assert.ok(r3.opinions.every((/** @type {any} */ o) => !("firstLook" in o)));
 });
+
+test("CS-FL2: when no voice answered in round 1, the first verdict of round 2 is a first look, and an error is not", async () => {
+  /** @type {string[]} */ const grokPrompts = [];
+  let grokCalls = 0;
+  const failing = { provider: "x", model: "m", isError: true, errorKind: "auth", retryable: false, message: "not logged in", ms: 1 };
+  const codex = { ...reject("codex"), async ask() { return { ...failing, provider: "codex" }; } };
+  const grok = { ...reject("grok"), async ask(/** @type {any} */ req) {
+    grokPrompts.push(req.prompt);
+    return ++grokCalls === 1 ? { ...failing, provider: "grok" } : { provider: "grok", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 };
+  } };
+  const srv = buildServer({ providers: [codex, grok], getConfig: () => configCap(5) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "ready?", bar: "a wrong result" }, 1620)).sessionId;
+  const r1 = await runRound(srv, sid, 1621);
+  assert.ok(r1.opinions.every((/** @type {any} */ o) => o.isError && !("firstLook" in o)));
+  const r2 = await runRound(srv, sid, 1625);
+  assert.deepEqual(r2.opinions.map((/** @type {any} */ o) => [o.source, o.isError, o.firstLook === true]), [["codex", true, false], ["grok", false, true]]);
+  // The shared prompt still collects, so the voice needs no note.
+  assert.ok(grokPrompts[1].includes("List every blocker you can find in this round.") && !grokPrompts[1].includes("This is your first review in this run") && !grokPrompts[1].includes("Raise a new blocker only if"));
+});

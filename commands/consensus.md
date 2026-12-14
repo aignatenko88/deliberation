@@ -443,9 +443,9 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    with the concrete failure it causes. A new blocker that does neither is a `defer`:
    give "raised late on unchanged material" as the reason and name the follow-up it goes
    to. A late blocker that shows a concrete failure is judged by the bar like any other.
-   A voice whose opinion has `firstLook: true` answers for the first time in this run (it
+   A voice whose opinion has `firstLook: true` returns its first verdict in this run (it
    errored before, or its login came later) and was asked for every blocker: none of its
-   blockers is late.
+   blockers is late, also when no voice answered in round 1.
    **No silent dismissal**: the engine THROWS if any `dismiss`/`defer` decision lacks a
    `reason`, surfacing as a structured error - so always include one. It also throws on
    an `id` that is not a blocker of this round.

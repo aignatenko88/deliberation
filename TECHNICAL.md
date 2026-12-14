@@ -110,19 +110,21 @@ needs that one peer. An errored or unparsed review does not count as responding.
   blocker only when the point concerns something that changed since the previous round,
   or states the concrete failure it causes; every other new point goes under `NOTES:`.
   This is an instruction to the reviewer, not a filter: the engine records whatever
-  blockers the reply lists, and the arbiter rules on them. A run of one round gets
+  blockers the reply lists, and the arbiter rules on them. A fresh run of one round gets
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
-  still asks for every blocker, and a voice that answers for the first time after
-  others have (a GPT login approved after round 1) gets a note saying so in its
-  prompt, before the round's shared text, and `firstLook: true` on its opinion. A follow-up run and a closing
-  round have no such note.
+  still asks for every blocker. From round 2 on, the opinion of a voice that returns
+  its first verdict carries `firstLook: true`; when others answered before it (a GPT
+  login approved after round 1), its prompt also has a note saying so, before the
+  round's shared text. A follow-up run and a closing round have neither the mark nor
+  the note.
 - **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
   line per blocker, `- [category] description -> outcome`, without ids: a later run
   numbers its own blockers. A blocker raised again is one line, `first wording; raised
-  again: later wording`, with the outcome of the last time it was raised. An id inside a
-  description, a reason or an answer becomes the quoted start of the blocker it names,
-  or `an earlier point` when it names none; the same goes for an id in the `carry` that
+  again: later wording` (once for each time), with the category and the outcome of the
+  last time it was raised. An id inside a description, a reason or an answer becomes the
+  quoted start of the blocker it names, in its first wording, or `an earlier point`
+  when it names none; the same goes for an id in the `carry` that
   `init` is given. A blocker
   still open when the run ended reads `open when the run ended; arbiter: ...`, with
   `(condition)` before a condition of the closing round that was not kept. The
