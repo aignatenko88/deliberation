@@ -117,6 +117,8 @@
  * @property {string}   [transportCode]  low-level transport cause behind a coarse
  *   `errorKind` (e.g. UND_ERR_HEADERS_TIMEOUT, ECONNRESET, ENOTFOUND). Content-free,
  *   so it is safe to write to the debug log; see core/debug-log.js `errorCode`.
+ * @property {boolean}  [workspaceMutated]  true when a failed advisory (read-only) run
+ *   changed the consulted workspace before it failed.
  */
 
 /** @typedef {DelegationSuccess | DelegationError} DelegationResult */

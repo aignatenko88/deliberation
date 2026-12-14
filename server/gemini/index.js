@@ -596,6 +596,8 @@ function resolveConversationId(cwd) {
  *   detection. includeDirs widens detection to --add-dir roots.
  */
 async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
+  /** @type {any} */
+  let preRoots = [];
   return new Promise((resolve, reject) => {
     // AGY_BIN resolved only to a Windows shell shim Node cannot execute. Reject BEFORE
     // spawning, and do it here rather than only at the startup gate below: the unified MCP
@@ -615,7 +617,7 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
     const readOnly = opts.readOnly === true;
     // Snapshot every git root before the run so a post-run diff can flag writes
     // the OS sandbox did not (and writes on Linux, which has no OS wrapper yet).
-    const preRoots = readOnly ? captureRoots([effCwd, ...(opts.includeDirs || [])]) : [];
+    preRoots = readOnly ? captureRoots([effCwd, ...(opts.includeDirs || [])]) : [];
     const disableRecovery = process.env.GEMINI_DISABLE_TIMEOUT_RECOVERY === "1";
     // No drain under a host cap: the soft timeout is already the hard one there (a clamped
     // 55s soft timeout + the default 120s drain is a 175s call the host kills at 60s).
@@ -852,6 +854,10 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       // message text (trust / abort / unknown).
       reject(err);
     });
+  }).catch((err) => {
+    // A run that failed or was cut may still have written into the workspace.
+    if (err && rootsMutated(preRoots)) err.workspaceMutated = true;
+    throw err;
   });
 }
 
@@ -907,8 +913,15 @@ async function runGemini(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
     const retryOpts = typeof opts.hostBudgetRemainingMs === "number"
       ? { ...opts, hostBudgetRemainingMs: Math.max(1, opts.hostBudgetRemainingMs - spent) }
       : opts;
-    const out = await runGeminiOnce(withoutPin(), cwd, budget, recoveryGraceMs, retryOpts);
-    return { ...out, pinDropped: true };
+    // The second run snapshots the workspace after the first, so the first run's change is carried.
+    const mutated = /** @type {any} */ (err).workspaceMutated === true;
+    try {
+      const out = await runGeminiOnce(withoutPin(), cwd, budget, recoveryGraceMs, retryOpts);
+      return { ...out, pinDropped: true, ...(mutated ? { workspaceMutated: true } : {}) };
+    } catch (second) {
+      if (mutated && second) /** @type {any} */ (second).workspaceMutated = true;
+      throw second;
+    }
   }
 }
 
@@ -1161,6 +1174,7 @@ const handlers = {
           isError: true,
           errorKind,
           retryable,
+          ...(e && e.workspaceMutated ? { workspaceMutated: true } : {}),
         });
       }
     }

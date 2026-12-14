@@ -424,7 +424,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
       if (!req.signal?.aborted && (req.deadlineAt===undefined||req.deadlineAt>Date.now()) && (retryRemaining===null||retryRemaining>HOST_BUDGET_MIN_MS)) {
         logProviderResult(logger, tool, r);
         const first = r;
-        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) } };
+        // A first attempt that changed the workspace taints the call, whatever the retry returns.
+        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) }, ...(first.workspaceMutated ? { workspaceMutated: true } : {}) };
       }
     }
   }
@@ -450,7 +451,11 @@ async function boundedAsk(provider,req) {
   if(req.signal?.aborted||left<=0)finish();
   try {
     if(controller.signal.aborted)return /** @type {DelegationResult} */ (await stopped);
-    return /** @type {DelegationResult} */ (await Promise.race([provider.ask({...req,timeoutMs:req.deadlineAt!==undefined&&Number.isFinite(left)?Math.max(1,left):req.timeoutMs,signal:controller.signal}),stopped]));
+    const asked=provider.ask({...req,timeoutMs:req.deadlineAt!==undefined&&Number.isFinite(left)?Math.max(1,left):req.timeoutMs,signal:controller.signal});
+    const first=/** @type {DelegationResult} */ (await Promise.race([asked,stopped]));
+    // A cut adapter that stops at once on the signal may still report that its run changed the workspace.
+    const late=/** @type {any} */ (await Promise.race([asked.then(r=>r,()=>null),new Promise(resolve=>setImmediate(resolve,null))]));
+    return late?.workspaceMutated?{...first,workspaceMutated:true}:first;
   }finally{clearTimeout(timer);req.signal?.removeEventListener('abort',finish);}
 }
 /**

@@ -80,7 +80,7 @@ function makeAntigravityProvider(opts = {}) {
         // branches key off the message, so pass the real caught message - not "".
         const err = /** @type {any} */ (e);
         return toErrorResult("gemini", model, started, err, (_status, code) =>
-          bridge.classifyGeminiError((err && err.message) || "", code), { reasoningEffort: null }
+          bridge.classifyGeminiError((err && err.message) || "", code), { reasoningEffort: null, ...(err && err.workspaceMutated ? { workspaceMutated: true } : {}) }
         );
       }
     },

@@ -424,7 +424,11 @@ on every read-only run:
 3. **Git mutation detection** (all platforms) - the bridge snapshots `git rev-parse
    HEAD` + `git status --porcelain` of the consulted cwd (and any `--add-dir` roots)
    before and after the run; on a diff it prepends a `WORKSPACE MUTATION DETECTED`
-   warning and sets `workspaceMutated: true` on the result. No auto-revert - the
+   warning and sets `workspaceMutated: true` on the result. A run that fails or times
+   out is compared too, and its error carries the flag. The flag stays on the call when
+   the bridge runs again without a rejected model pin, when the call is retried once,
+   and when the orchestrator cuts the call at its deadline (it reads the adapter's
+   result if that settles at once). No auto-revert - the
    result is surfaced as tainted for the caller to act on.
 4. **Env scrub** (both modes, not only read-only) - the child env drops the kill-switch and push/exfil credentials
    (`GITHUB_TOKEN`, `GH_TOKEN`, `GIT_ASKPASS`, `SSH_AUTH_SOCK`). It also drops the host's
