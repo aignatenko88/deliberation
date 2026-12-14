@@ -818,3 +818,88 @@ test("EV5: blindVerdictOf reads the one verdict on the first Verdict line, and n
   assert.equal(v("APPROVED by me\nVerdict: APPROVED"), null);
   for (const empty of ["", "looks good", null, undefined]) assert.equal(v(empty), null);
 });
+
+test("SR1: from strictFrom on, a blocker outside correctness and security is a note, and a request for changes with only those approves", () => {
+  let s = start({ strictFrom: 3, maxRounds: 5 });
+  assert.doesNotMatch(loop.prepareRound(s).peerPrompt, /only a correctness or security blocker blocks/);
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const r2 = reviewed(s, [review("codex", "REQUEST_CHANGES", [["scope", "too wide"]])]);
+  assert.equal(r2.results[0].criticalIssues.length, 1, "round 2 is before the rule");
+  s = loop.submitRevision(loop.submitAdjudication(r2, { verdict: "REQUEST_CHANGES", decisions: [{ id: r2.results[0].criticalIssues[0].id, source: "codex", category: "scope", description: "too wide", action: "accept" }] }), "PLAN v3", "narrower");
+  const p3 = loop.prepareRound(s);
+  assert.match(p3.peerPrompt, /From round 3 on, only a correctness or security blocker blocks/);
+  assert.match(p3.structuredPrompt, /From round 3 on, only a correctness or security blocker blocks/);
+  assert.doesNotMatch(p3.blindPrompt, /only a correctness or security blocker blocks/);
+  const r3 = reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "log level"], ["performance", "slow loop"]]), review("gemini", "REQUEST_CHANGES", [["correctness", "off by one"], ["ambiguity", "unclear name"]])]);
+  assert.deepEqual([r3.results[0].verdict, r3.results[0].demotedFrom, r3.results[0].criticalIssues.length], ["APPROVE", "REQUEST_CHANGES", 0]);
+  // gemini gives its first verdict here, so it still blocks on any category.
+  assert.deepEqual([r3.results[1].verdict, r3.results[1].demotedFrom, r3.results[1].criticalIssues.map((/** @type {any} */ c) => c.category)], ["REQUEST_CHANGES", undefined, ["correctness", "ambiguity"]]);
+  assert.equal(r3.ledger.filter((/** @type {any} */ e) => e.round === 3).length, 2);
+  assert.ok(r3.notes.some((/** @type {any} */ n) => n.round === 3 && n.source === "codex" && /^\[ops\] log level/.test(n.text)));
+  const sec = reviewed(s, [review("codex", "REQUEST_CHANGES", [["security", "token logged"], ["scope", "too wide"]])]);
+  assert.deepEqual([sec.results[0].verdict, sec.results[0].criticalIssues.map((/** @type {any} */ c) => c.category)], ["REQUEST_CHANGES", ["security"]]);
+  assert.equal(r3.demoted.length, 2);
+});
+
+test("SR2: an approval with only other-category blockers converges, and the evidence and report say how many were moved", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const r2 = reviewed(s, [review("codex", "APPROVE", [["ops", "rename the flag"]])]);
+  assert.equal(loop.effectiveVerdict(r2.results[0]), "APPROVE");
+  const done = loop.submitAdjudication(r2, { verdict: "APPROVE", decisions: [] });
+  assert.equal(done.status, "converged");
+  const out = /** @type {any} */ (loop.finalize(done));
+  assert.deepEqual(out.evidence.strict, { fromRound: 2, demoted: 1 });
+  assert.match(out.finalReport, /Stop rule \(from round 2 only correctness and security block\): 1 blocker\(s\) in other categories recorded as notes/);
+});
+
+test("SR3: a closing condition and an earlier blocker raised again keep blocking whatever their category; a REJECT stays a REJECT", () => {
+  let s = start({ strictFrom: 2, maxRounds: 2 });
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]]), review("gemini", "REQUEST_CHANGES", [["correctness", "x"]])]);
+  assert.equal(s.closing, true);
+  const r2 = reviewed(s, [review("codex", "APPROVE", [["ops", "CONDITION: add the rollback before prod"], ["ops", "R1-1: still open because the script is missing"]]), review("gemini", "REJECT", [["scope", "wrong project"]])]);
+  assert.deepEqual(r2.results[0].criticalIssues.map((/** @type {any} */ c) => [c.category, !!c.condition]), [["ops", true], ["ops", false]]);
+  assert.equal(r2.results[0].verdict, "APPROVE");
+  assert.deepEqual([r2.results[1].verdict, r2.results[1].criticalIssues.length], ["REJECT", 0]);
+});
+
+test("SR4: without strictFrom, or below 2, nothing is moved and the evidence has no stop-rule entry", () => {
+  for (const over of [{}, { strictFrom: 0 }, { strictFrom: 1 }]) {
+    let s = start({ ...over, maxRounds: 5 });
+    s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "a"]])]);
+    s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "b"]])]);
+    assert.doesNotMatch(loop.prepareRound(s).peerPrompt, /only a correctness or security blocker blocks/);
+    const r3 = reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "c"]])]);
+    assert.equal(r3.results[0].criticalIssues.length, 1, JSON.stringify(over));
+    assert.equal(/** @type {any} */ (loop.finalize({ ...r3, status: "unresolved" })).evidence.strict, undefined);
+  }
+});
+
+test("SR5: a voice giving its first verdict after the rule starts still blocks on any category, and a moved blocker shows in the voice's notes", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const r2 = reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "log level"]], ["keep the flag"]), review("gemini", "REQUEST_CHANGES", [["scope", "too wide"]])]);
+  assert.deepEqual(r2.results[0].notes, ["keep the flag", "[ops] log level (a blocker in another category; from round 2 only correctness and security block)"]);
+  assert.equal(r2.results[0].verdict, "APPROVE");
+  assert.deepEqual([r2.results[1].verdict, r2.results[1].criticalIssues.map((/** @type {any} */ c) => c.category)], ["REQUEST_CHANGES", ["scope"]]);
+});
+
+test("SR6: dispatch_peers shows the voice's original verdict word when the stop rule turned it into an approval", async () => {
+  const replies = ["VERDICT: REQUEST_CHANGES\n- [ops] no rollback in deploy.sh", "VERDICT: REQUEST_CHANGES\n- [ops] the log level in deploy.sh"];
+  let n = 0;
+  const cfg = config(5);
+  const srv = buildServer({ providers: [peer("codex", () => replies[n++])], getConfig: () => ({ ...cfg, consensus: { ...cfg.consensus, strictFromRound: 2 } }) });
+  const init = await step(srv, { action: "init", prompt: "PLAN", decision: "d", bar: "b" });
+  const sid = init.sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "VERDICT: APPROVE" });
+  const d1 = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: d1.opinions[0].criticalIssues[0].id, source: "codex", category: "ops", description: "x", action: "accept" }] });
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "PLAN v2", diffSummary: "rollback" });
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "VERDICT: APPROVE" });
+  const d2 = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.deepEqual([d2.opinions[0].verdict, d2.opinions[0].demotedFrom, d2.opinions[0].criticalIssues.length], ["APPROVE", "REQUEST_CHANGES", 0], JSON.stringify(d2.opinions[0]));
+  assert.match(d2.opinions[0].notes.join("\n"), /\[ops\] the log level/);
+  const done = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
+  assert.equal(done.converged, true, JSON.stringify(done).slice(0, 400));
+  assert.deepEqual(done.evidence.strict, { fromRound: 2, demoted: 1 });
+});

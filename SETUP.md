@@ -740,7 +740,11 @@ ms, default `1800000` = 30 min) sets the time budget of a loop; when spent, the 
 before the next round and returns UNRESOLVED with `stopReason: "budget-exhausted"`. A call
 still running when the budget ends is cut and reported as a timeout. The `consensus` tool
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
-reviewers take, not the time Claude spends between rounds. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
+reviewers take, not the time Claude spends between rounds. `consensus.strictFromRound`
+(integer, default `3`) is the stop rule of `/consensus`: from that round on only correctness
+and security blockers block, and any other blocker is recorded as a note; a reviewer's
+closing condition, or an earlier blocker it says is still open, keeps blocking. `0` turns it
+off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
 Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.5
 reader checks the plan or diff before round 1, in about 1–3 minutes; ask for Fable to use

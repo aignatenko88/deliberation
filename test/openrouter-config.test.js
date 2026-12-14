@@ -402,7 +402,7 @@ test("C11: malformed JSON => ok=false with parse error, no throw", () => {
 test("CB1: missing consensus block defaults arbiter to 'auto', no warnings", () => {
   const { ok, resolved } = validateConfig(base());
   assert.equal(ok, true);
-  assert.deepEqual(resolved.consensus, { arbiter: "auto", arbiterDefaulted: true, blindVote: false, maxWallMs: 1800000, quorumFloor: 2 });
+  assert.deepEqual(resolved.consensus, { arbiter: "auto", arbiterDefaulted: true, blindVote: false, maxWallMs: 1800000, quorumFloor: 2, strictFromRound: 3 });
   assert.deepEqual(resolved.consensusWarnings, []);
 });
 
@@ -449,6 +449,16 @@ test("CB1f: a consensus.maxRounds above the cap (50) is clamped + warned, not dr
   const { resolved } = validateConfig(c);
   assert.equal(resolved.consensus.maxRounds, 50);
   assert.ok(resolved.consensusWarnings.some((/** @type {string} */ w) => /exceeds the cap 50/.test(w)));
+});
+
+test("CB1g: consensus.strictFromRound takes 0 or 2 and up; 1 and other values fall back to 3 with a warning", () => {
+  for (const [given, want, warned] of [[0, 0, false], [2, 2, false], [7, 7, false], [1, 3, true], [-1, 3, true], [2.5, 3, true], ["3", 3, true]]) {
+    const c = base();
+    c.consensus = { strictFromRound: given };
+    const { resolved } = validateConfig(c);
+    assert.equal(resolved.consensus.strictFromRound, want, JSON.stringify(given));
+    assert.equal(resolved.consensusWarnings.some((/** @type {string} */ w) => /strictFromRound must be 0 \(off\) or an integer >= 2/.test(w)), warned, JSON.stringify(given));
+  }
 });
 
 test("CB2: arbiter 'host' is accepted verbatim", () => {
@@ -599,7 +609,7 @@ test("CB-QF3: invalid consensus.quorumFloor falls back to 2 + a warning", () => 
 
 test("CB7: omitted openrouter block still carries consensus default auto", () => {
   const { resolved } = validateConfig({ version: 1 });
-  assert.deepEqual(resolved.consensus, { arbiter: "auto", arbiterDefaulted: true, blindVote: false, maxWallMs: 1800000, quorumFloor: 2 });
+  assert.deepEqual(resolved.consensus, { arbiter: "auto", arbiterDefaulted: true, blindVote: false, maxWallMs: 1800000, quorumFloor: 2, strictFromRound: 3 });
   assert.deepEqual(resolved.consensusWarnings, []);
 });
 
@@ -607,7 +617,7 @@ test("CB8: missing config file => disabled openrouter + consensus default auto",
   const reader = makeConfigReader(path.join(os.tmpdir(), "definitely-absent-cdg-cb.json"));
   const r = reader.get();
   assert.equal(r.ok, true);
-  assert.deepEqual(r.resolved.consensus, { arbiter: "auto", arbiterDefaulted: true, blindVote: false, maxWallMs: 1800000, quorumFloor: 2 });
+  assert.deepEqual(r.resolved.consensus, { arbiter: "auto", arbiterDefaulted: true, blindVote: false, maxWallMs: 1800000, quorumFloor: 2, strictFromRound: 3 });
 });
 
 // --- sessions block ----------------------------------------------------------

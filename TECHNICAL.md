@@ -240,6 +240,19 @@ mismatch counts as a response and blocks agreement.
   rounds, including the current one until dispatch,
   capped at the remaining reviewer budget. An early closing round is the last one.
   With no time samples for a voice or no rounds left, `leftMs` is `null`.
+- **Stop rule.** From round `consensus.strictFromRound` on (default 3; `0` turns it off,
+  `1` is refused so round 1 always collects), only `correctness` and `security` blockers
+  block in a `consensus-step` run. The peer prompt says so. Unlike the late-blocker
+  sentence this is a filter: `addOpinions` records a blocker in any other category as a
+  note marked with its category, gives it no ledger id, and counts it in `demoted`. A
+  `REQUEST_CHANGES` whose every blocker was moved counts as `APPROVE` and carries
+  `demotedFrom`; a `REJECT` stays a rejection. A closing-round `CONDITION:` line and a
+  blocker that names an earlier id (`R1-2: still open ...`) keep blocking whatever their
+  category, and so does every blocker of a voice giving its first verdict in the run. A
+  moved blocker is added to that opinion's `notes`, and `dispatch_peers` shows
+  `demotedFrom` on an opinion whose verdict was turned into an approval.
+  `evidence.strict` (`{ fromRound, demoted }`) and a line of the final report say
+  how many blockers were moved. The `consensus` tool does not apply the rule.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.

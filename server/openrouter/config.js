@@ -29,6 +29,7 @@ const MAX_ROUNDS_CAP = 50;
 // WITH a warning (unlike maxRounds which omits when invalid, here we always emit).
 const DEFAULT_CONSENSUS_MAX_WALL_MS = 1800000;
 const DEFAULT_CONSENSUS_QUORUM_FLOOR = 2;
+const DEFAULT_CONSENSUS_STRICT_FROM_ROUND = 3;
 // sessions block defaults (opt-in store; default OFF).
 const DEFAULT_SESSIONS_MAX_RECORDS = 200;
 const DEFAULT_SESSIONS_MAX_AGE_DAYS = 30;
@@ -700,7 +701,7 @@ function resolveConsensus(rawConsensus, models) {
     // The user DID set consensus (just malformed) -> degrade to auto but treat as
     // explicit (arbiterDefaulted:false), so host auto-detect does not override it.
     warnings.push(`consensus must be an object (got ${JSON.stringify(rawConsensus)}); using "${DEFAULT_ARBITER}"`);
-    return { consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: false, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR }, warnings };
+    return { consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: false, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR, strictFromRound: DEFAULT_CONSENSUS_STRICT_FROM_ROUND }, warnings };
   }
   const block = isObject(rawConsensus) ? rawConsensus : {};
 
@@ -755,13 +756,24 @@ function resolveConsensus(rawConsensus, models) {
     }
   }
 
+  // strictFromRound: from this round of a consensus-step run only correctness and security
+  // blockers block; 0 turns the rule off. Round 1 always collects every blocker.
+  let strictFromRound = DEFAULT_CONSENSUS_STRICT_FROM_ROUND;
+  if (block.strictFromRound !== undefined) {
+    if (Number.isInteger(block.strictFromRound) && (block.strictFromRound === 0 || block.strictFromRound >= 2)) {
+      strictFromRound = block.strictFromRound;
+    } else {
+      warnings.push(`consensus.strictFromRound must be 0 (off) or an integer >= 2 (got ${JSON.stringify(block.strictFromRound)}); using ${DEFAULT_CONSENSUS_STRICT_FROM_ROUND}`);
+    }
+  }
+
   // arbiterDefaulted=true ONLY when the user did not set an arbiter at all, so the
   // server can pick host (under Claude Code) vs auto (elsewhere). An explicit but
   // invalid arbiter degrades to auto with arbiterDefaulted=false (the user did choose).
   const wrap = (/** @type {any} */ arbiter, /** @type {boolean} */ arbiterDefaulted) => ({
     consensus: maxRounds === undefined
-      ? { arbiter, arbiterDefaulted, blindVote, maxWallMs, quorumFloor }
-      : { arbiter, arbiterDefaulted, blindVote, maxRounds, maxWallMs, quorumFloor },
+      ? { arbiter, arbiterDefaulted, blindVote, maxWallMs, quorumFloor, strictFromRound }
+      : { arbiter, arbiterDefaulted, blindVote, maxRounds, maxWallMs, quorumFloor, strictFromRound },
     warnings,
   });
 
@@ -816,7 +828,7 @@ function makeConfigReader(filePath, env = process.env) {
             providers: {},
             openrouter: validateConfig({}, env).resolved.openrouter,
             pricing: {},
-            consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: true, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR },
+            consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: true, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR, strictFromRound: DEFAULT_CONSENSUS_STRICT_FROM_ROUND },
             orientation: resolveOrientation(undefined),
             sessions: { persist: false, maxRecords: DEFAULT_SESSIONS_MAX_RECORDS, maxAgeDays: DEFAULT_SESSIONS_MAX_AGE_DAYS, captureText: false },
             dashboard: { enabled: false, capture: DEFAULT_DASHBOARD_CAPTURE, showPII: false, port: DEFAULT_DASHBOARD_PORT, maxRuns: DEFAULT_DASHBOARD_MAX_RUNS, maxAgeDays: DEFAULT_DASHBOARD_MAX_AGE_DAYS },
