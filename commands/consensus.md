@@ -127,7 +127,7 @@ re-implement any of that here.
       `bedrock:<id>` or `openrouter:<alias>` record). GPT is available when one of them is
       in `providers`; a step 3 that ended without a login rules out only `codex` and
       `codex:<id>`. Pick exactly ONE by how hard the task is:
-      - **Complex -> the most capable GPT model** (`gpt-6.2-astra` in the default panel,
+      - **Complex -> the most capable GPT model** (`gpt-6.3-astra` in the default panel,
         the built-in `codex` voice): architecture or design tradeoffs, security or auth,
         data migrations, infrastructure or production changes, concurrency, a plan with
         steps that are hard to undo, a diff over about 300 lines or 5 files, or any case
@@ -146,7 +146,7 @@ re-implement any of that here.
    Pass the choice as `voices: ["<name>"]` on `init`. For the whole panel, send no `voices`.
    Print the choice with its model and a reason of a few words:
    ```
-   /consensus: panel = Claude + codex (gpt-6.2-astra) - complex: data migration
+   /consensus: panel = Claude + codex (gpt-6.3-astra) - complex: data migration
    ```
 5. **Frame the decision.** A reviewer that is asked to "review the plan" finds new points
    in every round and never approves. Before `init`, write three short texts:

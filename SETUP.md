@@ -122,7 +122,7 @@ Minimal example:
   "version": 1,
   "providers": {
     "defaults": { "timeout": 600000 },
-    "codex":  { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high" },
+    "codex":  { "enabled": true, "model": "gpt-6.3-astra", "reasoningEffort": "high" },
     "gemini": { "enabled": true, "transport": "auto", "apiModel": "gemini-flash-latest", "model": "auto-gemini-3" },
     "grok":   { "enabled": true, "apiKeyEnv": "XAI_API_KEY", "model": "grok-4.6", "reasoningEffort": "high" },
     "openrouter": {
@@ -297,7 +297,7 @@ demo on them:
     "codex": { "enabled": false }
   },
   "models": {
-    "astra": { "provider": "bedrock", "model": "global.openai.gpt-6.2-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true },
+    "astra": { "provider": "bedrock", "model": "global.openai.gpt-6.3-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true },
     "sol": { "provider": "bedrock", "model": "global.openai.gpt-6.2-sol", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true }
   }
 }
@@ -311,9 +311,10 @@ demo on them:
   installed and only lacks a login keeps the call and starts its device login.
 - **Advisory only.** A Bedrock voice sees the prompt and the attached files. It does not
   read the repository on its own as `codex exec` does, so attach the files a review is about.
-- **Model IDs.** On this endpoint GPT-6.2 runs only through cross-Region inference profiles.
-  `global.openai.gpt-6.2-*` may process a request in any Region worldwide.
-  `us.openai.gpt-6.2-*` keeps it inside the US geography and answers only on an endpoint
+- **Model IDs.** Both records name cross-Region inference profiles; on this endpoint GPT-6.2
+  runs only through them.
+  `global.openai.gpt-*` may process a request in any Region worldwide.
+  `us.openai.gpt-*` keeps it inside the US geography and answers only on an endpoint
   in a US or Canada Region; change the two `model` values and `region` when the data must
   stay there.
 - **Effort.** `low`, `medium`, `high`, `xhigh` or `max`. `none` omits the field, so the model
@@ -525,11 +526,13 @@ falling back. A malformed value is ignored with one stderr warning at startup. T
 startup; reasoning effort can also be overridden per call or tuned for debates via `consensusReasoningEffort`.
 
 ```json
-"codex": { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high" }
+"codex": { "enabled": true, "model": "gpt-6.3-astra", "reasoningEffort": "high" }
 ```
 
 Pin both. An unpinned call runs the CLI's own default model at that model's default effort,
 which `codex` sets to `low` for its current models, and both change when the CLI updates.
+`gpt-6.3-astra` is in the Codex CLI's model catalog from version 0.177.3 (`codex debug models`
+lists the ids your login offers); update an older CLI with `codex update`.
 
 ### More GPT voices on one Codex login
 
@@ -540,7 +543,7 @@ A model record with `provider: "codex"` is one more GPT voice. It runs through t
 ```json
 {
   "providers": {
-    "codex": { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high" }
+    "codex": { "enabled": true, "model": "gpt-6.3-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high" }
   },
   "models": {
     "sol": { "provider": "codex", "model": "gpt-6.2-sol", "reasoningEffort": "high", "consensusReasoningEffort": "high", "askAll": true, "consensus": true }
@@ -549,7 +552,7 @@ A model record with `provider: "codex"` is one more GPT voice. It runs through t
 ```
 
 This is the panel that `init`, `/deliberation:setup` and `config/config.default.json` write:
-the built-in voice `codex` on `gpt-6.2-astra` and the record `codex:sol` on `gpt-6.2-sol`.
+the built-in voice `codex` on `gpt-6.3-astra` and the record `codex:sol` on `gpt-6.2-sol`.
 All three turn Gemini, Grok and OpenRouter off, so a key or a CLI login that happens to be on
 the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to seat one.
 
