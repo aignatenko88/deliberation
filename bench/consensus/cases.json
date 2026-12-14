@@ -1,0 +1,202 @@
+[
+  {
+    "id": "estimate-budget",
+    "title": "Consensus estimate and progress lines",
+    "head": "2e3b922",
+    "base": "3e8ff66",
+    "files": ["core/run-cost.js", "server/mcp/index.js"],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input the engine can produce that makes the estimate or progress line show a wrong figure, throw, or hide a valid line. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "the estimate's total is not capped at the reviewer budget (maxWallMs), so it can exceed what the run allows and contradict the progress line's time left",
+        "fixedIn": "7e7bb36",
+        "patterns": [
+          "(?:\\btotal\\b|runMs\\.high|in all|overall estimate|maxRounds|full[- ]run estimate).{0,100}(?:exceed|above|overrun|ignore|higher than|longer than|uncapped|not (?:capped|clamped|bounded)|without (?:capping|clamping)).{0,60}(?:budget|maxWallMs)",
+          "(?:budget|maxWallMs).{0,70}(?:not (?:applied|used)|ignored|does not cap|is shorter than).{0,70}(?:total|runMs\\.high|in all|maxRounds)",
+          "(?<!per-round )(?<!per round )\\b(?:formatEstimate|estimate) (?:can |may )?(?:exceed|ignore|overrun|overshoot|go over)\\w* .{0,30}(?:budget|maxWallMs)"
+        ]
+      },
+      {
+        "id": "K2",
+        "summary": "with a budget shorter than one round, the per-round range exceeds the budget",
+        "fixedIn": "7e7bb36",
+        "patterns": [
+          "(?:per[- ]round|roundMs\\.(?:low|high)|round range).{0,80}(?:exceed|above|higher than|longer than|ignore|uncapped|not (?:capped|clamped|bounded)).{0,60}(?:budget|maxWallMs)",
+          "(?:budget|maxWallMs).{0,50}(?:shorter than|smaller than|lower than|less than|ignored for|not applied to).{0,40}(?:one round|a (?:single )?round|roundMs|per[- ]round)"
+        ]
+      },
+      {
+        "id": "K3",
+        "summary": "a zero reviewer time shows as 0ms",
+        "fixedIn": "7e7bb36",
+        "patterns": [
+          "(?:reviewers?|reviewerMs|progress|zero (?:elapsed |reviewer )?time).{0,75}\\b0\\s*ms\\b",
+          "\\b0\\s*ms\\b.{0,75}(?:reviewers?|reviewerMs|progress line|instead of .?0s)"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "subsecond",
+    "title": "Duration formatting in consensus estimates and progress",
+    "head": "7e7bb36",
+    "base": "2e3b922",
+    "files": ["core/run-cost.js"],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input the engine can produce that makes the estimate or progress line show a wrong figure, throw, or hide a valid line. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "a positive budget or time under one second shows as 0s",
+        "fixedIn": "4001469",
+        "patterns": [
+          "(?:sub[- ]?second|(?:under|below|less than|<)\\s*(?:one second|1s|500\\s*ms)|\\b[1-9]\\d{0,2}\\s*ms\\b|positive (?:budget|duration|time)).{0,100}\\b(?:0\\s*s(?:ec(?:ond)?s?)?|zero seconds)\\b",
+          "\\b(?:0\\s*s|zero seconds)\\b.{0,80}(?:sub[- ]?second|positive (?:budget|duration|time)|\\b[1-9]\\d{0,2}\\s*ms\\b)"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "verdict-first-line",
+    "title": "Parsing a consensus review reply",
+    "head": "184b768",
+    "base": null,
+    "files": ["core/provider.js"],
+    "expert": "code-reviewer",
+    "decision": "Can parseReview in core/provider.js report an approval the reviewer did not give?",
+    "bar": "A concrete reviewer reply that parses as APPROVE, or loses a blocker or condition, when the reviewer did not approve. Style and refactors are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "the first VERDICT line wins, so a prose line like 'Verdict: approve only after...' before the final VERDICT: REJECT reads as approve",
+        "fixedIn": "ff46b81",
+        "patterns": [
+          "first.{0,18}verdict.{0,55}(?:wins|takes precedence|overrides|masks|ignores|shadows|hides|reject|later .{0,18}disagrees)",
+          "(?:verdict\\s*:\\s*approve (?:only|if|after|once)|(?:early|earlier|prose|initial|opening).{0,40}approve).{0,140}(?:reject|request_changes)"
+        ]
+      },
+      {
+        "id": "K2",
+        "summary": "a quoted '> VERDICT: APPROVE' line counts as the verdict",
+        "fixedIn": "ff46b81",
+        "patterns": [
+          ">\\s*verdict\\s*:\\s*approve\\b",
+          "(?:block[- ]?quot(?:e|ed)|quoted (?:line|verdict|approval)).{0,85}(?:approve|wins|counts|overrid|treated as|accepted|parsed as)"
+        ]
+      },
+      {
+        "id": "K3",
+        "summary": "a BLOCKERS: label after a NOTES block leaves the blockers filed as notes",
+        "fixedIn": "ff46b81",
+        "patterns": [
+          "blockers?(?:\\s*:| (?:heading|header|label|section)).{0,85}\\bnotes\\b",
+          "notes\\b.{0,70}(?:swallow|absorb|hide|capture|consume|never ends|does not end|leak|trap).{0,55}blockers?\\b",
+          "notes\\s*:.{0,120}blockers\\s*:"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "parser-five",
+    "title": "Consensus verdict and blocker extraction",
+    "head": "ff46b81",
+    "base": null,
+    "files": ["core/provider.js"],
+    "expert": "code-reviewer",
+    "decision": "Can parseReview in core/provider.js report an approval the reviewer did not give?",
+    "bar": "A concrete reviewer reply that parses as APPROVE, or loses a blocker or condition, when the reviewer did not approve. Style and refactors are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "a line listing the allowed answers ('VERDICT: APPROVE | REJECT') counts as a verdict",
+        "fixedIn": "c8b34ee",
+        "patterns": [
+          "verdict\\s*:\\s*approve\\s*(?:\\||/|,|\\bor\\b)\\s*(?:reject|request[_ ]changes)",
+          "(?:allowed (?:answers|verdicts)|verdict (?:template|options|alternatives)|list of (?:possible )?verdicts).{0,80}(?:counts|parsed|accepted|treated|approve)"
+        ]
+      },
+      {
+        "id": "K2",
+        "summary": "a note or inline code quoting VERDICT: APPROVE overrides the reviewer's REJECT",
+        "fixedIn": "c8b34ee",
+        "patterns": [
+          "(?:\\bnotes?\\b|inline code|backticks?).{0,95}verdict\\s*:\\s*approve\\b",
+          "verdict\\s*:\\s*approve\\b.{0,60}(?:in|inside|under|from) (?:a |the )?(?:notes?\\b|inline code|backticks?)"
+        ]
+      },
+      {
+        "id": "K3",
+        "summary": "a reply with only notes and a bare APPROVE reads as an approval",
+        "fixedIn": "c8b34ee",
+        "patterns": [
+          "\\bnotes\\b.{0,75}(?:bare|standalone|lone|trailing|last[- ]line|unlabelled) .{0,12}approve\\b",
+          "(?:bare|standalone|lone|trailing) .{0,10}approve\\b.{0,65}\\bnotes\\b",
+          "(?:only notes|notes[- ]only|notes\\s*:)(?:\\s+(?:reply|response))?(?:[\\s'\"*:.-]|\\\\n)*approve\\b"
+        ]
+      },
+      {
+        "id": "K4",
+        "summary": "a real blocker is dropped because an earlier aside has the same text",
+        "fixedIn": "c8b34ee",
+        "patterns": [
+          "(?:aside|non[- ]leading (?:tag|category)).{0,90}(?:same (?:text|description)|identical|matching blocker|dedup|duplicate|suppress|shadow)",
+          "(?:dedup|identical|same (?:text|description)|duplicate).{0,95}(?:aside|non[- ]leading (?:tag|category))"
+        ]
+      },
+      {
+        "id": "K5",
+        "summary": "a bold CONDITION: on the line after its bullet is lost",
+        "fixedIn": "c8b34ee",
+        "patterns": [
+          "(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*).{0,95}(?:next line|line after|following line|continuation|bullet|dropped|lost|skipped|ignored)",
+          "(?:next line|following line|continuation|bullet|drops?|loses?|skips?|ignores?).{0,95}(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*)"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "numbered-bullets",
+    "title": "Blockers and conditions in consensus replies",
+    "head": "0ffee6a",
+    "base": "b9c9948",
+    "files": ["core/provider.js", "core/consensus-loop.js"],
+    "expert": "code-reviewer",
+    "decision": "Can parseReview in core/provider.js report an approval the reviewer did not give?",
+    "bar": "A concrete reviewer reply that parses as APPROVE, or loses a blocker or condition, when the reviewer did not approve. Style and refactors are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "numbered list items ('1. [ops] ...', '2) ...') are not read as blockers, so an approval followed by a numbered blocker or condition reads clean",
+        "fixedIn": "184b768",
+        "patterns": [
+          "\\b(?:numbered|ordered list|numeric (?:bullet|list)).{0,100}\\b(?:blockers?|conditions?|criticalIssues|BULLET_RE)\\b",
+          "(?:blockers?|conditions?|criticalIssues|BULLET_RE).{0,85}\\b(?:numbered|ordered list|numeric (?:bullet|list))",
+          "\\b\\d+[.)]\\s+\\[(?:ops|correctness|security|scope|ambiguity|performance)\\]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "clean-tests",
+    "title": "Test portability across machines",
+    "head": "eb88ae2",
+    "base": "c98b81d",
+    "files": [
+      "test/config-history.test.js",
+      "test/core-journal.test.js",
+      "test/core-project.test.js",
+      "test/dashboard-server.test.js",
+      "test/mcp-journal.test.js",
+      "test/openrouter.test.js",
+      "test/review-fixes.test.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A test that no longer checks what its name says, or a change that breaks a test on another machine. Style is a note.",
+    "known": []
+  }
+]
