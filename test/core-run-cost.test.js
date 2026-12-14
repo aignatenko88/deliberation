@@ -272,6 +272,18 @@ test("formatProgress shows no reviewer time yet as whole seconds, never in milli
   assert.match(cost.formatProgress(cost.progressOf({ ...start, spent: { rounds: 0, reviewerMs: 0, hostMs: 700 } })), /Claude 1s/);
 });
 
+test("a positive budget under one second never shows as 0s", () => {
+  const samples = cost.newSamples();
+  cost.addSample(samples, "codex", "a", { ms: 2000, usage: { totalTokens: 1000 } });
+  const warm = { ...cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples, maxRounds: 1 }), budgetMs: 249 };
+  assert.match(cost.formatEstimate(warm), /· 1s per round · ≤ 1s in all \(budget\) · /);
+  const cold = { ...cost.estimateRun({ voices: [{ source: "codex", model: "b" }], samples, maxRounds: 1 }), budgetMs: 249 };
+  assert.match(cost.formatEstimate(cold), /stops after 1s of reviewer time/);
+  const progress = cost.progressOf({ round: 1, maxRounds: 1, closing: true, status: "await_peers", spent: { rounds: 0, reviewerMs: 0, hostMs: 0 }, budgetMs: 249, roundMs: warm.roundMs, ledger: [] });
+  assert.equal(progress.leftMs?.high, 249);
+  assert.match(cost.formatProgress(progress), /reviewers 0s of 1s · no blockers yet · ≤ 1s left$/);
+});
+
 test("formatProgress counts the ledger across rounds and includes only the remaining fan-outs", () => {
   const progress = cost.progressOf({
     ...start, round: 2, status: "await_adjudication", budgetMs: 1800000, roundMs: { low: 41000, high: 190000 },

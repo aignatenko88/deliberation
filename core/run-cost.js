@@ -259,7 +259,7 @@ const validRange = (r) => r === null || (count(r.low) !== null && count(r.high) 
 const validLabel = (s) => typeof s === "string" && s.trim().length > 0 && !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(s);
 
 /** @param {number} ms */
-const duration = (ms) => (ms < 1000 ? `${Math.round(ms / 1000)}s` : formatDuration(ms).replace(/ 00s$/, "").replace(/h 00m$/, "h"));
+const duration = (ms) => (ms < 1000 ? (ms > 0 ? "1s" : "0s") : formatDuration(ms).replace(/ 00s$/, "").replace(/h 00m$/, "h"));
 const LINE_LIMIT = 160;
 
 /** @param {ReturnType<typeof estimateRun> & {budgetMs:number|null}} estimate */

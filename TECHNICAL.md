@@ -222,7 +222,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   and a printable `progressLine`, including on terminal replies. `progress` gives `round`,
   `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`, `blockers` and `leftMs`.
   The ledger counts all blockers `raised` in this run, including the arbiter's own, split
-  into `accepted` (shown as fixed), `dismissed`, `deferred`, `conditions` and `pending`
+  into `accepted`, `dismissed`, `deferred`, `conditions` and `pending`
   (no ruling). The run uses the per-round range from `init` or, if unavailable, the
   first complete range from its fan-outs. `leftMs` spans one round to all remaining
   rounds, including the current one until dispatch,
