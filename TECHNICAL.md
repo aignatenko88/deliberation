@@ -1677,7 +1677,8 @@ It is empty by default: Deliberation ships no prices and looks none up.
     `null` when no call has one.
   - Cost in `estimate`: a voice's range spans its calls on record that reported input and
     output, whatever its other calls reported; the run's range sums the voices that have
-    one, and a voice without one says why in `unpriced`.
+    one, and a voice without one says why in `unpriced`. `costCents` is the run's range in
+    whole cents, rounded once from the exact cost; the estimate line prints it.
   - `spent`: `voices[]` has one entry per voice and model. Answers that report another
     model get an entry and a price of their own; a failed call is counted with the voice's
     last answer, or under the model it reports while the voice has not answered, and

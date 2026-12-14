@@ -772,7 +772,7 @@ test("CS-TC1: init returns an estimate without figures before any voice has answ
   const srv = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 40 }]), metered("grok", "gem-x", [{ ms: 70 }])], getConfig: () => priced({ consensus: { maxRounds: 3, maxWallMs: 60000 } }) });
   const init = await step(srv, { action: "init", prompt: "ship it" }, 1400);
   assert.deepEqual(init.estimate, {
-    rounds: 3, roundMs: null, runMs: null, costUsd: null, budgetMs: 60000,
+    rounds: 3, roundMs: null, runMs: null, costUsd: null, costCents: null, budgetMs: 60000,
     voices: [{ source: "codex", model: "gpt-x", ...NO_CALLS }, { source: "grok", model: "gem-x", ...NO_CALLS }],
   });
   // No budget in the config: none in the estimate; the round limit is the engine's default.
@@ -827,7 +827,7 @@ test("CS-TC2: dispatch_peers and the closing reply return the totals of the run;
   cfg.pricing = PRICING;
   const next = await step(srv, { action: "init", prompt: "another" }, 1418);
   assert.deepEqual(next.estimate, {
-    rounds: 4, roundMs: { low: 30, high: 70 }, runMs: { low: 30, high: 280 }, costUsd: { low: 0.0064, high: 0.0256 }, budgetMs: null,
+    rounds: 4, roundMs: { low: 30, high: 70 }, runMs: { low: 30, high: 280 }, costUsd: { low: 0.0064, high: 0.0256 }, costCents: { low: 1, high: 3 }, budgetMs: null,
     voices: [
       { source: "codex", model: "gpt-x", calls: 2, ms: { low: 20, high: 40 }, tokens: { low: 500, high: 900 }, costUsd: null, unpriced: "no-split" },
       { source: "grok", model: "gem-x", calls: 2, ms: { low: 30, high: 70 }, tokens: { low: 1500, high: 1500 }, costUsd: { low: 0.0064, high: 0.0064 } },

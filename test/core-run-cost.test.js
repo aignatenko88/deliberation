@@ -118,7 +118,7 @@ test("RC4b: addSamples keeps the calls of a fan-out that answered", () => {
 
 test("RC5: estimateRun has no figures before a voice has answered once", () => {
   const e = cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples: cost.newSamples(), pricing: { a: PRICE }, maxRounds: 5 });
-  assert.deepEqual(e, { rounds: 5, roundMs: null, runMs: null, costUsd: null, voices: [{ source: "codex", model: "a", calls: 0, ms: null, tokens: null, costUsd: null, unpriced: "no-calls" }] });
+  assert.deepEqual(e, { rounds: 5, roundMs: null, runMs: null, costUsd: null, costCents: null, voices: [{ source: "codex", model: "a", calls: 0, ms: null, tokens: null, costUsd: null, unpriced: "no-calls" }] });
   assert.equal(cost.estimateRun({ voices: [], samples: cost.newSamples(), maxRounds: 5 }).roundMs, null);
 });
 
@@ -734,4 +734,13 @@ test("malformed inputs return a single safe line", () => {
     assert.deepEqual(cost.formatProgressLines(/** @type {any} */ (bad)), ["Consensus review: progress not available."]);
   }
   assert.deepEqual(cost.formatEstimateLines(/** @type {any} */ (null)), ["Consensus review: estimate not available."]);
+});
+
+test("RC24: the estimate line rounds the exact cost to cents once, not the cost already rounded to a hundredth of a cent", () => {
+  for (const [promptTokens, line] of /** @type {[number, string][]} */ ([[1004960, "$1.00–$1.00"], [4950, "$0.00–$0.00"], [1005000, "$1.01–$1.01"]])) {
+    const samples = cost.newSamples();
+    cost.addSample(samples, "codex", "gpt-x", { ms: 1000, usage: { promptTokens, completionTokens: 0 } });
+    const estimate = cost.estimateRun({ voices: [{ source: "codex", model: "gpt-x" }], samples, pricing: { "gpt-x": { inputPerMTok: 1, outputPerMTok: 4 } }, maxRounds: 1 });
+    assert.ok(cost.formatEstimate({ ...estimate, budgetMs: null }).endsWith(`Cost: about ${line}.`), `${promptTokens} tokens`);
+  }
 });
