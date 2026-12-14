@@ -241,6 +241,12 @@ test("FBP10: a line is a verdict line by its raw text, so one that only quotes a
   assert.deepEqual(above.criticalIssues, [{ category: "ambiguity", description: "the fix" }]);
   const heading = parse(["VERDICT: REQUEST_CHANGES", "- [ops]", "Verdict:"]);
   assert.deepEqual(heading.criticalIssues, []);
+  // An underscore before the token: only the sentinel form reads this line as a verdict line.
+  const sentinel = parse(["**VERDICT: _REQUEST_CHANGES until fixed_** [ops]", "1. See [bug] missing input validation"]);
+  assert.equal(sentinel.verdict, "REQUEST_CHANGES");
+  assert.deepEqual(sentinel.criticalIssues, [{ category: "ambiguity", description: "missing input validation" }]);
+  const stop = parse(["VERDICT: REQUEST_CHANGES", "- [ops]", "Verdict: _APPROVE once the test is in_"]);
+  assert.deepEqual(stop.criticalIssues, []);
 });
 
 test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
