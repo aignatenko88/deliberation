@@ -332,6 +332,7 @@ test("MJ18: run_start records the calling project from the tool's cwd, else the 
 test("MJ19: consensus-step init records the project from its cwd", async () => {
   const { journal, events } = setup();
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "delib-mj-cs-")));
+  fs.mkdirSync(path.join(repo, ".git"));
   const srv = buildServer({ providers: [fakeProvider("codex")], getConfig: () => config, journal });
   await callTool(srv, "consensus-step", { action: "init", prompt: "plan", cwd: repo });
   const start = events().find((e) => e.kind === "run_start");
