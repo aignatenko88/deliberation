@@ -157,7 +157,8 @@ test("runner drives one round per checkout, saves raw results and prints all unm
     return review(cwd);
   };
   const opts = options(["--cases", "subsecond,parser-five", "--runs", "2", "--voice", "codex", "--out", out]);
-  const table = await runBenchmark({ server, worktree, ...opts });
+  const { table, failed } = await runBenchmark({ server, worktree, ...opts });
+  assert.equal(failed, 0);
   const results = JSON.parse(fs.readFileSync(out, "utf8"));
   assert.deepEqual(results.map(r => [r.id, r.run]), [["subsecond", 1], ["subsecond", 2], ["parser-five", 1], ["parser-five", 2]]);
   assert.equal(new Set(requests.map(r => r.cwd)).size, 4);
@@ -197,7 +198,7 @@ test("runner drives one round per checkout, saves raw results and prints all unm
   assert.ok(table.endsWith(other));
 });
 
-test("a provider error is not a score and still removes the checkout", async t => {
+test("a provider error is recorded without a score, the run goes on and the checkout is removed", async t => {
   const server = stubServer(() => ({ isError: true, message: "private detail", errorKind: "auth", retryable: false }));
   const out = path.join(tempDir(t), "out.json");
   const c = cases[1];
@@ -214,12 +215,92 @@ test("a provider error is not a score and still removes the checkout", async t =
     assert.equal(fs.readFileSync(path.join(cwd, ".review/bench.diff"), "utf8"), "diff content");
     return review(cwd);
   }, fakeGit);
-  await assert.rejects(runBenchmark({ ...options(["--cases", c.id]), out, server, worktree }), /^Error: No successful reviewer response for subsecond\.$/);
+  const { table, failed } = await runBenchmark({ ...options(["--cases", c.id, "--runs", "2"]), out, server, worktree });
+  assert.equal(failed, 2);
   const cwd = operations[0][3];
-  assert.deepEqual(operations, [
+  assert.deepEqual(operations.slice(0, 3), [
     ["worktree", "add", "--detach", cwd, c.head],
     ["diff", c.base, c.head],
     ["worktree", "remove", "--force", cwd],
   ]);
-  assert.ok(!fs.existsSync(cwd) && !fs.existsSync(out));
+  assert.equal(operations.length, 6);
+  assert.ok(!fs.existsSync(cwd) && !fs.existsSync(operations[3][3]));
+  const results = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.deepEqual(results.map(r => [r.id, r.run, r.error, "score" in r]), [
+    ["subsecond", 1, "No successful reviewer response for subsecond.", false],
+    ["subsecond", 2, "No successful reviewer response for subsecond.", false],
+  ]);
+  assert.ok(table.includes("| subsecond | 1 | ERROR | — | — | — | — |"));
+  assert.ok(table.includes("### Runs without a reviewer response"));
+  assert.ok(!JSON.stringify(results).includes("private detail") && !table.includes("private detail"));
+});
+
+test("a failure other than a missing reviewer response still stops the run", async t => {
+  const server = stubServer(() => ({ text: "VERDICT: APPROVE" }));
+  const out = path.join(tempDir(t), "out.json");
+  const worktree = () => { throw new Error("disk full"); };
+  await assert.rejects(runBenchmark({ ...options(["--cases", "subsecond"]), out, server, worktree }), /^Error: disk full$/);
+});
+
+function privateCase(head, base, extra = {}) {
+  return {
+    id: "private-one", title: "A private change", head, base, files: ["app.sh"], expert: "code-reviewer",
+    decision: "Is this change safe to merge as it is?", bar: "A concrete defect.",
+    known: [{ id: "K1", summary: "scored by hand" }], ...extra,
+  };
+}
+
+test("a case file and --repo run cases from another repository, and bugs without patterns are left for hand scoring", async t => {
+  const repo = tempDir(t);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  git("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(repo, "app.sh"), "echo one\n");
+  git("add", "app.sh");
+  git("commit", "-q", "-m", "one");
+  const base = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(repo, "app.sh"), "echo two\n");
+  git("commit", "-q", "-am", "two");
+  const head = git("rev-parse", "HEAD");
+  const file = path.join(tempDir(t), "cases.json");
+  fs.writeFileSync(file, JSON.stringify([privateCase(head, base)]));
+  const seen = [];
+  const server = stubServer(req => {
+    seen.push(fs.readFileSync(path.join(req.cwd, ".review/bench.diff"), "utf8"), fs.readFileSync(path.join(req.cwd, "app.sh"), "utf8"));
+    return { text: "VERDICT: REQUEST_CHANGES\n- [correctness] The script prints the wrong word." };
+  });
+  const out = path.join(tempDir(t), "out.json");
+  const opts = options(["--cases-file", file, "--repo", repo, "--out", out]);
+  assert.equal(opts.repo, path.resolve(repo));
+  const { table, failed } = await runBenchmark({ server, ...opts });
+  assert.equal(failed, 0);
+  assert.ok(seen[0].includes("-echo one") && seen[0].includes("+echo two"));
+  assert.equal(seen[1], "echo two\n");
+  const [result] = JSON.parse(fs.readFileSync(out, "utf8"));
+  assert.deepEqual(result.score, { caught: [], missed: [], other: ["The script prints the wrong word."], unscored: ["K1"] });
+  assert.ok(table.includes("| private-one | 1 | REQUEST_CHANGES | 0/0 +1 by hand | 1 |"));
+  assert.equal(git("worktree", "list").split("\n").length, 1);
+});
+
+test("a case file must be valid and --repo must be a directory", t => {
+  const dir = tempDir(t);
+  const write = (name, value) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+    return file;
+  };
+  const good = privateCase("abc", null);
+  const { id, ...noId } = good;
+  for (const file of [
+    write("bad.json", "{"),
+    write("object.json", { cases: [good] }),
+    write("no-id.json", [noId]),
+    write("dupe.json", [good, good]),
+    write("bad-files.json", [{ ...good, files: "app.sh" }]),
+    write("no-known.json", [{ ...good, known: undefined }]),
+  ]) {
+    assert.throws(() => options(["--cases-file", file]), /case/i);
+  }
+  assert.deepEqual(options(["--cases-file", write("ok.json", [good])]).selected, [good]);
+  assert.throws(() => options(["--repo", path.join(dir, "missing")]), /--repo/);
+  assert.throws(() => options(["--repo", write("plain.txt", "x")]), /--repo/);
 });

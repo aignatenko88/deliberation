@@ -8,16 +8,34 @@ const { parseArgs } = require("node:util");
 const { makeRuntime, buildServer } = require("../../server/mcp/index.js");
 const { scrubSecrets } = require("../../core/sessions.js");
 const { score } = require("./score.js");
-const cases = require("./cases.json");
+const bundledCases = require("./cases.json");
 
 const diffPath = ".review/bench.diff";
+const ownRepo = path.resolve(__dirname, "../..");
 class BenchError extends Error {}
+class ReviewerError extends BenchError {}
 
-function runGit(...args) {
-  return execFileSync("git", args, { cwd: path.resolve(__dirname, "../.."), stdio: ["ignore", "pipe", "ignore"] });
+function gitIn(repo) {
+  return (...args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "ignore"] });
 }
 
-async function withWorktree({ head, base }, review, git = runGit) {
+function loadCases(file) {
+  let list;
+  try {
+    list = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    throw new BenchError("Could not read the case file as JSON.");
+  }
+  const valid = Array.isArray(list) && list.every(c => c && typeof c.id === "string" && typeof c.head === "string"
+    && (c.base == null || typeof c.base === "string") && Array.isArray(c.files) && c.files.every(f => typeof f === "string")
+    && ["title", "decision", "bar", "expert"].every(k => typeof c[k] === "string") && Array.isArray(c.known));
+  if (!valid || new Set(list.map(c => c.id)).size !== list.length) {
+    throw new BenchError("Each case needs a unique id, head, files, title, decision, bar, expert and a known array.");
+  }
+  return list;
+}
+
+async function withWorktree({ head, base }, review, git = gitIn(ownRepo)) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "consensus-"));
   try {
     git("worktree", "add", "--detach", cwd, head);
@@ -61,7 +79,7 @@ async function reviewRound(server, caseDef, voice, cwd) {
   const { opinions, spent } = await step(server, 3, "dispatch_peers", { sessionId });
   const opinion = opinions?.[0];
   if (opinions?.length !== 1 || opinion.source !== voice || opinion.isError) {
-    throw new BenchError(`No successful reviewer response for ${caseDef.id}.`);
+    throw new ReviewerError(`No successful reviewer response for ${caseDef.id}.`);
   }
   const usage = spent.voices.find(v => v.source === voice);
   return {
@@ -80,34 +98,51 @@ function report(results) {
     "| --- | ---: | --- | --- | ---: | ---: | ---: |",
   ];
   const triage = [];
-  for (const { id, run, verdict, wallMs, tokens, score: { caught, missed, other } } of results) {
+  const errors = [];
+  for (const { id, run, verdict, wallMs, tokens, error, score: result } of results) {
+    if (error) {
+      lines.push(`| ${id} | ${run} | ERROR | — | — | — | — |`);
+      errors.push(`- ${id}, run ${run} — ${error}`);
+      continue;
+    }
+    const { caught, missed, other, unscored = [] } = result;
     const ids = caught.length ? ` (${caught.join(", ")})` : "";
-    lines.push(`| ${id} | ${run} | ${verdict ?? "—"} | ${caught.length}/${caught.length + missed.length}${ids} | ${other.length} | ${wallMs} | ${tokens?.total ?? "—"} |`);
+    const byHand = unscored.length ? ` +${unscored.length} by hand` : "";
+    lines.push(`| ${id} | ${run} | ${verdict ?? "—"} | ${caught.length}/${caught.length + missed.length}${ids}${byHand} | ${other.length} | ${wallMs} | ${tokens?.total ?? "—"} |`);
     for (const description of other) triage.push(`- ${id}, run ${run} — ${description}`);
   }
+  if (errors.length) lines.push("", "### Runs without a reviewer response", "", ...errors);
   if (triage.length) lines.push("", "### Other blockers for triage", "", ...triage);
   return lines.join("\n");
 }
 
-async function runBenchmark({ server, selected, voice, runs, out, worktree = withWorktree }) {
+async function runBenchmark({ server, selected, voice, runs, out, repo = ownRepo, worktree = (c, review) => withWorktree(c, review, gitIn(repo)) }) {
   const results = [];
   fs.mkdirSync(path.dirname(out), { recursive: true });
   for (const caseDef of selected) {
     for (let run = 1; run <= runs; run++) {
-      const review = await worktree(caseDef, cwd => reviewRound(server, caseDef, voice, cwd));
       const { id, head, base } = caseDef;
-      results.push({ id, head, base, run, ...review, score: score(caseDef, review.criticalIssues) });
+      try {
+        const review = await worktree(caseDef, cwd => reviewRound(server, caseDef, voice, cwd));
+        results.push({ id, head, base, run, ...review, score: score(caseDef, review.criticalIssues) });
+      } catch (error) {
+        if (!(error instanceof ReviewerError)) throw error;
+        results.push({ id, head, base, run, error: error.message });
+      }
       fs.writeFileSync(out, JSON.stringify(results, null, 2) + "\n", { mode: 0o600 });
     }
   }
-  return report(results);
+  return { table: report(results), failed: results.filter(r => r.error).length };
 }
 
 function options(args) {
   const string = { type: "string" };
-  const { values } = parseArgs({ args, options: { cases: string, runs: string, voice: string, out: string } });
+  const { values } = parseArgs({ args, options: { cases: string, runs: string, voice: string, out: string, "cases-file": string, repo: string } });
   const runs = Number(values.runs ?? 1);
   const voice = values.voice ?? "codex";
+  const cases = values["cases-file"] === undefined ? bundledCases : loadCases(values["cases-file"]);
+  const repo = values.repo === undefined ? ownRepo : path.resolve(values.repo);
+  if (!fs.statSync(repo, { throwIfNoEntry: false })?.isDirectory()) throw new BenchError("The --repo path is not a directory.");
   const selected = values.cases === undefined ? cases : values.cases.split(",").map(id => cases.find(c => c.id === id.trim()));
   if (selected.includes(undefined) || new Set(selected).size !== selected.length) {
     throw new BenchError("Select each case ID once and use --runs to repeat cases.");
@@ -117,13 +152,15 @@ function options(args) {
   }
   const stamp = new Date().toISOString().replace(/:/g, "-");
   const out = values.out ?? path.join(__dirname, "results", stamp + ".json");
-  return { selected, runs, voice, out };
+  return { selected, runs, voice, out, repo };
 }
 
 async function main() {
   const opts = options(process.argv.slice(2));
   const server = buildServer(makeRuntime());
-  console.log(await runBenchmark({ server, ...opts }));
+  const { table, failed } = await runBenchmark({ server, ...opts });
+  console.log(table);
+  if (failed) process.exitCode = 1;
 }
 
 if (require.main === module) {
