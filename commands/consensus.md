@@ -94,11 +94,11 @@ $ARGUMENTS
 7. **Pre-review with a fresh reader, only when the user asks.** Run this step only when
    the user asked for it ("fresh reader", "pre-review", "fresh Fable read") on a plan
    or diff and the host can start a subagent without this conversation. Otherwise skip
-   it without a line: it adds 15–25 minutes. Also skip on a follow-up whose earlier run had one.
+   it without a line: it adds 5–10 minutes. Also skip on a follow-up whose earlier run had one.
 
    Before starting, print this line (substitute "diff" for "plan" on a diff).
    ```
-   Before round 1: a fresh Claude Fable 5.2 reader checks the plan first (usually 15–25 minutes)…
+   Before round 1: a fresh Claude Fable 5.2 reader checks the plan first (usually 5–10 minutes)…
    ```
    Start ONE fresh reader with the Agent tool's `model: "fable"`. It is not a vote and
    replaces no round. Only if the host cannot start Fable, start it on your own model
