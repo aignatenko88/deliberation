@@ -269,49 +269,121 @@ function verdictLine(ln) {
   return line;
 }
 
+/** @param {string} tail */
+function qualifiedApproval(tail) {
+  return QUALIFIER_RE.test(tail.replace(/\([^()]*\)/g, (m) => (STRONG_QUALIFIER_RE.test(m) ? m : "")));
+}
+
+// A withdrawn vote still separates lists, and withdrawing APPROVE does not withdraw its condition.
+const VOTE_BOUNDARY_RE = /^[#*_`\s]*(?:(?:my|final)\s+[*_\s]*)?verdict\b[^a-z0-9_]*(?:(?:not|cannot)\s+[*`~]*)?(_*)(APPROVE|REJECT|REQUEST[_\s]CHANGES)\1\b/i;
+
+/** @param {string} plain */
+function conflictsWithApproval(plain) {
+  return NEGATION_END_RE.test(plain)
+    || /\b(?:not|cannot)\s+approve\b/i.test(plain)
+    || /^(?:(?:not|cannot)\s+)?(?:reject|request[_\s]changes)\b/i.test(plain)
+    || (/\bverdict\b/i.test(plain) && /\b(?:reject|request[_\s]changes)\b/i.test(plain));
+}
+
+/** @param {string} text @param {boolean} decision */
+function reviewLines(text, decision) {
+  const lines = [];
+  let fence = "";
+  let ambiguous = false;
+  let hiddenContext = false;
+  let votePresent = false;
+  /** @type {Set<string>} */ const quotedIssues = new Set();
+  for (const ln of safeString(text).split(/\r?\n/)) {
+    const mark = ln.match(FENCE_RE)?.[1];
+    if (mark) {
+      if (!fence) fence = mark;
+      else if (mark === fence) fence = "";
+      continue;
+    }
+    if (decision) {
+      // A quotation cannot supply a vote or an issue. Evidence of hidden dissent can veto agreement.
+      const t = ln.replace(/^\s*(?:>\s*)+/, "").trim();
+      const hidden = fence || QUOTED_RE.test(ln);
+      const tag = hidden && BULLET_RE.test(t) && tagOf(t);
+      if (tag) quotedIssues.add(tag.description);
+      if (hidden && !fence && NOTE_BULLET_RE.test(t)) continue;
+      const plain = t.replace(MD_EMPHASIS, "").trim();
+      if (/\b(?:approve|reject|request[_ ]changes)\b/i.test(plain)) votePresent = true;
+      if (conflictsWithApproval(plain)) ambiguous = true;
+      if (hidden && t) {
+        hiddenContext = true;
+        // Hiding a blockers heading must not move the following visible list into NOTES.
+        if (BLOCKERS_HEAD_RE.test(t)) lines.push(t);
+        const vote = t.match(VOTE_BOUNDARY_RE);
+        if (tag || NOTE_BULLET_RE.test(t) || CONDITION_TEXT_RE.test(plain)
+          || (vote && qualifiedApproval(t.slice(vote[0].length)))) ambiguous = true;
+      }
+    }
+    if (fence || (decision && QUOTED_RE.test(ln))) continue;
+    if (decision && /^\s+\S/.test(ln)) {
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    }
+    lines.push(ln);
+  }
+  return { lines, ambiguous, hiddenContext, quotedIssues, votePresent };
+}
+
 /**
  * Parse a consensus REVIEW reply into a verdict + categorized critical issues.
  * Best-effort and NEVER throws. Line-based (no regex backtracking on large input).
- *
- * In decision mode, NOTES and NEEDS are separate from the blocker list. A
- * qualification applies only to the winning verdict, after resolving conflicts.
  * @param {string} text
  * @param {{notes?:boolean}} [opts]
  * @returns {ParsedReview}
  */
 function parseReview(text, opts) {
-  const raw = safeString(text);
-  // Drop fenced code blocks so a reviewer's quoted/fenced example cannot hijack
-  // the verdict.
-  const lines = [];
-  let inFence = false;
-  for (const ln of raw.split(/\r?\n/)) {
-    if (FENCE_RE.test(ln)) { inFence = !inFence; continue; }
-    if (!inFence) lines.push(ln);
-  }
-  const { body, verdictLines, first, notes, needs } = splitSections(lines);
-  const { verdict, index, end } = resolveVerdict(verdictLines);
-  const { issues, asides } = opts?.notes
-    ? resolveIssues(body, { verdict, first: first < 0 ? index : first })
+  const decision = !!opts?.notes;
+  const { lines, ambiguous, hiddenContext, quotedIssues, votePresent } = reviewLines(text, decision);
+  const { body, verdictLines, first, notes, needs } = splitSections(lines, decision);
+  const { verdict, index, end, heading } = resolveVerdict(verdictLines);
+  const { issues, asides } = decision
+    ? resolveIssues(body, { verdict, quotedIssues, votePresent, first: first < 0 ? index : first })
     : resolveIssues(lines);
-  const tail = verdict === "APPROVE" && end !== undefined ? body[index].trim().slice(end).trim() : "";
-  const qualified = QUALIFIER_RE.test(tail.replace(/\([^()]*\)/g, (m) => (STRONG_QUALIFIER_RE.test(m) ? m : "")));
-  if (qualified) issues.unshift({ category: REVIEW_FALLBACK_CATEGORY, description: tail });
+  const suffix = verdict === "APPROVE" && end !== undefined ? body[index].trim().slice(end) : "";
+  const tail = (decision ? suffix.replace(/^[*_`]+/, "") : suffix).trim();
+  /** @type {Set<string>} */ const qualifications = new Set();
+  if (qualifiedApproval(tail)) qualifications.add(tail);
+  // Preserve other qualifications on dissent and before accepting an otherwise clean approval.
+  if (decision && (verdict !== "APPROVE" || !issues.length)) {
+    for (const line of body) {
+      const match = line.match(VOTE_BOUNDARY_RE);
+      if (match?.[2].toUpperCase() !== "APPROVE") continue;
+      const rest = line.slice(match[0].length).replace(/^[*_`~]+/, "").trim();
+      if (qualifiedApproval(rest)) qualifications.add(rest);
+    }
+  }
+  /** @type {ReviewCriticalIssue[]} */
+  const qualifiers = [...qualifications].map((description) => ({ category: REVIEW_FALLBACK_CATEGORY, description }));
+  let result = verdict;
+  if (verdict === "APPROVE" && qualifications.size) result = "REQUEST_CHANGES";
+  if (decision && result === "APPROVE" && !issues.length) {
+    if (ambiguous || (hiddenContext && body.some((line) => tagOf(line)?.description === ""))) result = null;
+    if (end === undefined) {
+      const standalone = lines.filter((line) => line.trim()).length === 1;
+      const headed = heading !== undefined && heading === verdictLines.findIndex((line) => line.trim());
+      if (hiddenContext || (!standalone && !headed)) result = null;
+    }
+  }
   return {
-    verdict: qualified ? "REQUEST_CHANGES" : verdict,
-    criticalIssues: issues,
-    ...(opts?.notes && { notes: notes.concat(asides).slice(0, MAX_NOTES), needs }),
+    verdict: result,
+    criticalIssues: [...qualifiers, ...issues],
+    ...(decision && { notes: notes.concat(asides).slice(0, MAX_NOTES), needs }),
   };
 }
 
-const NOTES_RE = /^[#*_`\s]*notes\s*:?[*_`\s]*$/i;
-const NEEDS_RE = /^[#*_`\s]*needs\s*:?[*_`\s]*$/i;
-const BLOCKERS_HEAD_RE = /^[#*_`\s]*(?:conditions|blockers?|blocking(?:\s+issues)?|critical\s+issues|must[-\s]fix)\s*:?[*_`\s]*$/i;
+const NOTES_RE = /^[#*_`\s]*notes[*_`\s]*:?[*_`\s]*$/i;
+const NEEDS_RE = /^[#*_`\s]*needs[*_`\s]*:?[*_`\s]*$/i;
+const BLOCKERS_HEAD_RE = /^[#*_`\s]*(?:conditions|blockers?|blocking(?:\s+issues)?|critical\s+issues|must[-\s]fix)[*_`\s]*(?::[*_`\s]*)?$/i;
 const NOTE_BULLET_RE = /^(?:[-*+•]|\d+[.)])\s+/;
 const MAX_NOTES = 20;
 const MAX_NOTE_CHARS = 500;
 const MAX_NEEDS = 10;
 const MAX_NEED_CHARS = 300;
+const CONDITIONAL_BULLET_RE = /^(?:only\s+(?:if|after)|unless|until|pending|missing|must\s+fix)\b/i;
 const BLOCKER_PREFIX_RE = /^(?:[-*+•]|\d+[.)])\s*blocker:/i;
 // A bullet whose first bracket run ends in a known category: `- [ops] ...`, `- [P0] [security] ...`.
 const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_`\s]*){0,3}?\[\s*(?:security|correctness|scope|ambiguity|performance|ops)\s*\]/i;
@@ -374,12 +446,12 @@ function tagOf(trimmed) {
 
 /**
  * Split a reply into the lines that may carry blockers, its NOTES block and its NEEDS block.
- * A block runs from its heading line to the next verdict line, heading or blockers label, so a bullet under
- * it is never read as a blocker, whatever brackets it holds.
+ * Explicit blocking language can also end a section.
  * @param {string[]} lines
+ * @param {boolean} decision
  * @returns {{body:string[], verdictLines:string[], first:number, notes:string[], needs:string[]}}
  */
-function splitSections(lines) {
+function splitSections(lines, decision) {
   /** @type {string[]} */ const body = [];
   /** @type {string[]} */ const verdictLines = [];
   /** @type {string[]} */ const notes = [];
@@ -387,6 +459,7 @@ function splitSections(lines) {
   /** @type {("notes"|"needs"|null)} */ let section = null;
   let first = -1;
   let previousNegation = false;
+  let pendingTag = false;
   for (const ln of lines) {
     const t = ln.trim();
     if (NOTES_RE.test(t) || NEEDS_RE.test(t)) {
@@ -402,11 +475,21 @@ function splitSections(lines) {
     const sentinel = SENTINEL_RE.test(v);
     if (section) {
       const verdict = !NOTE_BULLET_RE.test(t) && VERDICT_LEAD_RE.test(v) && (sentinel || VERDICT_WORD_RE.test(v) || VERDICT_RE.test(v));
-      if (verdict || HEADING_RE.test(t) || BLOCKERS_HEAD_RE.test(t)) section = null;
+      const item = t.replace(NOTE_BULLET_RE, "").replace(BOLD_CONDITION_RE, "$1");
+      const tag = tagOf(t);
+      const description = tag?.description ?? item;
+      const detached = pendingTag && t && !NOTE_BULLET_RE.test(t);
+      const blocker = BLOCKER_PREFIX_RE.test(t) || CONDITION_TEXT_RE.test(description) || CONDITIONAL_BULLET_RE.test(item) || detached;
+      if (verdict || HEADING_RE.test(t) || BLOCKERS_HEAD_RE.test(t) || (decision && blocker)) section = null;
+      if (t) pendingTag = false;
     }
     if (!section) {
-      if (t) previousNegation = NEGATION_END_RE.test(t);
-      if (first < 0 && (sentinel || (VERDICT_LEAD_RE.test(v) && VERDICT_RE.test(v)))) first = body.length;
+      if (t) {
+        previousNegation = NEGATION_END_RE.test(t);
+        pendingTag = decision && LEAD_TAG_RE.test(t) && tagOf(t)?.description === "";
+      }
+      const boundary = decision && t.match(VOTE_BOUNDARY_RE);
+      if (first < 0 && (sentinel || boundary || (VERDICT_LEAD_RE.test(v) && keyword))) first = body.length;
       body.push(ln);
       verdictLines.push(v);
       continue;
@@ -446,7 +529,7 @@ function sentinelVerdict(lines) {
 
 /**
  * @param {string[]} lines
- * @returns {{verdict:ParsedReview["verdict"], index:number, end?:number}}
+ * @returns {{verdict:ParsedReview["verdict"], index:number, end?:number, heading?:number}}
  */
 function resolveVerdict(lines) {
   const sentinel = sentinelVerdict(lines);
@@ -461,7 +544,7 @@ function resolveVerdict(lines) {
     for (let j = i + 1; j < lines.length && j <= i + 3; j++) {
       const t = lines[j].replace(MD_EMPHASIS, "").trim();
       if (!t) continue;
-      if (TOKEN_LINE_RE.test(t)) return { verdict: normVerdict(t), index: j };
+      if (TOKEN_LINE_RE.test(t)) return { verdict: normVerdict(t), index: j, heading: i };
       break; // first non-empty line under the heading was not a token -> stop
     }
   }
@@ -476,11 +559,14 @@ function resolveVerdict(lines) {
 
 /**
  * @param {string[]} lines
- * @param {{ first:number, verdict:ParsedReview["verdict"] }} [decision]
+ * @param {{ first:number, verdict:ParsedReview["verdict"], quotedIssues:Set<string>, votePresent:boolean }} [decision]
  */
 function resolveIssues(lines, decision) {
   const first = decision?.first ?? -1;
   const approval = first >= 0 && decision?.verdict === "APPROVE";
+  const finalTags = approval && lines.some((line, i) => i > first && LEAD_TAG_RE.test(line.trim()));
+  const emptyTag = decision && (decision.quotedIssues.has("") ||
+    lines.some((line) => /\][*_`]*$/.test(line.trim()) && LEAD_TAG_RE.test(line.trim()) && tagOf(line)?.description === ""));
   /** @type {Map<string, ReviewCriticalIssue>} */ const before = new Map();
   /** @type {Map<string, ReviewCriticalIssue>} */ const after = new Map();
   /** @type {string[]} */ const asides = [];
@@ -490,12 +576,17 @@ function resolveIssues(lines, decision) {
   for (let i = 0; i < lines.length; i++) {
     const at = i;
     const trimmed = lines[i].trim();
-    if (!BULLET_RE.test(trimmed)) continue;
-    const tag = tagOf(trimmed);
+    const item = descriptionText(trimmed.replace(NOTE_BULLET_RE, ""));
+    const orphan = emptyTag && trimmed && !BULLET_RE.test(trimmed)
+      && !TOKEN_LINE_RE.test(trimmed.replace(MD_EMPHASIS, "")) && !isVerdictLine(trimmed)
+      && !HEADING_RE.test(trimmed) && !BLOCKERS_HEAD_RE.test(trimmed);
+    const explicit = decision && !isVerdictLine(trimmed) && (CONDITION_TEXT_RE.test(item)
+      || ((first >= 0 || decision.votePresent) && NOTE_BULLET_RE.test(trimmed)));
+    const tag = BULLET_RE.test(trimmed) ? tagOf(trimmed) : null;
+    if (!orphan && !explicit && !tag) continue;
     const inList = first >= 0 && at > first;
-    if (!tag && !(inList && /^[-*+•]\s+/.test(trimmed))) continue;
     let category = tag?.category ?? REVIEW_FALLBACK_CATEGORY;
-    let description = tag?.description ?? descriptionText(trimmed.replace(NOTE_BULLET_RE, ""));
+    let description = tag?.description ?? item;
     let borrowed = false;
     let shared = false;
     if (!description && i + 1 < lines.length) {
@@ -523,6 +614,7 @@ function resolveIssues(lines, decision) {
       shared = tagsOnly || (BOLD_CONDITION_RE.test(lines[j].trim()) && !!tagOf(nt));
       if (!shared) i = j;
     }
+    if (!tag && NUMBERED_RE.test(trimmed) && /^(?:looks (?:fine|good)|nothing to add)[.!]?$/i.test(description)) continue;
     if (!description || ARTIFACT_RE.test(description) || (!tag && NOTHING_RE.test(description.trim()))) continue;
     const indent = lines[at].length - lines[at].trimStart().length;
     while (!shared && i + 1 < lines.length) {
@@ -530,6 +622,11 @@ function resolveIssues(lines, decision) {
       const t = next.trim();
       if (!t || next.length - next.trimStart().length <= indent || NOTE_BULLET_RE.test(t)
         || HEADING_RE.test(t) || BLOCKERS_HEAD_RE.test(t) || isVerdictLine(t) || LEAD_TAG_RE.test(t) || LEAD_CAT_RE.test(t)) break;
+      if (decision && CONDITION_TEXT_RE.test(t)) {
+        if (t !== description || t.replace(CONDITION_TEXT_RE, "").trim()) break;
+        i++;
+        continue;
+      }
       description += " " + t;
       i++;
     }
@@ -538,11 +635,13 @@ function resolveIssues(lines, decision) {
       category = REVIEW_FALLBACK_CATEGORY;
       // The closing round recognizes conditions by prefix alone. Keep the label ahead of an empty marker.
       const label = tag ? trimmed.replace(NOTE_BULLET_RE, "") : trimmed;
-      description = tag && !tag.description ? label + " " + description : label;
+      if (!tag && CONDITION_TEXT_RE.test(label)) description = "[ambiguity] " + label;
+      else description = tag && !tag.description ? label + " " + description : label;
     }
     const key = category + "\0" + (decision ? description : description.replace(/\s+/g, " ").toLowerCase());
-    if (approval && !inList && !LEAD_CAT_RE.test(trimmed) && !BLOCKER_PREFIX_RE.test(trimmed)
-      && !(condition && LEAD_TAG_RE.test(trimmed))) {
+    const aside = tag && !LEAD_CAT_RE.test(trimmed) && !BLOCKER_PREFIX_RE.test(trimmed)
+      && !(LEAD_TAG_RE.test(trimmed) && (condition || !finalTags));
+    if (approval && !inList && aside && !decision?.quotedIssues.has(description)) {
       if (before.has(key) || seenAsides.has(key)) continue;
       seenAsides.add(key);
       asides.push(`[${category}] ${description.length <= MAX_NOTE_CHARS ? description : `${description.slice(0, MAX_NOTE_CHARS)}...`}`);
@@ -556,7 +655,16 @@ function resolveIssues(lines, decision) {
     const target = inList ? after : before;
     if (!target.has(key)) target.set(key, { category, description });
   }
-  if (replaces && !(approval && directList)) return { issues: [...after.values()], asides: [] };
+  const approvalList = decision && first >= 0 && (approval || lines[first].match(VOTE_BOUNDARY_RE)?.[2].toUpperCase() === "APPROVE");
+  // A continuous list split by a dissent, or repeated across it, is not a separate draft.
+  const prev = lines[first - 1]?.trim();
+  const splitList = !approvalList && prev && LEAD_CAT_RE.test(prev) && lines.slice(first + 1).every((line) => {
+    const t = line.trim();
+    return !t || isVerdictLine(t) || BLOCKERS_HEAD_RE.test(t)
+      || (LEAD_CAT_RE.test(t) && NUMBERED_RE.test(prev) === NUMBERED_RE.test(t));
+  });
+  const repeated = [...before.keys()].some((key) => after.has(key));
+  if (replaces && !splitList && !repeated && !(approvalList && directList)) return { issues: [...after.values()], asides: [] };
   for (const [key, issue] of after) before.set(key, issue);
   return { issues: [...before.values()], asides: replaces ? [] : asides };
 }
