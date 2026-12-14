@@ -187,3 +187,28 @@ test("RP-N1: a numbered list item is a bullet, so an issue in it is not lost", (
   assert.deepEqual(r.criticalIssues.map((c) => c.category), ["security", "ops"]);
   assert.deepEqual(parseReview("VERDICT: APPROVE\n1. looks fine\n1.5 [ops] a version, not a list item").criticalIssues, []);
 });
+
+test("RP-SV1: a prose 'Verdict: approve ...' line before the final VERDICT: REJECT does not win", () => {
+  const r = parseReview("Verdict: approve only after the rollback step is tested.\n\nThe rollback is not tested.\n\nVERDICT: REJECT");
+  assert.equal(r.verdict, "REJECT");
+});
+
+test("RP-SV2: a quoted earlier verdict line does not override the reviewer's own", () => {
+  const text = "In round 1 I answered:\n> VERDICT: APPROVE\nI withdraw that.\n\nVERDICT: REJECT";
+  assert.equal(parseReview(text).verdict, "REJECT");
+  assert.equal(parseReview(text, { notes: true }).verdict, "REJECT");
+  assert.equal(parseReview("> VERDICT: APPROVE").verdict, "APPROVE");
+});
+
+test("RP-SV3: verdict lines that disagree read as the strictest, wherever they sit", () => {
+  assert.equal(parseReview("Verdict: APPROVE is not possible yet.\n\nVERDICT: REQUEST_CHANGES").verdict, "REQUEST_CHANGES");
+  assert.equal(parseReview("VERDICT: REJECT\nStep 4 loses data.\nVerdict: approve after the fixes above").verdict, "REJECT");
+  assert.equal(parseReview("VERDICT: APPROVE\nLooks good.\nVerdict: APPROVE").verdict, "APPROVE");
+});
+
+test("RP-SV4: a BLOCKERS label ends a NOTES block, so its bullets stay blockers", () => {
+  const r = parseReview("VERDICT: APPROVE\nNOTES:\n- minor wording\nBLOCKERS:\n- [correctness] step 4 deletes data before the copy is verified", { notes: true });
+  assert.equal(r.criticalIssues.length, 1);
+  assert.equal(r.criticalIssues[0].category, "correctness");
+  assert.deepEqual(r.notes, ["minor wording"]);
+});
