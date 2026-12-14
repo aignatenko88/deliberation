@@ -114,8 +114,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
   still asks for every blocker, and a voice that answers for the first time after
-  others have (a GPT login approved after round 1) gets a note saying so at the head
-  of its prompt, and `firstLook: true` on its opinion. A follow-up run and a closing
+  others have (a GPT login approved after round 1) gets a note saying so in its
+  prompt, before the round's shared text, and `firstLook: true` on its opinion. A follow-up run and a closing
   round have no such note.
 - **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
   line per blocker, `- [category] description -> outcome`, without ids: a later run

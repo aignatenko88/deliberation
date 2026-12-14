@@ -47,7 +47,7 @@
  * @property {string}  [threadId]
  * @property {boolean} [retain]  false: a multi-turn provider keeps no conversation for this call (consensus-step peers)
  * @property {string}  [fileBlindNote]  put first in the prompt of a voice that cannot read the repo; removed before the provider call
- * @property {Record<string,string>} [voiceNotes]  per voice name, a note put first in that voice's prompt; removed before the provider call
+ * @property {Record<string,string>} [voiceNotes]  per voice name, a note put before the prompt text of that voice; removed before the provider call
  * @property {string}  [expert]
  * @property {string}  [model]
  * @property {string}  [preset]
