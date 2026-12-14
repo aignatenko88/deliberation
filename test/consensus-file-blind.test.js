@@ -215,6 +215,15 @@ test("FBP7: a numbered line under a category-only line is its description, and s
   assert.deepEqual(format.criticalIssues.map((c) => c.category), ["security"], "a category bullet after the verdict still replaces the earlier ones");
 });
 
+test("FBP8: the list after the verdict starts at the line the verdict is read from, not at a quoted one", () => {
+  const quoted = parse(["VERDICT: APPROVE", "- [bug] typo in the name", "`VERDICT: APPROVE` is the line a reply ends with."]);
+  assert.equal(quoted.verdict, "APPROVE");
+  assert.deepEqual(quoted.criticalIssues, [{ category: "ambiguity", description: "typo in the name" }]);
+  const template = parse(["- [bug] an early remark", "VERDICT: APPROVE", "1. [ops] no rollback step", "VERDICT: APPROVE | REQUEST_CHANGES | REJECT"]);
+  assert.deepEqual(template.criticalIssues, [{ category: "ops", description: "no rollback step" }]);
+  assert.deepEqual(template.notes, []);
+});
+
 test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
   let s = loop.initConsensusLoop({ plan: "p", quorumFloor: 1, maxRounds: 1, frame: { decision: "d", bar: "b" } });
   const { peerPrompt, blindPrompt } = loop.prepareRound(s);
