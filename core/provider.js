@@ -523,7 +523,9 @@ function resolveIssues(lines, asides, asideEnd = lines.length, onIssue) {
         if (isVerdictLine(nt)) break;                    // verdict line -> stop
         description = nt.replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
         borrowed = numbered;
-        if (!tagsOnly) i = j;                            // the line is used up: it is not a bullet of its own
+        // A numbered line taken as the text is used up. Any other line is no bullet, except a bold CONDITION line
+        // with a tag, which is still read as a bullet of its own.
+        if (numbered && !tagsOnly) i = j;
         break;                                           // take the first usable continuation line
       }
     }

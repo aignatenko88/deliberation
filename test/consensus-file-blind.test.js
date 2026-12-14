@@ -224,6 +224,16 @@ test("FBP8: the list after the verdict starts at the line the verdict is read fr
   assert.deepEqual(template.notes, []);
 });
 
+test("FBP9: a bold CONDITION line with a tag is the text of the heading above it and still a bullet of its own", () => {
+  const both = parse(["VERDICT: APPROVE", "- [ops]", "**CONDITION:** [security]", "Rotate the leaked token before deployment"]);
+  assert.deepEqual(both.criticalIssues, [
+    { category: "ops", description: "CONDITION: [security]" },
+    { category: "security", description: "Rotate the leaked token before deployment" },
+  ]);
+  const text = parse(["VERDICT: APPROVE", "- [ops]", "**CONDITION:** rotate the token before merge"]);
+  assert.deepEqual(text.criticalIssues, [{ category: "ops", description: "CONDITION: rotate the token before merge" }]);
+});
+
 test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
   let s = loop.initConsensusLoop({ plan: "p", quorumFloor: 1, maxRounds: 1, frame: { decision: "d", bar: "b" } });
   const { peerPrompt, blindPrompt } = loop.prepareRound(s);
