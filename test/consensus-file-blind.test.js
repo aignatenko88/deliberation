@@ -222,6 +222,11 @@ test("FBP8: the list after the verdict starts at the line the verdict is read fr
   const template = parse(["- [bug] an early remark", "VERDICT: APPROVE", "1. [ops] no rollback step", "VERDICT: APPROVE | REQUEST_CHANGES | REJECT"]);
   assert.deepEqual(template.criticalIssues, [{ category: "ops", description: "no rollback step" }]);
   assert.deepEqual(template.notes, []);
+  const two = parse(["- [security] Tokens are logged", "Verdict: approve only after the backup", "1. [ops] CONDITION: Back up before deploying", "VERDICT: APPROVE"]);
+  assert.deepEqual(two.criticalIssues, [
+    { category: "security", description: "Tokens are logged" },
+    { category: "ops", description: "CONDITION: Back up before deploying" },
+  ]);
 });
 
 test("FBP9: a bold CONDITION line with a tag is the text of the heading above it and still a bullet of its own", () => {
@@ -232,6 +237,9 @@ test("FBP9: a bold CONDITION line with a tag is the text of the heading above it
   ]);
   const text = parse(["VERDICT: APPROVE", "- [ops]", "**CONDITION:** rotate the token before merge"]);
   assert.deepEqual(text.criticalIssues, [{ category: "ops", description: "CONDITION: rotate the token before merge" }]);
+  const before = parse(["- [ops]", "**CONDITION:** [security]", "Rotate the leaked token before deployment", "VERDICT: APPROVE"]);
+  assert.deepEqual(before.criticalIssues, [{ category: "ops", description: "CONDITION: [security]" }]);
+  assert.deepEqual(before.notes, ["[security] Rotate the leaked token before deployment"]);
 });
 
 test("FBP10: a line is a verdict line by its raw text, so one that only quotes a verdict is never the text of a bullet", () => {
