@@ -316,7 +316,7 @@ that support strict schemas. Grok is a singleton and uses this provider setting.
 provider setting. These requests use `type: "json_schema"` with a named schema and
 `strict: true`. A provider refusing the request is a call error. There is no text retry.
 
-Version 1 requires exactly one JSON object with every field present and no extra keys.
+Version 1 requires exactly one JSON object with every field present, no extra keys and no key given twice.
 The module's `schemaVersion` supplies the schema's `$id`, title and prompt version.
 
 ```json

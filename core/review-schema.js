@@ -80,11 +80,38 @@ function items(values, count, limit) {
   return result;
 }
 
+// JSON.parse keeps the last of two equal keys, so a repeated "verdict" or "blockers" could replace the first.
+/** @param {string} text a valid JSON text */
+function repeatsKey(text) {
+  /** @type {({keys:Set<string>, key:boolean}|null)[]} */
+  const open = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const top = open[open.length - 1];
+      if (top && top.key) {
+        const key = JSON.parse(text.slice(i, j + 1));
+        if (top.keys.has(key)) return true;
+        top.keys.add(key);
+        top.key = false;
+      }
+      i = j;
+    } else if (c === "{") open.push({ keys: new Set(), key: true });
+    else if (c === "[") open.push(null);
+    else if (c === "}" || c === "]") open.pop();
+    else if (c === ",") { const top = open[open.length - 1]; if (top) top.key = true; }
+  }
+  return false;
+}
+
 /** @param {string} text @returns {Required<import("./provider.js").ParsedReview> | null} */
 function parseStructuredReview(text) {
   if (typeof text !== "string") return null;
   let review;
   try { review = JSON.parse(text.trim()); } catch { return null; }
+  if (repeatsKey(text)) return null;
   const fields = REVIEW_SCHEMA.properties;
   if (!exactKeys(review, REVIEW_SCHEMA.required) || !VERDICTS.includes(review.verdict)
     || !Array.isArray(review.blockers) || review.blockers.length > fields.blockers.maxItems) return null;
