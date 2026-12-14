@@ -6,6 +6,7 @@
     "server/mcp"
   ],
   "scripts": {
+    "bench:consensus": "node bench/consensus/run.js",
     "test": "node --test test/*.test.js",
     "test:contracts": "node --test test/multihost-contracts.test.js",
     "typecheck": "tsc -p tsconfig.json",
