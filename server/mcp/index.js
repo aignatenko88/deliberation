@@ -246,7 +246,7 @@ function toolList(surface = "all") {
   const tools = [
     { name: "ask-all", description: "Fan out one question to GPT, Gemini, Grok, and any configured OpenRouter models in parallel for independent second opinions, then return all results (advisory, no cross-contamination). Pass `expert` to apply a persona to every delegate. Calls external LLM providers (each needs its key/CLI; provider rate limits apply); returns a text-wrapped JSON envelope { results[], omitted[] } and persists a session record only when sessions.persist is enabled (default off).", inputSchema: inputSchema(), annotations: EXT_RO },
     { name: "consensus", description: "Run the FULL multi-round consensus convergence loop server-side with a provider arbiter (blind pass + peer fan-out -> adjudicate -> revise) and return the converged verdict. Default depth is `consensus.maxRounds` (config, default 5); pass `maxRounds` to override. Pass `synthesizeAlways:true` for a SINGLE arbiter synthesis pass instead of the loop (best for open questions, not plan convergence): it returns a free-text `synthesis` and `maxRounds` is ignored. Configure the arbiter via `consensus.arbiter` - a concrete provider/openrouter alias runs server-side; `host` mode returns the opinions for YOU to synthesize. Advisory; pass `expert` to apply a persona. Calls external providers (keys/CLI; rate limits apply); returns a text-wrapped JSON envelope (split verdict/synthesis, loop fields nullable) and persists a session record only when sessions.persist is enabled (default off). NOTE (Claude Code): use the `/consensus` slash command for the transcript-visible host-arbiter loop (it drives `consensus-step`); this tool is the provider-arbiter path for any host.", inputSchema: consensusInputSchema(), annotations: EXT_RO },
-    { name: "consensus-step", description: "Client-driven consensus loop where YOU (the host model) are the arbiter, one action per call: init (returns sessionId + blind prompt; optional `voices` limits this loop to a subset of the panel) -> record_blind (your pre-commit verdict) -> dispatch_peers (server fans out to the providers) -> submit_adjudication (your verdict + per-blocker accept/dismiss/defer) -> submit_revision (your revised plan), looping until converged or consensus.maxRounds rounds (default 5). init takes the decision to sign off (`decision`, `bar`, `outOfScope`); reviewers separate blockers from notes, and each blocker gets an id. Round 1 asks for every blocker; later rounds ask for a new one only on what changed or with the concrete failure it causes. The reply that ends a run returns `carry` (its blockers with their outcome); pass it as `carry` on the init of a later run on the same material, which then starts from those blockers. The last round is the closing round: the reviewer may approve with conditions (settle each with action `condition`), no revision follows it, and submit_adjudication ends the run as converged or unresolved. A voice that cannot read the repo lists material it lacks in `opinions[].needs`; `files` on submit_revision replaces the files under review for the rounds that follow. Only the dispatch_peers action calls external providers; the others are local transitions on the ephemeral per-session loop store (keyed by sessionId, lost on server restart). Each call returns a text-wrapped JSON envelope with the next status/round (plus blindPrompt, opinions[], or finalReport by action). init also returns `estimate` (reviewer time and price of a run, from earlier calls by the same voices; null figures when there are none yet), and dispatch_peers and every reply that ends the run return `spent` (time, tokens, and price where the config's `pricing` has the model; reviewers only, never the host's own tokens). The reply that ends a run also returns `evidence`, and its `confidence` follows that (which approving voices had the material under review, conditions, material not given), not the round count. Advisory to the outside world, but mutates server loop state on every call.", inputSchema: consensusStepInputSchema(), annotations: EXT_RW },
+    { name: "consensus-step", description: "Client-driven consensus loop where YOU (the host model) are the arbiter, one action per call: init (returns sessionId + blind prompt; optional `voices` limits this loop to a subset of the panel) -> record_blind (your pre-commit verdict) -> dispatch_peers (server fans out to the providers) -> submit_adjudication (your verdict + per-blocker accept/dismiss/defer) -> submit_revision (your revised plan), looping until converged or consensus.maxRounds rounds (default 5). init takes the decision to sign off (`decision`, `bar`, `outOfScope`); reviewers separate blockers from notes, and each blocker gets an id. Round 1 asks for every blocker; later rounds ask for a new one only on what changed or with the concrete failure it causes. The reply that ends a run returns `carry` (its blockers with their outcome); pass it as `carry` on the init of a later run on the same material, which then starts from those blockers. The last round is the closing round: the reviewer may approve with conditions (settle each with action `condition`), no revision follows it, and submit_adjudication ends the run as converged or unresolved. A voice that cannot read the repo lists material it lacks in `opinions[].needs`; `files` on submit_revision replaces the files under review for the rounds that follow. Only the dispatch_peers action calls external providers; the others are local transitions on the ephemeral per-session loop store (keyed by sessionId, lost on server restart). Each call returns a text-wrapped JSON envelope with the next status/round (plus blindPrompt, opinions[], or finalReport by action). init also returns `estimate` (reviewer time and price of a run, from earlier calls by the same voices; null figures when there are none yet) and `estimateLine` (print this line verbatim before writing your blind verdict). record_blind, dispatch_peers and submit_adjudication return `progress` and `progressLine` (print it verbatim). dispatch_peers and every reply that ends the run return `spent` (time, tokens, and price where the config's `pricing` has the model; reviewers only, never the host's own tokens). The reply that ends a run also returns `evidence`, and its `confidence` follows that (which approving voices had the material under review, conditions, material not given), not the round count. Advisory to the outside world, but mutates server loop state on every call.", inputSchema: consensusStepInputSchema(), annotations: EXT_RW },
     { name: "codex-login", description: "Start (or join) the ChatGPT device login for GPT (Codex) and return its link + one-time code WITHOUT asking GPT anything. Use it when GPT has no login on this machine (e.g. Claude Code on the web): show the returned `message` to the user as-is; GPT answers once they approve in the browser. A host with MCP elicitation also gets a dialog. At most one `codex login --device-auth` runs per server; credentials are never read or copied. Returns a text-wrapped JSON envelope { status: authenticated|pending|starting|declined|failed|unavailable, message, url?, code?, expiresAt? }.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: EXT_RW },
     { name: "panel", description: "Return the names of the providers `ask-all` WOULD dispatch for the current config + expert (enabled built-ins + eligible OpenRouter aliases, fanout cap applied), WITHOUT calling them. Use this to discover the panel, then issue one `ask-one` call per provider in parallel for visible per-provider progress. Pass `for: \"consensus\"` for the /consensus panel instead. `needsLogin` lists panel members with no login yet (codex on a fresh machine): run `codex-login` and let the user approve BEFORE dispatching, so they answer from the first call. No provider calls and never starts a login; when the dashboard journal is enabled (`dashboard.enabled`) it writes one local journal line opening a fan-out run and returns its `runId` - pass that to every `ask-one`. Returns a text-wrapped JSON envelope { providers[], models{}, omitted[], unavailable[], needsLogin[], runId? }; `models` maps each name to its model id (null when only the CLI knows it).", inputSchema: panelInputSchema(), annotations: LOCAL_RO },
     { name: "ask-one", description: "Second opinion from ONE named provider in the active panel (e.g. `codex`, `gemini`, `grok`, `openrouter:<alias>` - get the names from `panel`). Issue N in parallel (one per panel name) so each renders independently as it lands. For `codex` with no login, the call itself starts a device login and returns its link + code (errorKind auth): never skip it for that reason. Better: when `panel` lists codex in `needsLogin`, run `codex-login` first so GPT answers from this call. Calls one external LLM provider (needs its key/CLI; rate limits apply); returns a text-wrapped JSON envelope { result }, or { error, panel } when the name is not in the panel. Advisory, single-shot.", inputSchema: askOneInputSchema(), annotations: EXT_RO },
@@ -1317,13 +1317,17 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     } catch { /* no log to read: the estimate starts empty */ }
   }
 
-  /**
-   * Time, tokens and price of a loop's reviewer calls so far, for a reply.
-   * @param {any} state  the stored loop state
-   * @returns {ReturnType<typeof runCost.summarizeSpent>}
-   */
-  function spentOf(state) {
-    return runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
+  /** @param {Provider[]} panel @param {number} maxRounds @param {unknown} [pricing] */
+  function estimateFor(panel, maxRounds, pricing) {
+    const voices = panel.map(p => ({ source: p.name, model: reportedModel(p), config: voiceConfig(p) }));
+    return runCost.estimateRun({ voices, samples: callSamples, pricing, maxRounds });
+  }
+
+  /** @param {any} state @param {boolean} [includeSpent] */
+  function stepMetrics(state, includeSpent = false) {
+    const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
+    const progress = runCost.progressOf({ ...state, spent, budgetMs: wallBudgetMs(state.config) });
+    return { progress, progressLine: runCost.formatProgress(progress), ...(includeSpent ? { spent } : {}) };
   }
 
   /**
@@ -1368,7 +1372,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       ...(dropped.length ? { droppedProviders: dropped } : {}),
       ...(unmetNeeds.length ? { unmetNeeds: unmetNeeds.map((/** @type {any} */ x) => ({ source: x.source, text: x.text })) } : {}),
       ...(carry ? { carry } : {}),
-      spent: spentOf(state),
+      ...stepMetrics(terminal, true),
     };
   }
 
@@ -1483,7 +1487,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // later step checks it, so flipping dashboard.enabled mid-loop cannot leave a run with
         // no run_start or no run_end.
         const journaled = journal.enabled();
-        loopStore.put(sid, { ...entered.state, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt: Date.now(), journaled, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
+        const startedAt = Date.now();
+        seedSamples();
+        const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing), budgetMs: wallBudgetMs(cfg) };
+        loopStore.put(sid, { ...entered.state, roundMs: estimate.roundMs, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt, journaled, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
         if (journaled) {
           // The panel as config sees it (no health probe): dispatch_peers re-selects each round.
           /** @type {string[]} */ let names = [];
@@ -1491,10 +1498,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           beginRun("consensus-step", "consensus-step", args.expert || expert, names, originalPrompt, sid, args.cwd);
           journal.emit(sid, "state", { state: "init", round: entered.state.round, status: entered.state.status });
         }
-        seedSamples();
-        // What the run is likely to take and cost, from earlier calls by the same voices. No provider is called here.
-        const estimate = { ...runCost.estimateRun({ voices: allCandidates.map((/** @type {Provider} */ p) => ({ source: p.name, model: reportedModel(p), config: voiceConfig(p) })), samples: callSamples, pricing: cfg.pricing, maxRounds: entered.state.maxRounds }), budgetMs: wallBudgetMs(cfg) };
-        return { sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, note: "write your blind verdict, then call record_blind" };
+        return { sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, estimateLine: runCost.formatEstimate(estimate), note: "write your blind verdict, then call record_blind" };
       }
 
       const sid = String(args.sessionId == null ? "" : args.sessionId);
@@ -1514,7 +1518,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const blindText = String(args.blindVerdict == null ? "" : args.blindVerdict);
         jemit("state", { state: "blind", round: cur.round, status: next.status });
         jemit("arbiter", { action: "record_blind", round: cur.round, verdict: parseReview(blindText).verdict, text: blindText });
-        return { sessionId: sid, status: next.status, round: next.round, note: "call dispatch_peers to fan out to the providers" };
+        return { sessionId: sid, status: next.status, round: next.round, ...stepMetrics(next), note: "call dispatch_peers to fan out to the providers" };
       }
 
       if (action === "dispatch_peers") {
@@ -1622,8 +1626,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
               sawMaterial: hasReview ? !dirty && seen[i].sawFiles : !(/** @type {any} */ (r).workspaceMutated),
               ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true } : {}) }
         );
-        const next = loop.addOpinions(cur, results);
-        loopStore.put(sid, { ...next, initialPeerNames, announcedDropped: announced.concat(newlyDropped), spent });
+        // Keep the run's estimate stable. On a cold start the first complete sample supplies it.
+        const roundMs = cur.roundMs ?? estimateFor(selected, cur.maxRounds).roundMs;
+        const next = { ...loop.addOpinions(cur, results), spent, roundMs };
+        loopStore.put(sid, { ...next, initialPeerNames, announcedDropped: announced.concat(newlyDropped) });
         settled = true;
         jemit("state", {
           state: "adjudicate", round: cur.round, status: next.status,
@@ -1657,7 +1663,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           // Peers skipped BEFORE dispatch because they cannot answer (no CLI / no credential).
           ...(unavailable.length ? { unavailableProviders: unavailable } : {}),
           // Running totals of the reviewer calls: time, tokens, and price where `pricing` has the model.
-          spent: spentOf({ ...cur, spent }),
+          ...stepMetrics(next, true),
           note: next.closing
             ? "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker the action 'condition' with its id, or the run does not converge"
             : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)",
@@ -1701,13 +1707,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             ...(unmetNeeds.length ? { unmetNeeds: unmetNeeds.map((/** @type {any} */ x) => ({ source: x.source, text: x.text })) } : {}),
             // What a follow-up run on the same material passes to init as `carry`.
             ...(carry ? { carry } : {}),
-            spent: spentOf(cur),
+            ...stepMetrics(next, true),
             finalReport };
         }
         loopStore.put(sid, next);
         jemit("state", { state: "revise", round: cur.round, status: next.status });
         const { blockersPerRound, stalled } = loop.progress(next);
-        return { sessionId: sid, status: next.status, round: next.round, blockersPerRound, stalled,
+        return { sessionId: sid, status: next.status, round: next.round, blockersPerRound, stalled, ...stepMetrics(next),
           note: stalled
             ? "not converged, and the loop has stalled: this round brought no fewer new blockers than round 1. Revise with the smallest change and call submit_revision with closing: true"
             : "not converged - revise the plan, then call submit_revision" };

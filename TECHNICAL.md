@@ -191,9 +191,11 @@ needs that one peer. An errored or unparsed review does not count as responding.
   of rounds in which the blind verdict was APPROVE and a reviewer blocker was then
   accepted. `consensus-step` returns `evidence` with the reply that ends a run, from
   `submit_adjudication` or from a `dispatch_peers` that ends it.
-- **Estimate and totals.** `init` returns `estimate` and calls no provider. For each
-  voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
-  this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
+- **Estimate and totals.** `init` returns the structured `estimate` and a plain-text
+  `estimateLine` without calling a provider. `/consensus` prints that line verbatim
+  before reading files or writing the blind verdict. The server keeps the last 20 successful
+  `dispatch_peers` calls per voice and model in this process (`core/run-cost.js`). With
+  `debug.enabled` it first
   reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
   debug log, once per process. A voice whose model and preset in the config are the same as
   at its last call is matched to the calls of the model that call reported: Codex without
@@ -216,6 +218,16 @@ needs that one peer. An errored or unparsed review does not count as responding.
   was retried counts as two calls, the first of them an error, with the time of both attempts.
   Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
   the host model's own tokens, which the server never sees.
+- **Progress.** `record_blind`, `dispatch_peers` and `submit_adjudication` return `progress`
+  and a printable `progressLine`, including on terminal replies. `progress` gives `round`,
+  `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`, `blockers` and `leftMs`.
+  The ledger counts all blockers `raised` in this run, including the arbiter's own, split
+  into `accepted` (shown as fixed), `dismissed`, `deferred`, `conditions` and `pending`
+  (no ruling). The run uses the per-round range from `init` or, if unavailable, the
+  first complete range from its fan-outs. `leftMs` spans one round to all remaining
+  rounds, including the current one until dispatch,
+  capped at the remaining reviewer budget. An early closing round is the last one.
+  With no time samples for a voice or no rounds left, `leftMs` is `null`.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.

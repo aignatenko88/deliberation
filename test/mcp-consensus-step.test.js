@@ -840,6 +840,17 @@ test("CS-TC2: dispatch_peers and the closing reply return the totals of the run;
   assert.deepEqual(lone.estimate.voices.map((v) => v.source), ["codex"]);
 });
 
+test("init returns a printable estimateLine before and after reviewer calls", async () => {
+  const srv = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 4000, usage: { totalTokens: 900 } }])], getConfig: () => priced() });
+  const first = await step(srv, { action: "init", prompt: "first" }, 1);
+  assert.match(first.estimateLine, /^Consensus ▸ estimate · no time data yet \(codex not called before\) · up to 5 rounds$/);
+  const sessionId = first.sessionId;
+  await step(srv, { action: "record_blind", sessionId, blindVerdict: "APPROVE" }, 2);
+  await step(srv, { action: "dispatch_peers", sessionId }, 3);
+  const next = await step(srv, { action: "init", prompt: "next" }, 4);
+  assert.match(next.estimateLine, /^Consensus ▸ estimate · up to 5 rounds · 4s per round · ≤ 20s in all · from 1 earlier codex call/);
+});
+
 test("CS-TC3: an errored call counts its time, adds no tokens and is no basis for an estimate", async () => {
   const failing = metered("grok", "gpt-x", [{ ms: 15, error: true }]);
   const codex = metered("codex", "gem-x", [{ ms: 70, usage: GEM_USAGE }], null);
@@ -1102,4 +1113,177 @@ test("CS-FL2: when no voice answered in round 1, the first verdict of round 2 is
   assert.deepEqual(r2.opinions.map((/** @type {any} */ o) => [o.source, o.isError, o.firstLook === true]), [["codex", true, false], ["grok", false, true]]);
   // The shared prompt still collects, so the voice needs no note.
   assert.ok(grokPrompts[1].includes("List every blocker you can find in this round.") && !grokPrompts[1].includes("This is your first review in this run") && !grokPrompts[1].includes("Raise a new blocker only if"));
+});
+
+async function progressRun(srv, maxRounds, budgetMs) {
+  let id = 1, reviewerMs = 0;
+  const init = await step(srv, { action: "init", prompt: "review this plan" }, id++);
+  const { sessionId, estimate } = init;
+  assert.equal(init.maxRounds, maxRounds);
+  assert.equal(estimate.budgetMs, budgetMs);
+  if (estimate.roundMs) assert.equal(estimate.runMs.high, estimate.roundMs.high * maxRounds);
+  const expected = { raised: 0, accepted: 0, dismissed: 0, deferred: 0, conditions: 0, pending: 0 };
+  const ruling = { accept: "accepted", dismiss: "dismissed", defer: "deferred", condition: "conditions" };
+  async function send(action, args = {}, error) {
+    const reply = await step(srv, { sessionId, action, ...args }, id++);
+    assert.equal(reply.error, error, JSON.stringify(reply));
+    if (error || action === "submit_revision") return reply;
+    for (const opinion of reply.opinions || []) {
+      expected.raised += opinion.criticalIssues.length;
+      expected.pending += opinion.criticalIssues.length;
+    }
+    for (const decision of args.decisions || []) {
+      expected[ruling[decision.action]]++;
+      expected.pending--;
+    }
+    const { progress: p, progressLine, spent } = reply;
+    assert.match(progressLine, /^Consensus ▸ round /);
+    assert.equal(p.maxRounds, maxRounds);
+    assert.ok(p.round >= 1 && p.round <= maxRounds);
+    assert.ok(progressLine.startsWith(`Consensus ▸ round ${p.round}/${maxRounds} `));
+    assert.equal(p.round, reply.round ?? spent.rounds);
+    assert.deepEqual(p.blockers, expected);
+    const { raised, accepted, dismissed, deferred, conditions, pending } = p.blockers;
+    assert.equal(raised, accepted + dismissed + deferred + conditions + pending);
+    assert.ok(p.reviewerMs >= reviewerMs);
+    reviewerMs = p.reviewerMs;
+    if (spent) {
+      assert.equal(p.reviewerMs, spent.reviewerMs);
+      assert.equal(p.hostMs, spent.hostMs);
+    }
+    assert.equal(p.budgetMs, budgetMs);
+    if (p.leftMs) {
+      assert.ok(0 <= p.leftMs.low && p.leftMs.low <= p.leftMs.high);
+      if (budgetMs !== null) assert.ok(p.leftMs.high <= Math.max(0, budgetMs - reviewerMs));
+      if (p.round === 1 && estimate.runMs) assert.ok(p.leftMs.high <= estimate.runMs.high);
+    }
+    if (reply.status === "unresolved" || reply.status === "converged") assert.equal(p.leftMs, null);
+    return reply;
+  }
+  return { send, estimate };
+}
+
+for (const maxRounds of [1, 2, 5]) {
+  test(`progress: new blockers every round end at the dispatch limit of ${maxRounds}`, async (t) => {
+    const clock = movedClock(t);
+    let calls = 0;
+    const reviewer = peer("codex", () => {
+      clock.add(1000);
+      return `VERDICT: REQUEST_CHANGES\n- [scope] missing case ${++calls}`;
+    });
+    const cfg = priced({ consensus: { maxRounds, maxWallMs: 60000 } });
+    const { send } = await progressRun(buildServer({ providers: [reviewer], getConfig: () => cfg }), maxRounds, 60000);
+    for (let round = 1; round <= maxRounds; round++) {
+      const blind = await send("record_blind", { blindVerdict: "APPROVE" });
+      assert.equal(blind.round, round);
+      assert.equal(blind.progress.closing, round === maxRounds);
+      assert.equal(blind.progress.blockers.accepted, round - 1);
+      const panel = await send("dispatch_peers");
+      assert.equal(panel.spent.rounds, round);
+      assert.equal(panel.progress.blockers.pending, 1);
+      assert.match(panel.progressLine, /1 pending/);
+      const [issue] = panel.opinions[0].criticalIssues;
+      assert.equal(issue.description, `missing case ${round}`);
+      const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ id: issue.id, action: "accept" }] });
+      assert.equal(adj.progress.blockers.accepted, round);
+      assert.match(adj.progressLine, new RegExp(`blockers ${round}: ${round} fixed`));
+      if (round === maxRounds) {
+        assert.equal(adj.status, "unresolved");
+        assert.equal(adj.stopReason, "closing-round");
+        assert.equal(adj.spent.rounds, maxRounds);
+      } else {
+        assert.equal(adj.status, "await_revision");
+        const revision = await send("submit_revision", { revisedPlan: `covered cases through ${round}` });
+        assert.equal(revision.round, round + 1);
+      }
+    }
+    for (const action of ["submit_revision", "record_blind", "dispatch_peers", "submit_adjudication"]) {
+      await send(action, {}, "session-expired");
+    }
+    assert.equal(calls, maxRounds);
+  });
+}
+
+test("progress: persistent errors trip the circuit without another reviewer call", async () => {
+  const { CIRCUIT_BREAK_AFTER } = require("../core/consensus-loop.js");
+  const reviewer = deadPeer("codex");
+  const srv = buildServer({ providers: [reviewer], getConfig: () => budget(60000) });
+  const { send } = await progressRun(srv, 9, 60000);
+  for (let round = 1; round <= CIRCUIT_BREAK_AFTER; round++) {
+    await send("record_blind", { blindVerdict: "APPROVE" });
+    const panel = await send("dispatch_peers");
+    assert.equal(panel.opinions[0].isError, true);
+    assert.equal(panel.progress.leftMs, null);
+    await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+    await send("submit_revision", { revisedPlan: `attempt ${round}` });
+  }
+  await send("record_blind", { blindVerdict: "APPROVE" });
+  const stop = await send("dispatch_peers");
+  assert.equal(stop.status, "unresolved");
+  assert.equal(stop.stopReason, "all-providers-circuit-broken");
+  assert.equal(stop.spent.rounds, CIRCUIT_BREAK_AFTER);
+  await send("dispatch_peers", {}, "session-expired");
+  assert.equal(reviewer.calls, CIRCUIT_BREAK_AFTER);
+});
+
+test("progress: repeated and premature actions preserve the round, panel and rulings", async () => {
+  const reviewer = metered("codex", "gpt-x", [
+    { ms: 30000 },
+    { ms: 20000, text: "VERDICT: REQUEST_CHANGES\n- [ops] first\n- [scope] second\n- [scope] third" },
+    { ms: 20000, text: "VERDICT: APPROVE\n- [ops] CONDITION: test before rollout" },
+  ]);
+  const cfg = priced({ consensus: { maxRounds: 5, maxWallMs: 60000 } });
+  const srv = buildServer({ providers: [reviewer], getConfig: () => cfg });
+  const warm = await progressRun(srv, 5, 60000);
+  await warm.send("record_blind", { blindVerdict: "APPROVE" });
+  const first = await warm.send("dispatch_peers");
+  assert.equal(first.progress.leftMs.high, 60000 - first.spent.reviewerMs);
+  await warm.send("submit_adjudication", { verdict: "APPROVE" });
+
+  const { send, estimate } = await progressRun(srv, 5, 60000);
+  assert.deepEqual(estimate.runMs, { low: 30000, high: 150000 });
+  const wrong = "unexpected-action-for-status";
+  const blind = await send("record_blind", { blindVerdict: "APPROVE" });
+  assert.deepEqual(blind.progress.leftMs, { low: 30000, high: 60000 });
+  await send("record_blind", { blindVerdict: "REJECT" }, wrong);
+  const panel = await send("dispatch_peers");
+  assert.equal(panel.round, 1);
+  assert.equal(panel.progress.blockers.pending, 3);
+  await send("dispatch_peers", {}, wrong);
+  await send("submit_revision", { revisedPlan: "too soon", closing: true }, wrong);
+  const decisions = panel.opinions[0].criticalIssues.map(({ id }, i) => ({
+    id, action: ["accept", "dismiss", "defer"][i], reason: ["needed", "already covered", "later"][i],
+  }));
+  const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions });
+  assert.equal(adj.round, 1);
+  assert.equal(adj.progress.reviewerMs, panel.progress.reviewerMs);
+  assert.match(adj.progressLine, /blockers 3: 1 fixed, 1 dismissed, 1 deferred/);
+  const revision = await send("submit_revision", { revisedPlan: "covered first", closing: true });
+  assert.equal(revision.round, 2);
+  const closing = await send("record_blind", { blindVerdict: "APPROVE" });
+  assert.equal(closing.progress.leftMs.high, 30000);
+  assert.equal(closing.progress.closing, true);
+  const last = await send("dispatch_peers");
+  assert.equal(last.spent.rounds, 2);
+  assert.equal(last.progress.leftMs, null);
+  const id = last.opinions[0].criticalIssues[0].id;
+  const end = await send("submit_adjudication", { verdict: "APPROVE", decisions: [{ id, action: "condition" }] });
+  assert.equal(end.status, "converged");
+  assert.match(end.progressLine, /blockers 4: 1 fixed, 1 dismissed, 1 deferred, 1 condition/);
+});
+
+test("progress: a slow first review cannot inflate the initial estimate", async () => {
+  const reviewer = metered("codex", "gpt-x", [{ ms: 2000 }, { ms: 12000 }]);
+  const srv = buildServer({ providers: [reviewer], getConfig: () => configCap(5) });
+  const warm = await progressRun(srv, 5, null);
+  await warm.send("record_blind", { blindVerdict: "APPROVE" });
+  await warm.send("dispatch_peers");
+  await warm.send("submit_adjudication", { verdict: "APPROVE" });
+
+  const { send, estimate } = await progressRun(srv, 5, null);
+  const blind = await send("record_blind", { blindVerdict: "APPROVE" });
+  assert.deepEqual(blind.progress.leftMs, estimate.runMs);
+  const panel = await send("dispatch_peers");
+  assert.deepEqual(panel.progress.leftMs, { low: 2000, high: 8000 });
+  await send("submit_adjudication", { verdict: "APPROVE" });
 });

@@ -54,10 +54,10 @@ the next action:
 
 | Action | You supply | Engine returns | Next |
 |--------|-----------|----------------|------|
-| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls) | write blind, `record_blind` |
-| `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + `evidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
+| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls), `estimateLine` | print `estimateLine`, write blind, `record_blind` |
+| `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers`, `progress`, `progressLine` | `dispatch_peers` |
+| `dispatch_peers` | `sessionId` | `progress`, `progressLine`, `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `progress`, `progressLine`, `converged: true` + `finalReport` + `confidence` + `evidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
 | `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
@@ -251,34 +251,14 @@ review" below); leave it out for a purely conceptual question.
 in `prompt` (or in `files`), not in the frame.
 `carry` is the text from Setup step 6; leave it out for a first run.
 It returns `sessionId`, `status: "await_blind"`, `round: 1`, `maxRounds`, `closing`, the
-`frame` as the engine stored it, `blindPrompt` and `estimate`. Carry the
+`frame` as the engine stored it, `blindPrompt`, `estimate` and `estimateLine`. Carry the
 `sessionId` through every later call. If it returns an `error` (e.g. `session-expired` on
 a later call), report it and stop - the in-memory state was lost; re-run from `init`.
 
-**Print the estimate** before the first round, on one line. `init` calls no provider, so
-nothing is spent yet. `estimate` is `{ rounds, roundMs, runMs, costUsd, budgetMs, voices[] }`:
-`roundMs`, `runMs` and `costUsd` are `{ low, high }` ranges or `null`, and each voice has
-`{ source, model, calls, ms, tokens, costUsd, unpriced? }`; a voice's `ms`, `tokens` and
-`costUsd` are each a range or `null`. `tokens` is the range of the token totals of its
-earlier calls, and `null` when none of them has a total. The figures come from the
-earlier calls of the same voices (`calls` of them; at most the last 20): a voice's time
-spans its fastest and its slowest call, a round takes as long as its slowest voice (`roundMs`
-holds the largest `low` and the largest `high` among the voices), and a run spans one round
-and `rounds` rounds. They cover the
-reviewers only: your own turns between the rounds, and your own tokens, are not in them.
-```
-/consensus: estimate = 1 to 5 rounds, 1m 16s to 3m 40s of reviewer time each, up to 18m 20s in all (gemini: 12 earlier calls); reviewer cost $0.21 to $2.75
-```
-- `runMs` is `null` (at least one voice has no earlier call on record): give the limits
-  instead of a time: `no time estimate ([voices with calls: 0] not called yet); at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes of reviewer time`.
-  `costUsd` can still hold a figure from the other voices: print it as usual.
-  Leave the minutes out when `budgetMs` is `null`.
-- `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
-  and the reason from its `unpriced`: `no-price` -> `no price set for <model>` (the user can
-  add one under `pricing` in the config), `no-split` -> `<source> does not report
-  input and output tokens`, `no-calls` -> `no earlier calls`. For `codex` on a ChatGPT login add that calls
-  count against the plan's limits and have no per-token bill.
-- When `costUsd` covers only some voices, name the ones it leaves out.
+**Your FIRST text after `init` returns must be `estimateLine` printed word for word on
+its own line**, before you read any file or write the blind verdict. Do not rebuild or
+reword it. The figures cover reviewers only and use up to 20 of each voice's most
+recent calls, excluding Claude's own turns and tokens.
 
 ### Round loop (driven by the returned status)
 
@@ -322,9 +302,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    mcp__deliberation__consensus-step({ action: "record_blind", sessionId: "[sid]", blindVerdict: "[your full blind verdict text]" })
    ```
 
-4. **Dispatch the panel** (pass `cwd` here - this is where the peers run). FIRST, on the line
-   before the call, print a short expectation note so the wait never looks like a hang (the
-   call returns only after ALL voices finish; no partial output mid-call):
+4. **Dispatch the panel** (pass `cwd` here). First print `progressLine` from `record_blind`
+   word for word. Never rebuild or reword a `progressLine`. Then print this line before the call.
    ```
    Round R of [maxRounds]: dispatching the panel in parallel...
    ```
@@ -400,6 +379,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      ```
      Round time: 52s (slowest: gemini 52s)
      ```
+   - Immediately below the footer, print `progressLine` from `dispatch_peers` word for word.
    - Then, when `fileBlind[]` is non-empty, print it on one line. These responding voices
      cannot be shown to have the files: with `files`, they did not get every file under
      review (each opinion's `fileNotes` says why) or their run changed the workspace;
@@ -516,6 +496,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      decisions: [ { id, source, category, description, action: "accept"|"dismiss"|"defer"|"condition", reason } ]
    })
    ```
+   Print `progressLine` from every `submit_adjudication` reply word for word, even when it ends the run.
+
    - If the response has `converged: true`, the loop is done - go to Final output (use the
      returned `finalReport` + `confidence`, and `conditions[]` when present). The engine
      converges only when every responding peer APPROVED with no blocker left on its
@@ -627,6 +609,7 @@ The run ends in one of three ways. Say which in the first line of your answer:
 **Outcome**: CONVERGED in N rounds (confidence: high|medium|low) | CONVERGED WITH CONDITIONS (n) in N rounds (confidence: low) | UNRESOLVED after N rounds (confidence: none)
 **Evidence**: [the evidence lines of `finalReport`]
 **Time**: [spent.wallMs] in all across N rounds: reviewers [spent.reviewerMs], Claude [spent.hostMs] (blind verdicts, adjudication, revisions and any work between the rounds)
+[print the last `progressLine` word for word]
 **Reviewer cost**: [per entry of spent.voices: `$costUsd (input / output tokens)`, or the counts its `tokens` holds, if any, and the reason from `unpriced`]; total [spent.costUsd, when not null]. Claude's own tokens are not included.
 **Final plan**:
 [the engine's finalReport plan]
