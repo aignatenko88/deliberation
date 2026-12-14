@@ -1295,10 +1295,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     if (!dbg.enabled) return;
     try {
       const fs = require("node:fs");
-      const fd = fs.openSync((typeof dbg.path === "string" && dbg.path) || resolveDebugLogPath(), "r");
+      // Non-blocking: opening a named pipe that has no writer would otherwise wait forever.
+      const fd = fs.openSync((typeof dbg.path === "string" && dbg.path) || resolveDebugLogPath(), fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
       let text = "";
       try {
-        const size = fs.fstatSync(fd).size;
+        const st = fs.fstatSync(fd);
+        if (!st.isFile()) throw new Error("not a regular file");
+        const size = st.size;
         const start = Math.max(0, size - ESTIMATE_LOG_BYTES);
         const buf = Buffer.alloc(size - start);
         fs.readSync(fd, buf, 0, buf.length, start);
@@ -1572,8 +1575,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // server holds this state, so the docs' "report it once" must not be the model's job.
         const announced = Array.isArray(cur.announcedDropped) ? cur.announcedDropped : [];
         const newlyDropped = dropped.filter((/** @type {string} */ name) => !announced.includes(name));
-        // Budget gate. Like runToConvergence this gates STARTING a fan-out and never
-        // interrupts one in flight, so a slow-but-good answer is always collected.
+        // Budget gate: no fan-out starts once the budget is spent. The budget is also the
+        // deadline of the calls of a fan-out (deadlineAt below).
         const budgetMs = wallBudgetMs(dispatchConfig());
         if (budgetMs !== null && typeof cur.startedAt === "number" && Date.now() - cur.startedAt >= budgetMs) {
           return terminateLoop(sid, cur, "budget-exhausted", dropped);

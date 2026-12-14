@@ -933,3 +933,17 @@ test("CS-TC11: calls read from the debug log are matched by the configured model
   const models = JSON.parse(res.result.content[0].text).models;
   assert.deepEqual([models.codex, models["codex:sol"], models.grok, models.gemini], [null, null, null, "auto-gemini-3"]);
 });
+
+test("CS-TC12: a debug log path that is a named pipe with no writer does not hang init", { skip: process.platform === "win32" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const fifo = path.join(tmpDir(), "pipe");
+  if (spawnSync("mkfifo", [fifo]).status !== 0) return;
+  const script = `
+    const { buildServer } = require(${JSON.stringify(path.resolve(__dirname, "../server/mcp/index.js"))});
+    const p = { name: "codex", isAvailable: () => true, capabilities: () => ({}), resolveSettings: () => ({ model: "gpt-x" }), ask: async () => ({ provider: "codex", model: "gpt-x", isError: false, text: "VERDICT: APPROVE", ms: 1 }) };
+    const srv = buildServer({ providers: [p], getConfig: () => ({ version: 1, debug: { enabled: true, path: ${JSON.stringify(fifo)} } }) });
+    srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: { action: "init", prompt: "ship it" } } })
+      .then((res) => { const r = JSON.parse(res.result.content[0].text); process.exit(r.status === "await_blind" && r.estimate.roundMs === null ? 0 : 3); }, () => process.exit(4));`;
+  const r = spawnSync(process.execPath, ["-e", script], { timeout: 10000 });
+  assert.equal(r.status, 0, `exit ${r.status} signal ${r.signal} ${r.stderr}`);
+});

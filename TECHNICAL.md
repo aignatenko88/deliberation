@@ -1762,8 +1762,9 @@ that finished, not the one about to start.
 ### Wall-clock budget
 
 `consensus.maxWallMs` (default 1 800 000 ms, 30 min) bounds a whole loop. It gates
-**starting** a round and never interrupts a fan-out already in flight, so a legitimately
-slow answer is always collected in full. On exhaustion the loop stops with
+**starting** a round. The provider-arbiter loop never interrupts a fan-out already in
+flight, so a legitimately slow answer is always collected in full; in a `consensus-step`
+loop the budget is also the deadline of each reviewer call. On exhaustion the loop stops with
 `stopReason: "budget-exhausted"`. It applies to both drivers; `consensus-step` carries
 the start time on its stored state, since it is a series of stateless calls with no
 enclosing scope to hold it.
