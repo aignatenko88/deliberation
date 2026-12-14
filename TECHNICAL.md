@@ -96,7 +96,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
   (`effectiveVerdict`), whatever the arbiter decides about that blocker.
-- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`).
+- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`;
+  in a follow-up run the round part counts on, see Follow-up runs).
   `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
   that is not a blocker of the round. `submitRevision` records the change that answers each
@@ -105,6 +106,51 @@ needs that one peer. An errored or unparsed review does not count as responding.
   first, then dropped behind a count line), and the peer is asked to check its own earlier
   blockers before raising new ones. A line that starts with an earlier id is recorded as
   raising that blocker again.
+- **Round 1 collects, later rounds check.** The peer prompt of round 1 asks for every
+  blocker the reviewer can find and says what follows. From round 2 it asks for a new
+  blocker only when the point concerns something that changed since the previous round,
+  or states the concrete failure it causes; every other new point goes under `NOTES:`.
+  This is an instruction to the reviewer, not a filter: the engine records whatever
+  blockers the reply lists, and the arbiter rules on them. A fresh run of one round gets
+  neither sentence. The arbiter's blind prompt has neither. The collecting round is the
+  first one a reviewer answers: while no voice has returned a verdict, a later round
+  that is not the closing round still asks for every blocker. A closing round never
+  has that sentence, which speaks of the rounds after it; while no voice has returned
+  a verdict it has no rule for new blockers either, like a fresh run of one round.
+  From round 2 on, the opinion of a voice that returns
+  its first verdict carries `firstLook: true`; when others answered before it (a GPT
+  login approved after round 1), its prompt also has a note saying so, before the
+  round's shared text; this holds in a closing round too. A follow-up run has neither
+  the mark nor the note.
+- **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
+  line per blocker of this run, `- id [category] description -> outcome`. The
+  description is the blocker's text as the ledger holds it, with line breaks as
+  spaces and cut at 600 characters (code points, so no cut splits a character), and the text the run was given comes first, as
+  the run kept it: no id in either is removed or replaced. To keep ids apart, the
+  round part of a follow-up run's ids counts on from the highest round number of
+  anything shaped like an id in the text it kept (`R`, digits, `-`, a digit, wherever
+  that stands): when the highest is `R5-2`, the blockers of its round 1 are `R6-1`,
+  `R6-2`. Only the id counts on; `round` in every reply stays the round of this run. A line that
+  starts with an id of an earlier run is therefore not recorded as raising a blocker
+  of this run again; it is a blocker of its own whose text names the earlier one. A
+  ruling or an answer counts as settled once a reviewer has returned a verdict in a
+  later round. In a run that did not converge, every other line reads `open when the
+  run ended; arbiter: ...`: the reviewer's blockers and the accepted points of the
+  arbiter from the last round with a verdict on (from round 1 when no reviewer
+  returned one), so an answer that no reviewer saw is `accepted; answer not reviewed`.
+  The final report lists its open blockers as before, by the last round that had
+  opinions. `(condition)` stands before a condition of the closing round that was
+  not kept. The
+  server puts it on the reply that ends the run when it is not empty. `init` takes that
+  text back as `carry` (decision mode only; a value that is not text, or blank, starts a
+  fresh run). It is kept to 6,000 characters: over that, the oldest lines go, behind the
+  line `(older entries are not shown)`; of a single line longer than that, the end is
+  kept. In a follow-up run every prompt has the text
+  under `## Raised in earlier runs`, before the run's own ledger. The peer prompt of
+  round 1 asks the reviewer to check those points first, and applies the rule for new
+  blockers from round 1, measured from the earlier run. The final report repeats the
+  text under "Raised in earlier runs". The server keeps nothing from one run for the
+  next: the host carries the text.
 - **Closing round.** The round at `consensus.maxRounds`, or the round after a
   `submit_revision` with `closing: true`, is the last. Its prompt lets the reviewer write a
   blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges
@@ -1441,16 +1487,26 @@ the global wall-time budget (ms) for the server-side provider-arbiter convergenc
 `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and
 returns UNRESOLVED with `stopReason: "budget-exhausted"`. The budget is also the deadline of
 the calls of a round: a call still running when it ends is cut and reported as a `timeout`
-error, and the round then ends as its results decide. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
-`dispatch_peers` ends the loop as UNRESOLVED with the same `stopReason` instead of starting
-another fan-out once the budget, counted from `init`, is spent.
+error, and the round then ends as its results decide. The host-driven `/consensus`
+(`consensus-step`) path applies the same budget
+to the time its reviewers take: `dispatch_peers` ends the loop as UNRESOLVED with the same
+`stopReason` instead of starting another fan-out once the fan-outs so far add up to the
+budget. The time the host takes between two calls (adjudicating, revising, running tests,
+waiting for the user) does not count; `spent` reports it as `hostMs`.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.
-- **Scope.** The provider-arbiter `consensus` tool, and the host-driven `consensus-step`
-  loop, where it is checked before each `dispatch_peers`.
-- The budget is forwarded to `runToConvergence` as `opts.maxWallMs` and checked in
-  `core/consensus-loop.js` at the start of each round (`now() - startedAt >= maxWallMs`).
+- **Scope.** Both drivers. The `consensus` tool counts wall time from its start: the whole
+  loop runs inside one call. `consensus-step` counts the fan-outs only.
+- **`consensus` tool.** The budget is forwarded to `runToConvergence` as `opts.maxWallMs`
+  and checked in `core/orchestrate.js` at the start of each round
+  (`now() - startedAt >= maxWallMs`).
+- **`consensus-step`.** `dispatch_peers` compares the summed fan-out time of the earlier
+  rounds (`spent.reviewerMs`) with the budget, and gives each call what is left of it as
+  its deadline. A fan-out that runs up to that deadline is counted as the whole rest of
+  the budget (a timer can fire a millisecond or two early), so no further fan-out starts
+  on a remainder of a millisecond. An idle loop is not kept for ever: the loop store drops a session that no
+  call has touched for 30 minutes.
 
 ### pricing
 
@@ -1764,9 +1820,10 @@ that finished, not the one about to start.
 **starting** a round: once it is spent no round starts, and the loop stops with
 `stopReason: "budget-exhausted"`. It is also the deadline of the calls of a round: a call
 still running when the budget ends is cut and reported as a `timeout` error, and that
-round ends as its results decide. Both hold for both drivers; `consensus-step` carries
-the start time on its stored state, since it is a series of stateless calls with no
-enclosing scope to hold it.
+round ends as its results decide. Both hold for both drivers. The `consensus` tool counts
+wall time from its start. `consensus-step` is a series of calls with the host's own work
+between them, so it counts only the time its fan-outs took, which it carries on its stored
+state; see [`consensus.maxWallMs`](#consensusmaxwallms).
 
 The provider-arbiter loop also stops with `stopReason: "arbiter-revision-failed"` when the
 arbiter's revision leg returns no text (an error, a stub, a timeout): advancing with the

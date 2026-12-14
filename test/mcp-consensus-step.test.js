@@ -395,16 +395,114 @@ test("CS-CB3: an all-dead panel terminates instead of looping on an empty fan-ou
   assert.equal(out.stopReason, "all-providers-circuit-broken");
 });
 
-test("CS-CB4: an exhausted maxWallMs stops before the next fan-out", async () => {
-  const peerA = reject("codex");
-  const cfg = { providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxRounds: 9, maxWallMs: 1 } };
-  const srv = buildServer({ providers: [peerA], getConfig: () => cfg });
+/**
+ * A clock the test moves: Date.now() reads the real time plus what `add` has added.
+ * @param {any} t
+ */
+function movedClock(t) {
+  const real = Date.now;
+  let skew = 0;
+  Date.now = () => real() + skew;
+  t.after(() => { Date.now = real; });
+  return { add: (/** @type {number} */ ms) => { skew += ms; } };
+}
+/** A peer that asks for changes and whose answer takes `ms` on the moved clock. */
+const slowReject = (/** @type {string} */ n, /** @type {{add:(ms:number)=>void}} */ clock, /** @type {number} */ ms) =>
+  peer(n, () => { clock.add(ms); return "**Verdict**: REQUEST_CHANGES\n- [ops] needs work"; });
+const budget = (/** @type {number} */ maxWallMs, extra = {}) => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxRounds: 9, maxWallMs }, ...extra });
+
+test("CS-CB4: the budget counts the reviewers' time and stops before the next fan-out once it is spent", async (t) => {
+  const clock = movedClock(t);
+  const srv = buildServer({ providers: [slowReject("codex", clock, 300001)], getConfig: () => budget(600000) });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 600)).sessionId;
-  await new Promise((r) => setTimeout(r, 5));
-  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 601);
-  const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 602);
+  assert.equal((await runRound(srv, sid, 601)).status, "await_adjudication");   // 300,001 ms spent
+  assert.equal((await runRound(srv, sid, 611)).status, "await_adjudication");   // 600,002 ms spent
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 621);
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 622);
   assert.equal(out.stopReason, "budget-exhausted");
   assert.equal(out.status, "unresolved");
+  assert.equal(out.spent.rounds, 2);
+  assert.ok(out.spent.reviewerMs >= 600002);
+});
+
+test("CS-CB4b: the time the host takes between two calls does not count toward the budget", async (t) => {
+  const clock = movedClock(t);
+  /** @type {number[]} */ const limits = [];
+  const codex = { ...reject("codex"), async ask(/** @type {any} */ req) { limits.push(req.timeoutMs); return { provider: "codex", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 }; } };
+  const srv = buildServer({ providers: [codex], getConfig: () => budget(100000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 630)).sessionId;
+  clock.add(60000);                                    // the host thinks before round 1
+  assert.equal((await runRound(srv, sid, 631)).status, "await_adjudication");
+  clock.add(100001);                                   // ... and fixes and tests for longer than the budget
+  const dp = await runRound(srv, sid, 641);
+  assert.equal(dp.status, "await_adjudication");
+  assert.equal(dp.spent.rounds, 2);
+  assert.ok(dp.spent.hostMs >= 160001 && dp.spent.reviewerMs < 5000);
+  // A call may run until the budget is spent: neither wait shortened its limit.
+  assert.equal(limits.length, 2);
+  for (const ms of limits) assert.ok(ms > 95000 && ms <= 100000, `limit ${ms}`);
+});
+
+test("CS-CB4c: a call gets what is left of the budget after the earlier fan-outs", async (t) => {
+  const clock = movedClock(t);
+  /** @type {number[]} */ const limits = [];
+  const codex = { ...reject("codex"), async ask(/** @type {any} */ req) { limits.push(req.timeoutMs); clock.add(40000); return { provider: "codex", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 }; } };
+  const srv = buildServer({ providers: [codex], getConfig: () => budget(100000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 650)).sessionId;
+  await runRound(srv, sid, 651);
+  await runRound(srv, sid, 661);
+  assert.ok(limits[0] > 95000 && limits[0] <= 100000, `first limit ${limits[0]}`);
+  assert.ok(limits[1] > 55000 && limits[1] <= 60000, `second limit ${limits[1]}`);
+});
+
+test("CS-CB4d: a fan-out cut at the deadline has spent the budget, even when its timer fired two milliseconds early", async (t) => {
+  const clock = movedClock(t);
+  let n = 0;
+  const codex = { ...reject("codex"), async ask(/** @type {any} */ req) {
+    if (++n === 1) { clock.add(40000); return { provider: "codex", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 40000 }; }
+    clock.add(req.timeoutMs - 2);
+    return { provider: "codex", model: "m", isError: true, errorKind: "timeout", retryable: false, message: "Call deadline expired", ms: req.timeoutMs - 2 };
+  } };
+  const srv = buildServer({ providers: [codex], getConfig: () => budget(100000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 670)).sessionId;
+  await runRound(srv, sid, 671);
+  const cut = await runRound(srv, sid, 675);
+  assert.equal(cut.opinions[0].errorKind, "timeout");
+  assert.ok(cut.spent.reviewerMs >= 100000, `reviewerMs ${cut.spent.reviewerMs}`);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 679);
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 680);
+  assert.equal(out.stopReason, "budget-exhausted");
+  assert.equal(out.spent.rounds, 2);
+  assert.equal(n, 2);
+});
+
+test("CS-CB4e: a fan-out that ends well before its deadline is charged what it took", async (t) => {
+  const clock = movedClock(t);
+  const srv = buildServer({ providers: [slowReject("codex", clock, 90000)], getConfig: () => budget(100000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 685)).sessionId;
+  const dp = await runRound(srv, sid, 686);
+  assert.ok(dp.spent.reviewerMs >= 90000 && dp.spent.reviewerMs < 99998, `reviewerMs ${dp.spent.reviewerMs}`);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 690);
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId: sid }, 691)).status, "await_adjudication");
+});
+
+test("CS-CB4f: a reply that lands two milliseconds before the deadline is charged what it took", async (t) => {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  t.after(() => { Date.now = real; });
+  /** @type {number[]} */ const limits = [];
+  const codex = { ...reject("codex"), async ask(/** @type {any} */ req) {
+    limits.push(req.timeoutMs);
+    if (limits.length === 1) now += req.timeoutMs - 2;
+    return { provider: "codex", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 };
+  } };
+  const srv = buildServer({ providers: [codex], getConfig: () => budget(100000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 692)).sessionId;
+  const dp = await runRound(srv, sid, 693);
+  assert.equal(dp.spent.reviewerMs, limits[0] - 2);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 697);
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId: sid }, 698)).status, "await_adjudication");
 });
 
 test("CS-CB5: the budget gates STARTING a round, never a round already under way", async () => {
@@ -432,13 +530,10 @@ test("CS-CB7: a terminal stop keeps the last completed round's opinions", async 
   // previous round's submitRevision - so the persisted record dropped every round that
   // actually ran, and analyze's agreement lens saw a run with zero voices.
   const dir = tmpDir();
-  let cfg = { providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxRounds: 9, maxWallMs: 600000 }, sessions: { persist: true } };
-  const srv = buildServer({ providers: [reject("codex")], getConfig: () => cfg, sessionsDir: dir });
+  const clock = movedClock(t);
+  const srv = buildServer({ providers: [slowReject("codex", clock, 600001)], getConfig: () => budget(600000, { sessions: { persist: true } }), sessionsDir: dir });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 900)).sessionId;
-  await runRound(srv, sid, 910);                       // round 1 really ran
-  const originalNow=Date.now;Date.now=()=>originalNow()+600001;
-  t.after(()=>{Date.now=originalNow;});
-  await new Promise((r) => setTimeout(r, 5));          // ... and demonstrably elapsed
+  await runRound(srv, sid, 910);                       // round 1 really ran, and spent the budget
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 920);
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 921);
   assert.equal(out.stopReason, "budget-exhausted");
@@ -449,13 +544,10 @@ test("CS-CB7: a terminal stop keeps the last completed round's opinions", async 
 });
 
 test("CS-CB8: a stop before a fan-out reports the rounds that COMPLETED", async (t) => {
-  let cfg = { providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxRounds: 9, maxWallMs: 600000 } };
-  const srv = buildServer({ providers: [reject("codex")], getConfig: () => cfg });
+  const clock = movedClock(t);
+  const srv = buildServer({ providers: [slowReject("codex", clock, 600001)], getConfig: () => budget(600000) });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 930)).sessionId;
   await runRound(srv, sid, 940);                       // exactly one completed round
-  const originalNow=Date.now;Date.now=()=>originalNow()+600001;
-  t.after(()=>{Date.now=originalNow;});
-  await new Promise((r) => setTimeout(r, 5));
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 950);
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 951);
   assert.match(out.finalReport, /UNRESOLVED after 1 round/);
@@ -747,21 +839,22 @@ test("CS-TC3: an errored call counts its time, adds no tokens and is no basis fo
   assert.equal(next.estimate.roundMs, null);
 });
 
-test("CS-TC4: a run that stops before a fan-out still reports what the earlier rounds took", async () => {
-  const codex = metered("codex", "gpt-x", [{ ms: 40, usage: { totalTokens: 900 }, text: "**Verdict**: REQUEST_CHANGES\n- [ops] thin" }]);
-  const srv = buildServer({ providers: [codex], getConfig: () => priced({ consensus: { maxRounds: 9, maxWallMs: 400 } }) });
+test("CS-TC4: a run that stops before a fan-out still reports what the earlier rounds took", async (t) => {
+  const clock = movedClock(t);
+  const base = metered("codex", "gpt-x", [{ ms: 40, usage: { totalTokens: 900 }, text: "**Verdict**: REQUEST_CHANGES\n- [ops] thin" }]);
+  const codex = { ...base, async ask() { clock.add(600001); return base.ask(); } };
+  const srv = buildServer({ providers: [codex], getConfig: () => priced({ consensus: { maxRounds: 9, maxWallMs: 600000 } }) });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1430)).sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1431);
   const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1432);
   await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id: dp.opinions[0].criticalIssues[0].id, source: "codex", category: "ops", description: "thin", action: "accept" }] }, 1433);
   await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "thicker" }, 1434);
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1435);
-  await sleep(450);
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1436);
   assert.equal(out.stopReason, "budget-exhausted");
   assert.equal(out.spent.rounds, 1);
   assert.deepEqual(out.spent.voices, [{ source: "codex", model: "gpt-x", calls: 1, errors: 0, ms: 40, tokens: { input: null, cachedInput: null, output: null, total: 900 }, costUsd: null, unpriced: "no-split" }]);
-  assert.ok(out.spent.wallMs >= 400);
+  assert.ok(out.spent.reviewerMs >= 600001 && out.spent.wallMs >= out.spent.reviewerMs);
 });
 
 test("CS-TC5: with the debug log on, the first estimate starts from its consensus calls, read once", async () => {
@@ -946,4 +1039,50 @@ test("CS-TC12: a debug log path that is a named pipe with no writer does not han
       .then((res) => { const r = JSON.parse(res.result.content[0].text); process.exit(r.status === "await_blind" && r.estimate.roundMs === null ? 0 : 3); }, () => process.exit(4));`;
   const r = spawnSync(process.execPath, ["-e", script], { timeout: 10000 });
   assert.equal(r.status, 0, `exit ${r.status} signal ${r.signal} ${r.stderr}`);
+});
+
+test("CS-FL1: a voice that answers for the first time in round 2 is asked for every blocker; the others are not", async () => {
+  /** @type {Record<string,string[]>} */ const prompts = { codex: [], grok: [] };
+  let codexCalls = 0;
+  const codex = { ...reject("codex"), async ask(/** @type {any} */ req) {
+    prompts.codex.push(req.prompt);
+    return ++codexCalls === 1
+      ? { provider: "codex", model: "m", isError: true, errorKind: "auth", retryable: false, message: "not logged in", ms: 1 }
+      : { provider: "codex", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 };
+  } };
+  const grok = peer("grok", (p) => { prompts.grok.push(p); return "**Verdict**: REQUEST_CHANGES\n- [ops] needs work"; });
+  const srv = buildServer({ providers: [codex, grok], getConfig: () => configCap(5) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "ready?", bar: "a wrong result" }, 1600)).sessionId;
+  const first = "This is your first review in this run: list every blocker you can find.";
+  const late = "Raise a new blocker only if";
+  const r1 = await runRound(srv, sid, 1601);
+  assert.ok(r1.opinions.every((/** @type {any} */ o) => !("firstLook" in o)));
+  assert.ok(!prompts.grok[0].includes(first) && !prompts.grok[0].includes(late));
+  const r2 = await runRound(srv, sid, 1605);
+  assert.ok(prompts.codex[1].indexOf(first) >= 0 && prompts.codex[1].indexOf(first) < prompts.codex[1].indexOf(late), prompts.codex[1].slice(0, 300));
+  assert.ok(!prompts.grok[1].includes(first) && prompts.grok[1].includes(late));
+  assert.deepEqual(r2.opinions.map((/** @type {any} */ o) => [o.source, o.firstLook === true]), [["codex", true], ["grok", false]]);
+  // From its second answer on, the voice is like the others.
+  const r3 = await runRound(srv, sid, 1609);
+  assert.ok(!prompts.codex[2].includes(first) && prompts.codex[2].includes(late));
+  assert.ok(r3.opinions.every((/** @type {any} */ o) => !("firstLook" in o)));
+});
+
+test("CS-FL2: when no voice answered in round 1, the first verdict of round 2 is a first look, and an error is not", async () => {
+  /** @type {string[]} */ const grokPrompts = [];
+  let grokCalls = 0;
+  const failing = { provider: "x", model: "m", isError: true, errorKind: "auth", retryable: false, message: "not logged in", ms: 1 };
+  const codex = { ...reject("codex"), async ask() { return { ...failing, provider: "codex" }; } };
+  const grok = { ...reject("grok"), async ask(/** @type {any} */ req) {
+    grokPrompts.push(req.prompt);
+    return ++grokCalls === 1 ? { ...failing, provider: "grok" } : { provider: "grok", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 };
+  } };
+  const srv = buildServer({ providers: [codex, grok], getConfig: () => configCap(5) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it", decision: "ready?", bar: "a wrong result" }, 1620)).sessionId;
+  const r1 = await runRound(srv, sid, 1621);
+  assert.ok(r1.opinions.every((/** @type {any} */ o) => o.isError && !("firstLook" in o)));
+  const r2 = await runRound(srv, sid, 1625);
+  assert.deepEqual(r2.opinions.map((/** @type {any} */ o) => [o.source, o.isError, o.firstLook === true]), [["codex", true, false], ["grok", false, true]]);
+  // The shared prompt still collects, so the voice needs no note.
+  assert.ok(grokPrompts[1].includes("List every blocker you can find in this round.") && !grokPrompts[1].includes("This is your first review in this run") && !grokPrompts[1].includes("Raise a new blocker only if"));
 });

@@ -54,10 +54,10 @@ the next action:
 
 | Action | You supply | Engine returns | Next |
 |--------|-----------|----------------|------|
-| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls) | write blind, `record_blind` |
+| `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls) | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
+| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
 | `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
@@ -167,7 +167,26 @@ re-implement any of that here.
    /consensus: blocks = [bar]
    /consensus: out of scope = [outOfScope, or "nothing"]
    ```
-6. Print:
+   A bar that names an open class of point has no end: there is always one more test to
+   add or one more sentence a document could carry. Bound such a class in the bar ("a
+   missing test blocks only for behaviour this change adds") or name it as a note.
+6. **Continue an earlier run.** A new run knows nothing of an earlier one: its reviewer
+   reads the material from the start and finds new points, so run after run never ends.
+   When an earlier run in this conversation reviewed an earlier version of the same plan,
+   diff or document, pass the `carry` text of its last reply as `carry` on `init`. That
+   holds whether it ended unresolved, was cut short, or converged before the material
+   changed again. The reviewer then gets the earlier blockers with their outcome, checks
+   those first, and may raise a new blocker only on what changed since that run or with
+   the concrete failure it causes. Do not pass the `carry` of a run on other material,
+   and do not edit it: its lines keep their ids, and the follow-up run numbers its
+   blockers after them (when the highest id in it is `R5-2`, its round 1 gives `R6-1`), so
+   pass each blocker's `id` back as the reply gives it. In the `prompt`, say what changed
+   since the version that run saw.
+   Print one line:
+   ```
+   /consensus: follow-up of the earlier run ([n] earlier blockers carried over)
+   ```
+7. Print:
    ```
    /consensus: starting consensus loop (engine-driven, expert=[expert])
    ```
@@ -185,6 +204,7 @@ from those by the step 4 rule and call `init` once more.
 review" below); leave it out for a purely conceptual question.
 `decision`, `bar` and `outOfScope` are the frame from Setup step 5. Keep the plan itself
 in `prompt` (or in `files`), not in the frame.
+`carry` is the text from Setup step 6; leave it out for a first run.
 It returns `sessionId`, `status: "await_blind"`, `round: 1`, `maxRounds`, `closing`, the
 `frame` as the engine stored it, `blindPrompt` and `estimate`. Carry the
 `sessionId` through every later call. If it returns an `error` (e.g. `session-expired` on
@@ -205,7 +225,7 @@ reviewers only: your own turns between the rounds, and your own tokens, are not 
 /consensus: estimate = 1 to 5 rounds, 1m 16s to 3m 40s of reviewer time each, up to 18m 20s in all (gemini: 12 earlier calls); reviewer cost $0.21 to $2.75
 ```
 - `runMs` is `null` (at least one voice has no earlier call on record): give the limits
-  instead of a time: `no time estimate ([voices with calls: 0] not called yet); at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes`.
+  instead of a time: `no time estimate ([voices with calls: 0] not called yet); at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes of reviewer time`.
   `costUsd` can still hold a figure from the other voices: print it as usual.
   Leave the minutes out when `budgetMs` is `null`.
 - `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
@@ -322,8 +342,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      voice from `providers`, by the order of Setup step 4: another GPT voice (not a
      `codex` one when the error is a missing login), otherwise `gemini`. Print
      `Switching to <name>: <first voice> did not answer.`, call `init` again with the same
-     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd` and `files` and the
-     new `voices`, record the SAME blind
+     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd`, `files` and `carry`
+     and the new `voices`, record the SAME blind
      verdict (you have seen no review), and dispatch. Do NOT start over when
      `workspaceMutated[]` names the errored voice: the files may have changed under your
      blind verdict, so report it and stop. With no different voice to switch to, or when
@@ -354,8 +374,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    - The reply can also be TERMINAL without an adjudication: `status: "unresolved"` with
      a `stopReason` of `all-providers-circuit-broken` (every voice was dropped),
      `no-providers` (none configured, or none can answer: `unavailableProviders[]` names
-     them with the reason), or `budget-exhausted` (`consensus.maxWallMs`
-     spent). Report the reason, the `finalReport` and the `spent` totals (as in Final
+     them with the reason), or `budget-exhausted` (the reviewers' time reached
+     `consensus.maxWallMs`; your own time between rounds does not count). Report the reason, the `finalReport` and the `spent` totals (as in Final
      output), then STOP - there is no session left to step.
 
    **Files under review (file-blind voices):** Grok, Gemini on an API key, and the
@@ -420,6 +440,16 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    plan grows each round does not converge: each new paragraph gives the reviewer new
    text to question. A point that is true but does not block the decision is a `defer`
    with the step it belongs to, or a `dismiss` with the reason.
+   **Late blockers.** Round 1 of a first run is the round for new blockers, and the
+   reviewer is told so. From round 2 on, and in every round of a follow-up run, it is
+   asked to raise a new blocker only on what changed since the round (or run) before, or
+   with the concrete failure it causes. A new blocker that does neither is a `defer`:
+   give "raised late on unchanged material" as the reason and name the follow-up it goes
+   to. A late blocker that shows a concrete failure is judged by the bar like any other.
+   A voice whose opinion has `firstLook: true` returns its first verdict in this run (it
+   errored before, or its login came later) and was asked for every blocker: none of its
+   blockers is late, also when no voice answered in round 1 and also in the closing
+   round. A follow-up run (one started with `carry`) has no `firstLook`.
    **No silent dismissal**: the engine THROWS if any `dismiss`/`defer` decision lacks a
    `reason`, surfacing as a structured error - so always include one. It also throws on
    an `id` that is not a blocker of this round.
@@ -506,6 +536,9 @@ reports no tokens, so what it cost is not in the figures: say so when `errors` i
 Format durations like the round time footer, and print the figures as given: do not
 estimate a price the server did not return.
 
+Keep the `carry` text of the terminal reply as it is: if the material changes and is
+reviewed again in this conversation, that run starts from it (Setup step 6).
+
 The run ends in one of three ways. Say which in the first line of your answer:
 - **CONVERGED**: both approve.
 - **CONVERGED WITH CONDITIONS**: the reviewer approved in the closing round on
@@ -556,6 +589,9 @@ The run ends in one of three ways. Say which in the first line of your answer:
   round, and the confidence label all live in `core/consensus-loop.js`. This command never
   re-implements them; it reads `round`/`closing`/`status`/`converged`/`finalReport` from
   each response.
+- **A later run continues the earlier one** - a run on a new version of material an
+  earlier run reviewed takes that run's `carry` on `init`. Its reviewer checks the earlier
+  blockers first and raises a new one only on what changed or on a shown failure.
 - **One decision per run** - the frame from Setup step 5 heads every prompt. The reviewer
   may block on the frame itself, and the final report prints it.
 - **The last round closes the run** - the round at the cap (or the round after a

@@ -705,10 +705,11 @@ a shorthand string (`"auto"` / `"host"` / `"codex"` / `"gemini"` / `"grok"`) or
 anchoring - concrete-arbiter / non-host mode only. `consensus.maxRounds` (integer, default
 `5`, clamped to `50`) caps the multi-round convergence loop used by the `consensus` /
 `consensus-step` tools (a per-call `maxRounds` overrides it). `consensus.maxWallMs` (integer
-ms, default `1800000` = 30 min) sets a global wall-time budget for the convergence
-loop of the `consensus` and `consensus-step` tools; when spent, the loop stops before the next
-round and returns UNRESOLVED with `stopReason: "budget-exhausted"`. A call still running when the
-budget ends is cut and reported as a timeout. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
+ms, default `1800000` = 30 min) sets the time budget of a loop; when spent, the loop stops
+before the next round and returns UNRESOLVED with `stopReason: "budget-exhausted"`. A call
+still running when the budget ends is cut and reported as a timeout. The `consensus` tool
+counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
+reviewers take, not the time Claude spends between rounds. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
 `/consensus` prints what a run is likely to take before the first round, and what it took
 at the end: wall time split into reviewer time and Claude's own time, and tokens per
