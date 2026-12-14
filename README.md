@@ -586,6 +586,8 @@ The four guards:
 - **No self-approval.** A round converges only when every responding external approves and at least `consensus.quorumFloor` externals actually answered (default 2; a panel smaller than that needs every member to answer). Claude's own approval never carries a round by itself. A provider that errors (an unconfigured Grok returning `missing-auth`, for example) drops out of the count instead of jamming the loop.
 - **No silent dismissal.** Every critical issue that gets dismissed or deferred ships with a one-line reason in the final report, including the times Claude walks back one of its own blind objections. The engine rejects an adjudication that dismisses an issue without a reason.
 
+Before a diff review, `/consensus` also has a fresh reader go first: a subagent on Claude's own model that has not seen the conversation gets the diff and the decision, must reproduce each finding by running code, and reports before the external model is called. Claude wrote the change and reads it as its author; the fresh reader does not. It is not a vote. Say "skip the pre-review" for a quick run.
+
 The `/ask-*` commands carry a lighter version of the same rule. The external model only advises: Claude reads the output, applies its own judgment, and owns the synthesized answer. When the models agree, that is input, not a verdict.
 
 Every delegate prompt also carries today's UTC date and a rule against calling an unrecognized model, tool, or version non-existent from memory: a model trained months ago marks such a claim `[unverified]` instead of filing it as a critical issue. Looking up the actual facts stays with Claude, which has tools; Grok and OpenRouter have none. See [TECHNICAL.md](TECHNICAL.md#date-grounding).

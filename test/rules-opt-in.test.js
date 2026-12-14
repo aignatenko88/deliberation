@@ -33,3 +33,21 @@ test("RO4: rules/ holds the consensus rule alone, and it runs only on request", 
   assert.match(rule, /Start a consensus run only when the user asks for it in the current session/);
   assert.doesNotMatch(rule, /PROACTIVE|every message|automatically/i);
 });
+
+test("RO5: the pre-review of /consensus stays on the host's own model, hides the host's verdict and asks for a reproduction", () => {
+  const cmd = read("commands/consensus.md");
+  const at = cmd.indexOf("7. **Pre-review a diff with a fresh reader.**");
+  const end = cmd.indexOf("\n8. Print:", at);
+  assert.ok(at > 0 && end > at);
+  const step = cmd.slice(at, end).replace(/\s+/g, " ");
+  assert.match(step, /Start ONE subagent on your own model\. Never use another vendor's model for it/);
+  assert.match(step, /NOT your blind verdict, your opinion of the change, or what you expect it to find/);
+  assert.match(step, /A finding counts only with the input, the result it gave and the result it should give/);
+  assert.match(step, /run each reproduction yourself before you act on it/);
+  assert.match(step, /It is not a vote and replaces no round/);
+  // The step comes before init and calls no Deliberation tool.
+  assert.ok(at < cmd.indexOf("### Init"));
+  assert.doesNotMatch(step, /mcp__deliberation__/);
+  // The rule that starts a run is unchanged: the pre-review is part of a run the user asked for.
+  assert.match(read("rules/consensus.md"), /Start a consensus run only when the user asks for it in the current session/);
+});
