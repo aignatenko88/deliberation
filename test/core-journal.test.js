@@ -118,11 +118,12 @@ test("J7: prune trims by maxRuns (oldest by mtime) and by maxAgeDays; -1 keeps a
   const dir = tmpDir();
   let clock = 1_700_000_000_000;
   const j = createJournal({ dir, getSettings: () => settings({ maxRuns: 3, maxAgeDays: -1 }), now: () => clock });
-  // Files written in the same instant can share an mtime, so the order by age is set here, a second apart.
-  const base = Date.now() / 1000 - 60;
+  // Files written in the same instant can share an mtime, so the order by age is set here, ten seconds
+  // apart: some filesystems store times to two seconds.
+  const base = Math.floor(Date.now() / 1000) - 600;
   for (let i = 0; i < 5; i++) {
     j.emit(`run-p${i}`, "state", { state: "init" });
-    fs.utimesSync(path.join(dir, `run-p${i}.jsonl`), base + i, base + i);
+    fs.utimesSync(path.join(dir, `run-p${i}.jsonl`), base + i * 10, base + i * 10);
     clock += 1000;
   }
   j.prune();

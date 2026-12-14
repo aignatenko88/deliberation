@@ -352,11 +352,17 @@ test("O13: openrouter-list returns object with error (not error envelope) on bad
 });
 
 test("O14: concurrent tools/call to one bridge run in parallel, not serialized", async () => {
-  const DELAY = 300;
+  // A reply is held until the other request has arrived, however late: no fixed delay decides the result.
+  // A serialized bridge never shows the second request while the first is held, so that reply goes out after WAIT.
+  const WAIT = 3000;
   let inFlight = 0, maxInFlight = 0;
+  /** @type {(() => void)[]} */ const held = [];
   const { server, base } = await startMock((req, res) => {
     inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
-    setTimeout(() => { inFlight--; reply(res, 200, { choices: [{ message: { content: "ok" } }] }); }, DELAY);
+    const send = () => { clearTimeout(timer); inFlight--; reply(res, 200, { choices: [{ message: { content: "ok" } }] }); };
+    const timer = setTimeout(() => { held.splice(held.indexOf(send), 1); send(); }, WAIT);
+    held.push(send);
+    if (held.length === 2) for (const go of held.splice(0)) go();
   });
   const file = writeConfig({ version: 1, openrouter: { enabled: true, apiBase: base, models: [
     { alias: "m1", model: "a/m1" }, { alias: "m2", model: "a/m2" },
