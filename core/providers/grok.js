@@ -1,10 +1,12 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
+const { isStructuredReview, structuredReplies, REVIEW_RESPONSE_FORMAT } = require("../review-schema.js");
 const { toErrorResult } = require("../provider.js");
 
 /**
  * @param {Object} [opts]
  * @param {Object} [opts.bridge]
+ * @param {boolean} [opts.structuredReplies]
  * @param {string} [opts.model]
  * @param {string} [opts.reasoningEffort]  default effort from providers.grok.reasoningEffort
  * @param {string} [opts.consensusReasoningEffort]  default effort from providers.grok.consensusReasoningEffort
@@ -26,6 +28,7 @@ function makeGrokProvider(opts = {}) {
 
   return {
     name: "grok",
+    structuredReplies: structuredReplies("grok", { configured: opts.structuredReplies }),
     // multiTurn is not wired through Core (runGrok/runWithFiles return no threadId),
     // so report false to match reality.
     capabilities: { canImplement: false, fileUpload: true, multiTurn: false, walksFilesystem: false },
@@ -37,6 +40,7 @@ function makeGrokProvider(opts = {}) {
       // opts.reasoningEffort / consensusReasoningEffort carry providers.grok config
       // from the composition root; an explicit request wins. Core never reads config itself.
       const isConsensus = req && req.context === "consensus";
+      const format = isStructuredReview(req) ? { response_format: REVIEW_RESPONSE_FORMAT } : {};
       const defaultEffort = isConsensus
         ? (opts.consensusReasoningEffort ?? opts.reasoningEffort)
         : opts.reasoningEffort;
@@ -48,11 +52,13 @@ function makeGrokProvider(opts = {}) {
         // runGrok takes pre-built turns. Both return { text, output }.
         const out = (req && req.files && req.files.length)
           ? await bridge.runWithFiles({
+              ...format,
               files: req.files, prompt: req.prompt, "developer-instructions": req.developerInstructions,
               apiKey, apiBase, model, reasoningEffort, timeout: timeoutMs, cwd: req.cwd,
               hostBudgetRemainingMs: req.hostBudgetRemainingMs,signal:req.signal,deadlineAt:req.deadlineAt,
             })
           : await bridge.runGrok({
+              ...format,
               turns: bridge.buildInitialTurns(req && req.developerInstructions, req && req.prompt, []),
               model, apiKey, apiBase, reasoningEffort, timeoutMs, hostBudgetRemainingMs: req && req.hostBudgetRemainingMs,signal:req.signal,
             });

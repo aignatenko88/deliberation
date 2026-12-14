@@ -102,6 +102,11 @@ Fan-out and single-provider:
   follow-up, whose reviewers check the earlier blockers first and follow the same rule for
   new ones from round 1. Its ids continue after the ones in that text (`R6-1` in round 1
   when the highest id there is `R5-2`). Without it every run reviews from the start and finds new points.
+  In both consensus loops, `opinions[].structured` indicates whether the reviewer was
+  asked for schema-validated JSON. A reply with `invalidReply: true` counts as a response
+  and blocks agreement. Show its message. It does not trip the circuit breaker. Mark
+  verdicts with `structured: false` as "(text)". A text approval can converge, but makes
+  confidence low. The final `evidence.unstructured` counts these approvals.
   The reply that ends a run carries `confidence` and `evidence`. The label follows the
   evidence (which approving voices had the material under review, conditions, material not
   given), not the number of rounds: `high` takes two approving voices that had the material.
@@ -207,7 +212,8 @@ Fan-out and single-provider:
   warning when Gemini runs through the Antigravity CLI (its terms list third-party OAuth
   access as grounds for account suspension; a Gemini API key avoids that). Pass
   `shellSessionsDir` (the dir your shell resolves) to get a path-drift finding. Stat and env
-  probes plus `codex --version` only: no provider API calls, no login, writes nothing. Call
+  probes plus `codex --version` and `codex exec --help` check CLI and schema support.
+  The tool makes no provider API calls, starts no login and writes nothing. Call
   it first when a provider is missing from `panel` or `analyze` comes back empty.
 
 Every result carries `provider`, `model`, `text`, `ms` (wall time), and the effective

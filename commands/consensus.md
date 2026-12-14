@@ -206,7 +206,9 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
   call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
-For `opinions[]`, exclude `isError: true` from the vote.
+For `opinions[]`, exclude `isError: true` from the vote. A voice with `invalidReply: true`
+responded and blocks agreement. Show its message. Add "(text)" after a voice's verdict
+when `structured: false`. A text approval counts and makes confidence low.
 
 - If `opinions[]` has more than three voices in round 1, print
   `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`

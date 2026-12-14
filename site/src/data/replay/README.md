@@ -47,7 +47,12 @@ n                     number   round number, from 1
 hostBlindVerdict      object   { verdict, summary, criticalIssues[], text } - committed
                                before the panel was revealed
 peers[]               object   { source, provider, model, reasoningEffort, verdict,
+                                 structured?, invalidReply?, countsAs?,
                                  criticalIssues[{ id, category, text }], summary, text, ms }
+                               structured marks a JSON review. False means free text.
+                               invalidReply means a responding voice blocked with no verdict.
+                               countsAs records the effective vote when a blocker overrides approval.
+                               Older recordings omit these fields.
                                summary is null when the reply has no summary block or line.
                                A voice that errored also has { isError: true, errorKind,
                                message }, with verdict, summary and text null; it does not
@@ -87,7 +92,7 @@ adjudication[]        object   engines up to 4.0.x took rulings by { source, cat
 runId                 null     the loop id was not kept
 hostBlindVerdict      null     the host's blind verdict for that round was not kept. The
                                pages print "not recorded" and draw an empty dotted mark
-peers[].verdict       null     with no isError: the call returned, but no verdict survives
+peers[].verdict       null     with no isError or invalidReply: the call returned, but no verdict survives
                                (or the engine read none from the reply). Often only ms is
                                known. Such a voice is "not recorded": it is not a vote and
                                not a failed call, and tallies count it apart from both

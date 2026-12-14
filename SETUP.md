@@ -417,9 +417,9 @@ https://aistudio.google.com/apikey and export it before you start your host:
 export GEMINI_API_KEY=...
 ```
 
-With a key set, every advisory Gemini call (`/ask-gemini`, the expert tools, `/ask-all`,
-`/consensus`) goes to the Gemini API over Google's OpenAI-compatible endpoint
-(`https://generativelanguage.googleapis.com/v1beta/openai/`). No `agy` install or login is
+With a key set, advisory Gemini calls go to the Gemini API's chat endpoint
+(`https://generativelanguage.googleapis.com/v1beta/openai/`). Consensus peer reviews add a JSON
+schema to the request (`response_format`), so Gemini answers in JSON. No `agy` install or login is
 needed for those calls, and the key is never passed to `agy`.
 
 ```json
@@ -516,6 +516,18 @@ agy does not know fails as `model-not-allowed` with agy's catalog in the message
 concrete id if you have one:** the alias routes server-side and agy's catalog also carries Claude and
 GPT-OSS entries, so a routed call can seat a non-Gemini model in the Gemini slot and
 quietly cost you the cross-model independence that `/ask-all` and `/consensus` rely on.
+
+For structured consensus reviews, use a Codex CLI whose `codex exec --help` lists
+`--output-schema`. The server checks once per process. If the flag is missing, `doctor`
+reports that Codex uses text. Restart the server after updating the CLI.
+
+Gemini uses JSON on the API transport and text on `agy`. For Grok, OpenRouter, LM Studio,
+Ollama and Bedrock, first check that the model accepts a strict JSON schema. Set
+`providers.<name>.structuredReplies` to `true` and restart the server to enable it for
+that provider. The default is `false`. A model record can override either value, for example
+`{ "provider": "ollama", "model": "local-reviewer", "consensus": true, "structuredReplies": true }`
+under `models.reviewer`. A malformed structured reply blocks agreement. A text approval
+can converge with low confidence.
 
 Codex takes `providers.codex.model` and `providers.codex.reasoningEffort`
 (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`). They become `codex exec --model <id>` and

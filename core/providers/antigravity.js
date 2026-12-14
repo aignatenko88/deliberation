@@ -1,5 +1,6 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
+const { structuredReplies } = require("../review-schema.js");
 const { toErrorResult } = require("../provider.js");
 
 /**
@@ -34,6 +35,7 @@ function makeAntigravityProvider(opts = {}) {
   return {
     name: "gemini",
     transport: "agy",
+    structuredReplies: structuredReplies("gemini", { transport: "agy" }),
     // canImplement reflects the construction lock so discovery (panel) is honest about THIS process.
     capabilities: { canImplement: allowImplement, fileUpload: false, multiTurn: true, walksFilesystem: true, fixedModelEffort: true },
     async health() {

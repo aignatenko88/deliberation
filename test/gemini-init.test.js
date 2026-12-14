@@ -27,9 +27,12 @@ async function mock(reply = "**Verdict**: APPROVE\nFine.") {
     let raw = "";
     req.on("data", (c) => { raw += c; });
     req.on("end", () => {
-      seen.push({ headers: req.headers, body: JSON.parse(raw) });
+      const body = JSON.parse(raw);
+      seen.push({ headers: req.headers, body });
+      // A request with the review schema gets the JSON reply a structured reviewer returns.
+      const content = body.response_format ? JSON.stringify({ verdict: "APPROVE", blockers: [], notes: ["Fine."], needs: [] }) : reply;
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ choices: [{ message: { content: reply } }], usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12 } }));
+      res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12 } }));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(undefined)));

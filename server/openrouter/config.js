@@ -490,9 +490,10 @@ function resolveProviders(providersRaw) {
   for (const name of names) {
     if (name === "defaults") continue;
     const block = providersRaw[name];
-    /** @type {{enabled:boolean, model?:string, reasoningEffort?:string, consensusReasoningEffort?:string, timeout?:number, preset?:string}} */
+    /** @type {{enabled:boolean, structuredReplies?:boolean, model?:string, reasoningEffort?:string, consensusReasoningEffort?:string, timeout?:number, preset?:string}} */
     const resolved = { enabled: !(isObject(block) && block.enabled === false) };
     if (isObject(block)) {
+      if (typeof block.structuredReplies === "boolean" && name !== "codex" && name !== "gemini") resolved.structuredReplies = block.structuredReplies;
       if (name !== "openrouter") {
         for (const key of PINNABLE_KEYS) {
           const v = block[key];
@@ -635,6 +636,9 @@ function resolveModels(modelsRaw) {
     if (m.maxTokens !== undefined && !(Number.isInteger(m.maxTokens) && m.maxTokens > 0)) {
       addInvalid(i, id, `models["${id}"] maxTokens must be a positive integer`); continue;
     }
+    if (m.structuredReplies !== undefined && typeof m.structuredReplies !== "boolean") {
+      addInvalid(i, id, `models["${id}"] structuredReplies must be a boolean`); continue;
+    }
     if (m.default !== undefined && typeof m.default !== "boolean") {
       addInvalid(i, id, `models["${id}"] default must be a boolean`); continue;
     }
@@ -652,6 +656,7 @@ function resolveModels(modelsRaw) {
       experts,
       askAll: m.askAll !== false,
       consensus: m.consensus === true,
+      ...(m.structuredReplies !== undefined ? { structuredReplies: m.structuredReplies } : {}),
       default: m.default === true,
       // camelCase -> wire mapping happens HERE (the one place): the on-disk
       // `reasoningEffort` becomes the resolved `.reasoning_effort` the bridge call

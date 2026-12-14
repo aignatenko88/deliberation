@@ -71,10 +71,13 @@ export function midId(id, max = 20) {
 }
 
 /** Verdict token as the decode row prints it. */
-export function verdictLabel(v) {
+export function verdictLabel(v, opinion) {
+  if (opinion?.invalidReply) return "INVALID (JSON)";
+  if (opinion?.countsAs) v = opinion.countsAs;
   if (typeof v !== "string" || !v) return null;
   const u = v.toUpperCase().replace(/\s+/g, "_");
-  return u === "REQUEST_CHANGES" ? "REQ_CHANGES" : u;
+  const suffix = opinion?.structured === false ? " (text)" : opinion?.structured === true ? " (JSON)" : "";
+  return (u === "REQUEST_CHANGES" ? "REQ_CHANGES" : u) + suffix;
 }
 
 /** Status/state class suffix for CSS. */

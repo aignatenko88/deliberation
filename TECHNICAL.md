@@ -81,7 +81,8 @@ the plan. The loop converges only when at least `quorumFloor` peers respond, eve
 peer APPROVES, none REJECT, zero accepted critical issues remain, and Claude's adjudicated
 verdict is APPROVE - so Claude cannot self-approve. `quorumFloor` is `consensus.quorumFloor`
 (default 2) capped at the size of the selected panel and never below 1, so a one-peer panel
-needs that one peer. An errored or unparsed review does not count as responding.
+needs that one peer. An errored call or an unreadable text verdict is excluded. A schema
+mismatch counts as a response and blocks agreement.
 
 **One decision, a ledger, a closing round.** A `consensus-step` loop runs in decision mode
 (the `consensus` tool, with its provider arbiter, does not):
@@ -91,7 +92,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   the frame and that the reviewer may block on the frame itself. Defaults: "Is this plan
   safe and complete enough to start its first step?" and a bar that blocks only on what
   makes the decision wrong or unsafe.
-- **Blockers and notes.** The reply format keeps `VERDICT:` and the `- [category]` lines,
+- **Blockers and notes.** The free-text reply format keeps `VERDICT:` and the `- [category]` lines,
   which now mean blockers, and adds a `NOTES:` block. `parseReview(text, { notes: true })`
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
@@ -165,7 +166,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   "no reviewer saw this version".
 - **Confidence and evidence.** `finalize` returns `evidence` and derives `confidence`
   from it (`confidenceOf`); the round the loop settled in does not enter. `none`: the loop
-  did not converge. `low`: a condition of approval was kept, or a reviewer asked for
+  did not converge. `low` applies if any approval came from free text, a condition of
+  approval was kept, or a reviewer asked for
   material in the last reviewed round, or every approving voice is known not to have had
   the material. `high`: at least two approving voices had it. `medium`: everything else.
   A voice had the material by the `sawMaterial` flag on its result, which the caller sets.
@@ -173,8 +175,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   `false` for every voice of a round in which any voice, errored or not, changed the
   workspace: the files may have changed under each reader. Without files the plan text is
   the material, so it is `true`, except for a voice whose own run changed the workspace.
-  The `consensus` tool does not set it, so its converged runs are `medium`. `evidence` is
-  `{rounds, approvals, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
+  The `consensus` tool leaves this flag unset, so its converged runs are at most `medium`. `evidence` is
+  `{rounds, approvals, unstructured, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
   {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound,
   blind}`. `approvals` counts the replies that count as APPROVE (in decision mode an
   APPROVE that lists a blocker does not) in the last round that got replies: a loop
@@ -241,7 +243,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
-- **Where blockers are read from.** The format asks for the blockers after the `VERDICT:`
+- **Where free-text blockers are read from.** The format asks for the blockers after the `VERDICT:`
   line, one point per line with the place it concerns. Reviewers also write bracketed
   bullets while they reason, so `parseReview` (`blockersOf`) reads the bullets after the
   last `VERDICT:` line and, when one of them replaces the earlier ones, drops the bullets
@@ -273,7 +275,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   prompt of every voice whose `walksFilesystem` is not `true` (`FILE_BLIND_NOTE`, added in
   `withOrientation` from the request's `fileBlindNote`, which is removed before the
   provider call). The note says the voice sees only the message and its attachments, and
-  asks it to name missing material in a blocker and under `NEEDS:`. `parseReview` returns
+  asks it to name missing material in a blocker and in `needs` (under `NEEDS:` for text). `parseReview` returns
   that block as `needs[]` (at most 10 lines of 300 characters, never read as blockers).
   The opinion carries it, and a terminal reply and the report list the needs of the last
   reviewed round as `unmetNeeds[]` ("Not seen by the reviewer"), also those of a reply
@@ -294,8 +296,50 @@ session returns `dispatch-in-flight` instead of fanning out again, and any exit 
 recorded round (an error, a throw) releases the reservation so the session stays retryable. The cap is
 `consensus.maxRounds` (default 5).
 
-**Critical-issue taxonomy** (the closed set every critical issue is tagged with, parsed by
-`parseReview` in `core/provider.js`):
+### Structured replies
+
+Both loops use the capability map in `core/review-schema.js` to choose the peer prompt,
+request format and parser. A peer gets the shared plan and round rules plus one format
+instruction. Blind verdicts, arbiter calls, implementation, plain asks and single-pass
+synthesis stay in prose.
+
+| Peer | Default | Schema delivery |
+|---|---|---|
+| Codex, including aliases | Automatic when `codex exec --help` lists `--output-schema` | Read-only `exec --output-schema <file>`. The server probes once per process, writes the schema once in a private temporary directory and removes it on normal exit. An unavailable flag selects text and appears in `doctor`. |
+| Gemini API | JSON | `response_format` with the strict JSON schema on Google's OpenAI-compatible chat endpoint |
+| Gemini on `agy` | Text | No schema field |
+| Grok | Off | The adapter passes `response_format` to the bridge, which maps it to [`text.format`](https://docs.grok.com/developers/model-capabilities/text/structured-outputs) on `/responses`, including requests with files |
+| OpenRouter, LM Studio, Ollama, Bedrock | Off | Chat Completions `response_format`, including signed Bedrock requests |
+
+For the opt-in rows, set `providers.<name>.structuredReplies: true` only for models
+that support strict schemas. Grok is a singleton and uses this provider setting. A boolean on `models.<id>.structuredReplies` overrides the
+provider setting. These requests use `type: "json_schema"` with a named schema and
+`strict: true`. A provider refusing the request is a call error. There is no text retry.
+
+Version 1 requires exactly one JSON object with every field present and no extra keys.
+The module's `schemaVersion` supplies the schema's `$id`, title and prompt version.
+
+```json
+{"verdict":"APPROVE","blockers":[{"category":"ops","text":"Verify the backup before step 2","condition":true}],"notes":[],"needs":[]}
+```
+
+`parseStructuredReview` accepts only the three verdict tokens and six categories below.
+It rejects fences, surrounding prose, blank blocker text, more than 20 blockers, 20 notes
+or 10 needs, and text longer than 2,000 characters per entry. After validation, it trims
+entries and bounds notes and needs to 500 and 300 characters respectively, like the text
+reader. A true `condition` adds the existing `CONDITION:` prefix. Only the closing round
+of `consensus-step` can treat it as a condition. An ordinary blocker overrides APPROVE.
+
+Every peer opinion carries `structured`. On a schema mismatch it has `structured: true`,
+`invalidReply: true`, `isError: false`, `verdict: null`, no issues and a short message.
+The engine never searches that reply for a verdict. It blocks agreement and resets the
+failure streak. A text approval counts toward agreement and makes confidence low.
+`evidence.unstructured` counts effective text approvals in the last reviewed round.
+Journal adjudication entries and saved opinions retain the reading path.
+
+### Free-text replies
+
+**Critical-issue taxonomy** applies to both formats.
 
 - `security` - auth, secrets, injection, data exposure, privilege boundary
 - `correctness` - wrong behaviour, broken invariant, missing case, race condition
@@ -304,8 +348,7 @@ recorded round (an error, a throw) releases the reservation so the session stays
 - `performance` - latency, throughput, resource use, scaling limit
 - `ops` - rollback, observability, deploy, migration, on-call surface
 
-**Verdict shape.** The shared review prompt (one byte-identical string per provider) instructs every
-reviewer to end with a machine-readable `VERDICT: APPROVE` (or `VERDICT: REQUEST_CHANGES` /
+**Verdict shape.** The text prompt instructs the reviewer to end with a machine-readable `VERDICT: APPROVE` (or `VERDICT: REQUEST_CHANGES` /
 `VERDICT: REJECT`) line on its own, then list issues as `- [category] description`. `parseReview`
 tolerates real-world drift across models: it first strips fenced code blocks (so a quoted/echoed
 template cannot hijack the verdict), then resolves the verdict via a 4-tier ladder - the `VERDICT:`
@@ -348,7 +391,7 @@ Gemini has two paths. Which one an advisory call takes is set by
 
 | Path | When | How |
 |------|------|-----|
-| API key (default) | advisory call with `GEMINI_API_KEY` set (`auto`), or any call with `transport: "api"` | `POST {GEMINI_API_BASE}/chat/completions` on Google's OpenAI-compatible endpoint, `Authorization: Bearer <key>`, model `providers.gemini.apiModel` (default `gemini-flash-latest`). Same HTTP client as OpenRouter (`server/openrouter` `callOpenRouter`), with `reasoning_effort` as a top-level field (from `providers.gemini.reasoningEffort`, or `consensusReasoningEffort` in a consensus run; unset, the field is not sent and the model uses its own default) and errors labelled `Gemini`. Multi-turn sessions are in memory. File-blind, so fan-outs attach the orientation bundle. |
+| API key (default) | advisory call with `GEMINI_API_KEY` set (`auto`), or any call with `transport: "api"` | `POST {GEMINI_API_BASE}/chat/completions` on Google's OpenAI-compatible endpoint, `Authorization: Bearer <key>`, model `providers.gemini.apiModel` (default `gemini-flash-latest`). Consensus peer reviews add `response_format` with the strict JSON schema. Other calls use the same HTTP client as OpenRouter (`server/openrouter` `callOpenRouter`), with `reasoning_effort` as a top-level field (from `providers.gemini.reasoningEffort`, or `consensusReasoningEffort` in a consensus run; unset, the field is not sent and the model uses its own default) and errors labelled `Gemini`. Multi-turn sessions are in memory. File-blind, so fan-outs attach the orientation bundle. |
 | agy (opt-in) | `workspace-write` calls under `auto` and `agy`; advisory calls with no `GEMINI_API_KEY` (`auto`) or with `transport: "agy"`. Never under `transport: "api"` | the Antigravity CLI, described below |
 
 `GEMINI_API_KEY` wins over `GOOGLE_API_KEY`, and `GOOGLE_API_KEY` alone does not switch
@@ -904,7 +947,7 @@ command adds one shell step: it prints the session dir the shell resolves and pa
 | `config` | reads the config path, `JSON.parse`, then `validateConfig` (the runtime validator `config.schema.json` is tested against); unknown top-level keys are compared with the schema's `properties`; `consensusWarnings` and `invalidModels` | `warn` missing file, `fail` unreadable / bad JSON / rejected, `warn` per unknown key or warning |
 | `sessions.persist`, `debug.enabled` | resolved config | `warn` when off (Lens B / Lens A of `analyze`) |
 | `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000 or not a number |
-| `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version` and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
+| `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version`, the `codex exec --help` schema check and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
 | `gemini-agy-terms` | Gemini enabled, this server runs it through the Antigravity CLI (no key at start, or `transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
 | `codex-voices` | codex usable: `providers.codex` and the `provider: "codex"` records, checked against the model list the CLI caches in `$CODEX_HOME/models_cache.json` | `info` the voices with model and efforts; `warn` built-in voice not pinned, saved `providers.codex` values that differ from the ones the server started with, model not in the list, or effort not listed for the model. No cache file, no list check |
 | `provider:ollama` / `lmstudio` | model records with that provider | `info`; endpoints are not probed |
@@ -1868,11 +1911,12 @@ asked is not recovering).
 Key rules and invariants pinned here:
 
 - **Substantive technical dissent never trips the breaker.** Only transport/execution
-  faults (`isError: true`) or malformed responses (`verdict: null` or unrecognized)
+  faults (`isError: true`) or malformed free-text verdicts
   increment the error streak. Valid technical dissent (`REQUEST_CHANGES` or `REJECT`)
   resets the streak to 0, ensuring principled dissent is never silenced as a fault.
 - **Every genuine error kind counts**, not just `timeout`. Transport errors (`network`,
-  `timeout`, `upstream`, `empty`) and unparseable outputs count toward the streak.
+  `timeout`, `upstream`, `empty`) and unreadable free-text verdicts count toward the streak.
+  A schema mismatch (`invalidReply: true`) resets the streak and blocks the round.
 - **Quorum floor ($N \ge 2$).** Under `consensus.quorumFloor` (default 2), `checkConvergence`
   refuses convergence unless `responding.length >= quorumFloor`. Both drivers cap the configured
   value at the selected panel size at init (`Math.min(panel, quorumFloor)`, at least 1), so a
@@ -2106,8 +2150,9 @@ drain would make validity timing-dependent - the same stub would fail when `agy`
 pass when it is slow. A stub recovered after a soft timeout is not an answer either, so it
 falls through to the hard timeout.
 
-An opening-phrase check is still a proxy for "announced intent instead of answering" - the
-upgrade path is a structured-output check if providers ever return a parsed envelope.
+The opening-phrase check applies to prose. Grok's structured reviews bypass the prose
+check so even a short JSON reply reaches schema validation. Gemini API peer reviews also
+go directly to the schema validator.
 
 **Grok.** `grok-4.6` is agentic-trained and is reached through ONE `/v1/responses` call with
 no tools declared. A prompt that mentions repositories or asks it to "verify the cited files"
@@ -2432,7 +2477,7 @@ surfaces.
   tool: "consensus"|"ask-all", question, expert|null,
   files: [{ path|dir|file_id|file_url, mode? }]|null,   // attachment REFS, never bodies
   opinions: [{ provider, model, text?,                  // text = RESPONSE body, present ONLY when sessions.captureText is on
-               verdict?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
+               verdict?, structured?, invalidReply?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
   blindVerdict|null, verdict|null,                      // verdict = loop enum (null in synthesize mode)
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],

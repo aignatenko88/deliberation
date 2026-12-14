@@ -4,7 +4,8 @@
 /** @typedef {import("./types.js").DelegationResult} DelegationResult */
 /** @typedef {import("./types.js").DelegationSuccess} DelegationSuccess */
 
-const { parseReview } = require("./provider.js");
+const { parseStructuredReview } = require("./review-schema.js");
+const { parseReview, plainMessage } = require("./provider.js");
 const loop = require("./consensus-loop.js");
 const { NULL_LOGGER } = require("./debug-log.js");
 const { safeCallProvenance } = require("./config-history.js");
@@ -121,7 +122,7 @@ function traceCallEnd(trace, callId, r) {
 /**
  * Emit a `state` transition event. Never throws.
  * @param {(Trace|undefined)} trace
- * @param {{state:string, round?:number, status?:string, verdicts?:{provider:string, verdict:(string|null), categories:string[]}[]}} fields
+ * @param {{state:string, round?:number, status?:string, verdicts?:{provider:string, verdict:(string|null), structured?:boolean, invalidReply?:boolean, countsAs?:string|null, categories:string[]}[]}} fields
  * @returns {void}
  */
 function traceState(trace, fields) {
@@ -249,7 +250,13 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   const blind = !!(caps && caps.walksFilesystem === false);
   const callerFiles = Array.isArray(req.files) && req.files.length > 0;
   const review = Array.isArray(blindFiles) && !walker && !callerFiles ? blindFiles : [];
-  const fileBlindNote = req.fileBlindNote;
+  if (req.structuredPrompt !== undefined) {
+    const { structuredPrompt, ...rest } = req;
+    req = req.context === "consensus" && req.mode !== "implement" && provider.structuredReplies === true
+      ? { ...rest, prompt: structuredPrompt, structuredReview: true }
+      : rest;
+  }
+  const fileBlindNote = req.structuredReview ? loop.STRUCTURED_FILE_BLIND_NOTE : req.fileBlindNote;
   if (fileBlindNote !== undefined) { req = { ...req }; delete req.fileBlindNote; }
   const voiceNote = req.voiceNotes && Object.prototype.hasOwnProperty.call(req.voiceNotes, provider.name) ? req.voiceNotes[provider.name] : "";
   if (req.voiceNotes !== undefined) { req = { ...req }; delete req.voiceNotes; }
@@ -650,7 +657,7 @@ async function consensus(providers, req, opts = {}) {
  * peer's verdict + issues verbatim (so the arbiter - and a deterministic test
  * stub - can see dissent), and asks for a single overall verdict.
  * @param {{currentPlan:string}} state
- * @param {Array<{source:string, isError:boolean, verdict:(string|null), criticalIssues:{category:string,description:string}[]}>} results
+ * @param {(import("./consensus-loop.js").ReviewResult & {countsAs?:string, fileNotes?:import("./types.js").FileDelivery[]})[]} results
  * @returns {string}
  */
 function buildAdjudicationPrompt(state, results) {
@@ -659,7 +666,8 @@ function buildAdjudicationPrompt(state, results) {
     const issues = (r.criticalIssues || []).map((/** @type {any} */ i) => `  - [${i.category}] ${i.description}`).join("\n");
     // Cap each peer block (same bound as buildArbiterPrompt): a peer with many
     // long issue descriptions must not blow the arbiter's per-round context.
-    return capPeerOpinion(`Peer ${r.source}: ${r.verdict || "UNKNOWN"}${issues ? "\n" + issues : ""}`, undeliveredLine(/** @type {any} */ (r).fileNotes));
+    const vote = r.countsAs || r.verdict || (r.invalidReply ? "INVALID JSON" : "UNKNOWN");
+    return capPeerOpinion(`Peer ${r.source}: ${vote}${r.structured === false ? " (text)" : ""}${issues ? "\n" + issues : ""}`, undeliveredLine(r.fileNotes));
   }).join("\n");
   return [
     "ADJUDICATE the peer reviews below and give ONE overall verdict.",
@@ -673,12 +681,12 @@ function buildAdjudicationPrompt(state, results) {
  * Build the revision prompt for the provider arbiter when peer reviews dissented.
  * Only non-APPROVE feedback is fed in; asks for ONLY the revised plan back.
  * @param {{currentPlan:string}} state
- * @param {Array<{source:string, isError:boolean, verdict:(string|null), criticalIssues:{category:string,description:string}[]}>} results
+ * @param {(import("./consensus-loop.js").ReviewResult & {countsAs?:string, fileNotes?:import("./types.js").FileDelivery[]})[]} results
  * @returns {string}
  */
 function buildRevisionPrompt(state, results) {
   const feedback = results
-    .filter((r) => !r.isError && r.verdict !== "APPROVE")
+    .filter((r) => !r.isError && (r.countsAs || r.verdict) !== "APPROVE")
     .flatMap((r) => (r.criticalIssues || []).map((/** @type {any} */ i) => `- [${i.category}] ${i.description}`))
     .join("\n");
   return [
@@ -694,6 +702,41 @@ function okText(/** @type {any} */ res) {
 }
 
 /**
+ * @typedef {import("./consensus-loop.js").ReviewResult & {
+ *   model:string, reasoningEffort:string|null, provenance?:any, cached?:boolean,
+ *   workspaceMutated?:boolean, fileNotes?:import("./types.js").FileDelivery[], countsAs?:string
+ * }} PeerOpinion
+ */
+
+/** @param {DelegationResult} r @param {Provider} voice @returns {PeerOpinion} */
+function peerOpinion(r, voice) {
+  const structured = voice.structuredReplies;
+  const base = { source: r.provider, structured, model: r.model, reasoningEffort: r.reasoningEffort ?? null,
+    provenance: r.provenance, cached: r.cached, ms: r.ms, ...(r.workspaceMutated ? { workspaceMutated: true } : {}) };
+  if (r.isError) return {
+    ...base, isError: true, verdict: null, criticalIssues: [], errorKind: r.errorKind, message: plainMessage(r.message),
+  };
+  const text = typeof r.text === "string" ? r.text : "";
+  const parsed = structured ? parseStructuredReview(text) : parseReview(text, { notes: true });
+  if (!parsed) return {
+    ...base, isError: false, invalidReply: true, verdict: null, criticalIssues: [],
+    message: "The review reply did not match the JSON schema.",
+  };
+  return { ...base, ...parsed, isError: false };
+}
+
+/** @param {import("./consensus-loop.js").ReviewResult} r */
+function journalVerdict(r) {
+  return {
+    provider: r.source, verdict: r.verdict,
+    ...(r.structured !== undefined ? { structured: r.structured } : {}),
+    ...(r.invalidReply ? { invalidReply: true } : {}),
+    ...(loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}),
+    categories: r.criticalIssues.map((ci) => ci.category),
+  };
+}
+
+/**
  * Drive the full multi-round consensus loop to convergence using a PROVIDER
  * arbiter - the non-Claude host path. Shares the exact core/consensus-loop.js
  * state machine the Claude command drives client-side (single source of truth);
@@ -705,7 +748,7 @@ function okText(/** @type {any} */ res) {
  * @param {Provider[]} providers  peer panel
  * @param {DelegationRequest} req  `prompt` is the initial plan
  * @param {{arbiter?:Provider, maxRounds?:number, maxWallMs?:number, quorumFloor?:number, blindVote?:boolean, now?:()=>number, logger?:Logger, orientationFiles?:import("./types.js").FileRef[], startedAt?:number, trace?:Trace}} [opts]
- * @returns {Promise<{converged:boolean, verdict:(string|null), confidence:string, finalReport?:string, rounds:any[], opinions:any[], error?:string, stopReason?:string}>}
+ * @returns {Promise<{converged:boolean, verdict:(string|null), confidence:string, finalReport?:string, evidence?:import("./consensus-loop.js").Evidence, rounds:any[], opinions:PeerOpinion[], error?:string, stopReason?:string}>}
  */
 async function runToConvergence(providers, req, opts = {}) {
   const arbiter = opts.arbiter;
@@ -738,7 +781,7 @@ async function runToConvergence(providers, req, opts = {}) {
     expert: req.expert,
     arbiterMode: "provider",
   });
-  /** @type {any[]} */
+  /** @type {PeerOpinion[]} */
   let lastResults = [];
 
   // Top-level guard: a synchronous throw from a malformed provider (e.g. askAll's
@@ -756,7 +799,7 @@ async function runToConvergence(providers, req, opts = {}) {
       // the same distinction the host-driven driver makes, so the two agree.
       if (!activeProviders.length) { stopReason = providers.length ? "all-providers-circuit-broken" : "no-providers"; break; }
       if (activeProviders.length < quorumFloor) { stopReason = "quorum-lost"; break; }
-      const { peerPrompt, blindPrompt } = loop.prepareRound(state);
+      const { peerPrompt, structuredPrompt, blindPrompt } = loop.prepareRound(state);
       // Blind pass runs concurrently with the peer fan-out; isolate its failure.
       const roundNo = state.round;
       const blindTrace = withRole(trace, "blind", roundNo);
@@ -772,25 +815,21 @@ async function runToConvergence(providers, req, opts = {}) {
           : Promise.resolve(/** @type {DelegationResult|null} */ (null)),
         // Later rounds run on the SAME cap clock as round one - a fresh clock per fan-out
         // would hand round two the whole cap again.
-        askAll(activeProviders, { ...req, context: "consensus", prompt: peerPrompt,deadlineAt:maxWallMs===null?req.deadlineAt:Math.min(req.deadlineAt??Infinity,Date.now()+maxWallMs-(now()-startedAt)) }, { logger, tool: "consensus", orientationFiles: opts.orientationFiles, startedAt: capStartedAt, trace: peerTrace }),
+        askAll(activeProviders, { ...req, context: "consensus", prompt: peerPrompt, structuredPrompt, deadlineAt:maxWallMs===null?req.deadlineAt:Math.min(req.deadlineAt??Infinity,Date.now()+maxWallMs-(now()-startedAt)) }, { logger, tool: "consensus", orientationFiles: opts.orientationFiles, startedAt: capStartedAt, trace: peerTrace }),
       ]);
       state = loop.recordBlindVerdict(state, okText(blindRes) || (blindVote ? "(blind pass unavailable)" : "(blind pass disabled)"));
 
-      lastResults = peerResults.map((r) =>
-        r.isError
-          ? { source: r.provider, model:r.model, reasoningEffort:r.reasoningEffort, provenance:r.provenance, cached:r.cached, ms:r.ms, isError: true, errorKind: r.errorKind, verdict: null, criticalIssues: [] }
-          // parseReview spread FIRST so the explicit structural fields always win.
-          : { ...parseReview(typeof r.text === "string" ? r.text : ""), source: r.provider, model:r.model, reasoningEffort:r.reasoningEffort, provenance:r.provenance, cached:r.cached, isError: false, ms: r.ms,
-            ...(r.fileNotes && r.fileNotes.length ? { fileNotes: r.fileNotes } : {}) }
-      );
+      lastResults = peerResults.map((r, i) => {
+        const opinion = peerOpinion(r, activeProviders[i]);
+        const countsAs = loop.effectiveVerdict(opinion);
+        return {
+          ...opinion,
+          ...(countsAs && countsAs !== opinion.verdict ? { countsAs } : {}),
+          ...(!r.isError && r.fileNotes?.length ? { fileNotes: r.fileNotes } : {}),
+        };
+      });
       state = loop.addOpinions(state, lastResults);
-      // Per-peer verdicts, attached to the "adjudicate" entry below (categories only -
-      // never issue descriptions, which are content).
-      const verdicts = lastResults.map((r) => ({
-        provider: r.source,
-        verdict: r.verdict,
-        categories: (r.criticalIssues || []).map((/** @type {any} */ ci) => ci.category),
-      }));
+      const verdicts = lastResults.map(journalVerdict);
 
       // Trim the panel for the next round. `addOpinions` already folded this round's
       // results into state.errorStreak, so the breaker reads the same state the
@@ -809,7 +848,7 @@ async function runToConvergence(providers, req, opts = {}) {
       //      NOT on the arbiter's adjudicated verdict.
       //   2. loop.submitAdjudication does not mutate state.currentPlan, so the revision
       //      prompt is identical whether built before or after adjudication.
-      const peerDissent = lastResults.some((r) => !r.isError && r.verdict !== "APPROVE");
+      const peerDissent = lastResults.some((r) => !r.isError && (r.countsAs || r.verdict) !== "APPROVE");
       // Isolate a whole arbiter branch (ask + parse) so neither a synchronous throw, a
       // rejected ask, nor a parse fault can reject Promise.all - matching the per-call
       // try/catch scope of the serial version and the blind-pass wrapper above. The
@@ -850,7 +889,7 @@ async function runToConvergence(providers, req, opts = {}) {
       // each as accepted: the next round's digest then lists them as addressed instead of
       // showing an empty round, which made peers repeat the same issue.
       const decisions = lastResults
-        .filter((r) => !r.isError && r.verdict !== "APPROVE")
+        .filter((r) => !r.isError && (r.countsAs || r.verdict) !== "APPROVE")
         .flatMap((r) => (r.criticalIssues || []).map((/** @type {any} */ i) => ({ source: r.source, category: i.category, description: i.description, action: /** @type {const} */ ("accept") })));
       state = loop.submitAdjudication(state, { verdict: hostVerdict, decisions });
       if (state.status === "converged") traceState(trace, { state: "converged", round: roundNo, status: state.status });
@@ -886,7 +925,7 @@ async function runToConvergence(providers, req, opts = {}) {
       verdict: null,
       confidence: "none",
       rounds: state.history,
-      opinions: lastResults,
+      opinions: lastResults.map((r) => ({ ...r, structured: r.structured === true })),
       error: `loop-failed: ${String((e && /** @type {any} */ (e).message) || e)}`,
     };
   }
@@ -899,16 +938,17 @@ async function runToConvergence(providers, req, opts = {}) {
         round: Math.max(1, history.length || state.round),
       }
     : state;
-  const { finalReport, confidence } = loop.finalize(effectiveState);
+  const { finalReport, confidence, evidence } = loop.finalize(effectiveState);
   return {
     converged: state.status === "converged",
     verdict: state.hostVerdict ? state.hostVerdict.verdict : null,
     confidence,
+    evidence,
     finalReport,
     rounds: state.history,
-    opinions: lastResults,
+    opinions: lastResults.map((r) => ({ ...r, structured: r.structured === true })),
     ...(stopReason ? { stopReason } : {}),
   };
 }
 
-module.exports = { boundedAsk, fanoutDeadline, askAll, askOne, consensus, buildArbiterPrompt, buildAdjudicationPrompt, runToConvergence };
+module.exports = { journalVerdict, peerOpinion, boundedAsk, fanoutDeadline, askAll, askOne, consensus, buildArbiterPrompt, buildAdjudicationPrompt, runToConvergence };

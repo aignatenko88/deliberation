@@ -178,7 +178,8 @@ function flatNodes(run) {
 function decodeOf(c, verdicts) {
   if (c.endAt === null) return null;
   if (c.isError) return String(c.errorKind || "error").toUpperCase().replace(/_/g, "-");
-  return verdictLabel(c.verdict) || verdictLabel(verdicts.get(`${c.provider}@${roundOf(c.round)}`)) || "OK";
+  const peer = c.role === "peer" ? verdicts.get(`${c.provider}@${roundOf(c.round)}`) : null;
+  return verdictLabel(c.verdict || peer?.verdict, peer) || "OK";
 }
 
 /** The host model's working spans between its arbiter actions (consensus-step). */
@@ -229,7 +230,7 @@ function channelsOf(run, health) {
   const verdicts = new Map();
   for (const st of run.states) {
     for (const v of Array.isArray(st.verdicts) ? st.verdicts : []) {
-      if (v && v.provider) verdicts.set(`${v.provider}@${roundOf(st.round)}`, v.verdict);
+      if (v && v.provider) verdicts.set(`${v.provider}@${roundOf(st.round)}`, v);
     }
   }
   for (const c of callsOf(run)) {
