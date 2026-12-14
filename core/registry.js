@@ -1,4 +1,5 @@
 "use strict";
+const { structuredReplies } = require("./review-schema.js");
 const { codexEffort } = require("./codex-shape.js");
 /** @typedef {import("./types.js").Provider} Provider */
 
@@ -12,6 +13,7 @@ const { codexEffort } = require("./codex-shape.js");
  * @property {string}  [preset]
  * @property {boolean} [askAll]
  * @property {boolean} [consensus]
+ * @property {boolean} [structuredReplies]
  * @property {(string[]|null)} [experts]
  * @property {string}  [reasoning_effort]
  * @property {string}  [consensus_reasoning_effort]
@@ -35,6 +37,7 @@ const { codexEffort } = require("./codex-shape.js");
  * Per-provider enable flags from the loaded config.
  * @typedef {Object} ProviderFlag
  * @property {boolean} [enabled]
+ * @property {boolean} [structuredReplies]
  * @property {number}  [timeout]
  * @property {string}  [apiBase]
  * @property {string}  [apiKeyEnv]
@@ -123,6 +126,12 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
     alias: delegate.alias,
     provider: prov,
     model: delegate.model,
+    get structuredReplies() {
+      return structuredReplies(prov, {
+        outputSchema: baseProvider.structuredReplies,
+        configured: delegate.structuredReplies ?? config?.providers?.[prov]?.structuredReplies ?? baseProvider.structuredReplies,
+      });
+    },
     capabilities: baseProvider.capabilities,
     health: baseProvider.health.bind(baseProvider),
     resolveSettings(req) {
@@ -192,7 +201,11 @@ function makeRegistry(providers) {
       const p = /** @type {Provider} */ (byName.get(n));
       const reason = unhealthy && (unhealthy.get(n) || unhealthy.get(p.name));
       if (reason) unavailable.push({ name: p.name, reason });
-      else providers.push(p);
+      else if (config.providers?.[n]?.structuredReplies !== undefined) {
+        providers.push({ ...p, structuredReplies: structuredReplies(n, {
+          transport: p.transport, outputSchema: p.structuredReplies, configured: config.providers[n].structuredReplies,
+        }) });
+      } else providers.push(p);
     }
     return { providers, unavailable };
   };

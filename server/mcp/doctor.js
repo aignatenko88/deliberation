@@ -2,7 +2,7 @@
 /**
  * The `doctor` health check: config, provider CLIs and keys, sessions/debug, path drift and
  * stale registrations, as a list of findings. Read-only: it reads files (the Codex CLI's model
- * catalog cache among them), env and stat-only provider probes, runs `codex --version` (a local
+ * catalog cache among them), env and stat-only provider probes, runs `codex --version` and `codex exec --help` (a local
  * CLI, no login), writes nothing and calls no provider API. `/deliberation:doctor` renders
  * these findings; any MCP host can call the tool.
  */
@@ -234,6 +234,9 @@ async function checkProviders(providers, config, ctx, out) {
         out.push({ check: "provider:codex", status: "warn", message: `codex CLI on PATH${d.version ? ` (${d.version})` : ""} but has no credential yet`, fix: "call the codex-login tool (or /deliberation:codex-login) for a ChatGPT link + code, or run `codex login`, or set CODEX_ACCESS_TOKEN / CODEX_API_KEY (OPENAI_API_KEY is never used)" });
       } else {
         out.push({ check: "provider:codex", status: "ok", message: `codex CLI on PATH${d.version ? ` (${d.version})` : ""}, credential: ${d.cred || "present"}` });
+      }
+      if (p.structuredReplies === false) {
+        out.push({ check: "codex-output-schema", status: "warn", message: "codex exec --help did not list --output-schema. Codex reviews use free text and approvals lower confidence.", fix: "Update the Codex CLI and restart the server." });
       }
       checkCodexVoices(config, ctx, out, p);
     } else {

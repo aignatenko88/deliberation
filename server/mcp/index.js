@@ -7,7 +7,7 @@
 const { makeRegistry, pinAlias } = require("../../core/registry.js");
 const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
 const { providerEnabled, disabledMessage } = require("../../core/provider.js");
-const { askAll, askOne, consensus, runToConvergence } = require("../../core/orchestrate.js");
+const { askAll, askOne, consensus, runToConvergence, peerOpinion, journalVerdict } = require("../../core/orchestrate.js");
 const { orientationFilesFor } = require("../../core/orientation.js");
 const reviewFiles = require("../../core/review-files.js");
 const { resolveProject } = require("../../core/project.js");
@@ -246,13 +246,13 @@ function toolList(surface = "all") {
   /** @type {any[]} */
   const tools = [
     { name: "ask-all", description: "Fan out one question to GPT, Gemini, Grok, and any configured OpenRouter models in parallel for independent second opinions, then return all results (advisory, no cross-contamination). Pass `expert` to apply a persona to every delegate. Calls external LLM providers (each needs its key/CLI; provider rate limits apply); returns a text-wrapped JSON envelope { results[], omitted[] } and persists a session record only when sessions.persist is enabled (default off).", inputSchema: inputSchema(), annotations: EXT_RO },
-    { name: "consensus", description: "Run the FULL multi-round consensus convergence loop server-side with a provider arbiter (blind pass + peer fan-out -> adjudicate -> revise) and return the converged verdict. Default depth is `consensus.maxRounds` (config, default 5); pass `maxRounds` to override. Pass `synthesizeAlways:true` for a SINGLE arbiter synthesis pass instead of the loop (best for open questions, not plan convergence): it returns a free-text `synthesis` and `maxRounds` is ignored. Configure the arbiter via `consensus.arbiter` - a concrete provider/openrouter alias runs server-side; `host` mode returns the opinions for YOU to synthesize. Advisory; pass `expert` to apply a persona. Calls external providers (keys/CLI; rate limits apply); returns a text-wrapped JSON envelope (split verdict/synthesis, loop fields nullable) and persists a session record only when sessions.persist is enabled (default off). NOTE (Claude Code): use the `/consensus` slash command for the transcript-visible host-arbiter loop (it drives `consensus-step`); this tool is the provider-arbiter path for any host.", inputSchema: consensusInputSchema(), annotations: EXT_RO },
-    { name: "consensus-step", description: "Client-driven consensus loop where YOU (the host model) are the arbiter, one action per call: init (returns sessionId + blind prompt; optional `voices` limits this loop to a subset of the panel) -> record_blind (your pre-commit verdict) -> dispatch_peers (server fans out to the providers) -> submit_adjudication (your verdict + per-blocker accept/dismiss/defer) -> submit_revision (your revised plan), looping until converged or consensus.maxRounds rounds (default 5). init takes the decision to sign off (`decision`, `bar`, `outOfScope`); reviewers separate blockers from notes, and each blocker gets an id. Round 1 asks for every blocker; later rounds ask for a new one only on what changed or with the concrete failure it causes. The reply that ends a run returns `carry` (its blockers with their outcome); pass it as `carry` on the init of a later run on the same material, which then starts from those blockers. The last round is the closing round: the reviewer may approve with conditions (settle each with action `condition`), no revision follows it, and submit_adjudication ends the run as converged or unresolved. A voice that cannot read the repo lists material it lacks in `opinions[].needs`; `files` on submit_revision replaces the files under review for the rounds that follow. Only the dispatch_peers action calls external providers; the others are local transitions on the ephemeral per-session loop store (keyed by sessionId, lost on server restart). Each call returns a text-wrapped JSON envelope with the next status/round (plus blindPrompt, opinions[], or finalReport by action). init also returns `estimate` (reviewer time and price of a run, from earlier calls by the same voices; null figures when there are none yet) and `estimateLines` (print each line verbatim before writing your blind verdict). record_blind, dispatch_peers and submit_adjudication return `progress` and `progressLines` (print each line verbatim). `estimateLine` and `progressLine` join the respective lines with a space. dispatch_peers and every reply that ends the run return `spent` (time, tokens, and price where the config's `pricing` has the model; reviewers only, never the host's own tokens). The reply that ends a run also returns `evidence`, and its `confidence` follows that (which approving voices had the material under review, conditions, material not given), not the round count. Advisory to the outside world, but mutates server loop state on every call.", inputSchema: consensusStepInputSchema(), annotations: EXT_RW },
+    { name: "consensus", description: "Run the FULL multi-round consensus convergence loop server-side with a provider arbiter (blind pass + peer fan-out -> adjudicate -> revise) and return the verdict. Peer opinions report structured (JSON or text). invalidReply blocks agreement, and any text approval makes confidence low. Default depth is `consensus.maxRounds` (config, default 5); pass `maxRounds` to override. Pass `synthesizeAlways:true` for a SINGLE arbiter synthesis pass instead of the loop (best for open questions, not plan convergence): it returns a free-text `synthesis` and `maxRounds` is ignored. Configure the arbiter via `consensus.arbiter` - a concrete provider/openrouter alias runs server-side; `host` mode returns the opinions for YOU to synthesize. Advisory; pass `expert` to apply a persona. Calls external providers (keys/CLI; rate limits apply); returns a text-wrapped JSON envelope (split verdict/synthesis, loop fields nullable) and persists a session record only when sessions.persist is enabled (default off). NOTE (Claude Code): use the `/consensus` slash command for the transcript-visible host-arbiter loop (it drives `consensus-step`); this tool is the provider-arbiter path for any host.", inputSchema: consensusInputSchema(), annotations: EXT_RO },
+    { name: "consensus-step", description: "Client-driven consensus loop where YOU (the host model) are the arbiter, one action per call: init (returns sessionId + blind prompt; optional `voices` limits this loop to a subset of the panel) -> record_blind (your pre-commit verdict) -> dispatch_peers (server fans out to the providers) -> submit_adjudication (your verdict + per-blocker accept/dismiss/defer) -> submit_revision (your revised plan), looping until converged or consensus.maxRounds rounds (default 5). init takes the decision to sign off (`decision`, `bar`, `outOfScope`); reviewers separate blockers from notes, and each blocker gets an id. Round 1 asks for every blocker; later rounds ask for a new one only on what changed or with the concrete failure it causes. The reply that ends a run returns `carry` (its blockers with their outcome); pass it as `carry` on the init of a later run on the same material, which then starts from those blockers. The last round is the closing round: the reviewer may approve with conditions (settle each with action `condition`), no revision follows it, and submit_adjudication ends the run as converged or unresolved. A voice that cannot read the repo lists material it lacks in `opinions[].needs`; `files` on submit_revision replaces the files under review for the rounds that follow. opinions[].structured is true for schema-validated JSON and false for text. A structured reply that fails validation has invalidReply: true, isError: false and verdict: null. It responded and blocks agreement without tripping the circuit breaker. Free-text approvals count toward agreement and make confidence low (evidence.unstructured counts them). Only the dispatch_peers action calls external providers; the others are local transitions on the ephemeral per-session loop store (keyed by sessionId, lost on server restart). Each call returns a text-wrapped JSON envelope with the next status/round (plus blindPrompt, opinions[], or finalReport by action). init also returns `estimate` (reviewer time and price of a run, from earlier calls by the same voices; null figures when there are none yet) and `estimateLines` (print each line verbatim before writing your blind verdict). record_blind, dispatch_peers and submit_adjudication return `progress` and `progressLines` (print each line verbatim). `estimateLine` and `progressLine` join the respective lines with a space. dispatch_peers and every reply that ends the run return `spent` (time, tokens, and price where the config's `pricing` has the model; reviewers only, never the host's own tokens). The reply that ends a run also returns `evidence`, and its `confidence` follows that (which approving voices had the material under review, conditions, material not given), not the round count. Advisory to the outside world, but mutates server loop state on every call.", inputSchema: consensusStepInputSchema(), annotations: EXT_RW },
     { name: "codex-login", description: "Start (or join) the ChatGPT device login for GPT (Codex) and return its link + one-time code WITHOUT asking GPT anything. Use it when GPT has no login on this machine (e.g. Claude Code on the web): show the returned `message` to the user as-is; GPT answers once they approve in the browser. A host with MCP elicitation also gets a dialog. At most one `codex login --device-auth` runs per server; credentials are never read or copied. Returns a text-wrapped JSON envelope { status: authenticated|pending|starting|declined|failed|unavailable, message, url?, code?, expiresAt? }.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: EXT_RW },
     { name: "panel", description: "Return the names of the providers `ask-all` WOULD dispatch for the current config + expert (enabled built-ins + eligible OpenRouter aliases, fanout cap applied), WITHOUT calling them. Use this to discover the panel, then issue one `ask-one` call per provider in parallel for visible per-provider progress. Pass `for: \"consensus\"` for the /consensus panel instead. `needsLogin` lists panel members with no login yet (codex on a fresh machine): run `codex-login` and let the user approve BEFORE dispatching, so they answer from the first call. No provider calls and never starts a login; when the dashboard journal is enabled (`dashboard.enabled`) it writes one local journal line opening a fan-out run and returns its `runId` - pass that to every `ask-one`. Returns a text-wrapped JSON envelope { providers[], models{}, omitted[], unavailable[], needsLogin[], runId? }; `models` maps each name to its model id (null when only the CLI knows it).", inputSchema: panelInputSchema(), annotations: LOCAL_RO },
     { name: "ask-one", description: "Second opinion from ONE named provider in the active panel (e.g. `codex`, `gemini`, `grok`, `openrouter:<alias>` - get the names from `panel`). Issue N in parallel (one per panel name) so each renders independently as it lands. For `codex` with no login, the call itself starts a device login and returns its link + code (errorKind auth): never skip it for that reason. Better: when `panel` lists codex in `needsLogin`, run `codex-login` first so GPT answers from this call. Calls one external LLM provider (needs its key/CLI; rate limits apply); returns a text-wrapped JSON envelope { result }, or { error, panel } when the name is not in the panel. Advisory, single-shot.", inputSchema: askOneInputSchema(), annotations: EXT_RO },
     { name: "analyze", description: "Analyze recent runs from the opt-in debug log (latency/tokens/reasoning-effort per model) plus the session store (verdict agreement rate), and return advisory tuning suggestions (disable a slow/redundant model in ask-all, lower an OpenRouter model's reasoning, adjust maxFanout). Two lenses reported side by side - timing and agreement are NOT joined (no shared run id). Requires `debug.enabled` for the timing lens. Local and read-only (no provider calls, writes nothing); returns a text-wrapped JSON envelope with the two lenses + suggestions. The `/deliberation:analyze` slash command renders this for humans.", inputSchema: analyzeInputSchema(), annotations: LOCAL_RO },
-    { name: "doctor", description: "Health check for this deliberation install: config validity (config/config.schema.json), provider CLIs and keys (codex, agy, XAI_API_KEY, OpenRouter key, local providers), sessions/debug flags, the host tool-call cap, the session store dir and, when `shellSessionsDir` is passed, path drift between your shell and this server. Local and read-only: stat/env probes plus `codex --version`, no provider API calls, no login, writes nothing. Returns a text-wrapped JSON envelope { findings[] (check, status ok|warn|fail|info, message, fix?), summary, paths }. The `/deliberation:doctor` slash command renders this for humans.", inputSchema: doctorInputSchema(), annotations: LOCAL_RO },
+    { name: "doctor", description: "Health check for this deliberation install: config validity (config/config.schema.json), provider CLIs and keys (codex, agy, XAI_API_KEY, OpenRouter key, local providers), sessions/debug flags, the host tool-call cap, the session store dir and, when `shellSessionsDir` is passed, path drift between your shell and this server. Local and read-only: stat/env probes plus `codex --version` and `codex exec --help`, no provider API calls, no login, writes nothing. Returns a text-wrapped JSON envelope { findings[] (check, status ok|warn|fail|info, message, fix?), summary, paths }. The `/deliberation:doctor` slash command renders this for humans.", inputSchema: doctorInputSchema(), annotations: LOCAL_RO },
   ];
   for (const t of Object.keys(ASK_PROVIDER)) {
     const prov = ASK_PROVIDER[t];
@@ -538,7 +538,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   // machine, the review parser, and an ephemeral per-server store that carries
   // LoopState across the stateless step tool calls (no sessions.persist needed).
   const loop = /** @type {any} */ (require("../../core/consensus-loop.js"));
-  const { parseReview, plainMessage } = require("../../core/provider.js");
+  const { parseReview } = require("../../core/provider.js");
   const { makeLoopStore } = require("../../core/loop-store.js");
   const loopStore = makeLoopStore();
   // Reviewer calls of consensus-step loops, for the estimate `init` returns. In memory only.
@@ -824,7 +824,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         model: r && r.model,
         text: r && r.isError === false && typeof r.text === "string" ? r.text : undefined,
       };
-      if(r)for(const k of ['cached','provenance','ms','reasoningEffort'])if(r[k]!==undefined)o[k]=r[k];
+      if(r)for(const k of ['cached','provenance','ms','reasoningEffort','structured','invalidReply'])if(r[k]!==undefined)o[k]=r[k];
       if (r && r.verdict !== undefined) o.verdict = r.verdict;
       if (r && Array.isArray(r.criticalIssues)) o.criticalIssues = r.criticalIssues;
       return o;
@@ -1083,6 +1083,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         converged: out.converged,
         verdict: out.verdict,
         confidence: out.confidence,
+        evidence: out.evidence,
         rounds,
         opinions: out.opinions,
         arbiter,
@@ -1179,7 +1180,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const envelope = {
         opinions: p.opinions, verdict: p.verdict, synthesis: null, blindVerdict: null,
         arbiter: p.arbiter, warnings: p.warnings,
-        converged: p.converged, confidence: p.confidence, rounds: p.rounds,
+        converged: p.converged, confidence: p.confidence, evidence: p.evidence, rounds: p.rounds,
         synthesizeAlways: false, error: p.error == null ? null : p.error,
         stopReason: p.stopReason,
       };
@@ -1207,7 +1208,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    * @returns {(string|undefined)}
    */
   function dissentExcerpt(r) {
-    if (!r || r.isError || r.verdict === "APPROVE" || (Array.isArray(r.criticalIssues) && r.criticalIssues.length)) return undefined;
+    if (!r || r.isError || r.invalidReply || r.verdict === "APPROVE" || (Array.isArray(r.criticalIssues) && r.criticalIssues.length)) return undefined;
     const text = typeof r.text === "string" ? r.text.trim() : "";
     if (!text) return undefined;
     if (text.length <= 2 * EXCERPT_EDGE_CHARS) return text;
@@ -1227,11 +1228,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    *   blind verdict must be written from them too, not from the plan text alone
    */
   function enterBlind(state, review) {
-    const { peerPrompt, blindPrompt } = loop.prepareRound(state);
+    const { peerPrompt, structuredPrompt, blindPrompt } = loop.prepareRound(state);
     const files = review && review.paths.length
       ? `Files under review (root: ${review.root}):\n${review.paths.map((p) => `- ${p}`).join("\n")}\nOpen and read each of these files before you write your blind verdict.\n\n`
       : "";
-    return { state: { ...state, peerPrompt }, blindPrompt: files + blindPrompt };
+    return { state: { ...state, peerPrompt, structuredPrompt }, blindPrompt: files + blindPrompt };
   }
 
   /**
@@ -1601,7 +1602,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const dispatchedAt = Date.now();
         const deadlineAt = budgetMs === null ? undefined : dispatchedAt + budgetMs - reviewerMs;
         /** @type {DelegationRequest} */
-        const peerReq = { prompt: peerPrompt, expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt, ...(firstLook.voices.length ? { voiceNotes: Object.fromEntries(firstLook.voices.map((/** @type {string} */ n) => [n, firstLook.note])) } : {}), cwd: hasReview ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
+        const peerReq = { prompt: peerPrompt, structuredPrompt: cur.structuredPrompt, expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt, ...(firstLook.voices.length ? { voiceNotes: Object.fromEntries(firstLook.voices.map((/** @type {string} */ n) => [n, firstLook.note])) } : {}), cwd: hasReview ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
           // Peers keep no conversation: review text must not linger in a provider's thread store.
           retain: false, ...(cur.frame ? { fileBlindNote: loop.FILE_BLIND_NOTE } : {}) };
         const lg = currentLogger();
@@ -1618,18 +1619,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const seen = sawFilesOf(selected, peerResults, blindFiles);
         // A workspace changed during the fan-out may have changed the files under every reader.
         const dirty = peerResults.some((/** @type {any} */ r) => r.workspaceMutated);
-        const results = peerResults.map((r, i) =>
-          r.isError
-            ? { source: r.provider, provenance:r.provenance,cached:r.cached,isError: true, errorKind: r.errorKind, message: plainMessage(r.message), verdict: null, criticalIssues: [], model: r.model, reasoningEffort: r.reasoningEffort ?? null, ms: r.ms,
-                ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true } : {}) }
-            // Retain the raw response `text` on the in-memory loop result so a terminal
-            // persist can store it WHEN sessions.captureText is on (persistRun gates it;
-            // the wire `opinions` mapping below omits text, so it never leaves the loop).
-            : { ...parseReview(typeof r.text === "string" ? r.text : "", { notes: true }), source: r.provider,provenance:r.provenance,cached:r.cached, isError: false, text: typeof r.text === "string" ? r.text : undefined, model: r.model, reasoningEffort: r.reasoningEffort ?? null, ms: r.ms,
-              // Without files under review the material is the plan text, which every voice gets.
-              sawMaterial: hasReview ? !dirty && seen[i].sawFiles : !(/** @type {any} */ (r).workspaceMutated),
-              ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true } : {}) }
-        );
+        const results = peerResults.map((r, i) => {
+          const opinion = peerOpinion(r, selected[i]);
+          if (r.isError) return opinion;
+          return { ...opinion, text: r.text, sawMaterial: hasReview ? !dirty && seen[i].sawFiles : !r.workspaceMutated };
+        });
         // Keep the run's estimate stable. On a cold start the first complete sample supplies it.
         const roundMs = cur.roundMs ?? estimateFor(selected, cur.maxRounds).roundMs;
         const next = { ...loop.addOpinions(cur, results), spent, roundMs };
@@ -1637,7 +1631,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         settled = true;
         jemit("state", {
           state: "adjudicate", round: cur.round, status: next.status,
-          verdicts: results.map((r) => ({ provider: r.source, verdict: r.verdict, categories: (r.criticalIssues || []).map((/** @type {any} */ ci) => ci.category) })),
+          verdicts: (next.results || []).map(journalVerdict),
         });
         return {
           sessionId: sid,
@@ -1651,7 +1645,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           // sawFiles is a flag for the arbiter only; quorum and convergence ignore it.
           closing: !!next.closing,
           // next.results carries the ledger id of every blocker. An APPROVE with a blocker counts as REQUEST_CHANGES.
-          opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, isError: r.isError, ...(firstLook.first.includes(r.source) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.isError && r.message ? { message: r.message } : {}), verdict: r.verdict, ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, reasoningEffort: r.reasoningEffort, ms: r.ms,
+          opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, structured: r.structured === true, ...(r.invalidReply ? { invalidReply: true } : {}), isError: r.isError, ...(firstLook.first.includes(r.source) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.message ? { message: r.message } : {}), verdict: r.verdict, ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, reasoningEffort: r.reasoningEffort, ms: r.ms,
             sawFiles: seen[i].sawFiles, ...(seen[i].fileNotes.length ? { fileNotes: seen[i].fileNotes } : {}),
             ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true, warning: "this voice changed the workspace during a read-only run; treat its review as tainted (check git status)" } : {}) })),
           // Non-errored voices that did not see the files under review (all blind voices when there are none).

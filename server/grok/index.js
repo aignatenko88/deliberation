@@ -327,14 +327,14 @@ function turnsToInput(turns) {
 // Extract the assistant text from a /v1/responses body. Throws `.code="parse"`
 // on a malformed shape. Tolerates the convenience `output_text` field and the
 // nested output[].content[].text shape.
-function parseResponsesOutput(data) {
+function parseResponsesOutput(data, structured = false) {
   const fail = (why) => {
     const e = new Error(`Parse error: ${why}`);
     e.code = "parse";
     return e;
   };
   if (!isObject(data)) throw fail("response was not a JSON object");
-  if (isNonEmptyString(data.output_text)) return data.output_text;
+  if (isNonEmptyString(data.output_text) || (structured && typeof data.output_text === "string")) return data.output_text;
   const output = data.output;
   if (!Array.isArray(output) || output.length === 0) throw fail("no output in response");
   // Prefer the last message item that carries text content; concatenate all of its
@@ -347,6 +347,7 @@ function parseResponsesOutput(data) {
       .filter((p) => p && typeof p.text === "string" && (p.type === "output_text" || p.type === "text" || p.type === undefined))
       .map((p) => p.text);
     if (texts.length) return texts.join("");
+    if (structured && item.type === "message") return "";
   }
   throw fail("no text part found in output");
 }
@@ -738,7 +739,7 @@ const { readResponsesStream } = require("./stream.js");
 
 // One /v1/responses call returning the assistant text. Errors carry `.code`
 // and/or `.status`. `fetchImpl` is injectable for tests.
-async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, forceNoStream, hostBudgetRemainingMs, signal }) {
+async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, forceNoStream, hostBudgetRemainingMs, signal }) {
   const legStartedMs = Date.now();
   // A call that arrived unstamped (the standalone /ask-grok handler) still spends ONE
   // budget across its legs: seed it here so the fallback below cannot start the cap over.
@@ -762,6 +763,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   // it can never recurse, because the second call takes the non-streaming path.
   const wantStream = STREAM_ENABLED && !forceNoStream;
   const payload = { model: model || configuredModel() || DEFAULT_MODEL, input: turnsToInput(turns), stream: wantStream };
+  if (response_format) payload.text = { format: { type: response_format.type, ...response_format.json_schema } };
   if (isNonEmptyString(reasoningEffort)) payload.reasoning_effort = reasoningEffort;
   // Clamped under the host's per-call cap (MCP_TOOL_TIMEOUT): the bridge must time out
   // FIRST, as a `timeout` that names the cap, not be killed silently by the host.
@@ -840,12 +842,12 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // inside /consensus, silently getting it dropped by the circuit breaker).
     if (!streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
-      return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
+      return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }
     // Whitespace-only deltas are `empty` (retryable), never `parse`: the shape was fine,
     // the content was missing. Truthiness alone let "   " through to the parser, which
     // rejected it as a non-retryable parse error.
-    if (!streamed.final && !trimmedDeltas) {
+    if (!streamed.final && !trimmedDeltas && !response_format) {
       const e = new Error("Grok returned an empty stream (no output and no completion event)");
       e.code = "empty";
       throw e;
@@ -856,14 +858,14 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // answer already accumulated in the deltas.
     if (streamed.final) {
       data = streamed.final;
-      try { text = parseResponsesOutput(data); } catch (e2) {
+      try { text = parseResponsesOutput(data, !!response_format); } catch (e2) {
         if (!trimmedDeltas) throw e2;
         data = { output_text: streamed.deltas };
-        text = parseResponsesOutput(data);
+        text = parseResponsesOutput(data, !!response_format);
       }
     } else {
       data = { output_text: streamed.deltas };
-      text = parseResponsesOutput(data);
+      text = parseResponsesOutput(data, !!response_format);
     }
   } else {
     try { data = JSON.parse(bodyText); }
@@ -872,9 +874,9 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       e.code = "parse";
       throw e;
     }
-    text = parseResponsesOutput(data);
+    text = parseResponsesOutput(data, !!response_format);
   }
-  const stub = stubReason(text);
+  const stub = response_format ? null : stubReason(text);
   if (stub) {
     const e = new Error(`Grok returned a stub, not an answer (${stub}): ${truncate(text.trim(), 200)}`);
     e.code = "empty";
@@ -961,6 +963,7 @@ async function runWithFiles(args) {
       signal:args.signal,
       model: args.model,
       reasoningEffort: args.reasoningEffort,
+      response_format: args.response_format,
       hostBudgetRemainingMs: spendHostBudget(args.hostBudgetRemainingMs, Date.now() - startedMs),
     });
   }

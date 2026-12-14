@@ -170,9 +170,10 @@ Record it. Post a pull request comment whose first line is exactly this, with th
 
 Below that line, list every dismissed or deferred issue with its reason. The converging round
 certifies only if (a) its `reviewFiles` echo lists exactly the diff part(s) for the head being
-certified, (b) its `workspaceMutated` list is empty, and (c) at least one APPROVE came from a
+certified, (b) its `workspaceMutated` list is empty, (c) at least one APPROVE came from a
 voice with `sawFiles: true` (for a file-blind voice every diff part was delivered; for Codex or
-agy-backed Gemini the paths were listed and the voice can read them, not proof that it did).
+agy-backed Gemini the paths were listed and the voice can read them, not proof that it did),
+and (d) at least one APPROVE came from a voice with `structured: true`.
 Judge the quorum on untainted votes. Name any voice in that round's `fileBlind` list below the
 line too. The
 `consensus-review` status check (`.github/workflows/consensus-gate.yml`) reads these comments,

@@ -13,7 +13,7 @@ const roundOf = (v) => (num(v) !== null && v > 0 ? v : 1);
  * @param {any} run
  * @returns {Array<{
  *   round: number,
- *   peers: Array<{ provider: string, model: string|null, verdict: string|null, ms: number|null, isError: boolean, issuesCount: number }>,
+ *   peers: Array<{ provider: string, model: string|null, verdict: string|null, structured?: boolean, invalidReply?: boolean, ms: number|null, isError: boolean, issuesCount: number }>,
  *   arbiter: { action: string|null, verdict: string|null, hasRevision: boolean, text?: string },
  *   converged: boolean,
  *   agreedCount: number,
@@ -56,7 +56,8 @@ export function deriveDebateTrajectory(run) {
       return {
         provider: c.provider,
         model: c.model || null,
-        verdict: c.verdict || (vFromState ? vFromState.verdict : null),
+        structured: vFromState?.structured, invalidReply: vFromState?.invalidReply,
+        verdict: vFromState?.countsAs || c.verdict || vFromState?.verdict || null,
         ms: c.ms,
         isError: !!c.isError,
         issuesCount: issues,
@@ -69,7 +70,8 @@ export function deriveDebateTrajectory(run) {
         peers.push({
           provider,
           model: null,
-          verdict: sv.verdict || null,
+          structured: sv.structured, invalidReply: sv.invalidReply,
+          verdict: sv.countsAs || sv.verdict || null,
           ms: null,
           isError: false,
           issuesCount: Array.isArray(sv.categories) ? sv.categories.length : 0,
@@ -211,14 +213,14 @@ export function deriveProviderLatency(run) {
  * @param {string|null} verdict
  * @returns {HTMLElement}
  */
-export function renderVerdictPill(verdict) {
+export function renderVerdictPill(verdict, opinion) {
   const norm = String(verdict || "").toUpperCase().replace(/\s+/g, "_");
   let tone = "neutral";
   if (norm === "APPROVE") tone = "ok";
   else if (norm === "REQUEST_CHANGES" || norm === "REJECT") tone = "bad";
   else if (norm === "ABSTAIN") tone = "neutral";
 
-  const label = verdictLabel(verdict) || (verdict ? String(verdict) : "NONE");
+  const label = verdictLabel(verdict, opinion) || (verdict ? String(verdict) : "NONE");
   return h("span", { class: `verdict-pill tone-${tone}` }, label);
 }
 
@@ -233,9 +235,9 @@ export function renderDebateTrajectory(trajectory, onSelectRound) {
 
   const rows = trajectory.map((item) => {
     const peerPills = item.peers.map((p) =>
-      h("span", { class: "peer-verdict-group", title: `${providerLabel(p.provider)}: ${p.verdict || "pending"}${p.ms ? ` (${fmtMs(p.ms)})` : ""}` },
+      h("span", { class: "peer-verdict-group", title: `${providerLabel(p.provider)}: ${verdictLabel(p.verdict, p) || "pending"}${p.ms ? ` (${fmtMs(p.ms)})` : ""}` },
         h("span", { class: `provider-tag ink-${inkOf(p.provider)}` }, providerLabel(p.provider)),
-        renderVerdictPill(p.verdict),
+        renderVerdictPill(p.verdict, p),
         p.issuesCount > 0 ? h("span", { class: "issues-count", title: `${p.issuesCount} critical issues` }, `[${p.issuesCount}]`) : null
       )
     );

@@ -1,6 +1,7 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
 /** @typedef {import("../types.js").DelegationRequest} DelegationRequest */
+const { structuredReplies } = require("../review-schema.js");
 const { makeOpenAICompatibleProvider } = require("./openai-compatible.js");
 
 // Google's OpenAI-compatible endpoint for the Gemini API (AI Studio keys).
@@ -69,6 +70,8 @@ function makeGeminiApiProvider(opts) {
   });
   return {
     ...inner,
+    transport: "api",
+    structuredReplies: structuredReplies("gemini", { transport: "api" }),
     async health() {
       return geminiApiKey() ? { ok: true } : { ok: false, reason: "GEMINI_API_KEY (or GOOGLE_API_KEY) unset" };
     },
@@ -89,6 +92,7 @@ function makeGeminiProvider({ agy, api, transport, env = process.env }) {
   return {
     name: "gemini",
     transport: advisoryApi ? "api" : "agy",
+    structuredReplies: structuredReplies("gemini", { transport: advisoryApi ? "api" : "agy" }),
     // Under transport "api" agy never runs, so nothing can implement.
     capabilities: advisoryApi
       ? { ...api.capabilities, canImplement: !implementApi && agy.capabilities.canImplement, fixedModelEffort: true }

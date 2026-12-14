@@ -27,23 +27,14 @@ const CIRCUIT_BREAK_AFTER = 2;
 // the circuit breaker or partial peer outages from degrading multi-model consensus
 // into a single-model echo chamber.
 const DEFAULT_QUORUM_FLOOR = 2;
-/** Closed verdict set a peer/host review can carry. */
-const VERDICTS = Object.freeze(["APPROVE", "REQUEST_CHANGES", "REJECT"]);
+const { VERDICTS, REVIEW_SCHEMA } = require("./review-schema.js");
+const CATEGORIES = REVIEW_SCHEMA.properties.blockers.items.properties.category.enum;
 
-/**
- * The wire-format mandate appended verbatim to BOTH the peer and blind review
- * prompts. SSOT: parseReview (core/provider.js) parses exactly this shape
- * (a `VERDICT: <token>` sentinel line + `- [category] description` issue lines,
- * categories == REVIEW_CATEGORIES). Edit here only; the two prompts MUST stay
- * byte-identical in this suffix or peer/blind replies diverge and the single
- * parser silently mis-handles one path.
- */
 const REVIEW_FORMAT_INSTRUCTION =
   "End with a line by itself in exactly this form (no markdown, token on the SAME line): VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT). Then list any critical issues, one per line as: - [category] description   where category is one of security, correctness, scope, ambiguity, performance, ops.";
 
 // Decision mode: a loop started with a `frame`. Its replies separate blockers from notes,
-// and its last round may end in an approval with conditions. A loop without a frame keeps
-// the prompts and rules above, byte for byte.
+// and its last round may end in an approval with conditions.
 const BLOCKER_FORMAT =
   "End with a line by itself in exactly this form (no markdown, token on the SAME line): VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT). Then list the blockers, one per line as: - [category] description   where category is one of security, correctness, scope, ambiguity, performance, ops. A blocker is a point that makes the decision above wrong or unsafe unless it is fixed first. Write one point per blocker line, and name the part of the plan or the file and place (section, function or line) it concerns. With a blocker the verdict cannot be APPROVE.";
 const NOTES_FORMAT =
@@ -55,6 +46,12 @@ const CLOSING_FORMAT_INSTRUCTION =
 // withOrientation). parseReview returns the NEEDS block as `needs`.
 const FILE_BLIND_NOTE =
   "You cannot open files or run commands. You see only this message and the files attached to it. When signing off the decision needs a file, a diff or a command output that is not attached, do not guess what it holds: say so in a blocker, and after your notes write NEEDS: on a line by itself and list what you need, one per line as: - path or description, and why   Ask only for what the decision depends on.";
+const STRUCTURED_FILE_BLIND_NOTE =
+  "You cannot open files or run commands. You see only this message and the files attached to it. If the decision depends on missing material, raise a blocker and list the path or description and why in needs.";
+const JSON_FORMAT =
+  `Return only one JSON object matching the ${REVIEW_SCHEMA.title} schema. Use verdict ${VERDICTS.join(", ")}. Include blockers, notes and needs as arrays, empty when appropriate. A blocker makes the decision wrong or unsafe unless fixed first. Give one point per blocker. In text name the plan step or file and place (section, function or line). Set category to one of ${CATEGORIES.join(", ")}. Put all other points in notes, which never block. List missing material needed for the decision and why in needs.`;
+const JSON_REVIEW = JSON_FORMAT + " Set condition to false for every blocker. With a blocker the verdict cannot be APPROVE.";
+const JSON_CLOSING = JSON_FORMAT + " In this closing round only, set condition to true for a requirement that can be met during implementation. State what must be true before which step in text. Keep APPROVE if all blockers are conditions. For any other blocker set condition to false and use REQUEST_CHANGES or REJECT.";
 const DEFAULT_DECISION = "Is this plan safe and complete enough to start its first step?";
 const DEFAULT_BAR = "Block only on a point that makes this decision wrong or unsafe unless it is fixed first. Everything else is a note.";
 const FRAME_FIELD_MAX = 2000;
@@ -108,6 +105,9 @@ const STALL_FROM_ROUND = 3;
  * @typedef {Object} ReviewResult
  * @property {string} source
  * @property {boolean} isError
+ * @property {boolean} [structured]
+ * @property {boolean} [invalidReply]  a schema mismatch blocks without a provider failure
+ * @property {string} [message]
  * @property {string} [errorKind]
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
@@ -388,7 +388,7 @@ function firstLookVoices(state, names) {
  * Guarded to `await_blind` so a terminated/mid-round state cannot emit a stale
  * "next round" prompt.
  * @param {LoopState} state
- * @returns {{peerPrompt:string, blindPrompt:string}}
+ * @returns {{peerPrompt:string, structuredPrompt:string, blindPrompt:string}}
  */
 function prepareRound(state) {
   assertStatus(state, "await_blind", "prepareRound");
@@ -407,17 +407,15 @@ function prepareRound(state) {
     meta ? `Prior rounds:\n${meta}` : "",
     `## Plan under review\n${state.currentPlan}`,
   ].filter(Boolean).join("\n\n");
-  const peerPrompt = [
-    body,
-    "Review the plan for correctness, security, scope, ambiguity, performance, and ops gaps.",
-    REVIEW_FORMAT_INSTRUCTION,
-  ].join("\n\n");
+  const peer = [body, "Review the plan for correctness, security, scope, ambiguity, performance, and ops gaps."];
+  const peerPrompt = [...peer, REVIEW_FORMAT_INSTRUCTION].join("\n\n");
+  const structuredPrompt = [...peer, state.round === 1 ? DISCOVERY_NOTE : lateBlockerRule("the previous round"), JSON_REVIEW].join("\n\n");
   const blindPrompt = [
     body,
     "Give your own independent verdict BEFORE seeing peer opinions.",
     REVIEW_FORMAT_INSTRUCTION,
   ].join("\n\n");
-  return { peerPrompt, blindPrompt };
+  return { peerPrompt, structuredPrompt, blindPrompt };
 }
 
 /**
@@ -463,7 +461,7 @@ function renderLedger(ledger) {
  * The round's prompts in decision mode: the frame, every blocker so far with its outcome,
  * then the plan.
  * @param {LoopState} state
- * @returns {{peerPrompt:string, blindPrompt:string}}
+ * @returns {{peerPrompt:string, structuredPrompt:string, blindPrompt:string}}
  */
 function prepareDecisionRound(state) {
   const frame = /** @type {Frame} */ (state.frame);
@@ -487,7 +485,7 @@ function prepareDecisionRound(state) {
   const plan = `## Plan under review\n${state.currentPlan}`;
   const format = state.closing ? CLOSING_FORMAT_INSTRUCTION : DECISION_FORMAT_INSTRUCTION;
   const ask = "Review the plan against the decision above. Judge whether that decision can be signed off, not whether the plan is complete in every detail.";
-  const peerPrompt = [
+  const peer = [
     header,
     rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
     frameBlock,
@@ -496,13 +494,14 @@ function prepareDecisionRound(state) {
     state.carry && state.round === 1 ? CARRY_NOTE : "",
     ledgerBlock,
     ledger.length
-      ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its line with its id, for example: - [ops] R1-2: still open because ..."
+      ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its description with its id, for example R1-2: still open because ..."
       : "",
     newBlockers,
     plan,
     ask,
-    format,
-  ].filter(Boolean).join("\n\n");
+  ].filter(Boolean);
+  const peerPrompt = [...peer, format].join("\n\n");
+  const structuredPrompt = [...peer, state.closing ? JSON_CLOSING : JSON_REVIEW].join("\n\n");
   const blindPrompt = [
     header,
     rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
@@ -514,7 +513,7 @@ function prepareDecisionRound(state) {
     "Give your own independent verdict BEFORE seeing peer opinions.",
     format,
   ].filter(Boolean).join("\n\n");
-  return { peerPrompt, blindPrompt };
+  return { peerPrompt, structuredPrompt, blindPrompt };
 }
 
 /**
@@ -534,7 +533,7 @@ function recordBlindVerdict(state, blindVerdict) {
 
 /**
  * Fold ONE round's results into the per-peer consecutive-failure streak. Any transport
- * error or malformed verdict increments; any valid verdict (APPROVE, REQUEST_CHANGES,
+ * error or malformed text verdict increments; any valid verdict (APPROVE, REQUEST_CHANGES,
  * REJECT) resets to 0. Substantive technical dissent NEVER trips the breaker.
  *
  * A peer absent from `results` keeps its streak: once dropped it is no longer
@@ -547,7 +546,7 @@ function updateErrorStreak(prev, results) {
   const next = { ...(prev || {}) };
   for (const r of results || []) {
     if (!r || typeof r.source !== "string") continue;
-    const isFault = r.isError || !VERDICTS.includes(/** @type {any} */ (r.verdict));
+    const isFault = r.isError || (!r.invalidReply && !VERDICTS.includes(/** @type {any} */ (r.verdict)));
     next[r.source] = isFault ? (next[r.source] || 0) + 1 : 0;
   }
   return next;
@@ -672,7 +671,6 @@ function submitAdjudication(state, adj) {
   return { ...next, status: converged ? "converged" : "await_revision" };
 }
 
-const CATEGORIES = Object.freeze(["security", "correctness", "scope", "ambiguity", "performance", "ops"]);
 const LEDGER_ACTIONS = Object.freeze(["accept", "dismiss", "defer", "condition"]);
 
 /** @param {unknown} s @returns {string} */
@@ -733,35 +731,30 @@ function effectiveVerdict(r) {
   return r.verdict;
 }
 
+/** @param {ReviewResult} r @param {boolean} decisionMode */
+function approved(r, decisionMode) {
+  if (r.isError || r.invalidReply) return false;
+  // Pre-schema, unframed loop records treated issues on an approval as advisory.
+  return (decisionMode || r.structured !== undefined ? effectiveVerdict(r) : r.verdict) === "APPROVE";
+}
+
 /**
  * PURE convergence check. Converges only when:
- * 1. Responding external count >= quorumFloor (an errored or malformed voice is excluded).
- * 2. Every responding external APPROVES.
- * 3. No REJECT.
- * 4. Zero ACCEPTED critical issues.
- * 5. Host/arbiter verdict is APPROVE (cannot self-approve - peers must carry it).
- *
- * Contract: a peer's blocking concerns ride a REQUEST_CHANGES/REJECT verdict,
- * which `everyApprove` catches. `criticalIssues` attached to an APPROVE verdict
- * are advisory (the peer itself deemed them non-blocking by approving); they do
- * not block convergence unless the host adjudicates one as `accept`. Any
- * non-"APPROVE" / null / malformed verdict fails closed (no convergence).
- *
- * Decision mode (a loop with a `frame`) is stricter: a peer APPROVE that carries a blocker
- * counts as REQUEST_CHANGES whatever the host decides about it, and every `CONDITION:`
- * line of the closing round must have a `condition` decision.
+ * The responding panel reaches quorum and unanimously approves, the arbiter approves
+ * and accepts no issues, and every closing condition is kept. A schema mismatch
+ * is a response with no approval. Unreadable free-text votes remain excluded.
  * @param {LoopState} state
  * @returns {{converged:boolean, verdict:("APPROVE"|"REQUEST_CHANGES"), nextAction:("finalize"|"revise"), quorumMet:boolean}}
  */
 function checkConvergence(state) {
   const results = state.results || [];
-  const responding = results.filter((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict)));
+  const responding = results.filter((r) => !r.isError && (r.invalidReply || VERDICTS.includes(/** @type {any} */ (r.verdict))));
   const quorumFloor = Number.isInteger(state.quorumFloor) && /** @type {number} */ (state.quorumFloor) >= 1
     ? /** @type {number} */ (state.quorumFloor)
     : DEFAULT_QUORUM_FLOOR;
   const quorumMet = responding.length >= quorumFloor;
   const decisionMode = !!state.frame;
-  const everyApprove = responding.length > 0 && responding.every((r) => (decisionMode ? effectiveVerdict(r) : r.verdict) === "APPROVE");
+  const everyApprove = responding.length > 0 && responding.every((r) => approved(r, decisionMode));
   const anyReject = responding.some((r) => r.verdict === "REJECT");
   const acceptedCritical = (state.decisions || []).filter((d) => d.action === "accept").length;
   const hostApprove = !!(state.hostVerdict && state.hostVerdict.verdict === "APPROVE");
@@ -841,6 +834,7 @@ function submitRevision(state, revisedPlan, diffSummary, opts) {
  * @property {number} rounds
  * @property {number} approvals  voices whose reply in the last round counts as APPROVE
  * @property {number} withMaterial  of those, the voices known to have had the material under review
+ * @property {number} [unstructured]  approvals read from free text, absent for legacy records without format metadata
  * @property {number} materialUnknown  of those, the voices for which that is not known
  * @property {number} conditions  conditions of approval (decision mode)
  * @property {number} unmetNeeds  material the reviewer asked for in the last round and did not get
@@ -877,7 +871,7 @@ function evidenceOf(state) {
   // A loop stopped after a revision has no replies of its own yet: the last round that ran has them.
   const lastRecord = (state.history || []).at(-1);
   const results = state.results && state.results.length ? state.results : (lastRecord && lastRecord.results) || [];
-  const approving = results.filter((r) => !r.isError && (state.frame ? effectiveVerdict(r) : r.verdict) === "APPROVE");
+  const approving = results.filter((r) => approved(r, !!state.frame));
   const peer = ledger.filter((e) => e.fromPeer);
   /** @type {Map<number, (string|null)>} */
   const blindText = new Map((state.history || []).map((h) => [h.round, h.blindVerdict]));
@@ -891,6 +885,9 @@ function evidenceOf(state) {
   return {
     rounds: state.round,
     approvals: approving.length,
+    ...(results.length && results.every((r) => r.structured === undefined) ? {} : {
+      unstructured: approving.filter((r) => r.structured === false).length,
+    }),
     withMaterial: approving.filter((r) => r.sawMaterial === true).length,
     materialUnknown: approving.filter((r) => typeof r.sawMaterial !== "boolean").length,
     conditions: state.status === "converged" ? ledger.filter((e) => e.action === "condition").length : 0,
@@ -911,7 +908,7 @@ function evidenceOf(state) {
 /**
  * The confidence label, from the evidence and not from how fast the run settled:
  * - `none`: not converged.
- * - `low`: the approval rests on conditions, or the reviewer still asked for material, or no
+ * - `low`: an approval came from free text or rests on conditions, or the reviewer still asked for material, or no
  *   approving voice had the material under review.
  * - `high`: two or more approving voices had the material.
  * - `medium`: everything else, a single reading with the material included.
@@ -921,7 +918,7 @@ function evidenceOf(state) {
  */
 function confidenceOf(ev, converged) {
   if (!converged) return "none";
-  if (ev.conditions > 0 || ev.unmetNeeds > 0) return "low";
+  if ((ev.unstructured ?? 0) > 0 || ev.conditions > 0 || ev.unmetNeeds > 0) return "low";
   if (ev.withMaterial === 0 && ev.materialUnknown === 0) return "low";
   return ev.withMaterial >= 2 ? "high" : "medium";
 }
@@ -936,6 +933,7 @@ function renderEvidence(ev, decisionMode) {
     ? "whether they had the material under review is not known"
     : `${ev.withMaterial} had the material under review${ev.materialUnknown ? `, ${ev.materialUnknown} not known` : ""}`;
   const lines = [`- Approvals in the last round: ${ev.approvals}${ev.approvals ? `; ${material}` : ""}`];
+  if ((ev.unstructured ?? 0) > 0) lines.push(`- ${ev.unstructured} approval(s) read from free text`);
   if (decisionMode) {
     const b = ev.blockers;
     lines.push(`- Reviewer blockers: ${b.raised} raised (${b.accepted} accepted, ${b.dismissed} dismissed, ${b.deferred} deferred${b.asCondition ? `, ${b.asCondition} kept as a condition` : ""}${b.undecided ? `, ${b.undecided} undecided` : ""})${ev.blockersPerRound.length ? `; per round: ${ev.blockersPerRound.join(", ")}` : ""}`);
@@ -1073,6 +1071,7 @@ function reviewFilesNote(paths, blind) {
 module.exports = {
   reviewFilesNote,
   FILE_BLIND_NOTE,
+  STRUCTURED_FILE_BLIND_NOTE,
   firstLookVoices,
   MAX_ROUNDS_DEFAULT,
   CIRCUIT_BREAK_AFTER,

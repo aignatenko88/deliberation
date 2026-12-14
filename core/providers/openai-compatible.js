@@ -1,6 +1,7 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
 /** @typedef {import("../types.js").DelegationRequest} DelegationRequest */
+const { isStructuredReview, structuredReplies, REVIEW_RESPONSE_FORMAT } = require("../review-schema.js");
 const crypto = require("node:crypto");
 const { toErrorResult, PROVIDER_LABELS } = require("../provider.js");
 
@@ -11,6 +12,7 @@ const MAX_SESSIONS = 100;
 /**
  * @param {Object} opts
  * @param {string} [opts.name]
+ * @param {boolean} [opts.structuredReplies]
  * @param {string} opts.apiBase
  * @param {string} opts.apiKeyEnv
  * @param {(req:DelegationRequest)=>string} opts.resolveModel
@@ -41,6 +43,7 @@ function makeOpenAICompatibleProvider(opts) {
 
   return /** @type {any} */ ({
     name,
+    structuredReplies: structuredReplies(name, { configured: opts.structuredReplies }),
     capabilities: { canImplement: false, fileUpload: false, multiTurn: true, walksFilesystem: false },
     /** Test-only: current number of cached sessions. */
     get __sessionCount() { return sessions.size; },
@@ -75,6 +78,7 @@ function makeOpenAICompatibleProvider(opts) {
         const { text, usage } = await bridge.callOpenRouter({
           apiBase, apiKey: auth ? undefined : (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), sign: auth ? auth.sign : undefined, model, preset,
           messages: bridge.buildMessages(turns),
+          ...(isStructuredReview(req) ? { response_format: REVIEW_RESPONSE_FORMAT } : {}),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,
           hostBudgetRemainingMs: req.hostBudgetRemainingMs,signal:req.signal,

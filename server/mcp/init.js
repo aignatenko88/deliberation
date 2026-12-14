@@ -561,7 +561,7 @@ function printDemo(out, res) {
   if (p.error) { out(`demo: FAIL ${p.error}`); return; }
   const arb = p.arbiter && p.arbiter.provider;
   const opinions = p.opinions || [];
-  const voices = opinions.map((/** @type {any} */ o) => `${o.source}${o.isError ? ` (FAIL ${o.errorKind || "error"})` : o.verdict ? ` ${o.verdict}` : ""}`);
+  const voices = opinions.map((/** @type {any} */ o) => `${o.source}${o.isError ? ` (FAIL ${o.errorKind || "error"})` : o.invalidReply ? " (invalid JSON)" : o.verdict ? ` ${o.verdict}${o.structured === false ? " (text)" : ""}` : ""}`);
   // A run the engine stopped with every voice failed still carries a verdict field; it is not a review.
   if (p.stopReason && opinions.length && opinions.every((/** @type {any} */ o) => o.isError)) out(`demo: FAIL, no voice answered (${p.stopReason})`);
   else out(`demo verdict: ${p.verdict || "none"}${p.converged ? " (converged)" : p.converged === false ? " (not converged in 1 round)" : ""}`);

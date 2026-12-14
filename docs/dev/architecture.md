@@ -6,7 +6,10 @@ How the repo is put together. Read before changing `core/`, `server/`, or the co
 
 - **`core/`** - host-neutral, zero runtime deps, strict-typed. Provider interface +
   `toErrorResult` (`types.js` / `provider.js`)
-  and `parseReview(text) -> {verdict, criticalIssues}` (best-effort, never-throws: fenced-code-skipped
+  and `review-schema.js` (versioned JSON schema, strict parser and transport capability map).
+  Both drivers use `orchestrate.js` to select a peer format and read the reply. A schema
+  mismatch blocks agreement without incrementing the circuit breaker. Text voices use
+  `parseReview(text) -> {verdict, criticalIssues}` (best-effort, never-throws: fenced-code-skipped
   verdict ladder - `VERDICT:` sentinel / same-line keyword / `Verdict` heading-split / bare token - plus
   the closed 6-category taxonomy with next-line continuation-join and per-reply dedup of repeated issues) used by the convergence loop. `registry.js` (`selectForAskAll` /
   `selectForConsensus`); `orchestrate.js` (`askAll` / `askOne` / `consensus` / `runToConvergence` -
@@ -18,7 +21,7 @@ How the repo is put together. Read before changing `core/`, `server/`, or the co
   `askAll`/`askOne` carry as `blindFiles` to file-blind providers, ahead of orientation); `providers/*.js`
   adapters (`codex.js` spawns the Codex CLI; `antigravity.js` / `grok.js` /
   `openai-compatible.js` wrap their bridge via an injectable `opts.bridge`; `gemini.js` is the
-  one `gemini` provider, routing advisory calls to an API key leg built on `openai-compatible.js`
+  one `gemini` provider, routing advisory calls to an API key leg built on `openai-compatible.js` (with a JSON schema in `response_format` for consensus reviews)
   or to the `antigravity.js` leg - see design decision 23); `paths.js`
   (config + cache path resolver, `DELIBERATION_CONFIG` override); `sse.js`
   (provider-agnostic SSE framing - CRLF/CR/LF tolerant, returns `{event, data}` - shared

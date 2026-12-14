@@ -47,6 +47,8 @@ const DEFAULT_MAX_AGE_DAYS = 30;
 
 /**
  * @typedef {Object} SessionOpinion
+ * @property {boolean} [structured]
+ * @property {boolean} [invalidReply]
  * @property {string} provider
  * @property {string} [model]
  * @property {string} [text]
@@ -281,6 +283,8 @@ function sanitizeRecord(record) {
       // field. Issue descriptions are free provider text -> scrub + cap; the
       // category tag is bounded but capped defensively against a bloated value.
       if(/** @type {any} */(so).provenance)/** @type {any} */(so).provenance=require("./config-history.js").safeCallProvenance(/** @type {any} */(so).provenance);
+      if (typeof o.structured === "boolean") so.structured = o.structured;
+      if (o.invalidReply === true) so.invalidReply = true;
       if (o.verdict !== undefined) so.verdict = isVerdict(o.verdict) ? o.verdict : null;
       if (Array.isArray(o.criticalIssues)) {
         so.criticalIssues = o.criticalIssues.map((ci) => ({

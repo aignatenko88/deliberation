@@ -1,13 +1,14 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
 /** @typedef {import("../types.js").DelegationRequest} DelegationRequest */
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { resolveCommand, commandOnPath, shimMessage } = require("../resolve-bin.js");
 const { clampToHostBudget, annotateTimeout, spendHostBudget } = require("../host-budget.js");
 const { groundingNote } = require("../grounding.js");
+const { REVIEW_SCHEMA, isStructuredReview, structuredReplies } = require("../review-schema.js");
 const { codexModel, codexEffort } = require("../codex-shape.js");
 
 // npm ships @openai/codex with `bin: {"codex": "bin/codex.js"}` and zero dependencies, so on
@@ -107,6 +108,36 @@ function classifyCodex(stderr, prompt) {
   return { errorKind: "unknown", retryable: false };
 }
 
+const OUTPUT_SCHEMA_FLAG = /(?:^|\s)--output-schema(?:[=\s]|$)/m;
+/** @type {boolean|undefined} */
+let outputSchema;
+
+/** @param {Record<string, string|undefined>} env */
+function supportsOutputSchema(env) {
+  if (outputSchema === undefined) {
+    const plan = buildSpawnPlan({ env, args: ["exec", "--help"] });
+    const help = spawnSync(plan.cmd, plan.argv, { env: codexEnv(env), encoding: "utf8", timeout: 3000, windowsHide: true });
+    outputSchema = help.status === 0 && OUTPUT_SCHEMA_FLAG.test(help.stdout);
+  }
+  return outputSchema;
+}
+
+/** @type {string|undefined} */
+let schemaPath;
+
+function reviewSchemaPath() {
+  if (!schemaPath) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deliberation-review-"));
+    process.once("exit", () => {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    });
+    const file = path.join(dir, "schema.json");
+    fs.writeFileSync(file, JSON.stringify(REVIEW_SCHEMA), { mode: 0o600 });
+    schemaPath = file;
+  }
+  return schemaPath;
+}
+
 /**
  * Argv for a `codex exec` run. The sandbox flag is chosen from the EFFECTIVE mode:
  * "implement" -> `--sandbox workspace-write` (codex permits writes under cwd, still
@@ -124,7 +155,7 @@ function classifyCodex(stderr, prompt) {
  * re-checked here against a closed shape, so a malformed value is dropped (codex keeps its
  * own default) rather than reaching argv or codex's TOML parser.
  * @param {("advisory"|"implement")} [mode]
- * @param {{model?: string, reasoningEffort?: string}} [pin]
+ * @param {{model?: string, reasoningEffort?: string, structuredReview?: boolean}} [pin]
  * @returns {string[]}
  */
 function codexExecArgs(mode, pin = {}) {
@@ -132,6 +163,7 @@ function codexExecArgs(mode, pin = {}) {
   const args = ["exec", "--sandbox", implement ? "workspace-write" : "read-only", "--skip-git-repo-check"];
   // A review has nothing to resume: keep each voice's run out of `codex resume`.
   if (!implement) args.push("--ephemeral");
+  if (!implement && pin.structuredReview === true) args.push("--output-schema", reviewSchemaPath());
   // `codex exec` rejects every approval request and warns on each run; the sandbox still applies.
   args.push("-c", 'approval_policy="never"');
   const model = codexModel(pin.model);
@@ -151,7 +183,7 @@ function codexExecArgs(mode, pin = {}) {
  *
  * @param {Object} [o]
  * @param {("advisory"|"implement")} [o.mode]
- * @param {{model?: string, reasoningEffort?: string}} [o.pin]  providers.codex model/effort
+ * @param {{model?: string, reasoningEffort?: string, structuredReview?: boolean}} [o.pin]  providers.codex model/effort
  * @param {string[]} [o.args]  codex arguments instead of `exec ...` (the device login uses it)
  * @param {string} [o.platform]
  * @param {Record<string, (string|undefined)>} [o.env]
@@ -260,7 +292,7 @@ function codexHealth(o = {}) {
  * which costs a few `existsSync` probes on Windows and nothing at all anywhere else. The Gemini
  * bridge resolves once at module scope instead because it also gates startup on the result.
  *
- * @param {{prompt:string, cwd?:string, timeoutMs?:number, mode?:("advisory"|"implement"), env?:Record<string,(string|undefined)>, pin?:{model?:string, reasoningEffort?:string},signal?:AbortSignal}} args
+ * @param {{prompt:string, cwd?:string, timeoutMs?:number, mode?:("advisory"|"implement"), env?:Record<string,(string|undefined)>, pin?:{model?:string, reasoningEffort?:string,structuredReview?:boolean},signal?:AbortSignal}} args
  * @returns {Promise<{code:number, stdout:string, stderr:string, timedOut:boolean, spawnFailed?:boolean}>}
  */
 function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
@@ -543,7 +575,8 @@ function loginMessage(prompt) {
 
 /**
  * @param {Object} [opts]
- * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:{model?:string,reasoningEffort?:string,consensusReasoningEffort?:string},signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean}>} [opts.run]
+ * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:{model?:string,reasoningEffort?:string,consensusReasoningEffort?:string,structuredReview?:boolean},signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean}>} [opts.run]
+ * @param {() => string} [opts.execHelp]  help text for an injected runner
  * @param {string} [opts.model]  providers.codex.model; absent -> codex's own (~/.codex/config.toml)
  * @param {string} [opts.reasoningEffort]  providers.codex.reasoningEffort (none|minimal|low|medium|high|xhigh|max|ultra)
  * @param {string} [opts.consensusReasoningEffort]  providers.codex.consensusReasoningEffort
@@ -568,6 +601,8 @@ function loginMessage(prompt) {
 function makeCodexProvider(opts = {}) {
   const run = opts.run || defaultRun;
   const env = opts.env || process.env;
+  const customSchema = opts.run ? OUTPUT_SCHEMA_FLAG.test(opts.execHelp?.() || "") : undefined;
+  const structured = () => structuredReplies("codex", { outputSchema: customSchema ?? supportsOutputSchema(env) });
   const pin = {
     model: codexModel(opts.model),
     reasoningEffort: codexEffort(opts.reasoningEffort),
@@ -699,7 +734,8 @@ function makeCodexProvider(opts = {}) {
     const timeoutMs = /** @type {number} */ (clamp.timeoutMs);
     const effort = resolveEffort(req);
     const model = labelOf(req);
-    const effectivePin = { model: modelOf(req), reasoningEffort: effort };
+    const effectivePin = { model: modelOf(req), reasoningEffort: effort,
+      ...(isStructuredReview(req) && structured() ? { structuredReview: true } : {}) };
     const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
     if (code === 0) {
       const usage = codexUsage(stderr);
@@ -741,6 +777,7 @@ function makeCodexProvider(opts = {}) {
 
   return {
     name: "codex",
+    get structuredReplies() { return structured(); },
     resolveSettings(req) {
       return {model:modelOf(req)||'CLI inherited / unknown',reasoningEffort:resolveEffort(req),
         askEffort:pin.reasoningEffort||'inherited / unknown',consensusEffort:pin.consensusReasoningEffort??pin.reasoningEffort??'inherited / unknown',

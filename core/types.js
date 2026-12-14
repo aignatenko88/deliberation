@@ -46,6 +46,8 @@
  * @property {number}  [hostBudgetRemainingMs]  what is left of the host's per-tool-call cap (MCP_TOOL_TIMEOUT) for this leg; stamped by core/host-budget.js fitToHostBudget, read by the adapters' clamp
  * @property {string}  [threadId]
  * @property {boolean} [retain]  false: a multi-turn provider keeps no conversation for this call (consensus-step peers)
+ * @property {string}  [structuredPrompt]  JSON alternative for consensus peers only
+ * @property {boolean} [structuredReview]  send the review schema for this call
  * @property {string}  [fileBlindNote]  put first in the prompt of a voice that cannot read the repo; removed before the provider call
  * @property {Record<string,string>} [voiceNotes]  per voice name, a note put before the prompt text of that voice; removed before the provider call
  * @property {string}  [expert]
@@ -139,6 +141,7 @@
  * @typedef {Object} Provider
  * @property {(req: DelegationRequest) => any} [resolveSettings]
  * @property {string} name
+ * @property {boolean} [structuredReplies]  consensus peer reviews use the JSON schema
  * @property {ProviderCapabilities} capabilities
  * @property {() => Promise<{ok:boolean, reason?:string}>} health
  * @property {(req: DelegationRequest) => Promise<DelegationResult>} ask

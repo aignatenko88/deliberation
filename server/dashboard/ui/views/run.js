@@ -30,7 +30,7 @@ function eventDetail(e) {
       break;
     case "state":
       parts.push(e.state, kv("status", e.status));
-      for (const v of e.verdicts || []) parts.push(`${providerLabel(v.provider)}:${verdictLabel(v.verdict) || "-"}`);
+      for (const v of e.verdicts || []) parts.push(`${providerLabel(v.provider)}:${verdictLabel(v.verdict, v) || "-"}`);
       break;
     case "call_start":
       parts.push(kv("role", e.role), kv("effort", e.reasoningEffort), kv("limit", num(e.timeoutMs) ? fmtMs(e.timeoutMs) : null));
@@ -230,7 +230,7 @@ function legacyPanel(run) {
     typeof rec.question === "string" ? h("section", { class: "block" }, h("h3", {}, "Question"), h("pre", { class: "payload" }, rec.question)) : null,
     ops.length ? h("table", { class: "grid-table" },
       h("thead", {}, h("tr", {}, h("th", {}, "provider"), h("th", {}, "model"), h("th", {}, "verdict"), h("th", { class: "num" }, "ms"))),
-      h("tbody", {}, ops.map((o) => h("tr", {}, h("td", {}, providerLabel(o.provider) || "-"), h("td", {}, o.model || "-"), h("td", {}, verdictLabel(o.verdict) || "-"), h("td", { class: "num" }, fmtMs(o.ms)))))) : null,
+      h("tbody", {}, ops.map((o) => h("tr", {}, h("td", {}, providerLabel(o.provider) || "-"), h("td", {}, o.model || "-"), h("td", {}, verdictLabel(o.verdict, o) || "-"), h("td", { class: "num" }, fmtMs(o.ms)))))) : null,
     rec.converged !== undefined ? h("p", {}, `Converged: ${rec.converged ? "yes" : "no"}. Rounds: ${rec.rounds ?? "-"}.`) : null);
 }
 
@@ -247,6 +247,9 @@ function facts(pairs) {
 }
 
 function callInspector(ctx, run, c) {
+  const peer = c.role === "peer" && !c.isError
+    ? run.states.find(st => st.round === c.round && st.verdicts)?.verdicts.find(v => v.provider === c.provider)
+    : null;
   const u = c.usage || {};
   const state = c.endAt === null ? (run.status === "running" ? "running" : "abandoned") : c.isError ? (c.errorKind === "timeout" ? "timeout" : "failed") : "succeeded";
   return [
@@ -258,7 +261,7 @@ function callInspector(ctx, run, c) {
       ["duration", c.endAt !== null ? fmtMs(c.ms ?? c.endAt - c.startAt) : "running"], ["limit", num(c.timeoutMs) ? fmtMs(c.timeoutMs) : null],
       ["tokens in", num(u.promptTokens) !== null ? fmtInt(u.promptTokens) : null], ["tokens out", num(u.completionTokens) !== null ? fmtInt(u.completionTokens) : null],
       ["tokens", num(u.totalTokens) !== null ? fmtInt(u.totalTokens) : null],
-      ["error", c.isError ? c.errorKind || "error" : null], ["error code", c.errorCode], ["verdict", verdictLabel(c.verdict)],
+      ["error", c.isError ? c.errorKind || "error" : null], ["error code", c.errorCode], ["verdict", verdictLabel(c.verdict || peer?.verdict, peer)],
     ]),
     c.criticalIssues && c.criticalIssues.length ? h("section", { class: "block" }, h("h3", {}, "Critical issues"),
       h("ul", { class: "issues" }, c.criticalIssues.map((ci) => h("li", {}, h("span", { class: "kind" }, ci.category || "issue"), ci.description ? ` ${ci.description}` : "")))) : null,
@@ -292,10 +295,10 @@ function phaseInspector(ctx, run, phase, round) {
   if (phase === "peers" || (run.workflow === "fanout" && (phase === "start" || phase === "join"))) {
     const peers = calls.filter((c) => (run.workflow === "fanout" ? true : c.role === "peer" && (c.round || 1) === round));
     const verdicts = new Map();
-    for (const st of run.states) if ((st.round || 1) === round) for (const v of st.verdicts || []) verdicts.set(v.provider, v.verdict);
+    for (const st of run.states) if ((st.round || 1) === round) for (const v of st.verdicts || []) verdicts.set(v.provider, v);
     return [head, h("p", { class: "insp-lede" }, run.workflow === "fanout" ? `${peers.length} answers.` : `${peers.length} opinions from round ${round}.`),
       h("div", { class: "opinions" }, peers.map((c) => h("article", { class: "opinion" },
-        h("h3", {}, providerLabel(c.provider), " ", h("span", { class: "decode-inline" }, verdictLabel(c.verdict || verdicts.get(c.provider)) || (c.isError ? String(c.errorKind || "error").toUpperCase() : c.endAt === null ? "RUNNING" : "OK"))),
+        h("h3", {}, providerLabel(c.provider), " ", h("span", { class: "decode-inline" }, verdictLabel(c.verdict || verdicts.get(c.provider)?.verdict, verdicts.get(c.provider)) || (c.isError ? String(c.errorKind || "error").toUpperCase() : c.endAt === null ? "RUNNING" : "OK"))),
         h("p", { class: "opinion-meta" }, [c.model, c.endAt !== null ? fmtMs(c.ms) : null].filter(Boolean).join("  ")),
         typeof c.response === "string" ? h("pre", { class: "payload", tabindex: "0" }, c.response)
           : c.isError ? h("p", { class: "absent" }, `no answer: ${c.errorKind || "error"}${c.errorCode ? ` (${c.errorCode})` : ""}`)

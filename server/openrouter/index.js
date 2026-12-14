@@ -52,14 +52,15 @@ function classifyError(status, code) {
 }
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
-function parseCompletion(data) {
+function parseCompletion(data, structured = false) {
   const fail = (why) => { const e = new Error(`Parse error: ${why}`); e.code = "parse"; return e; };
   if (!data || typeof data !== "object") throw fail("body was not a JSON object");
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   const content = choice && choice.message && choice.message.content;
   const text = typeof content === "string" ? content
     : Array.isArray(content) ? content.filter((p) => p && typeof p.text === "string").map((p) => p.text).join("") : null;
-  // An empty answer is an error, never an empty review. Trim only for this check.
+  // Empty structured replies must reach the validator so the voice keeps blocking.
+  if (structured && choice?.message) return text ?? "";
   if (typeof text === "string" && text.trim()) return text;
   const finish = choice && typeof choice.finish_reason === "string" ? choice.finish_reason : "";
   const why = text === null ? "no assistant message content in choices[0]" : "empty assistant content";
@@ -72,12 +73,13 @@ function parseCompletion(data) {
 // OpenAI field (the Gemini API) instead of OpenRouter's `reasoning: {effort}` object.
 // maxTokens: output limit, sent as maxTokensParam ("max_tokens"; Bedrock uses "max_completion_tokens").
 // sign: async ({ method, url, body }) => headers, for an endpoint that signs requests (AWS SigV4).
-async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
+async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, response_format, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
   const f = fetchImpl || globalThis.fetch;
   if (typeof f !== "function") { const e = new Error("global fetch unavailable; Node 18+ required"); e.code = "network"; throw e; }
   const base = (apiBase || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const url = `${base}/chat/completions`;
   const payload = { messages, stream: false };
+  if (response_format) payload.response_format = response_format;
   if (isNonEmptyString(model)) payload.model = model;
   const p = isNonEmptyString(preset) ? preset.trim().replace(/^@preset\//, "") : undefined;
   if (p) payload.preset = p;
@@ -148,7 +150,7 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   let data;
   try { data = JSON.parse(bodyText); } catch (e2) { const e = new Error(`Parse error: invalid JSON: ${e2.message}`); e.code = "parse"; throw e; }
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text: parseCompletion(data), usage: normalizeUsage(data.usage) };
+  return { text: parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage) };
 }
 
 function cachedTokensOf(u) {

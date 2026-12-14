@@ -15,7 +15,10 @@ export interface Peer {
   provider: string
   model: string
   reasoningEffort?: string | null
-  /** null when the call failed (see `isError`), or when a recovered run kept no verdict for it. */
+  structured?: boolean
+  invalidReply?: boolean
+  countsAs?: string
+  /** null for a failed call, invalid reply or a verdict lost in recovery. */
   verdict: string | null
   criticalIssues: Issue[]
   /** null when the reply has no summary block or line, or the call failed. */
@@ -107,11 +110,11 @@ export const NOT_RECORDED = 'NOT_RECORDED'
 export const failed = (p: Peer): boolean => p.isError === true
 
 /** The call returned without an error, but a recovered run kept no verdict for it. */
-export const unrecorded = (p: Peer): boolean => !failed(p) && p.verdict == null
+export const unrecorded = (p: Peer): boolean => !failed(p) && !p.invalidReply && p.verdict == null
 
 /** What a voice returned: its verdict, TIMEOUT / FAULT when the call failed, or NOT_RECORDED. */
 export const state = (p: Peer): string =>
-  failed(p) ? (p.errorKind === 'timeout' ? 'TIMEOUT' : 'FAULT') : (p.verdict ?? NOT_RECORDED)
+  failed(p) ? (p.errorKind === 'timeout' ? 'TIMEOUT' : 'FAULT') : p.invalidReply ? 'INVALID_JSON' : (p.countsAs ?? p.verdict ?? NOT_RECORDED)
 
 /** The host's blind verdict of a round, or NOT_RECORDED when it was not kept. */
 export const blindState = (round: Round): string => round.hostBlindVerdict?.verdict ?? NOT_RECORDED
@@ -130,7 +133,7 @@ export const failNote = (p: Peer): string => `${p.errorKind ?? 'error'} after ${
 
 /** One answer in words, for labels: "REQUEST CHANGES in 42s" or "no answer, timeout after 10m 00s". */
 export const said = (p: Peer): string =>
-  failed(p) ? `no answer, ${failNote(p)}` : unrecorded(p) ? `verdict not recorded, call took ${dur(p.ms)}` : `${word(state(p))} in ${dur(p.ms)}`
+  failed(p) ? `no answer, ${failNote(p)}` : unrecorded(p) ? `verdict not recorded, call took ${dur(p.ms)}` : `${word(state(p))}${p.structured === false ? ' (text)' : ''} in ${dur(p.ms)}`
 
 const TOKEN: Record<string, string> = { APPROVE: 'APPROVE', REQUEST_CHANGES: 'REQ_CHANGES', REJECT: 'REJECT', NOT_RECORDED: 'NOT_REC' }
 /** The engine's short decode token, as the dashboard prints it. */
@@ -218,7 +221,7 @@ export function tally(round: Round): string {
   const lost = round.peers.filter(failed).length
   const gone = round.peers.filter(unrecorded).length
   const votes = round.peers.length - lost - gone
-  const ok = round.peers.filter((p) => p.verdict === 'APPROVE' && !failed(p)).length
+  const ok = round.peers.filter((p) => state(p) === 'APPROVE').length
   const head = votes === 0 && gone > 0 ? 'no verdict recorded' : `${ok} of ${votes} approved${gone ? `, ${gone} not recorded` : ''}`
   return `${head}${lost ? `, ${lost} failed` : ''}`
 }

@@ -379,6 +379,8 @@ function progressOf(state) {
   const blockers = countRulings(ledger);
   const rulings = countRulings(ledger.filter(e => e.round === undefined || e.round === round));
   const opinions = (state.results || []).map(r => ({
+    ...(r.structured !== undefined ? { structured: r.structured } : {}),
+    ...(r.invalidReply ? { invalidReply: true } : {}),
     name: voiceLabel(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
   }));
   const pinned = state.pinnedProviders?.map(p => p.name) ?? state.voices ?? [];
@@ -403,15 +405,17 @@ function progressOf(state) {
 /** @param {Progress} p @param {string} reviewer */
 function opinionText({ opinions, host }, reviewer) {
   if (!opinions.length) return "";
-  if (opinions.every(o => o.verdict === null)) return `${reviewer} did not answer this round.`;
-  if (opinions.every(o => o.verdict === "APPROVE" && !o.count)) return `${reviewer} approved.`;
+  if (opinions.every(o => o.verdict === null && !o.invalidReply)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === "APPROVE" && !o.count && o.structured !== false)) return `${reviewer} approved.`;
   const mixed = opinions.length > 1;
-  const reports = opinions.map(({ name, verdict, count }) => {
+  const reports = opinions.map(({ name, verdict, count, structured, invalidReply }) => {
+    if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
+    const suffix = structured === false ? " (text)" : "";
     if (!verdict) return `${name} did not answer this round.`;
-    if (verdict === "APPROVE") return count ? `${name} approves if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved.`;
+    if (verdict === "APPROVE") return count ? `${name} approves${suffix} if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved${suffix}.`;
     const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";
     const detail = !mixed && verdict === "REQUEST_CHANGES" ? " that must be fixed before it says yes" : "";
-    return `${name} ${request}${count ? ": " + quantity(count, "problem") + detail : ""}.`;
+    return `${name} ${request}${suffix}${count ? ": " + quantity(count, "problem") + detail : ""}.`;
   });
   const points = opinions.reduce((sum, o) => sum + o.count, 0);
   if (points) reports.push(`${host} is deciding on ${points === 1 ? "it" : "them"}.`);
@@ -437,7 +441,7 @@ function stepText(p, reviewer) {
     }
     case "converged": {
       const conditions = rulings.conditions ? " with " + quantity(rulings.conditions, "condition") : "";
-      const approved = p.opinions.filter(o => o.verdict === "APPROVE").map(o => o.name);
+      const approved = p.opinions.filter(o => o.verdict === "APPROVE").map(o => o.structured === false ? `${o.name} (text)` : o.name);
       const who = approved.length ? panelLabel(approved) : reviewer;
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }

@@ -18,12 +18,14 @@
       "model": "auto-gemini-3"
     },
     "grok": {
+      "structuredReplies": false,
       "enabled": false,
       "apiKeyEnv": "XAI_API_KEY",
       "model": "grok-4.6",
       "reasoningEffort": "high"
     },
     "openrouter": {
+      "structuredReplies": false,
       "enabled": false,
       "apiKeyEnv": "OPENROUTER_API_KEY",
       "apiBase": "https://openrouter.ai/api/v1",
@@ -33,14 +35,17 @@
       }
     },
     "ollama": {
+      "structuredReplies": false,
       "enabled": true,
       "apiBase": "http://localhost:11434/v1"
     },
     "lmstudio": {
+      "structuredReplies": false,
       "enabled": true,
       "apiBase": "http://localhost:1234/v1"
     },
     "bedrock": {
+      "structuredReplies": false,
       "enabled": true
     }
   },
