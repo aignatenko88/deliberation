@@ -237,7 +237,7 @@ function carried(v) {
 
 /**
  * The highest round number of anything shaped like a blocker id in the carried text, in decimal.
- * A follow-up run numbers its rounds after it, so none of its ids occurs in that text, however an
+ * The ids of a follow-up run count on from it, so none of them occurs in that text, however an
  * id is written there (in brackets, in emphasis, inside a longer word), and no text is rewritten.
  * @param {string} carry
  * @returns {string}

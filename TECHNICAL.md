@@ -96,7 +96,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
   (`effectiveVerdict`), whatever the arbiter decides about that blocker.
-- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`).
+- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`;
+  in a follow-up run the round part counts on, see Follow-up runs).
   `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
   that is not a blocker of the round. `submitRevision` records the change that answers each
@@ -122,11 +123,11 @@ needs that one peer. An errored or unparsed review does not count as responding.
   line per blocker of this run, `- id [category] description -> outcome`. The
   description is the blocker's text as the ledger holds it, with line breaks as
   spaces and cut at 600 characters, and the text the run was given comes first, as
-  the run kept it: no id in either is removed or replaced. To keep ids apart, a
-  follow-up run numbers its rounds after the highest round number of anything shaped
-  like an id in the text it kept (`R`, digits, `-`, a digit, wherever that stands):
-  when the highest is `R5-2`, the blockers of its round 1 are `R6-1`, `R6-2`. Only
-  the id counts on; `round` in every reply stays the round of this run. A line that
+  the run kept it: no id in either is removed or replaced. To keep ids apart, the
+  round part of a follow-up run's ids counts on from the highest round number of
+  anything shaped like an id in the text it kept (`R`, digits, `-`, a digit, wherever
+  that stands): when the highest is `R5-2`, the blockers of its round 1 are `R6-1`,
+  `R6-2`. Only the id counts on; `round` in every reply stays the round of this run. A line that
   starts with an id of an earlier run is therefore not recorded as raising a blocker
   of this run again; it is a blocker of its own whose text names the earlier one. A
   blocker still open when the run ended reads `open when the run ended; arbiter: ...`, with
