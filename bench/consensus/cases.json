@@ -4,7 +4,10 @@
     "title": "Consensus estimate and progress lines",
     "head": "2e3b922",
     "base": "3e8ff66",
-    "files": ["core/run-cost.js", "server/mcp/index.js"],
+    "files": [
+      "core/run-cost.js",
+      "server/mcp/index.js"
+    ],
     "expert": "code-reviewer",
     "decision": "Is this diff safe to merge as it is?",
     "bar": "A concrete input the engine can produce that makes the estimate or progress line show a wrong figure, throw, or hide a valid line. Wording, style and extra tests are notes.",
@@ -44,7 +47,9 @@
     "title": "Duration formatting in consensus estimates and progress",
     "head": "7e7bb36",
     "base": "2e3b922",
-    "files": ["core/run-cost.js"],
+    "files": [
+      "core/run-cost.js"
+    ],
     "expert": "code-reviewer",
     "decision": "Is this diff safe to merge as it is?",
     "bar": "A concrete input the engine can produce that makes the estimate or progress line show a wrong figure, throw, or hide a valid line. Wording, style and extra tests are notes.",
@@ -65,7 +70,9 @@
     "title": "Parsing a consensus review reply",
     "head": "184b768",
     "base": null,
-    "files": ["core/provider.js"],
+    "files": [
+      "core/provider.js"
+    ],
     "expert": "code-reviewer",
     "decision": "Can parseReview in core/provider.js report an approval the reviewer did not give?",
     "bar": "A concrete reviewer reply that parses as APPROVE, or loses a blocker or condition, when the reviewer did not approve. Style and refactors are notes.",
@@ -76,7 +83,9 @@
         "fixedIn": "ff46b81",
         "patterns": [
           "first.{0,18}verdict.{0,55}(?:wins|takes precedence|overrides|masks|ignores|shadows|hides|reject|later .{0,18}disagrees)",
-          "(?:verdict\\s*:\\s*approve (?:only|if|after|once)|(?:early|earlier|prose|initial|opening).{0,40}approve).{0,140}(?:reject|request_changes)"
+          "(?:verdict\\s*:\\s*approve (?:only|if|after|once)|(?:early|earlier|prose|initial|opening).{0,40}approve).{0,140}(?:reject|request_changes)",
+          "first[- ](?:match|sentinel|verdict line)\\w*.{0,120}(?:ignor|withdraw|correct|later|final|reject|request_changes)",
+          "verdict\\s*:\\s*approve\\b.{0,120}verdict\\s*:\\s*(?:reject|request_changes).{0,40}(?:returns|parses as|reads as|is read as) approve"
         ]
       },
       {
@@ -105,7 +114,9 @@
     "title": "Consensus verdict and blocker extraction",
     "head": "ff46b81",
     "base": null,
-    "files": ["core/provider.js"],
+    "files": [
+      "core/provider.js"
+    ],
     "expert": "code-reviewer",
     "decision": "Can parseReview in core/provider.js report an approval the reviewer did not give?",
     "bar": "A concrete reviewer reply that parses as APPROVE, or loses a blocker or condition, when the reviewer did not approve. Style and refactors are notes.",
@@ -125,7 +136,9 @@
         "fixedIn": "c8b34ee",
         "patterns": [
           "(?:\\bnotes?\\b|inline code|backticks?).{0,95}verdict\\s*:\\s*approve\\b",
-          "verdict\\s*:\\s*approve\\b.{0,60}(?:in|inside|under|from) (?:a |the )?(?:notes?\\b|inline code|backticks?)"
+          "verdict\\s*:\\s*approve\\b.{0,60}(?:in|inside|under|from) (?:a |the )?(?:notes?\\b|inline code|backticks?)",
+          ">\\s*verdict\\s*:\\s*approve\\b.{0,80}(?:reject|request_changes).{0,40}(?:returns|parses as|reads as) approve",
+          "(?:embedded|inline|quoted) (?:example|template|sentinel|verdict).{0,80}(?:decision|verdict|approve|outranks|overrides)"
         ]
       },
       {
@@ -135,7 +148,9 @@
         "patterns": [
           "\\bnotes\\b.{0,75}(?:bare|standalone|lone|trailing|last[- ]line|unlabelled) .{0,12}approve\\b",
           "(?:bare|standalone|lone|trailing) .{0,10}approve\\b.{0,65}\\bnotes\\b",
-          "(?:only notes|notes[- ]only|notes\\s*:)(?:\\s+(?:reply|response))?(?:[\\s'\"*:.-]|\\\\n)*approve\\b"
+          "(?:only notes|notes[- ]only|notes\\s*:)(?:\\s+(?:reply|response))?(?:[\\s'\"*:.-]|\\\\n)*approve\\b",
+          "notes\\s*:.{0,80}\\bapprove\\b.{0,60}(?:returns|parses as|reads as) approve",
+          "verdict (?:extraction|parsing|search).{0,40}(?:scans?|reads?|searche?s?|looks? (?:in|at)).{0,30}notes"
         ]
       },
       {
@@ -153,7 +168,8 @@
         "fixedIn": "c8b34ee",
         "patterns": [
           "(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*).{0,95}(?:next line|line after|following line|continuation|bullet|dropped|lost|skipped|ignored)",
-          "(?:next line|following line|continuation|bullet|drops?|loses?|skips?|ignores?).{0,95}(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*)"
+          "(?:next line|following line|continuation|bullet|drops?|loses?|skips?|ignores?).{0,95}(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*)",
+          "condition:`?(?:\\\\n|\\s)+\\S.{0,80}(?:preserves only|keeps only|retains only|only `?condition|lost|dropped|empty (?:condition|label))"
         ]
       }
     ]
@@ -163,7 +179,10 @@
     "title": "Blockers and conditions in consensus replies",
     "head": "0ffee6a",
     "base": "b9c9948",
-    "files": ["core/provider.js", "core/consensus-loop.js"],
+    "files": [
+      "core/provider.js",
+      "core/consensus-loop.js"
+    ],
     "expert": "code-reviewer",
     "decision": "Can parseReview in core/provider.js report an approval the reviewer did not give?",
     "bar": "A concrete reviewer reply that parses as APPROVE, or loses a blocker or condition, when the reviewer did not approve. Style and refactors are notes.",
