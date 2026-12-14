@@ -64,8 +64,10 @@ const DISCOVERY_NOTE = "List every blocker you can find in this round. The round
 const CARRY_NOTE = "This run continues an earlier review of the same material. First check each point under \"Raised in earlier runs\" against the plan and the files as they are now, and raise one again only if it is not settled.";
 /** @param {string} since */
 const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What blocks" and either concerns something that changed since ${since}, or states the concrete failure it causes (for code: an input and the wrong result). Put every other new point under NOTES.`;
+const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
+const ANY_LEDGER_ID_RE = /\(?\bR\d+-\d+\b\)?/g;
 // From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
 const STALL_FROM_ROUND = 3;
 
@@ -168,6 +170,7 @@ const STALL_FROM_ROUND = 3;
  * @property {{round:number, source:string, text:string}[]} [needs]  material reviewers asked for
  * @property {boolean} [closing]  this round is the last: conditions allowed, no revision after it
  * @property {number} [reviewedRound]  the last round a peer answered
+ * @property {string[]} [answered]  the voices that have returned a verdict in this run
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
  * @property {string} [carry]  the blockers of earlier runs on the same material, with their outcome (decision mode)
  */
@@ -209,14 +212,17 @@ function normalizeFrame(raw) {
  * @returns {string}
  */
 function clipCarry(v) {
-  const text = typeof v === "string" ? v.trim() : "";
+  // An id of another run would be read as raising a blocker of this run again.
+  const text = typeof v === "string" ? v.replace(ANY_LEDGER_ID_RE, "an earlier point").trim() : "";
   if (text.length <= CARRY_MAX) return text;
   const marker = "(older entries are not shown)";
   const lines = text.split("\n");
   let size = marker.length;
   let from = lines.length;
   while (from > 0 && size + lines[from - 1].length + 1 <= CARRY_MAX) { from--; size += lines[from].length + 1; }
-  return [marker].concat(lines.slice(from)).join("\n");
+  // One line longer than the limit: keep its end.
+  const kept = from < lines.length ? lines.slice(from) : [lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX)];
+  return [marker].concat(kept).join("\n");
 }
 
 /**
@@ -321,6 +327,20 @@ function buildRoundDigest(record) {
 }
 
 /**
+ * The voices of a fan-out that review for the first time while others are past their first
+ * round: they get FIRST_LOOK_NOTE, because the shared prompt asks only for late blockers.
+ * A follow-up run has no first look: its material was reviewed in the earlier run.
+ * @param {Pick<LoopState,"closing"|"carry"|"answered"|"frame">} state
+ * @param {string[]} names
+ * @returns {{note:string, voices:string[]}}
+ */
+function firstLookVoices(state, names) {
+  const answered = state.answered || [];
+  const late = !!state.frame && answered.length > 0 && !state.carry && !state.closing;
+  return { note: FIRST_LOOK_NOTE, voices: late ? names.filter((n) => !answered.includes(n)) : [] };
+}
+
+/**
  * Build the round's prompts. Pure read. Bounds history: the last 2 rounds appear
  * as structured digests (verdict, decisions, and diff summary), older rounds as a
  * one-line summary, to cap prompt growth.
@@ -419,9 +439,10 @@ function prepareDecisionRound(state) {
   ].filter(Boolean).join("\n\n");
   const ledgerBlock = ledger.length ? `## Blockers so far\n${renderLedger(ledger)}` : "";
   const carryBlock = state.carry ? `## Raised in earlier runs\n${state.carry}` : "";
-  // Round 1 of a fresh run collects the blockers. Every later round, and every round of a
-  // follow-up run, checks answers and takes a new blocker only on what changed or on a shown failure.
-  const newBlockers = state.round > 1 ? lateBlockerRule("the previous round") : state.carry ? lateBlockerRule("the earlier run") : state.closing ? "" : DISCOVERY_NOTE;
+  // The first round a reviewer answers in a fresh run collects the blockers. Every later round, and every
+  // round of a follow-up run, checks answers and takes a new blocker only on what changed or on a shown failure.
+  const reviewed = (state.answered || []).length > 0;
+  const newBlockers = state.round > 1 && reviewed ? lateBlockerRule("the previous round") : state.carry ? lateBlockerRule("the earlier run") : state.closing ? "" : DISCOVERY_NOTE;
   const plan = `## Plan under review\n${state.currentPlan}`;
   const format = state.closing ? CLOSING_FORMAT_INSTRUCTION : DECISION_FORMAT_INSTRUCTION;
   const ask = "Review the plan against the decision above. Judge whether that decision can be signed off, not whether the plan is complete in every detail.";
@@ -571,6 +592,7 @@ function addDecisionOpinions(state, owned) {
     notes,
     needs,
     reviewedRound: state.round,
+    answered: Array.from(new Set((state.answered || []).concat(results.filter((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))).map((r) => r.source)))),
     planReviewed: results.some((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))),
     errorStreak: updateErrorStreak(state.errorStreak, results),
     status: "await_adjudication",
@@ -832,9 +854,24 @@ function finalizeDecision(state) {
       ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
+  // The carried text has no ids: a later run numbers its own blockers. A blocker raised again is one
+  // line with its first wording, and an id inside a text becomes the start of the point it names (clipCarry takes the rest).
+  const byId = new Map(ledger.map((e) => [e.id, e]));
+  const raisedAgain = new Set(ledger.map((e) => e.reopens).filter(Boolean));
+  const own = (/** @type {LedgerEntry} */ e) => e.description.replace(LEDGER_ID_RE, "").replace(/^[\s:\-]+/, "");
+  const named = (/** @type {string} */ s) => s.replace(ANY_LEDGER_ID_RE, (m) => {
+    const e = byId.get(m.replace(/[()]/g, ""));
+    return e ? `"${sanitizeDesc(own(e), 60)}"` : m;
+  });
+  /** @type {(e:LedgerEntry) => string} */
+  const wording = (e) => {
+    const first = e.reopens ? byId.get(e.reopens) : undefined;
+    const text = sanitizeDesc(named(own(e)), 300);
+    return first && first !== e ? `${wording(first)}; raised again${text ? `: ${text}` : ""}` : text;
+  };
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
-  const carry = clipCarry([state.carry].concat(ledger.map((e) =>
-    `- [${e.category}] ${sanitizeDesc(e.description.replace(LEDGER_ID_RE, "").replace(/^[\s:]+/, ""), 300)} -> ${openBlockers.includes(e) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300)}`)).join("\n"));
+  const carry = clipCarry([state.carry].concat(ledger.filter((e) => !raisedAgain.has(e.id)).map((e) =>
+    `- [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${wording(e)} -> ${named(openBlockers.includes(e) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300))}`)).join("\n"));
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,
@@ -884,6 +921,7 @@ function reviewFilesNote(paths, blind) {
 module.exports = {
   reviewFilesNote,
   FILE_BLIND_NOTE,
+  firstLookVoices,
   MAX_ROUNDS_DEFAULT,
   CIRCUIT_BREAK_AFTER,
   DEFAULT_QUORUM_FLOOR,

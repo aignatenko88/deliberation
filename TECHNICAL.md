@@ -111,19 +111,31 @@ needs that one peer. An errored or unparsed review does not count as responding.
   or states the concrete failure it causes; every other new point goes under `NOTES:`.
   This is an instruction to the reviewer, not a filter: the engine records whatever
   blockers the reply lists, and the arbiter rules on them. A run of one round gets
-  neither sentence. The arbiter's blind prompt has neither.
+  neither sentence. The arbiter's blind prompt has neither. The collecting round is the
+  first one a reviewer answers: while no voice has returned a verdict, a later round
+  still asks for every blocker, and a voice that answers for the first time after
+  others have (a GPT login approved after round 1) gets a note saying so at the head
+  of its prompt, and `firstLook: true` on its opinion. A follow-up run and a closing
+  round have no such note.
 - **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
-  line per ledger entry, `- [category] description -> outcome`, without ids (a later run
-  numbers its own blockers, and a leading id in a description is removed). A blocker
-  still open when the run ended reads `open when the run ended; arbiter: ...`. The
+  line per blocker, `- [category] description -> outcome`, without ids: a later run
+  numbers its own blockers. A blocker raised again is one line, `first wording; raised
+  again: later wording`, with the outcome of the last time it was raised. An id inside a
+  description, a reason or an answer becomes the quoted start of the blocker it names,
+  or `an earlier point` when it names none; the same goes for an id in the `carry` that
+  `init` is given. A blocker
+  still open when the run ended reads `open when the run ended; arbiter: ...`, with
+  `(condition)` before a condition of the closing round that was not kept. The
   server puts it on the reply that ends the run when it is not empty. `init` takes that
   text back as `carry` (decision mode only; a value that is not text, or blank, starts a
   fresh run). It is kept to 6,000 characters: over that, the oldest lines go, behind the
-  line `(older entries are not shown)`. In a follow-up run every prompt has the text
+  line `(older entries are not shown)`; of a single line longer than that, the end is
+  kept. In a follow-up run every prompt has the text
   under `## Raised in earlier runs`, before the run's own ledger. The peer prompt of
   round 1 asks the reviewer to check those points first, and applies the rule for new
   blockers from round 1, measured from the earlier run. The final report repeats the
-  text under "Raised in earlier runs". Nothing is stored: the host carries the text.
+  text under "Raised in earlier runs". The server keeps nothing from one run for the
+  next: the host carries the text.
 - **Closing round.** The round at `consensus.maxRounds`, or the round after a
   `submit_revision` with `closing: true`, is the last. Its prompt lets the reviewer write a
   blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges
@@ -1476,7 +1488,9 @@ waiting for the user) does not count; `spent` reports it as `hostMs`.
   (`now() - startedAt >= maxWallMs`).
 - **`consensus-step`.** `dispatch_peers` compares the summed fan-out time of the earlier
   rounds (`spent.reviewerMs`) with the budget, and gives each call what is left of it as
-  its deadline. An idle loop is not kept for ever: the loop store drops a session that no
+  its deadline. A fan-out that runs up to that deadline is counted as the whole rest of
+  the budget (a timer can fire a millisecond or two early), so no further fan-out starts
+  on a remainder of a millisecond. An idle loop is not kept for ever: the loop store drops a session that no
   call has touched for 30 minutes.
 
 ### pricing

@@ -56,7 +56,7 @@ the next action:
 |--------|-----------|----------------|------|
 | `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls) | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
-| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` | adjudicate, `submit_adjudication` |
+| `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
 | `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
 | `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
@@ -339,8 +339,8 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
      voice from `providers`, by the order of Setup step 4: another GPT voice (not a
      `codex` one when the error is a missing login), otherwise `gemini`. Print
      `Switching to <name>: <first voice> did not answer.`, call `init` again with the same
-     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd` and `files` and the
-     new `voices`, record the SAME blind
+     `prompt`, frame (`decision`, `bar`, `outOfScope`), `expert`, `cwd`, `files` and `carry`
+     and the new `voices`, record the SAME blind
      verdict (you have seen no review), and dispatch. Do NOT start over when
      `workspaceMutated[]` names the errored voice: the files may have changed under your
      blind verdict, so report it and stop. With no different voice to switch to, or when
@@ -443,6 +443,9 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
    with the concrete failure it causes. A new blocker that does neither is a `defer`:
    give "raised late on unchanged material" as the reason and name the follow-up it goes
    to. A late blocker that shows a concrete failure is judged by the bar like any other.
+   A voice whose opinion has `firstLook: true` answers for the first time in this run (it
+   errored before, or its login came later) and was asked for every blocker: none of its
+   blockers is late.
    **No silent dismissal**: the engine THROWS if any `dismiss`/`defer` decision lacks a
    `reason`, surfacing as a structured error - so always include one. It also throws on
    an `id` that is not a blocker of this round.

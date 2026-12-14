@@ -251,6 +251,9 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   const review = Array.isArray(blindFiles) && !walker && !callerFiles ? blindFiles : [];
   const fileBlindNote = req.fileBlindNote;
   if (fileBlindNote !== undefined) { req = { ...req }; delete req.fileBlindNote; }
+  const voiceNote = req.voiceNotes && Object.prototype.hasOwnProperty.call(req.voiceNotes, provider.name) ? req.voiceNotes[provider.name] : "";
+  if (req.voiceNotes !== undefined) { req = { ...req }; delete req.voiceNotes; }
+  if (typeof voiceNote === "string" && voiceNote) req = { ...req, prompt: `${voiceNote}\n\n${req.prompt}` };
   // Prepended so the prompt's closing verdict-format instruction stays last.
   if (!walker && typeof fileBlindNote === "string" && fileBlindNote) req = { ...req, prompt: `${fileBlindNote}\n\n${req.prompt}` };
   if (walker && Array.isArray(blindFiles) && blindFiles.length) req = { ...req, prompt: `${loop.reviewFilesNote(blindFiles.map((b) => b.path), false)}\n\n${req.prompt}` };
