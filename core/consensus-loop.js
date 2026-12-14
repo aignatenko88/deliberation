@@ -66,7 +66,9 @@ const CARRY_NOTE = "This run continues an earlier review of the same material. F
 const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What blocks" and either concerns something that changed since ${since}, or states the concrete failure it causes (for code: an input and the wrong result). Put every other new point under NOTES.`;
 const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
-const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
+// A leading "(" belongs to the id only when ")" closes it: "(R1-1 OR R1-2) must hold" raises nothing again.
+const LEDGER_ID_RE = /^\s*(?:\((?=R\d+-\d+\)))?(R\d+-\d+)/;
+const REOPENING_HEAD_RE = /^\s*(?:\(R\d+-\d+\)|R\d+-\d+\b)\s*(?::\s*|-\s+|$)/;
 // Parentheses go with an id only when they hold nothing else: "(R1-1 OR R1-2)" keeps its grouping.
 const ANY_LEDGER_ID_RE = /\(R\d+-\d+\)|\bR\d+-\d+\b/g;
 // From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
@@ -865,8 +867,9 @@ function finalizeDecision(state) {
     const first = e.reopens ? byId.get(e.reopens) : undefined;
     return first && first !== e ? origin(first) : e;
   };
-  // Only a reopening starts with an id that is not its wording; "-1 must stay" is kept whole.
-  const own = (/** @type {LedgerEntry} */ e) => (e.reopens ? e.description.replace(LEDGER_ID_RE, "").replace(/^\s*(?::|-(?=\s))?\s*/, "") : e.description);
+  // Only a reopening can start with an id that is not its wording, and only "R1-1: text", "R1-1 - text" or the id
+  // alone do: any other description is kept whole, and its ids are replaced like the rest.
+  const own = (/** @type {LedgerEntry} */ e) => (e.reopens ? e.description.replace(REOPENING_HEAD_RE, "") : e.description);
   const named = (/** @type {string} */ s) => s.replace(ANY_LEDGER_ID_RE, (m) => {
     const e = byId.get(m.replace(/[()]/g, ""));
     return e ? `"${sanitizeDesc(origin(e).description, 60)}"` : m;

@@ -517,7 +517,7 @@ test("FU7: a blocker raised again is carried as one line with its first wording,
   assert.equal(carried("(R1-1)")[1], `- [correctness] parse() reads past the buffer; raised again -> ${open}`);
   assert.equal(carried("R1-1 - not settled")[1], `- [correctness] parse() reads past the buffer; raised again: not settled -> ${open}`);
   // A second id in the text is named by the start of its blocker, not carried.
-  assert.equal(carried("R1-1 and R1-2: both still open")[1], `- [correctness] parse() reads past the buffer; raised again: and "the queue is not drained": both still open -> ${open}`);
+  assert.equal(carried("R1-1 and R1-2: both still open")[1], `- [correctness] parse() reads past the buffer; raised again: "parse() reads past the buffer" and "the queue is not drained": both still open -> ${open}`);
   // An id that is not at the start does not link the blockers, and is still not carried.
   const loose = carried("the fix for R1-2 broke the header", { action: "dismiss", reason: "R1-2 is unrelated" });
   assert.deepEqual(loose, [
@@ -590,8 +590,11 @@ test("FU9: carry keeps a description whole, names a reopening by its first wordi
   // After the id of a reopening, one separator goes and the wording stays.
   assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1: -1 must still disable the cleanup"]]])[0],
     "- [ops] retention is off by one; raised again: -1 must still disable the cleanup -> kept as a condition of approval");
-  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1 -1 must still disable the cleanup"]]])[0],
+  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1 - -1 must still disable the cleanup"]]])[0],
     "- [ops] retention is off by one; raised again: -1 must still disable the cleanup -> kept as a condition of approval");
+  // Without a separator after the id the description is kept whole, with the id named.
+  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1 -1 must still disable the cleanup"]]])[0],
+    "- [ops] retention is off by one; raised again: \"retention is off by one\" -1 must still disable the cleanup -> kept as a condition of approval");
 
   // An id that names a reopening stands for the blocker in its first wording, also when the reopening gave the id alone.
   assert.deepEqual(run([[["security", "first point"], ["security", "Tokens visible in logs"]], [["ops", "something new"], ["security", "R1-2"]], [["ops", "CONDITION: Verify the fix for R2-2 in staging before deployment"]]]), [
@@ -622,6 +625,13 @@ test("FU9: carry keeps a description whole, names a reopening by its first wordi
   const grouped = run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"], ["ops", "Checksums verified"]], [["ops", "CONDITION: Require (R1-1 OR R1-2) AND R1-3 before cutover, see (R1-3)."]]]);
   assert.equal(grouped[3], "- [ops] Require (\"Snapshot restored\" OR \"Replica promoted\") AND \"Checksums verified\" before cutover, see \"Checksums verified\". -> kept as a condition of approval");
   assert.equal(start({ carry: "- [ops] Require (R1-1 OR R1-2) AND R1-3, see (R1-3) -> kept" }).carry, "- [ops] Require (an earlier point OR an earlier point) AND an earlier point, see an earlier point -> kept");
+  // A description that starts with a group of ids raises none of them again: it is an entry of its own, carried whole.
+  const lead = run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"], ["ops", "Checksums verified"]], [["ops", "CONDITION: (R1-1 OR R1-2) AND R1-3 must hold before cutover."]]]);
+  assert.deepEqual(lead.slice(0, 3).map((/** @type {string} */ l) => l.includes("raised again")), [false, false, false]);
+  assert.equal(lead[3], "- [ops] (\"Snapshot restored\" OR \"Replica promoted\") AND \"Checksums verified\" must hold before cutover. -> kept as a condition of approval");
+  // The same without parentheses does raise the first id again, as on master, and nothing of it is lost.
+  assert.equal(run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"]], [["ops", "CONDITION: R1-1 OR R1-2 must hold before cutover."]]])[1],
+    "- [ops] Snapshot restored; raised again: \"Snapshot restored\" OR \"Replica promoted\" must hold before cutover. -> kept as a condition of approval");
 
   // A wording is cut at 600 characters before its ids are replaced, so the quoted blockers never cost it its end.
   const long = (/** @type {string} */ c) => `${c.repeat(70)} tail`;
