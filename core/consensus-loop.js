@@ -113,6 +113,7 @@ const STALL_FROM_ROUND = 3;
  * @property {CriticalIssue[]} criticalIssues
  * @property {string[]} [notes]
  * @property {string[]} [needs]  material a file-blind reviewer asked for (decision mode)
+ * @property {boolean} [sawMaterial]  the caller's finding that this voice had the material under review; absent = not known
  * @property {any} [envelope]
  * @property {number} [ms]
  */
@@ -603,12 +604,14 @@ function addDecisionOpinions(state, owned) {
   const needs = (state.needs || []).slice();
   let n = ledger.filter((e) => e.round === state.round).length;
   const results = owned.map((r) => {
-    if (r.isError || !VERDICTS.includes(/** @type {any} */ (r.verdict))) return r;
-    for (const text of Array.isArray(r.notes) ? r.notes : []) {
-      if (typeof text === "string" && text.trim()) notes.push({ round: state.round, source: r.source, text: text.trim() });
-    }
+    if (r.isError) return r;
+    // A reply that asks for material and gives no verdict still judged without that material.
     for (const text of Array.isArray(r.needs) ? r.needs : []) {
       if (typeof text === "string" && text.trim()) needs.push({ round: state.round, source: r.source, text: text.trim() });
+    }
+    if (!VERDICTS.includes(/** @type {any} */ (r.verdict))) return r;
+    for (const text of Array.isArray(r.notes) ? r.notes : []) {
+      if (typeof text === "string" && text.trim()) notes.push({ round: state.round, source: r.source, text: text.trim() });
     }
     const criticalIssues = r.criticalIssues.map((ci) => {
       const raw = typeof ci.description === "string" ? ci.description : "";
@@ -833,25 +836,139 @@ function submitRevision(state, revisedPlan, diffSummary, opts) {
 }
 
 /**
- * Produce the final report + confidence label. Confidence by the round the loop
- * settled in: 1 = high, 2-3 = medium, 4-5 = low; an unresolved loop = none.
- * @param {Pick<LoopState,"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"reviewedRound"|"planReviewed">} state
- * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
+ * What a terminal state shows about how far its outcome can be relied on.
+ * @typedef {Object} Evidence
+ * @property {number} rounds
+ * @property {number} approvals  voices whose reply in the last round counts as APPROVE
+ * @property {number} withMaterial  of those, the voices known to have had the material under review
+ * @property {number} materialUnknown  of those, the voices for which that is not known
+ * @property {number} conditions  conditions of approval (decision mode)
+ * @property {number} unmetNeeds  material the reviewer asked for in the last round and did not get
+ * @property {{raised:number, accepted:number, dismissed:number, deferred:number, asCondition:number, undecided:number}} blockers  reviewer blockers of this run, by the arbiter's decision; the five add up to `raised`
+ * @property {number[]} blockersPerRound
+ * @property {{round:number, verdict:(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null), accepted:number}[]} blind
+ *   per round: the arbiter's blind verdict (null when its text names none) and the reviewer blockers the arbiter then accepted
+ */
+
+const BLIND_LINE_RE = /^[\s*_#>-]*verdict(?![a-z0-9])/i;
+const BLIND_TOKEN_RE = /\b(APPROVE|REQUEST[ _]CHANGES|REJECT)\b/gi;
+
+/**
+ * The verdict in the arbiter's own blind text (`**Verdict**: APPROVE`): the one verdict word on its
+ * first line that starts with "Verdict". A line that names several, like the template, names none.
+ * @param {(string|null|undefined)} text
+ * @returns {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)}
+ */
+function blindVerdictOf(text) {
+  const line = String(text == null ? "" : text).split("\n").find((l) => BLIND_LINE_RE.test(l));
+  const found = line ? line.match(BLIND_TOKEN_RE) : null;
+  if (!found || found.length !== 1) return null;
+  return /** @type {any} */ (found[0].toUpperCase().replace(" ", "_"));
+}
+
+/**
+ * @param {Pick<LoopState,"status"|"round"|"history"|"frame"|"ledger"|"needs"|"reviewedRound"|"results"|"blindVerdict">} state
+ * @returns {Evidence}
+ */
+function evidenceOf(state) {
+  const ledger = state.ledger || [];
+  const last = state.reviewedRound || 0;
+  // A loop stopped after a revision has no replies of its own yet: the last round that ran has them.
+  const lastRecord = (state.history || []).at(-1);
+  const results = state.results && state.results.length ? state.results : (lastRecord && lastRecord.results) || [];
+  const approving = results.filter((r) => !r.isError && (state.frame ? effectiveVerdict(r) : r.verdict) === "APPROVE");
+  const peer = ledger.filter((e) => e.fromPeer);
+  /** @type {Map<number, (string|null)>} */
+  const blindText = new Map((state.history || []).map((h) => [h.round, h.blindVerdict]));
+  if (!blindText.has(state.round)) blindText.set(state.round, state.blindVerdict == null ? null : state.blindVerdict);
+  /** @type {Evidence["blind"]} */
+  const blind = [];
+  for (let r = 1; r <= state.round; r++) {
+    if (!blindText.has(r)) continue;
+    blind.push({ round: r, verdict: blindVerdictOf(blindText.get(r)), accepted: peer.filter((e) => e.round === r && e.action === "accept").length });
+  }
+  return {
+    rounds: state.round,
+    approvals: approving.length,
+    withMaterial: approving.filter((r) => r.sawMaterial === true).length,
+    materialUnknown: approving.filter((r) => typeof r.sawMaterial !== "boolean").length,
+    conditions: state.status === "converged" ? ledger.filter((e) => e.action === "condition").length : 0,
+    unmetNeeds: (state.needs || []).filter((x) => x.round === last).length,
+    blockers: {
+      raised: peer.length,
+      accepted: peer.filter((e) => e.action === "accept").length,
+      dismissed: peer.filter((e) => e.action === "dismiss").length,
+      deferred: peer.filter((e) => e.action === "defer").length,
+      asCondition: peer.filter((e) => e.action === "condition").length,
+      undecided: peer.filter((e) => !e.action).length,
+    },
+    blockersPerRound: Array.from({ length: last }, (_, i) => peer.filter((e) => e.round === i + 1).length),
+    blind,
+  };
+}
+
+/**
+ * The confidence label, from the evidence and not from how fast the run settled:
+ * - `none`: not converged.
+ * - `low`: the approval rests on conditions, or the reviewer still asked for material, or no
+ *   approving voice had the material under review.
+ * - `high`: two or more approving voices had the material.
+ * - `medium`: everything else, a single reading with the material included.
+ * @param {Evidence} ev
+ * @param {boolean} converged
+ * @returns {("high"|"medium"|"low"|"none")}
+ */
+function confidenceOf(ev, converged) {
+  if (!converged) return "none";
+  if (ev.conditions > 0 || ev.unmetNeeds > 0) return "low";
+  if (ev.withMaterial === 0 && ev.materialUnknown === 0) return "low";
+  return ev.withMaterial >= 2 ? "high" : "medium";
+}
+
+/**
+ * @param {Evidence} ev
+ * @param {boolean} decisionMode
+ * @returns {string}
+ */
+function renderEvidence(ev, decisionMode) {
+  const material = ev.materialUnknown === ev.approvals
+    ? "whether they had the material under review is not known"
+    : `${ev.withMaterial} had the material under review${ev.materialUnknown ? `, ${ev.materialUnknown} not known` : ""}`;
+  const lines = [`- Approvals in the last round: ${ev.approvals}${ev.approvals ? `; ${material}` : ""}`];
+  if (decisionMode) {
+    const b = ev.blockers;
+    lines.push(`- Reviewer blockers: ${b.raised} raised (${b.accepted} accepted, ${b.dismissed} dismissed, ${b.deferred} deferred${b.asCondition ? `, ${b.asCondition} kept as a condition` : ""}${b.undecided ? `, ${b.undecided} undecided` : ""})${ev.blockersPerRound.length ? `; per round: ${ev.blockersPerRound.join(", ")}` : ""}`);
+    lines.push(`- Conditions of approval: ${ev.conditions}; material asked for and not given: ${ev.unmetNeeds}`);
+    const hit = ev.blind.filter((x) => x.accepted > 0);
+    if (hit.length) {
+      const approved = hit.filter((x) => x.verdict === "APPROVE").length;
+      const unread = hit.filter((x) => x.verdict === null).length;
+      lines.push(`- Arbiter's blind verdict: APPROVE in ${approved} of the ${hit.length} round(s) in which it then accepted a reviewer blocker${unread ? ` (${unread} not readable)` : ""}`);
+    }
+  }
+  return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
+}
+
+/**
+ * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
+ * not the round the loop settled in; an unresolved loop = none.
+ * @param {Pick<LoopState,"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"reviewedRound"|"planReviewed"|"results"|"blindVerdict"|"needs">} state
+ * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
  */
 function finalize(state) {
   if (state.frame) return finalizeDecision(state);
-  const confidence = state.status === "converged"
-    ? (state.round === 1 ? "high" : state.round <= 3 ? "medium" : "low")
-    : "none";
+  const evidence = evidenceOf(state);
+  const confidence = confidenceOf(evidence, state.status === "converged");
   const outcome = state.status === "converged"
     ? `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`
     : `UNRESOLVED after ${state.round} round(s)`;
   const finalReport = [
     `## Consensus result`,
     `**Outcome**: ${outcome}`,
+    renderEvidence(evidence, false),
     `**Final plan**:\n${state.currentPlan}`,
   ].join("\n\n");
-  return { finalReport, confidence };
+  return { finalReport, confidence, evidence };
 }
 
 /**
@@ -872,8 +989,8 @@ function arbiterPosition(e) {
  * conditions of approval, the blockers still open with both sides, the settled ones, the notes.
  * `carry` is what a follow-up run on the same material starts from: the earlier runs' entries,
  * then every blocker of this run with its id and its outcome (a follow-up run numbers on after them).
- * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound">} state
- * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry:string}}
+ * @param {Pick<LoopState,"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} state
+ * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry:string}}
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
@@ -887,8 +1004,8 @@ function finalizeDecision(state) {
   const unmetNeeds = (state.needs || []).filter((x) => x.round === last);
   const shown = new Set(conditions.concat(openBlockers).map((e) => e.id));
   const settled = ledger.filter((e) => !shown.has(e.id));
-  const byRound = state.round === 1 ? "high" : state.round <= 3 ? "medium" : "low";
-  const confidence = converged ? (conditions.length ? "low" : byRound) : "none";
+  const evidence = evidenceOf(state);
+  const confidence = confidenceOf(evidence, converged);
   const outcome = !converged
     ? `UNRESOLVED after ${state.round} round(s)`
     : conditions.length
@@ -908,6 +1025,7 @@ function finalizeDecision(state) {
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,
+    renderEvidence(evidence, true),
     [`**Decision**: ${frame.decision}`, `**What blocks**: ${frame.bar}`, frame.outOfScope ? `**Out of scope**: ${frame.outOfScope}` : ""].filter(Boolean).join("\n"),
     `**Final plan**${state.planReviewed ? "" : " (no reviewer saw this version)"}:\n${state.currentPlan}`,
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
@@ -917,7 +1035,7 @@ function finalizeDecision(state) {
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",
     notes.length ? `**Notes** (${notes.length}):\n${notes.slice(0, 40).map((x) => `- ${x.source} (R${x.round}): ${sanitizeDesc(x.text, 500)}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
-  return { finalReport, confidence, conditions, openBlockers, unmetNeeds, carry };
+  return { finalReport, confidence, evidence, conditions, openBlockers, unmetNeeds, carry };
 }
 
 /**
@@ -969,6 +1087,9 @@ module.exports = {
   checkConvergence,
   submitRevision,
   finalize,
+  evidenceOf,
+  confidenceOf,
+  blindVerdictOf,
   summarizePlanDiff,
   buildRoundDigest,
   progress,

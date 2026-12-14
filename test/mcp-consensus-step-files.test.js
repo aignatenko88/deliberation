@@ -412,3 +412,65 @@ test("CSF20: the reply echoes reviewFiles and lists every workspace-mutating voi
   assert.deepEqual(dp2.reviewFiles, []);
   assert.deepEqual(dp2.workspaceMutated, []);
 });
+
+/** dispatch + an APPROVE adjudication; returns the terminal reply. */
+async function settled(/** @type {any} */ srv, /** @type {any} */ init) {
+  const sid = await ready(srv, init);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.equal(dp.status, "await_adjudication", JSON.stringify(dp));
+  return step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
+}
+
+test("CSF21: the terminal reply carries the evidence, and the label counts the approving voices that had the files", async () => {
+  const root = repo();
+  const one = buildServer({ providers: [fake("codex", { walks: true }).provider], getConfig: () => baseConfig() });
+  const a = await settled(one, { cwd: root, files: FILES });
+  assert.equal(a.converged, true, JSON.stringify(a));
+  assert.deepEqual([a.confidence, a.evidence.approvals, a.evidence.withMaterial, a.evidence.materialUnknown], ["medium", 1, 1, 0]);
+  assert.match(a.finalReport, /- Approvals in the last round: 1; 1 had the material under review\n/);
+
+  const two = buildServer({ providers: [fake("codex", { walks: true }).provider, fake("grok").provider], getConfig: () => baseConfig() });
+  const b = await settled(two, { cwd: root, files: FILES });
+  assert.deepEqual([b.confidence, b.evidence.approvals, b.evidence.withMaterial], ["high", 2, 2]);
+
+  // One of the two did not get every file: one reader with the material.
+  const partial = buildServer({ providers: [fake("codex", { walks: true }).provider, fake("grok", { drop: ["review:notes.txt"] }).provider], getConfig: () => baseConfig() });
+  const c = await settled(partial, { cwd: root, files: FILES });
+  assert.deepEqual([c.confidence, c.evidence.approvals, c.evidence.withMaterial, c.evidence.materialUnknown], ["medium", 2, 1, 0]);
+
+  // The only reviewer did not get every file.
+  const blind = buildServer({ providers: [fake("grok", { drop: ["review:notes.txt"] }).provider], getConfig: () => baseConfig({ consensus: { quorumFloor: 1 } }) });
+  const d = await settled(blind, { cwd: root, files: FILES });
+  assert.equal(d.converged, true, JSON.stringify(d));
+  assert.deepEqual([d.confidence, d.evidence.approvals, d.evidence.withMaterial], ["low", 1, 0]);
+
+  // A voice that changed the workspace may have changed the files under every reader of that round.
+  const dirty = { name: "gemini", capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; },
+    async ask() { return { provider: "gemini", model: "m", isError: true, errorKind: "timeout", retryable: false, message: "slow", ms: 1, workspaceMutated: true }; } };
+  const moved = await settled(buildServer({ providers: [fake("codex", { walks: true }).provider, fake("grok").provider, /** @type {any} */ (dirty)], getConfig: () => baseConfig() }), { cwd: root, files: FILES });
+  assert.equal(moved.converged, true, JSON.stringify(moved));
+  assert.deepEqual([moved.confidence, moved.evidence.approvals, moved.evidence.withMaterial, moved.evidence.materialUnknown], ["low", 2, 0, 0]);
+
+  // A reviewer that asks for material and gives no verdict: the run converges on the others, and the label says what is missing.
+  const asks = "I cannot sign this off without the migration script.\nNEEDS:\n- db/migrate.sql, the plan's step 2 runs it";
+  const short = await settled(buildServer({ providers: [fake("codex", { walks: true }).provider, fake("gemini", { walks: true }).provider, fake("grok", { reply: asks }).provider], getConfig: () => baseConfig() }), { cwd: root, files: FILES });
+  assert.equal(short.converged, true, JSON.stringify(short));
+  assert.deepEqual([short.confidence, short.evidence.approvals, short.evidence.withMaterial, short.evidence.unmetNeeds], ["low", 2, 2, 1]);
+  assert.deepEqual(short.unmetNeeds, [{ source: "grok", text: "db/migrate.sql, the plan's step 2 runs it" }]);
+  assert.match(short.finalReport, /material asked for and not given: 1\n/);
+});
+
+test("CSF22: without files under review the plan text is the material, which every voice has", async () => {
+  const srv = buildServer({ providers: [fake("codex", { walks: true }).provider, fake("grok").provider], getConfig: () => baseConfig() });
+  const out = await settled(srv, {});
+  assert.equal(out.converged, true, JSON.stringify(out));
+  assert.deepEqual([out.confidence, out.evidence.approvals, out.evidence.withMaterial], ["high", 2, 2]);
+  const solo = buildServer({ providers: [fake("grok").provider], getConfig: () => baseConfig({ consensus: { quorumFloor: 1 } }) });
+  const one = await settled(solo, {});
+  assert.deepEqual([one.confidence, one.evidence.withMaterial], ["medium", 1]);
+  // A voice whose read-only run changed the workspace did not review the material as it stands.
+  const dirty = { name: "gemini", capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; },
+    async ask() { return { provider: "gemini", model: "m", isError: false, text: APPROVE, ms: 1, workspaceMutated: true }; } };
+  const tainted = await settled(buildServer({ providers: [fake("codex", { walks: true }).provider, dirty], getConfig: () => baseConfig() }), {});
+  assert.deepEqual([tainted.confidence, tainted.evidence.approvals, tainted.evidence.withMaterial, tainted.evidence.materialUnknown], ["medium", 2, 1, 0]);
+});

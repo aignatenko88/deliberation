@@ -125,11 +125,24 @@ test("L9: submitRevision advances the round + sets the new plan; maxRounds -> un
   assert.equal(s.status, "unresolved");
 });
 
-test("L10: finalize labels confidence by round (1=high, 3=medium, 5=low, unresolved=none)", () => {
-  assert.equal(finalize({ status: "converged", round: 1, history: [], currentPlan: "p" }).confidence, "high");
-  assert.equal(finalize({ status: "converged", round: 3, history: [], currentPlan: "p" }).confidence, "medium");
-  assert.equal(finalize({ status: "converged", round: 5, history: [], currentPlan: "p" }).confidence, "low");
-  assert.equal(finalize({ status: "unresolved", round: 5, history: [], currentPlan: "p" }).confidence, "none");
+test("L10: finalize labels confidence by the evidence, not by the round; unresolved = none", () => {
+  const seen = (/** @type {string} */ n, /** @type {boolean} */ saw) => ({ ...review(n, "APPROVE"), sawMaterial: saw });
+  const done = (/** @type {number} */ round, /** @type {any[]} */ results) => finalize({ status: "converged", round, history: [], currentPlan: "p", results });
+  for (const round of [1, 3, 5]) {
+    assert.equal(done(round, [seen("gpt", true)]).confidence, "medium", `one reader, round ${round}`);
+    assert.equal(done(round, [seen("gpt", true), seen("gemini", true)]).confidence, "high", `two readers, round ${round}`);
+  }
+  assert.equal(done(1, [seen("gpt", true), seen("gemini", false)]).confidence, "medium");
+  assert.equal(done(1, [seen("gpt", false), seen("gemini", false)]).confidence, "low");
+  // A caller that does not say whether its voices had the material gets no more than medium.
+  assert.equal(done(1, [review("gpt", "APPROVE"), review("gemini", "APPROVE")]).confidence, "medium");
+  assert.equal(done(1, [seen("gpt", false), review("gemini", "APPROVE")]).confidence, "medium");
+  assert.equal(finalize({ status: "unresolved", round: 5, history: [], currentPlan: "p", results: [seen("gpt", true), seen("gemini", true)] }).confidence, "none");
+  const out = done(2, [seen("gpt", true), errored("grok"), { ...review("gemini", "REQUEST_CHANGES"), sawMaterial: true }]);
+  assert.deepEqual([out.evidence.rounds, out.evidence.approvals, out.evidence.withMaterial, out.evidence.materialUnknown], [2, 1, 1, 0]);
+  assert.match(out.finalReport, /\*\*Evidence\*\* \(what the confidence label rests on\):\n- Approvals in the last round: 1; 1 had the material under review\n\n/);
+  assert.match(done(1, [review("gpt", "APPROVE")]).finalReport, /- Approvals in the last round: 1; whether they had the material under review is not known\n/);
+  assert.match(done(1, [seen("gpt", true), review("gemini", "APPROVE")]).finalReport, /- Approvals in the last round: 2; 1 had the material under review, 1 not known\n/);
 });
 
 test("L11: prepareRound returns peer + blind prompts that include the current plan", () => {
@@ -149,14 +162,14 @@ test("L11b: peer and blind prompts share the byte-identical VERDICT-format manda
   assert.match(blindPrompt, /- \[category\] description/);
 });
 
-test("L12: full happy path - converge in round 1 yields a final report + high confidence", () => {
+test("L12: full happy path - converge in round 1 yields a final report; two voices of unknown reach give medium", () => {
   let s = initConsensusLoop({ plan: "p", arbiterMode: "host" });
   s = recordBlindVerdict(s, "looks good");
   s = addOpinions(s, [review("gpt", "APPROVE"), review("gemini", "APPROVE")]);
   s = submitAdjudication(s, { verdict: "APPROVE", decisions: [] });
   assert.equal(s.status, "converged");
   const f = finalize(s);
-  assert.equal(f.confidence, "high");
+  assert.equal(f.confidence, "medium");
   assert.ok(typeof f.finalReport === "string" && f.finalReport.length > 0);
 });
 

@@ -421,6 +421,8 @@ test("CS-CB4: the budget counts the reviewers' time and stops before the next fa
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 622);
   assert.equal(out.stopReason, "budget-exhausted");
   assert.equal(out.status, "unresolved");
+  assert.equal(out.confidence, "none");
+  assert.deepEqual([out.evidence.rounds, out.evidence.approvals, out.evidence.blockers.raised], [2, 0, 2]);
   assert.equal(out.spent.rounds, 2);
   assert.ok(out.spent.reviewerMs >= 600002);
 });
