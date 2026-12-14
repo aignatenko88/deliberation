@@ -360,6 +360,13 @@ test("RT2: an empty (non-answer) result is retried once", async () => {
   assert.equal(r.isError, false);
   // The result names the failed first attempt, so a caller can count both.
   assert.deepEqual(r.retried, { ms: 75, errorKind: "empty", model: "m" });
+  // The cache keeps the answer, not the failed attempt: a replay made no attempt.
+  const cache = makeResultCache();
+  const flaky = countingProvider([errResult({ errorKind: "empty", ms: 5 }), okResult]);
+  assert.equal("retried" in (await askOne(flaky, { prompt: "cached" }, { cache })), true);
+  const replay = await askOne(flaky, { prompt: "cached" }, { cache });
+  assert.equal(/** @type {any} */ (replay).cached, true);
+  assert.equal("retried" in replay, false);
   const blank = await askOne(countingProvider([{ ...errResult({ errorKind: "empty", ms: 5 }), model: "" }, okResult]), { prompt: "x" });
   assert.deepEqual(blank.retried, { ms: 5, errorKind: "empty", model: "" });
   assert.equal("retried" in (await askOne(countingProvider([okResult]), { prompt: "x" })), false);

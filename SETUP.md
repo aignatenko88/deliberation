@@ -707,8 +707,9 @@ anchoring - concrete-arbiter / non-host mode only. `consensus.maxRounds` (intege
 `consensus-step` tools (a per-call `maxRounds` overrides it). `consensus.maxWallMs` (integer
 ms, default `1800000` = 30 min) sets a global wall-time budget for the convergence
 loop of the `consensus` and `consensus-step` tools; when spent, the loop stops before the next
-round and returns UNRESOLVED with `stopReason: "budget-exhausted"` - it never aborts an
-in-flight call. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
+round and returns UNRESOLVED with `stopReason: "budget-exhausted"`. The `consensus` tool never
+aborts an in-flight call; in a `consensus-step` loop a reviewer call still running when the
+budget ends is cut and reported as a timeout. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
 `/consensus` prints what a run is likely to take before the first round, and what it took
 at the end: wall time split into reviewer time and Claude's own time, and tokens per

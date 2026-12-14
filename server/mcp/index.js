@@ -1259,8 +1259,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   /**
    * The model id a voice's calls will report, for matching earlier calls and a price. A
    * record with a preset and no model reports `@preset/<id>`, and one with neither reports
-   * no model (""). Only Codex runs a model the config does not name: null, for "go by the
-   * model its last call reported".
+   * no model (""). Codex without a configured model runs the CLI's own: null, for "known
+   * only from its calls".
    * @param {Provider} p
    * @returns {(string|null)}
    */
@@ -1271,6 +1271,17 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const base = /** @type {any} */ (p).resolveSettings?.({ prompt: "" }) || {};
     const preset = typeof base.preset === "string" ? base.preset.trim() : "";
     return preset ? (preset.startsWith("@preset/") ? preset : `@preset/${preset}`) : "";
+  }
+
+  /**
+   * What the config asks of a voice, as one string. While it is the same as at the voice's
+   * last call, the estimate goes by the model that call reported.
+   * @param {Provider} p
+   * @returns {string}
+   */
+  function voiceConfig(p) {
+    const base = /** @type {any} */ (p).resolveSettings?.({ prompt: "" }) || {};
+    return JSON.stringify([typeof base.model === "string" ? base.model : "", typeof base.preset === "string" ? base.preset : ""]);
   }
 
   /**
@@ -1477,7 +1488,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         }
         seedSamples();
         // What the run is likely to take and cost, from earlier calls by the same voices. No provider is called here.
-        const estimate = { ...runCost.estimateRun({ voices: allCandidates.map((/** @type {Provider} */ p) => ({ source: p.name, model: reportedModel(p) })), samples: callSamples, pricing: cfg.pricing, maxRounds: entered.state.maxRounds }), budgetMs: wallBudgetMs(cfg) };
+        const estimate = { ...runCost.estimateRun({ voices: allCandidates.map((/** @type {Provider} */ p) => ({ source: p.name, model: reportedModel(p), config: voiceConfig(p) })), samples: callSamples, pricing: cfg.pricing, maxRounds: entered.state.maxRounds }), budgetMs: wallBudgetMs(cfg) };
         return { sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, note: "write your blind verdict, then call record_blind" };
       }
 
@@ -1582,7 +1593,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const dispatchedAt = Date.now();
         const peerResults = await askAll(selected, withPersona(peerReq, ex), { logger: lg, tool: "consensus", orientationFiles: orient(peerReq), startedAt: toolStartedAt, blindFiles, trace: { journal:cur.journaled?journal:NULL_JOURNAL, runId: sid, role: "peer", round: cur.round,provenance:cur.provenance } });
         const spent = runCost.addRound(cur.spent, Date.now() - dispatchedAt, peerResults.map((/** @type {any} */ r) => ({ source: r.provider, model: r.model, ms: r.ms, isError: r.isError, cached: r.cached, usage: r.usage, retried: r.retried })));
-        runCost.addSamples(callSamples, /** @type {any[]} */ (peerResults));
+        runCost.addSamples(callSamples, /** @type {any[]} */ (peerResults), new Map(selected.map((/** @type {Provider} */ p) => [p.name, voiceConfig(p)])));
         const seen = sawFilesOf(selected, peerResults, blindFiles);
         const results = peerResults.map((r) =>
           r.isError

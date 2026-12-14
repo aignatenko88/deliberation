@@ -24,7 +24,7 @@ test("RC1: priceOf returns the entry of a model, and null for anything it cannot
   assert.equal(cost.priceOf({ m: { inputPerMTok: -1, outputPerMTok: 2 } }, "m"), null);
   assert.equal(cost.priceOf({ m: { inputPerMTok: 1, outputPerMTok: Infinity } }, "m"), null);
   assert.equal(cost.priceOf({ m: { inputPerMTok: "1", outputPerMTok: 2 } }, "m"), null);
-  // A malformed cached price is left out; cached input is then priced as input.
+  // Like the loader: a malformed cached price drops the entry.
   assert.equal(cost.priceOf({ m: { inputPerMTok: 1, outputPerMTok: 2, cachedInputPerMTok: -3 } }, "m"), null);
 });
 
@@ -442,4 +442,28 @@ test("RC22: a price above the limit is no price, and the largest run keeps its h
   assert.deepEqual(out.voices[0].tokens, { input: 2.5e13, cachedInput: null, output: 2.5e13, total: 5e13 });
   assert.equal(JSON.stringify(out.costUsd), "499999999999.9901");
   assert.equal(JSON.stringify(out.voices[0].costUsd), "499999999999.9901");
+});
+
+test("RC23: a voice with the same config as at its last call goes by the model that call reported", () => {
+  const usage = { promptTokens: 1000, completionTokens: 100 };
+  const pricing = { "agy-settings-default": { inputPerMTok: 2, outputPerMTok: 10 }, alias: { inputPerMTok: 20, outputPerMTok: 100 } };
+  const samples = cost.newSamples();
+  // The config names "alias"; the voice answers under another id.
+  cost.addSamples(samples, [{ provider: "gemini", model: "agy-settings-default", ms: 30, usage }], new Map([["gemini", "cfg-1"]]));
+  const est = (/** @type {{model:(string|null), config?:string}} */ v) => cost.estimateRun({ voices: [{ source: "gemini", ...v }], samples, pricing, maxRounds: 2 });
+  const same = est({ model: "alias", config: "cfg-1" });
+  assert.deepEqual(same.voices, [{ source: "gemini", model: "agy-settings-default", calls: 1, ms: { low: 30, high: 30 }, tokens: { low: 1100, high: 1100 }, costUsd: { low: 0.003, high: 0.003 } }]);
+  assert.deepEqual(same.roundMs, { low: 30, high: 30 });
+  // The config has changed since: the old model's figures are not this voice's any more.
+  assert.deepEqual(est({ model: "alias", config: "cfg-2" }).voices, [{ source: "gemini", model: "alias", calls: 0, ms: null, tokens: null, costUsd: null, unpriced: "no-calls" }]);
+  assert.deepEqual(est({ model: "", config: "cfg-2" }).voices[0].model, null);
+  assert.deepEqual(est({ model: null, config: "cfg-2" }).voices, [{ source: "gemini", model: null, calls: 0, ms: null, tokens: null, costUsd: null, unpriced: "no-calls" }]);
+  // A call read from the debug log has no config on record: the configured model decides, and a voice that names none goes by that call.
+  cost.addSample(samples, "gemini", "agy-settings-default", { ms: 50, usage });
+  assert.equal(samples.lastConfig.has("gemini"), false);
+  assert.equal(est({ model: "alias", config: "cfg-1" }).voices[0].calls, 0);
+  assert.deepEqual(est({ model: null, config: "cfg-1" }).voices[0].ms, { low: 30, high: 50 });
+  // A failed or cached result is no call to go by.
+  cost.addSamples(samples, [{ provider: "gemini", model: "x", ms: 1, isError: true }, { provider: "gemini", model: "y", ms: 1, cached: true }], new Map([["gemini", "cfg-9"]]));
+  assert.equal(samples.lastConfig.has("gemini"), false);
 });

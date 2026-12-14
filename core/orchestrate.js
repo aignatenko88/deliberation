@@ -426,7 +426,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
     }
   }
   logProviderResult(logger, tool, r);
-  if (useCache) cache.set(provider.name, req, r);
+  // A replay made no attempt, so the failed first attempt is not part of what the cache keeps.
+  if (useCache) { const { retried, ...settled } = /** @type {any} */ (r); cache.set(provider.name, req, settled); }
   return r;
 }
 

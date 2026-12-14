@@ -880,6 +880,13 @@ test("CS-TC9: only Codex goes by the model of its last call; another voice that 
   const inherited = await codex();
   assert.deepEqual(inherited.voices, [{ source: "codex", model: "a", ...known }]);
   assert.deepEqual(inherited.costUsd, { low: 0.003, high: 0.009 });
+  // A voice that answers under another id than the config names (Gemini through agy does) keeps its figures.
+  settings = { model: "auto-gemini-3" };
+  const alias = await run("grok", 1535);
+  assert.deepEqual((await alias()).voices, [{ source: "grok", model: "a", ...known }]);
+  settings = { model: "other" };
+  assert.deepEqual((await alias()).voices, [{ source: "grok", model: "other", ...NO_CALLS }]);
+  settings = { model: "CLI inherited / unknown" };
   // A second Codex voice (a `codex:<id>` record without a model) is Codex too.
   const base = { ...metered("codex", "", [{ ms: 40 }]), async ask() { return { provider: "codex", model: "a", isError: false, text: "**Verdict**: APPROVE", ms: 40, usage }; } };
   const srv = buildServer({ providers: [base], getConfig: () => ({ ...priced({ consensus: { maxRounds: 3 }, openrouter: { maxFanout: 3, models: [{ alias: "sol", provider: "codex", consensus: true }] } }), pricing: { a: { inputPerMTok: 2, outputPerMTok: 10 } } }) });
@@ -887,4 +894,42 @@ test("CS-TC9: only Codex goes by the model of its last call; another voice that 
   await step(srv, { action: "record_blind", sessionId: first.sessionId, blindVerdict: "x" }, 1541);
   await step(srv, { action: "dispatch_peers", sessionId: first.sessionId }, 1542);
   assert.deepEqual((await step(srv, { action: "init", prompt: "again", voices: ["codex:sol"] }, 1543)).estimate.voices, [{ source: "codex:sol", model: "a", ...known }]);
+});
+
+test("CS-TC10: a call cut by the wall budget is an errored call in spent", async () => {
+  const slow = { ...metered("codex", "gpt-x", [{ ms: 1 }]),
+    ask: () => new Promise((resolve) => { setTimeout(() => resolve({ provider: "codex", model: "gpt-x", isError: false, text: "**Verdict**: APPROVE", ms: 600 }), 600).unref(); }) };
+  const srv = buildServer({ providers: [slow], getConfig: () => priced({ consensus: { maxWallMs: 150 } }) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1550)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1551);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1552);
+  assert.equal(dp.opinions[0].errorKind, "timeout");
+  const { ms, ...voice } = dp.spent.voices[0];
+  assert.deepEqual(voice, { source: "codex", model: "gpt-x", calls: 1, errors: 1, tokens: null, costUsd: null, unpriced: "no-calls" });
+  assert.ok(ms > 0 && ms <= 300, `cut at the budget, got ${ms} ms`);
+  assert.equal(dp.spent.costUsd, null);
+  // A cut call is no basis for the next estimate.
+  assert.deepEqual((await step(srv, { action: "init", prompt: "again" }, 1553)).estimate.voices, [{ source: "codex", model: "gpt-x", ...NO_CALLS }]);
+});
+
+test("CS-TC11: calls read from the debug log are matched by the configured model; only Codex without one goes by its last logged call", async () => {
+  const dir = tmpDir();
+  const logPath = path.join(dir, "debug.jsonl");
+  const line = (/** @type {string} */ provider, /** @type {string} */ model, /** @type {number} */ ms) => JSON.stringify({ event: "provider_result", tool: "consensus", provider, model, ms, isError: false }) + "\n";
+  fs.writeFileSync(logPath, line("codex", "gpt-old", 10) + line("codex", "gpt-new", 20) + line("codex:sol", "gpt-sol", 30) + line("grok", "a", 40) + line("gemini", "agy-settings-default", 50));
+  const voice = (/** @type {string} */ name, /** @type {any} */ settings) => ({ ...metered(name, "", [{ ms: 1 }]), resolveSettings: () => settings });
+  const cfg = priced({ debug: { enabled: true, path: logPath }, openrouter: { maxFanout: 5, models: [{ alias: "sol", provider: "codex", consensus: true }] } });
+  const srv = buildServer({ providers: [voice("codex", { model: "CLI inherited / unknown" }), voice("grok", { model: "" }), voice("gemini", { model: "auto-gemini-3" })], getConfig: () => cfg });
+  const est = (await step(srv, { action: "init", prompt: "ship it" }, 1560)).estimate;
+  const by = Object.fromEntries(est.voices.map((/** @type {any} */ v) => [v.source, [v.model, v.calls, v.ms && v.ms.high]]));
+  // Codex and a `codex:<id>` record leave the model to the CLI: the last logged call names it.
+  assert.deepEqual(by.codex, ["gpt-new", 1, 20]);
+  assert.deepEqual(by["codex:sol"], ["gpt-sol", 1, 30]);
+  // A record without a model does not pick up a model from the log, and a configured model is matched as written.
+  assert.deepEqual(by.grok, [null, 0, null]);
+  assert.deepEqual(by.gemini, ["auto-gemini-3", 0, null]);
+  // The panel tool shows no model for a voice whose model the CLI picks.
+  const res = await srv.handle({ jsonrpc: "2.0", id: 1561, method: "tools/call", params: { name: "panel", arguments: { for: "consensus" } } });
+  const models = JSON.parse(res.result.content[0].text).models;
+  assert.deepEqual([models.codex, models["codex:sol"], models.grok, models.gemini], [null, null, null, "auto-gemini-3"]);
 });

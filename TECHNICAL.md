@@ -121,15 +121,20 @@ needs that one peer. An errored or unparsed review does not count as responding.
   voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
   this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
   reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
-  debug log, once per process. A voice is matched to the calls of its configured model,
-  or of its preset when it is an OpenRouter record without one (`@preset/<id>`). Codex
-  without a configured model runs the CLI's own, and is matched to the model its last
-  call reported. Any other voice without a model is matched to its calls that reported
-  none, so a record that loses its model does not inherit the old model's figures. A voice's `ms` spans the fastest and the slowest of those calls, and its
+  debug log, once per process. A voice whose model and preset in the config are the same as
+  at its last call is matched to the calls of the model that call reported: Codex without
+  a configured model runs the CLI's own, and Gemini through `agy` answers as
+  `agy-settings-default` when `agy` rejects the configured alias. Otherwise (the config
+  has changed since, or the voice has only calls read from the debug log) it is matched
+  to the calls of its configured model, of its preset when it is an OpenRouter record
+  without a model (`@preset/<id>`), or to its calls that reported no model when it has
+  neither, so a record that loses its model does not inherit the old model's figures.
+  Codex without a configured model is then matched to the model of its last call from
+  the log, and to no call after a config change. A voice's `ms` spans the fastest and the slowest of those calls, and its
   `tokens` the smallest and the largest token total among them;
   `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
   to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
-  voice of the loop has a call on record. `costUsd` needs less: it sums the voices that
+  voice of the loop has a matching call on record. `costUsd` needs less: it sums the voices that
   have a priced call on record, and is `null` when none has. `dispatch_peers` and the
   reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
   fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
@@ -1437,7 +1442,9 @@ the global wall-time budget (ms) for the server-side provider-arbiter convergenc
 returns UNRESOLVED with `stopReason: "budget-exhausted"`; it never aborts an in-flight
 provider call. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
 `dispatch_peers` ends the loop as UNRESOLVED with the same `stopReason` instead of starting
-another fan-out once the budget, counted from `init`, is spent.
+another fan-out once the budget, counted from `init`, is spent. There the budget is
+also the deadline of each reviewer call: a call still running when it ends is cut and
+reported as a `timeout` error.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.

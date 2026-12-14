@@ -18,7 +18,11 @@ const SAMPLE_CAP = 20;
 /** @typedef {{low:number, high:number}} Range */
 /** @typedef {{input:(number|null), cachedInput:(number|null), output:(number|null), total:(number|null)}} Tokens */
 /** @typedef {{ms:number, usage?:(import("./types.js").Usage|undefined)}} Sample */
-/** @typedef {{byKey:Map<string, Sample[]>, lastModel:Map<string, string>}} Samples */
+/**
+ * `lastModel` is the model a voice's last call reported; `lastConfig` is what the config asked
+ * of the voice at that call, absent when the call was read from the debug log.
+ * @typedef {{byKey:Map<string, Sample[]>, lastModel:Map<string, string>, lastConfig:Map<string, string>}} Samples
+ */
 /**
  * Why a voice has no price figure: `no-price` (its model has no `pricing` entry), `no-split`
  * (its calls did not all report input and output),
@@ -160,7 +164,7 @@ function exactCost(t, price) {
 
 /** @returns {Samples} */
 function newSamples() {
-  return { byKey: new Map(), lastModel: new Map() };
+  return { byKey: new Map(), lastModel: new Map(), lastConfig: new Map() };
 }
 
 /**
@@ -169,8 +173,9 @@ function newSamples() {
  * @param {string} source  the voice name
  * @param {(string|null|undefined)} model
  * @param {Sample} sample
+ * @param {string} [config]  what the config asked of the voice at this call, as one string
  */
-function addSample(samples, source, model, sample) {
+function addSample(samples, source, model, sample, config) {
   if (typeof source !== "string" || !source || count(sample && sample.ms) === null) return;
   const m = typeof model === "string" ? model : "";
   const k = key(source, m);
@@ -179,6 +184,8 @@ function addSample(samples, source, model, sample) {
   if (list.length > SAMPLE_CAP) list.splice(0, list.length - SAMPLE_CAP);
   samples.byKey.set(k, list);
   samples.lastModel.set(source, m);
+  if (typeof config === "string") samples.lastConfig.set(source, config);
+  else samples.lastConfig.delete(source);
 }
 
 /**
@@ -186,10 +193,11 @@ function addSample(samples, source, model, sample) {
  * long an answer takes, and a reply from the result cache was not a call.
  * @param {Samples} samples
  * @param {{provider:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, usage?:(import("./types.js").Usage|undefined)}[]} results
+ * @param {Map<string, string>} [configs]  per voice, what the config asked of it at this fan-out
  */
-function addSamples(samples, results) {
+function addSamples(samples, results, configs) {
   for (const r of Array.isArray(results) ? results : []) {
-    if (r && !r.isError && !r.cached) addSample(samples, r.provider, r.model, { ms: /** @type {number} */ (r.ms), usage: r.usage });
+    if (r && !r.isError && !r.cached) addSample(samples, r.provider, r.model, { ms: /** @type {number} */ (r.ms), usage: r.usage }, configs && configs.get(r.provider));
   }
 }
 
@@ -204,16 +212,18 @@ const NOTHING = { d: BigInt(0), p: 6 };
  * What a run of these voices is likely to take and cost, from their earlier calls: one
  * round takes as long as its slowest voice, from that voice's fastest to its slowest call on record, a run spans one round and
  * `maxRounds` rounds. Reviewer time only: the host's own turns are not predictable.
- * @param {{voices:{source:string, model:(string|null)}[], samples:Samples, pricing?:unknown, maxRounds:number}} o
+ * @param {{voices:{source:string, model:(string|null), config?:string}[], samples:Samples, pricing?:unknown, maxRounds:number}} o
  * @returns {{rounds:number, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
  */
 function estimateRun(o) {
   const rounds = Math.max(1, Math.floor(o.maxRounds) || 1);
   const voices = o.voices.map((v) => {
-    // null: the config leaves the model to the voice, so go by the model of its last call.
-    // "": the voice's calls report no model.
-    const model = v.model ?? o.samples.lastModel.get(v.source) ?? null;
-    const list = o.samples.byKey.get(key(v.source, model ?? "")) || [];
+    const last = o.samples.lastModel.get(v.source) ?? null, lastConfig = o.samples.lastConfig.get(v.source);
+    // Same config as at its last call: go by the model that call reported, whatever the config names.
+    // Otherwise by the model its calls should report ("" for none). null leaves the model to the
+    // voice: only a call whose config is unknown can then stand in.
+    const model = lastConfig !== undefined && lastConfig === v.config ? last : v.model !== null ? v.model : lastConfig === undefined ? last : null;
+    const list = (model !== null && o.samples.byKey.get(key(v.source, model))) || [];
     const price = priceOf(o.pricing, model);
     const tokens = list.map((s) => tokensOf(s.usage));
     const costs = /** @type {Dec[]} */ (tokens.map((t) => exactCost(t, price)).filter((c) => c !== null));
@@ -333,4 +343,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };;
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
