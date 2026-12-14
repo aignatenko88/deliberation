@@ -143,7 +143,7 @@ Costs measured on a five-line plan (2026-12-09) and on six review rounds of real
 - About 70% of the cost of those rounds was thinking. Gemini 4 Neon thinks at level `high` unless told otherwise. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
 - A run on the five-line plan took three to five minutes.
 - Each figure comes from one run. A longer plan, attached files or more rounds cost more.
-- `/consensus` reports the reviewers' side of every run: an estimate of time and cost before the first round, from the earlier calls of the same reviewers, and the time and tokens spent at the end. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
+- `/consensus` estimates reviewer time and cost from earlier calls before the first round. Each round shows the time spent, reviewer budget, blocker counts and estimated time left when available. The final report includes time and token totals. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
 
 What leaves your machine:
 

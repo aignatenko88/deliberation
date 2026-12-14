@@ -73,9 +73,12 @@ Fan-out and single-provider:
   and the reply that ends the run return `spent`: wall time split into reviewer and host
   time, and per voice and model its calls, tokens and price. A price needs the model under
   `pricing` in the config (USD per million tokens) and calls that report input and output
-  tokens; otherwise the entry has no price, and `unpriced` gives the reason. Tell the
-  user the estimate before the first round and the totals at the end. Neither covers
-  your own tokens.
+  tokens. Otherwise the entry has no price, and `unpriced` gives the reason. Print
+  `estimateLine` from `init` verbatim before the first blind verdict. `record_blind`,
+  `dispatch_peers` and `submit_adjudication` return `progress` with the round, reviewer
+  and host time, budget, blocker counts and estimated reviewer time left when known.
+  Print each `progressLine` verbatim and repeat the last one with the final totals.
+  The figures exclude your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question
   tied to the next action), with `bar` (what blocks it) and optionally `outOfScope`; the
   reviewers see this frame in every round and may block on the frame itself. Without

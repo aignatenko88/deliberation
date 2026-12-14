@@ -714,9 +714,10 @@ still running when the budget ends is cut and reported as a timeout. The `consen
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
 reviewers take, not the time Claude spends between rounds. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
-`/consensus` prints what a run is likely to take before the first round, and what it took
-at the end: wall time split into reviewer time and Claude's own time, and tokens per
-reviewer. The estimate comes from the earlier calls of the same reviewers, so the first
+`/consensus` prints an estimate before the first round. Before and after the reviewers
+run and after each adjudication, a progress line shows the round, time spent, reviewer
+budget, blocker counts and estimated reviewer time left when available. The final report
+splits wall time between reviewers and Claude and gives tokens per reviewer. The estimate comes from the earlier calls of the same reviewers, so the first
 run after a restart has none unless the debug log is on (`debug.enabled`). To get a price
 as well, add the model's list price under `pricing`, in USD per million tokens:
 
