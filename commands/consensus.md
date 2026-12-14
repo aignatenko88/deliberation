@@ -200,7 +200,8 @@ re-implement any of that here.
    external reviewers are the only other models in a run, and they are called only by
    `dispatch_peers`. Print `/consensus: pre-review started (a fresh reader; expect 15 to
    25 minutes for a diff of several hundred lines)`. Give the subagent:
-   - the repository root and the path of the diff file, with the rule that it changes no
+   - the repository root and the path of the diff file (every part, when the diff is
+     split), with the rule that it changes no
      tracked file and keeps its scripts in a directory of its own under `.review/`;
    - the frame word for word: `decision`, `bar`, `outOfScope`;
    - the `carry` text, when Setup step 6 applies;

@@ -96,8 +96,8 @@ Fan-out and single-provider:
   when the highest id there is `R5-2`). Without it every run reviews from the start and finds new points.
   Before `init` on a diff, a host that can start a subagent without this conversation
   should let one on its own model review the diff first, with the frame and without the
-  host's verdict, and fix what it can reproduce: the author of a change reads it as its
-  author. Skip it for a quick run, when the user says to leave it out, for a diff under about
+  host's verdict, and fix what it can reproduce (or list it as open, when the change is not
+  the host's to edit): the author of a change reads it as its author. Skip it for a quick run, when the user says to leave it out, for a diff under about
   50 changed lines, and in a follow-up run whose earlier run had one. That reader is not a
   vote and never another vendor's model.
   A voice that cannot read the repo judges only the plan text and the `files` you pass.
