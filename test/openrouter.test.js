@@ -365,17 +365,15 @@ test("O14: concurrent tools/call to one bridge run in parallel, not serialized",
   const c = rpc(child);
   try {
     await c.request({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
-    const t0 = Date.now();
     // Fire both without awaiting the first - a serialized bridge would run them back-to-back.
     const [a, b] = await Promise.all([
       c.request({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "openrouter", arguments: { alias: "m1", prompt: "q" } } }),
       c.request({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "openrouter", arguments: { alias: "m2", prompt: "q" } } }),
     ]);
-    const elapsed = Date.now() - t0;
     assert.equal(a.result.content[0].text, "ok");
     assert.equal(b.result.content[0].text, "ok");
+    // The count is the proof of overlap; elapsed time is not asserted, it depends on the machine's load.
     assert.equal(maxInFlight, 2, "both requests should be in flight at the mock simultaneously");
-    assert.ok(elapsed < DELAY * 2, `expected overlap (<${DELAY * 2}ms), got ${elapsed}ms`);
   } finally { child.kill(); server.close(); }
 });
 
