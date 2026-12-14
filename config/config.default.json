@@ -78,6 +78,7 @@
     "maxWallMs": 1800000,
     "quorumFloor": 2
   },
+  "pricing": {},
   "sessions": {
     "persist": false,
     "maxRecords": 200,

@@ -117,6 +117,31 @@ needs that one peer. An errored or unparsed review does not count as responding.
   words, the open blockers with the arbiter's position on each, the settled blockers and
   the notes. A run cut short after a revision (budget, circuit breaker) labels its plan
   "no reviewer saw this version".
+- **Estimate and totals.** `init` returns `estimate` and calls no provider. For each
+  voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
+  this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
+  reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
+  debug log, once per process. A voice whose model and preset in the config are the same as
+  at its last call is matched to the calls of the model that call reported: Codex without
+  a configured model runs the CLI's own, and Gemini through `agy` answers as
+  `agy-settings-default` when `agy` rejects the configured alias. Otherwise (the config
+  has changed since, or the voice has only calls read from the debug log) it is matched
+  to the calls of its configured model, of its preset when it is an OpenRouter record
+  without a model (`@preset/<id>`), or to its calls that reported no model when it has
+  neither, so a record that loses its model does not inherit the old model's figures.
+  Codex without a configured model is then matched to the model of its last call from
+  the log, and to no call after a config change. A voice's `ms` spans the fastest and the slowest of those calls, and its
+  `tokens` the smallest and the largest token total among them;
+  `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
+  to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
+  voice of the loop has a matching call on record. `costUsd` needs less: it sums the voices that
+  have a priced call on record, and is `null` when none has. `dispatch_peers` and the
+  reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
+  fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
+  `rounds`, and per voice and model `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
+  was retried counts as two calls, the first of them an error, with the time of both attempts.
+  Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
+  the host model's own tokens, which the server never sees.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -1414,17 +1439,72 @@ loop the round at the cap is the closing round (see "Consensus flow details").
 `consensus.maxWallMs` is an optional positive integer (default `1800000`, 30 min) that sets
 the global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the
 `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and
-returns UNRESOLVED with `stopReason: "budget-exhausted"`; it never aborts an in-flight
-provider call. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
+returns UNRESOLVED with `stopReason: "budget-exhausted"`. The budget is also the deadline of
+the calls of a round: a call still running when it ends is cut and reported as a `timeout`
+error, and the round then ends as its results decide. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
 `dispatch_peers` ends the loop as UNRESOLVED with the same `stopReason` instead of starting
 another fan-out once the budget, counted from `init`, is spent.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.
-- **Scope.** Provider-arbiter `consensus` tool only. The host-driven `consensus-step` path
-  has no server-side wall clock; the host controls timing there.
+- **Scope.** The provider-arbiter `consensus` tool, and the host-driven `consensus-step`
+  loop, where it is checked before each `dispatch_peers`.
 - The budget is forwarded to `runToConvergence` as `opts.maxWallMs` and checked in
   `core/consensus-loop.js` at the start of each round (`now() - startedAt >= maxWallMs`).
+
+### pricing
+
+`pricing` is an optional map from a model id to its list price in USD per million tokens.
+It is empty by default: Deliberation ships no prices and looks none up.
+
+```json
+"pricing": {
+  "gemini-4-neon": { "inputPerMTok": 3.00, "outputPerMTok": 15.00, "cachedInputPerMTok": 0.30 }
+}
+```
+
+- **Key.** The model id as the voice reports it: the `model` of an entry in `opinions[]`,
+  `spent.voices[]` or `estimate.voices[]`.
+- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers from 0 to 10000.
+  `cachedInputPerMTok` is optional and prices the input tokens read from the provider's
+  prompt cache; without it they are priced as input. An entry that does not fit (a
+  required price missing or outside that range, a `cachedInputPerMTok` outside it, or a field other
+  than these three) is dropped whole with a config warning and never rejects the config.
+- **Use.** Only `estimate` and `spent` of a `consensus-step` loop read it. A price is
+  never sent to a provider and changes no routing.
+- **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
+  Bedrock, the local providers, and Gemini on an API key. Output is every token that is
+  not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
+  provider leaves out of `completionTokens` are still billed as output. A count that is
+  not a whole number from 0 to 10^9 is taken as not reported, and so is a total below
+  the input or below `completionTokens`. The Codex CLI reports one total, and Gemini through `agy` reports nothing:
+  such a voice has no cost, and `unpriced` says why: `no-split` (its calls did not all
+  report input and output), `no-price`, `no-calls`.
+- **What is complete.** The three figures have different rules:
+  - Time in `estimate` (`roundMs`, `runMs`): every voice of the loop needs a call on record.
+  - Tokens in `estimate`: a voice's range spans the token totals of its calls on record.
+    A call without a total (no usage, or only a part of it) is left out, and the range is
+    `null` when no call has one.
+  - Cost in `estimate`: a voice's range spans its calls on record that reported input and
+    output, whatever its other calls reported; the run's range sums the voices that have
+    one, and a voice without one says why in `unpriced`.
+  - `spent`: `voices[]` has one entry per voice and model. Answers that report another
+    model get an entry and a price of their own; a failed call is counted with the voice's
+    last answer, or under the model it reports while the voice has not answered, and
+    joins the model that answers first; the failed first attempt of a retried call is
+    such a call. Each of an entry's token
+    counts (`input`, `cachedInput`, `output`, `total`) is `null` unless every call that
+    answered reported it, `tokens` itself is `null` when that leaves no count, and its
+    `costUsd` is `null` unless input and output are both there and its model has a price. Cached input that only some calls reported is still priced at
+    the cached rate. The run's `costUsd` sums the entries that have one.
+- **Limits.** An errored call reports no tokens, so a provider that bills a failed call
+  is undercounted. Costs are computed in exact decimal arithmetic from each price as the
+  config loader read it (a JSON number: `0.1` is exactly 0.1, and a price written with
+  more digits than a number holds is the nearest number, so `0.49999999999999999` is
+  0.5), and summed first; each returned figure is then rounded half up to
+  a hundredth of a cent, so an entry's figure can read 0 while it adds to the run's total.
+  The limits on prices and token counts keep that rounding exact for a run of up to
+  25,000 priced calls.
 
 ### camelCase config keys, wire mapping
 
@@ -1681,9 +1761,10 @@ that finished, not the one about to start.
 ### Wall-clock budget
 
 `consensus.maxWallMs` (default 1 800 000 ms, 30 min) bounds a whole loop. It gates
-**starting** a round and never interrupts a fan-out already in flight, so a legitimately
-slow answer is always collected in full. On exhaustion the loop stops with
-`stopReason: "budget-exhausted"`. It applies to both drivers; `consensus-step` carries
+**starting** a round: once it is spent no round starts, and the loop stops with
+`stopReason: "budget-exhausted"`. It is also the deadline of the calls of a round: a call
+still running when the budget ends is cut and reported as a `timeout` error, and that
+round ends as its results decide. Both hold for both drivers; `consensus-step` carries
 the start time on its stored state, since it is a series of stateless calls with no
 enclosing scope to hold it.
 

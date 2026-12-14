@@ -69,7 +69,8 @@
 /**
  * Token usage, when the provider reports it. HTTP providers (OpenRouter, Grok)
  * return a `usage` object; the Codex CLI reports only a total and the Gemini CLI
- * nothing. Logged for debugging only - never rendered in command output.
+ * nothing. Written to the debug log, and summed into `estimate` and `spent` of a
+ * consensus-step loop (core/run-cost.js).
  * @typedef {Object} Usage
  * @property {number} [promptTokens]
  * @property {number} [completionTokens]
@@ -90,6 +91,7 @@
  * @property {Usage}    [usage]  token usage, when the provider reports it.
  * @property {any} [provenance]
  * @property {boolean}  [cached]  true when served from the in-session dedup cache.
+ * @property {{ms?:number, errorKind?:string, model?:string}} [retried]  the failed first attempt, when the call was retried once
  * @property {FileDelivery[]} [fileDelivery]  file-blind bridges: one row per attached unit
  * @property {FileDelivery[]} [fileNotes]  the undelivered rows of fileDelivery, when any
  * @property {boolean}  [workspaceMutated]  true when an advisory (read-only) run
@@ -105,6 +107,7 @@
  * @property {string}   errorKind
  * @property {boolean}  retryable
  * @property {string}   [message]
+ * @property {{ms?:number, errorKind?:string, model?:string}} [retried]  the failed first attempt, when the call was retried once
  * @property {boolean} [cached]
  * @property {number}   ms
  * @property {(string|null)} [reasoningEffort]

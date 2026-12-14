@@ -354,10 +354,40 @@ test("RT1: a rate-limit is retried once and the retry's success is returned", as
 });
 
 test("RT2: an empty (non-answer) result is retried once", async () => {
-  const p = countingProvider([errResult({ errorKind: "empty" }), okResult]);
+  const p = countingProvider([errResult({ errorKind: "empty", ms: 75 }), okResult]);
   const r = await askOne(p, { prompt: "x" });
   assert.equal(p.calls, 2);
   assert.equal(r.isError, false);
+  // The result names the failed first attempt, so a caller can count both.
+  assert.deepEqual(r.retried, { ms: 75, errorKind: "empty", model: "m" });
+  // The cache keeps the answer, not the failed attempt: a replay made no attempt.
+  const cache = makeResultCache();
+  const flaky = countingProvider([errResult({ errorKind: "empty", ms: 5 }), okResult]);
+  assert.equal("retried" in (await askOne(flaky, { prompt: "cached" }, { cache })), true);
+  const replay = await askOne(flaky, { prompt: "cached" }, { cache });
+  assert.equal(/** @type {any} */ (replay).cached, true);
+  assert.equal("retried" in replay, false);
+  const blank = await askOne(countingProvider([{ ...errResult({ errorKind: "empty", ms: 5 }), model: "" }, okResult]), { prompt: "x" });
+  assert.deepEqual(blank.retried, { ms: 5, errorKind: "empty", model: "" });
+  assert.equal("retried" in (await askOne(countingProvider([okResult]), { prompt: "x" })), false);
+});
+
+test("RT2b: a retry that rejects reports its own time, not the first attempt's as well", async () => {
+  let calls = 0;
+  const p = /** @type {any} */ ({
+    name: "p", capabilities: { canImplement: false, fileUpload: false, multiTurn: false },
+    async health() { return { ok: true }; },
+    async ask() {
+      if (calls++ > 0) throw new Error("boom");
+      await new Promise((r) => setTimeout(r, 60));
+      return errResult({ errorKind: "empty", ms: 60 });
+    },
+  });
+  const r = await askOne(p, { prompt: "x" });
+  assert.equal(calls, 2);
+  assert.equal(r.isError, true);
+  assert.deepEqual(r.retried, { ms: 60, errorKind: "empty", model: "m" });
+  assert.ok(r.ms < 50, `second attempt took ${r.ms} ms`);
 });
 
 test("RT3: timeout and auth are NOT retried", async () => {

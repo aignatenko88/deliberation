@@ -12,7 +12,7 @@ How the repo is put together. Read before changing `core/`, `server/`, or the co
   `selectForConsensus`); `orchestrate.js` (`askAll` / `askOne` / `consensus` / `runToConvergence` -
   the non-Claude server-side loop driver); `consensus-loop.js` (the PURE convergence state machine -
   the SSOT for round counting, the convergence rule, the configurable max-rounds cap, history, and the
-  confidence label); `loop-store.js` (ephemeral sliding-TTL + LRU `Map` holding `LoopState` across the
+  confidence label); `run-cost.js` (the estimate and the running totals of a `consensus-step` loop: time, tokens and cost of the reviewer calls); `loop-store.js` (ephemeral sliding-TTL + LRU `Map` holding `LoopState` across the
   stateless `consensus-step` calls; independent of `sessions.persist`); `review-files.js` (the
   `consensus-step` files under review: init validation and the hardened per-dispatch snapshot that
   `askAll`/`askOne` carry as `blindFiles` to file-blind providers, ahead of orientation); `providers/*.js`
