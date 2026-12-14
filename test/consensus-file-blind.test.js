@@ -234,6 +234,15 @@ test("FBP9: a bold CONDITION line with a tag is the text of the heading above it
   assert.deepEqual(text.criticalIssues, [{ category: "ops", description: "CONDITION: rotate the token before merge" }]);
 });
 
+test("FBP10: a line is a verdict line by its raw text, so one that only quotes a verdict is never the text of a bullet", () => {
+  const quoted = parse(["- [security] The token is logged", "VERDICT: APPROVE", "- [ops]", "**CONDITION:** Add a test for `VERDICT: REJECT` before merging."]);
+  assert.deepEqual(quoted.criticalIssues, [{ category: "security", description: "The token is logged" }]);
+  const above = parse(["VERDICT: REQUEST_CHANGES", "- `VERDICT: APPROVE` [ops]", "1. See [bug] the fix"]);
+  assert.deepEqual(above.criticalIssues, [{ category: "ambiguity", description: "the fix" }]);
+  const heading = parse(["VERDICT: REQUEST_CHANGES", "- [ops]", "Verdict:"]);
+  assert.deepEqual(heading.criticalIssues, []);
+});
+
 test("FBL1: the blocker format asks for one point and its place; needs of the last round reach the report", () => {
   let s = loop.initConsensusLoop({ plan: "p", quorumFloor: 1, maxRounds: 1, frame: { decision: "d", bar: "b" } });
   const { peerPrompt, blindPrompt } = loop.prepareRound(s);

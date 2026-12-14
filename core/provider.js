@@ -325,7 +325,7 @@ const CONDITION_TEXT_RE = /^CONDITION\s*[:\-]/i;
 /** @param {string} trimmed @param {boolean} borrowed @param {string} description */
 const replacesEarlier = (trimmed, borrowed, description) =>
   !borrowed && (!NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed) || CONDITION_TEXT_RE.test(description));
-/** @param {string} trimmed  a line in any form the verdict is read from */
+/** @param {string} trimmed  the raw line, so a verdict that is only quoted counts too */
 const isVerdictLine = (trimmed) => SENTINEL_RE.test(trimmed) || VERDICT_WORD_RE.test(trimmed) || VERDICT_RE.test(trimmed);
 
 /**
