@@ -618,6 +618,11 @@ test("FU9: carry keeps a description whole, names a reopening by its first wordi
     "- [ops] No rollback for the queue; raised again: test replay before production -> open when the run ended; arbiter: kept as a condition of approval",
   ]);
 
+  // Parentheses that group several ids stay, in the carried line and in a carry that is given back with ids in it.
+  const grouped = run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"], ["ops", "Checksums verified"]], [["ops", "CONDITION: Require (R1-1 OR R1-2) AND R1-3 before cutover, see (R1-3)."]]]);
+  assert.equal(grouped[3], "- [ops] Require (\"Snapshot restored\" OR \"Replica promoted\") AND \"Checksums verified\" before cutover, see \"Checksums verified\". -> kept as a condition of approval");
+  assert.equal(start({ carry: "- [ops] Require (R1-1 OR R1-2) AND R1-3, see (R1-3) -> kept" }).carry, "- [ops] Require (an earlier point OR an earlier point) AND an earlier point, see an earlier point -> kept");
+
   // A wording is cut at 600 characters before its ids are replaced, so the quoted blockers never cost it its end.
   const long = (/** @type {string} */ c) => `${c.repeat(70)} tail`;
   const refs = run([[["ops", long("a")], ["ops", long("b")], ["ops", long("c")], ["ops", long("d")]], [["ops", `CONDITION: Verify the fixes for R1-1, R1-2, R1-3 and R1-4 in staging ${"x".repeat(330)} before disabling the legacy queue in production.`]]]);

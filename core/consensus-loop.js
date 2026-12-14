@@ -67,7 +67,8 @@ const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What b
 const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
-const ANY_LEDGER_ID_RE = /\(?\bR\d+-\d+\b\)?/g;
+// Parentheses go with an id only when they hold nothing else: "(R1-1 OR R1-2)" keeps its grouping.
+const ANY_LEDGER_ID_RE = /\(R\d+-\d+\)|\bR\d+-\d+\b/g;
 // From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
 const STALL_FROM_ROUND = 3;
 
