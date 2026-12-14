@@ -527,6 +527,12 @@ test("FU7: a blocker raised again is carried as one line with its first wording,
   ]);
   for (const line of loose.concat(carried("R1-1"))) assert.ok(!/R\d+-\d+/.test(line), line);
 
+  // The start of a long blocker stands for it: 60 characters.
+  const longFirst = `${"w".repeat(60)}tail of the description`;
+  const s2 = revisedRound(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["ops", longFirst]])]);
+  const ended = loop.submitAdjudication(reviewed(s2, [review("codex", "REQUEST_CHANGES", [["scope", "too wide"]])]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R2-1", source: "codex", category: "scope", description: "", action: "dismiss", reason: "follows from R1-1" }] });
+  assert.equal(/** @type {any} */ (loop.finalize(ended)).carry.split("\n")[1], `- [scope] too wide -> open when the run ended; arbiter: dismissed: follows from "${"w".repeat(60)}..."`);
+
   // A condition the arbiter did not keep is carried as a condition.
   const closing = reviewed(start({ maxRounds: 1 }), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback before step 2"]])]);
   const dropped = /** @type {any} */ (loop.finalize(loop.submitAdjudication(closing, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "dismiss", reason: "not needed" }] })));
