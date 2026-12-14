@@ -850,9 +850,9 @@ function submitRevision(state, revisedPlan, diffSummary, opts) {
  *   per round: the arbiter's blind verdict (null when its text names none) and the reviewer blockers the arbiter then accepted
  */
 
-const BLIND_LINE_RE = /^[\s*_#>-]*verdict(?![a-z0-9])/i;
+const BLIND_LINE_RE = /^[\s*_#>-]*verdict(?![\p{L}\p{N}])/iu;
 // An underscore is markdown emphasis here, not part of a word: `_REJECT_` names a verdict.
-const BLIND_TOKEN_RE = /(?<![a-z0-9])(APPROVE|REQUEST[ _]CHANGES|REJECT)(?![a-z0-9])/gi;
+const BLIND_TOKEN_RE = /(?<![\p{L}\p{N}])(APPROVE|REQUEST[ _]CHANGES|REJECT)(?![\p{L}\p{N}])/giu;
 
 /**
  * The verdict in the arbiter's own blind text (`**Verdict**: APPROVE`): the one verdict word on its

@@ -185,8 +185,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   the arbiter's own points; the five outcomes add up to `raised`, and so do the counts per
   reviewed round in `blockersPerRound`. `blind` has, per round,
   the arbiter's blind verdict (`blindVerdictOf`: the one verdict word on the first line of
-  the blind text that starts with "Verdict", with or without emphasis marks around it,
-  else `null`) and the reviewer blockers
+  the blind text that starts with "Verdict", with or without emphasis marks around it
+  and with no letter or digit of any script next to it, else `null`) and the reviewer blockers
   accepted in that round. The report prints the evidence, and in decision mode the number
   of rounds in which the blind verdict was APPROVE and a reviewer blocker was then
   accepted. `consensus-step` returns `evidence` with the reply that ends a run, from
@@ -429,7 +429,8 @@ on every read-only run:
    out is compared too, and its error carries the flag. The flag stays on the call when
    the bridge runs again without a rejected model pin, when the call is retried once,
    and when the orchestrator cuts the call at its deadline (it reads the adapter's
-   result if that settles at once). No auto-revert - the
+   result if that settles at once). A change to a file git ignores does not show in
+   that comparison. No auto-revert - the
    result is surfaced as tainted for the caller to act on.
 4. **Env scrub** (both modes, not only read-only) - the child env drops the kill-switch and push/exfil credentials
    (`GITHUB_TOKEN`, `GH_TOKEN`, `GIT_ASKPASS`, `SSH_AUTH_SOCK`). It also drops the host's

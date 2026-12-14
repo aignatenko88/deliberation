@@ -801,6 +801,13 @@ test("EV5: blindVerdictOf reads the one verdict on the first Verdict line, and n
   assert.equal(v("Verdict: _REJECT_ or APPROVE"), null);
   assert.equal(v("Verdict: APPROVED"), null);
   assert.equal(v("Verdict: PREAPPROVE"), null);
+  // A letter or digit of any script next to the word means it is not the verdict word.
+  assert.equal(v("Verdict: APPROVE\u524d\u306b\u4fee\u6b63\u304c\u5fc5\u8981"), null);
+  assert.equal(v("Verdict: \u00e9APPROVE"), null);
+  assert.equal(v("Verdict: APPROVE\uff12"), null);
+  assert.equal(v("Verdict: 2APPROVE"), null);
+  assert.equal(v("Verdict\u00e9: APPROVE"), null);
+  assert.equal(v("Verdict: \u300cAPPROVE\u300d"), "APPROVE");
   // The first Verdict line decides, whatever a later line says.
   assert.equal(v("**Verdict**: REJECT\nVerdict: APPROVE"), "REJECT");
   // The template line names all three, so it names none.

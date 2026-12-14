@@ -593,7 +593,8 @@ A voice had the material when it got every file under review (or reads the repo 
 and no voice of that round changed the workspace; without files under review the plan
 text is the material, which every voice has unless its own run changed the workspace.
 The number of rounds does not change the label. `high` takes a
-second reader: the whole panel, on files every voice receives.
+second approving voice that had the material, so a run with one reviewer is `medium` at
+most.
 
 `evidence` is `{ rounds, approvals, withMaterial, materialUnknown, conditions, unmetNeeds,
 blockers: { raised, accepted, dismissed, deferred, asCondition, undecided },
