@@ -66,11 +66,7 @@ const CARRY_NOTE = "This run continues an earlier review of the same material. F
 const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What blocks" and either concerns something that changed since ${since}, or states the concrete failure it causes (for code: an input and the wrong result). Put every other new point under NOTES.`;
 const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
-// A leading "(" belongs to the id only when ")" closes it: "(R1-1 OR R1-2) must hold" raises nothing again.
-const LEDGER_ID_RE = /^\s*(?:\((?=R\d+-\d+\)))?(R\d+-\d+)/;
-const REOPENING_HEAD_RE = /^\s*(?:\(R\d+-\d+\)|R\d+-\d+\b)\s*(?::\s*|-\s+|$)/;
-// Parentheses go with an id only when they hold nothing else: "(R1-1 OR R1-2)" keeps its grouping.
-const ANY_LEDGER_ID_RE = /\(R\d+-\d+\)|\bR\d+-\d+\b/g;
+const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
 // From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
 const STALL_FROM_ROUND = 3;
 
@@ -93,7 +89,7 @@ const STALL_FROM_ROUND = 3;
 /**
  * One blocker and what became of it.
  * @typedef {Object} LedgerEntry
- * @property {string} id  `R<round>-<n>`
+ * @property {string} id  `R<round>-<n>`; in a follow-up run the round part counts on from the ids in `carry`
  * @property {number} round
  * @property {string} source
  * @property {boolean} fromPeer  false for a point the arbiter added itself
@@ -175,7 +171,8 @@ const STALL_FROM_ROUND = 3;
  * @property {number} [reviewedRound]  the last round a peer answered
  * @property {string[]} [answered]  the voices that have returned a verdict in this run
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
- * @property {string} [carry]  the blockers of earlier runs on the same material, with their outcome (decision mode)
+ * @property {string} [carry]  the blockers of earlier runs on the same material, with their ids and outcome (decision mode)
+ * @property {string} [idBase]  the highest round number of an id in `carry`, in decimal: this run's ids continue after it
  */
 
 /** Throw a clear status-guard error so a driver can recover (expected vs got). */
@@ -215,8 +212,7 @@ function normalizeFrame(raw) {
  * @returns {string}
  */
 function clipCarry(v) {
-  // An id of another run would be read as raising a blocker of this run again.
-  const text = typeof v === "string" ? v.replace(ANY_LEDGER_ID_RE, "an earlier point").trim() : "";
+  const text = typeof v === "string" ? v.trim() : "";
   if (text.length <= CARRY_MAX) return text;
   const marker = "(older entries are not shown)";
   const lines = text.split("\n");
@@ -226,6 +222,42 @@ function clipCarry(v) {
   // One line longer than the limit: keep its end.
   const kept = from < lines.length ? lines.slice(from) : [lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX)];
   return [marker].concat(kept).join("\n");
+}
+
+/**
+ * @param {unknown} v
+ * @returns {{carry?:string, idBase?:string}}
+ */
+function carried(v) {
+  const carry = clipCarry(v);
+  if (!carry) return {};
+  const idBase = idBaseOf(carry);
+  return idBase === "0" ? { carry } : { carry, idBase };
+}
+
+/**
+ * The highest round number of anything shaped like a blocker id in the carried text, in decimal.
+ * A follow-up run numbers its rounds after it, so none of its ids occurs in that text, however an
+ * id is written there (in brackets, in emphasis, inside a longer word), and no text is rewritten.
+ * @param {string} carry
+ * @returns {string}
+ */
+function idBaseOf(carry) {
+  let base = BigInt(0);
+  for (const m of carry.matchAll(/R(\d+)-\d/g)) {
+    const round = BigInt(m[1]);
+    if (round > base) base = round;
+  }
+  return base.toString();
+}
+
+/**
+ * The round part of the ids this round gives out.
+ * @param {Pick<LoopState,"round"|"idBase">} state
+ * @returns {string}
+ */
+function idRound(state) {
+  return state.idBase ? (BigInt(state.idBase) + BigInt(state.round)).toString() : String(state.round);
 }
 
 /**
@@ -256,7 +288,7 @@ function initConsensusLoop(opts) {
     history: [],
     errorStreak: {},
     ...(opts.frame && typeof opts.frame === "object"
-      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], needs: [], closing: maxRounds === 1, reviewedRound: 0, ...(clipCarry(opts.carry) ? { carry: clipCarry(opts.carry) } : {}) }
+      ? { frame: normalizeFrame(opts.frame), ledger: [], notes: [], needs: [], closing: maxRounds === 1, reviewedRound: 0, ...carried(opts.carry) }
       : {}),
   };
 }
@@ -579,7 +611,7 @@ function addDecisionOpinions(state, owned) {
       const condition = !!state.closing && CONDITION_RE.test(raw);
       const description = condition ? raw.replace(CONDITION_RE, "").trim() || raw : raw;
       const again = description.match(LEDGER_ID_RE);
-      const id = `R${state.round}-${++n}`;
+      const id = `R${idRound(state)}-${++n}`;
       ledger.push({
         id, round: state.round, source: r.source, fromPeer: true, category: ci.category, description, action: null,
         ...(condition ? { condition: true } : {}),
@@ -667,7 +699,7 @@ function submitDecisionAdjudication(state, verdict, decisions) {
     }
     if (!entry) {
       entry = {
-        id: `R${state.round}-${++n}`, round: state.round, source: typeof d.source === "string" && d.source ? d.source : "arbiter", fromPeer: false,
+        id: `R${idRound(state)}-${++n}`, round: state.round, source: typeof d.source === "string" && d.source ? d.source : "arbiter", fromPeer: false,
         category: CATEGORIES.includes(d.category) ? d.category : "ambiguity",
         description: typeof d.description === "string" ? d.description : "", action: null,
       };
@@ -834,7 +866,7 @@ function arbiterPosition(e) {
  * Decision mode report, written by the engine from the ledger: the frame, the plan, the
  * conditions of approval, the blockers still open with both sides, the settled ones, the notes.
  * `carry` is what a follow-up run on the same material starts from: the earlier runs' entries,
- * then every blocker of this run with its outcome, without ids (a new run numbers its own).
+ * then every blocker of this run with its id and its outcome (a follow-up run numbers on after them).
  * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry">} state
  * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry:string}}
  */
@@ -858,34 +890,13 @@ function finalizeDecision(state) {
       ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
-  // The carried text has no ids: a later run numbers its own blockers. A blocker and the earlier rounds that raised
-  // it again are one line per ruling of the last such round, and an id inside a text becomes the start of the
-  // blocker it names (clipCarry takes the rest).
-  const byId = new Map(ledger.map((e) => [e.id, e]));
-  /** @type {(e:LedgerEntry) => LedgerEntry} */
-  const origin = (e) => {
-    const first = e.reopens ? byId.get(e.reopens) : undefined;
-    return first && first !== e ? origin(first) : e;
-  };
-  // Only a reopening can start with an id that is not its wording, and only "R1-1: text", "R1-1 - text" or the id
-  // alone do: any other description is kept whole, and its ids are replaced like the rest.
-  const own = (/** @type {LedgerEntry} */ e) => (e.reopens ? e.description.replace(REOPENING_HEAD_RE, "") : e.description);
-  const named = (/** @type {string} */ s) => s.replace(ANY_LEDGER_ID_RE, (m) => {
-    const e = byId.get(m.replace(/[()]/g, ""));
-    return e ? `"${sanitizeDesc(origin(e).description, 60)}"` : m;
-  });
-  const lastRound = new Map(ledger.map((e) => [origin(e).id, e.round]));
-  const carried = ledger.filter((e) => lastRound.get(origin(e).id) === e.round).map((last) => {
-    // Cut before the ids are replaced, so that a quoted blocker never pushes the end of the text out.
-    const text = ledger.filter((e) => origin(e) === origin(last) && (e === last || e.round < last.round)).map((e, i) => {
-      const t = named(sanitizeDesc(own(e), 600));
-      return i ? `raised again${t ? `: ${t}` : ""}` : t;
-    }).join("; ");
-    const outcome = openBlockers.includes(last) ? `open when the run ended; arbiter: ${arbiterPosition(last)}` : ledgerOutcome(last, 300);
-    return `- [${last.category}] ${last.condition && last.action !== "condition" ? "(condition) " : ""}${text} -> ${named(outcome)}`;
+  // One line per ledger entry, with its id and its text as written: a follow-up run numbers its ids after these.
+  const carriedLines = ledger.map((e) => {
+    const outcome = openBlockers.includes(e) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
+    return `- ${e.id} [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${sanitizeDesc(e.description, 600)} -> ${outcome}`;
   });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
-  const carry = clipCarry([state.carry].concat(carried).join("\n"));
+  const carry = clipCarry([state.carry].concat(carriedLines).join("\n"));
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,

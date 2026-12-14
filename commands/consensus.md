@@ -178,7 +178,10 @@ re-implement any of that here.
    changed again. The reviewer then gets the earlier blockers with their outcome, checks
    those first, and may raise a new blocker only on what changed since that run or with
    the concrete failure it causes. Do not pass the `carry` of a run on other material,
-   and do not edit it. In the `prompt`, say what changed since the version that run saw.
+   and do not edit it: its lines keep their ids, and the follow-up run numbers its
+   blockers after them (when the highest id in it is `R5-2`, its round 1 gives `R6-1`), so
+   pass each blocker's `id` back as the reply gives it. In the `prompt`, say what changed
+   since the version that run saw.
    Print one line:
    ```
    /consensus: follow-up of the earlier run ([n] earlier blockers carried over)

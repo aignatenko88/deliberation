@@ -335,12 +335,12 @@ test("FU4: carry stays within 6,000 characters; over it the oldest lines go, beh
   const long = start({ carry: `${"a".repeat(3000)}${"z".repeat(6000)}` }).carry;
   assert.equal(long, `(older entries are not shown)\n${"z".repeat(6000 - 30)}`);
   assert.equal(long.length, 6000);
-  // An id of the earlier run is not carried: it would name a blocker of this run.
-  assert.equal(start({ carry: "- [ops] no rollback -> dismissed: covered by the fix for R1-1 (R2-3)" }).carry, "- [ops] no rollback -> dismissed: covered by the fix for an earlier point an earlier point");
-  assert.equal(start({ carry: "- [ops] the R1 region and PR1-2 stay" }).carry, "- [ops] the R1 region and PR1-2 stay");
+  // The text is taken as it is: ids stay, and nothing in it is rewritten.
+  const withIds = "- R2-3 [ops] no rollback -> dismissed: covered by the fix for R1-1 (R2-3), see _R1-2_ and (R1-1 OR R1-2)";
+  assert.equal(start({ carry: withIds }).carry, withIds);
 });
 
-test("FU5: a run that ends returns carry: the earlier entries, then its own blockers with their outcome, without ids", () => {
+test("FU5: a run that ends returns carry: the earlier entries, then its own blockers with their id and outcome", () => {
   const s2 = revisedRound(start({ maxRounds: 2, carry: "- [ops] old point -> accepted; answered: fixed" }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
   const last = reviewed(s2, [review("codex", "REQUEST_CHANGES", [["correctness", "R1-1: the rollback misses the queue"], ["scope", "too wide"], ["security", "token in the log"]])]);
   const end = loop.submitAdjudication(last, { verdict: "REQUEST_CHANGES", decisions: [
@@ -351,16 +351,17 @@ test("FU5: a run that ends returns carry: the earlier entries, then its own bloc
   const out = /** @type {any} */ (loop.finalize(end));
   assert.equal(out.carry, [
     "- [ops] old point -> accepted; answered: fixed",
-    "- [correctness] no rollback; raised again: the rollback misses the queue -> open when the run ended; arbiter: accepted; proposed, not reviewed: drain the queue first",
-    "- [scope] too wide -> open when the run ended; arbiter: deferred: step 2, before the first prod run",
-    "- [security] token in the log -> open when the run ended; arbiter: dismissed: the log line is redacted",
+    "- R1-1 [ops] no rollback -> accepted; answered: fix of round 1",
+    "- R2-1 [correctness] R1-1: the rollback misses the queue -> open when the run ended; arbiter: accepted; proposed, not reviewed: drain the queue first",
+    "- R2-2 [scope] too wide -> open when the run ended; arbiter: deferred: step 2, before the first prod run",
+    "- R2-3 [security] token in the log -> open when the run ended; arbiter: dismissed: the log line is redacted",
   ].join("\n"));
   assert.ok(out.finalReport.includes("**Raised in earlier runs**:\n- [ops] old point -> accepted; answered: fixed\n\n**Settled blockers** (1):"));
 
   // A converged run: every blocker is settled, a condition is named as one.
   const closing = reviewed(start({ maxRounds: 1 }), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback before step 2"]])]);
   const done = /** @type {any} */ (loop.finalize(loop.submitAdjudication(closing, { verdict: "APPROVE", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "condition" }] })));
-  assert.equal(done.carry, "- [ops] add a rollback before step 2 -> kept as a condition of approval");
+  assert.equal(done.carry, "- R1-1 [ops] add a rollback before step 2 -> kept as a condition of approval");
   assert.ok(!done.finalReport.includes("Raised in earlier runs"));
 
   // Nothing raised and nothing carried in: nothing to carry on.
@@ -375,7 +376,7 @@ test("FU6: the carry a run returns is clipped like the one it was given", () => 
   assert.ok(old.length <= 6000 && out.carry.length <= 6000);
   const kept = out.carry.split("\n");
   assert.equal(kept[0], "(older entries are not shown)");
-  assert.ok(kept[kept.length - 1].startsWith("- [ops] newest point -> "));
+  assert.ok(kept[kept.length - 1].startsWith("- R1-1 [ops] newest point -> "));
 });
 
 test("CSD1: init returns the frame; opinions carry ids, notes and a contradictory approve", async () => {
@@ -461,12 +462,14 @@ test("CSD-FU1: init takes carry, the reviewer gets it, and the reply that ends t
   await step(srv, { action: "dispatch_peers", sessionId: first.sessionId });
   const end = await step(srv, { action: "submit_adjudication", sessionId: first.sessionId, verdict: "APPROVE", decisions: [] });
   assert.equal(end.status, "converged");
-  assert.equal(end.carry, "- [ops] no rollback -> accepted; answered: added a rollback step");
+  assert.equal(end.carry, "- R1-1 [ops] no rollback -> accepted; answered: added a rollback step");
 
   const next = await step(srv, { action: "init", prompt: "ship v3", carry: end.carry });
   assert.ok(next.blindPrompt.includes(`## Raised in earlier runs\n${end.carry}`));
   await step(srv, { action: "record_blind", sessionId: next.sessionId, blindVerdict: "RC" });
-  await step(srv, { action: "dispatch_peers", sessionId: next.sessionId });
+  const again = await step(srv, { action: "dispatch_peers", sessionId: next.sessionId });
+  // The follow-up run numbers its blockers after the ids it was given.
+  assert.equal(again.opinions[0].criticalIssues[0].id, "R2-1");
   const prompt = seen[seen.length - 1];
   assert.ok(prompt.includes(`## Raised in earlier runs\n${end.carry}`) && prompt.includes("This run continues an earlier review of the same material."));
   assert.ok(!prompt.includes("List every blocker you can find in this round."));
@@ -496,47 +499,44 @@ test("CSD-FU2: a run cut short before a fan-out still returns its carry", async 
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid });
   assert.equal(out.stopReason, "all-providers-circuit-broken");
   // The answer to the last blocker reached no reviewer: the follow-up run is told so.
-  assert.equal(out.carry, `${carry}\n- [ops] no rollback -> accepted; answered: fix in v2\n- [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: fix in v3`);
+  assert.equal(out.carry, `${carry}\n- R1-1 [ops] no rollback -> accepted; answered: fix in v2\n- R2-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: fix in v3`);
 });
 
-test("FU7: a blocker raised again is carried as one line with its first wording, and no id is carried", () => {
-  /** @param {string} again @param {any} [decision] */
-  const carried = (again, decision = { action: "accept", reason: "see R1-1 and R9-9" }) => {
-    const s2 = revisedRound(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["correctness", "parse() reads past the buffer"], ["ops", "the queue is not drained"]])]);
-    const last = reviewed(s2, [review("codex", "REQUEST_CHANGES", [["correctness", again]])]);
-    const end = loop.submitAdjudication(last, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R2-1", source: "codex", category: "correctness", description: "", ...decision }] });
-    return /** @type {any} */ (loop.finalize(end)).carry.split("\n");
+test("FU7: carry has one line per blocker, with its id, its text as written and its own outcome", () => {
+  /** @param {[string, string][][]} rounds  the blockers of each round; the last round is the closing one  @param {(ci:any) => any} [rule] */
+  const run = (rounds, rule = () => ({ action: "condition", reason: "kept" })) => {
+    let s = start({ maxRounds: rounds.length });
+    for (const issues of rounds.slice(0, -1)) s = revisedRound(s, [review("codex", "REQUEST_CHANGES", issues)]);
+    const last = reviewed(s, [review("codex", "APPROVE", rounds[rounds.length - 1])]);
+    const decisions = last.results[0].criticalIssues.map((/** @type {any} */ ci) => ({ id: ci.id, source: "codex", category: ci.category, description: ci.description, ...rule(ci) }));
+    return /** @type {any} */ (loop.finalize(loop.submitAdjudication(last, { verdict: decisions.every((/** @type {any} */ d) => d.action === "condition") ? "APPROVE" : "REQUEST_CHANGES", decisions }))).carry.split("\n");
   };
-  const open = "open when the run ended; arbiter: accepted; proposed, not reviewed: see \"parse() reads past the buffer\" and an earlier point";
-  assert.deepEqual(carried("R1-1: still open, the check is after the read"), [
-    "- [ops] the queue is not drained -> accepted; answered: fix of round 1",
-    `- [correctness] parse() reads past the buffer; raised again: still open, the check is after the read -> ${open}`,
+  // Nothing is cut from a description or rewritten in it: leading signs, ids in any wrapping, grouping.
+  const texts = ["--force is passed to the cleanup", ": is not escaped in the key", "Tokens visible in logs"];
+  const later = ["R1-3", "R1-1: still open", "(R1-1 OR R1-2) AND R1-3 must hold before cutover.", "see _R1-2_, PR1-2 and (R1-3)"];
+  const closing = "-1 must disable retention cleanup before rollout, as R2-1 says";
+  assert.deepEqual(run([texts.map((d) => ["ops", d]), later.map((d) => ["security", d]), [["ops", `CONDITION: ${closing}`]]]), [
+    ...texts.map((d, i) => `- R1-${i + 1} [ops] ${d} -> accepted; answered: fix of round 1`),
+    ...later.map((d, i) => `- R2-${i + 1} [security] ${d} -> accepted; answered: fix of round 2`),
+    `- R3-1 [ops] ${closing} -> kept as a condition of approval`,
   ]);
-  // A reply that gives only the id still says which blocker is open.
-  assert.equal(carried("R1-1")[1], `- [correctness] parse() reads past the buffer; raised again -> ${open}`);
-  assert.equal(carried("(R1-1)")[1], `- [correctness] parse() reads past the buffer; raised again -> ${open}`);
-  assert.equal(carried("R1-1 - not settled")[1], `- [correctness] parse() reads past the buffer; raised again: not settled -> ${open}`);
-  // A second id in the text is named by the start of its blocker, not carried.
-  assert.equal(carried("R1-1 and R1-2: both still open")[1], `- [correctness] parse() reads past the buffer; raised again: "parse() reads past the buffer" and "the queue is not drained": both still open -> ${open}`);
-  // An id that is not at the start does not link the blockers, and is still not carried.
-  const loose = carried("the fix for R1-2 broke the header", { action: "dismiss", reason: "R1-2 is unrelated" });
-  assert.deepEqual(loose, [
-    "- [correctness] parse() reads past the buffer -> accepted; answered: fix of round 1",
-    "- [ops] the queue is not drained -> accepted; answered: fix of round 1",
-    "- [correctness] the fix for \"the queue is not drained\" broke the header -> open when the run ended; arbiter: dismissed: \"the queue is not drained\" is unrelated",
+
+  // Two conditions that raise the same blocker again, with two rulings: a line each, with its own outcome and mark.
+  assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "CONDITION: R1-1: rehearse recovery before staging"], ["ops", "CONDITION: R1-1: test replay before production"]]],
+    (ci) => (ci.id === "R2-1" ? { action: "dismiss", reason: "staging is disposable" } : { action: "condition", reason: "kept" })), [
+    "- R1-1 [ops] No rollback for the queue -> accepted; answered: fix of round 1",
+    "- R2-1 [ops] (condition) R1-1: rehearse recovery before staging -> open when the run ended; arbiter: dismissed: staging is disposable",
+    "- R2-2 [ops] R1-1: test replay before production -> open when the run ended; arbiter: kept as a condition of approval",
   ]);
-  for (const line of loose.concat(carried("R1-1"))) assert.ok(!/R\d+-\d+/.test(line), line);
 
-  // The start of a long blocker stands for it: 60 characters.
-  const longFirst = `${"w".repeat(60)}tail of the description`;
-  const s2 = revisedRound(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["ops", longFirst]])]);
-  const ended = loop.submitAdjudication(reviewed(s2, [review("codex", "REQUEST_CHANGES", [["scope", "too wide"]])]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R2-1", source: "codex", category: "scope", description: "", action: "dismiss", reason: "follows from R1-1" }] });
-  assert.equal(/** @type {any} */ (loop.finalize(ended)).carry.split("\n")[1], `- [scope] too wide -> open when the run ended; arbiter: dismissed: follows from "${"w".repeat(60)}..."`);
-
-  // A condition the arbiter did not keep is carried as a condition.
-  const closing = reviewed(start({ maxRounds: 1 }), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback before step 2"]])]);
-  const dropped = /** @type {any} */ (loop.finalize(loop.submitAdjudication(closing, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "dismiss", reason: "not needed" }] })));
-  assert.equal(dropped.carry, "- [ops] (condition) add a rollback before step 2 -> open when the run ended; arbiter: dismissed: not needed");
+  // A description is cut at 600 characters, a settled reason or answer at 300, the arbiter's position on an open one at 400.
+  assert.equal(run([[["ops", "z".repeat(700)]], [["ops", "CONDITION: fine"]]])[0], `- R1-1 [ops] ${"z".repeat(600)}... -> accepted; answered: fix of round 1`);
+  assert.equal(run([[["ops", "CONDITION: add a rollback"]]], () => ({ action: "dismiss", reason: "r".repeat(500) }))[0],
+    `- R1-1 [ops] (condition) add a rollback -> open when the run ended; arbiter: dismissed: ${"r".repeat(400)}...`);
+  const dismissed = loop.submitAdjudication(reviewed(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "dismiss", reason: "r".repeat(500) }] });
+  const settled = loop.submitAdjudication(reviewed(loop.submitRevision(dismissed, "PLAN v2", "nothing"), [review("codex", "APPROVE")]), { verdict: "APPROVE", decisions: [] });
+  assert.equal(settled.status, "converged");
+  assert.equal(/** @type {any} */ (loop.finalize(settled)).carry, `- R1-1 [ops] no rollback -> dismissed: ${"r".repeat(300)}...`);
 });
 
 test("FU8: a reviewer's first answer is its round for new blockers, whatever the round number", () => {
@@ -572,70 +572,61 @@ test("FU8: a reviewer's first answer is its round for new blockers, whatever the
   assert.deepEqual([closing.voices, closing.first], [["codex"], ["codex"]]);
 });
 
-test("FU9: carry keeps a description whole, names a reopening by its first wording, and has one line per blocker", () => {
-  /** @param {[string, string][][]} rounds  the blockers of each round; the last round is the closing one */
-  const run = (rounds) => {
-    let s = start({ maxRounds: rounds.length });
-    for (const issues of rounds.slice(0, -1)) s = revisedRound(s, [review("codex", "REQUEST_CHANGES", issues)]);
-    const last = reviewed(s, [review("codex", "APPROVE", rounds[rounds.length - 1])]);
-    const decisions = last.results[0].criticalIssues.map((/** @type {any} */ ci) => ({ id: ci.id, source: "codex", category: ci.category, description: ci.description, action: "condition", reason: "kept" }));
-    return /** @type {any} */ (loop.finalize(loop.submitAdjudication(last, { verdict: "APPROVE", decisions }))).carry.split("\n");
-  };
-  // A description that starts with a hyphen or a colon is not a reopening: nothing is cut from it.
-  assert.deepEqual(run([[["ops", "--force is passed to the cleanup"], ["ops", ": is not escaped in the key"]], [["ops", "CONDITION: -1 must disable retention cleanup before rollout"]]]), [
-    "- [ops] --force is passed to the cleanup -> accepted; answered: fix of round 1",
-    "- [ops] : is not escaped in the key -> accepted; answered: fix of round 1",
-    "- [ops] -1 must disable retention cleanup before rollout -> kept as a condition of approval",
-  ]);
-  // After the id of a reopening, one separator goes and the wording stays.
-  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1: -1 must still disable the cleanup"]]])[0],
-    "- [ops] retention is off by one; raised again: -1 must still disable the cleanup -> kept as a condition of approval");
-  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1 - -1 must still disable the cleanup"]]])[0],
-    "- [ops] retention is off by one; raised again: -1 must still disable the cleanup -> kept as a condition of approval");
-  // Without a separator after the id the description is kept whole, with the id named.
-  assert.equal(run([[["ops", "retention is off by one"]], [["ops", "CONDITION: R1-1 -1 must still disable the cleanup"]]])[0],
-    "- [ops] retention is off by one; raised again: \"retention is off by one\" -1 must still disable the cleanup -> kept as a condition of approval");
+test("FU9: a follow-up run numbers its blockers after every id in the text it was given", () => {
+  /** @param {string} carry @returns {any} */
+  const followUp = (carry) => start({ maxRounds: 4, carry });
+  const first = (/** @type {any} */ s) => reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "new point"], ["ops", "R1-1: still not fixed"]])]);
 
-  // An id that names a reopening stands for the blocker in its first wording, also when the reopening gave the id alone.
-  assert.deepEqual(run([[["security", "first point"], ["security", "Tokens visible in logs"]], [["ops", "something new"], ["security", "R1-2"]], [["ops", "CONDITION: Verify the fix for R2-2 in staging before deployment"]]]), [
-    "- [security] first point -> accepted; answered: fix of round 1",
-    "- [ops] something new -> accepted; answered: fix of round 2",
-    "- [security] Tokens visible in logs; raised again -> accepted; answered: fix of round 2",
-    "- [ops] Verify the fix for \"Tokens visible in logs\" in staging before deployment -> kept as a condition of approval",
-  ]);
+  // No id in the text: the run numbers from round 1, and the state says nothing more.
+  const plain = followUp("- [ops] old point -> accepted");
+  assert.equal("idBase" in plain, false);
+  assert.deepEqual(first(plain).ledger.map((/** @type {any} */ e) => e.id), ["R1-1", "R1-2"]);
 
-  // Raised again twice, by the first id or through the reopening: still one line, with the last category and outcome.
-  const twice = "- [scope] No rollback for the queue; raised again: still open; raised again: test rollback before deployment -> kept as a condition of approval";
-  assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "R1-1: still open"]], [["scope", "CONDITION: R1-1: test rollback before deployment"]]]), [twice]);
-  assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "R1-1: still open"]], [["scope", "CONDITION: R2-1: test rollback before deployment"]]]), [twice]);
-
-  // Raised twice in the last round with two rulings: a line for each, both with the earlier wording.
-  const s2 = revisedRound(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["ops", "No rollback for the queue"]])]);
-  const last = reviewed(s2, [review("codex", "APPROVE", [["ops", "CONDITION: R1-1: rehearse recovery before staging"], ["ops", "CONDITION: R1-1: test replay before production"]])]);
-  const end = loop.submitAdjudication(last, { verdict: "APPROVE", decisions: [
-    { id: "R2-1", source: "codex", category: "ops", description: "", action: "dismiss", reason: "staging is disposable" },
-    { id: "R2-2", source: "codex", category: "ops", description: "", action: "condition", reason: "kept" },
+  // The carry of a run that ended in round 2: round 1 of the follow-up run gives out R3-x, the arbiter's own point too.
+  const given = "- R1-1 [ops] no rollback -> accepted; answered: fixed\n- R2-1 [ops] R1-1: still open -> open when the run ended; arbiter: accepted";
+  const s1 = first(followUp(given));
+  assert.equal(s1.idBase, "2");
+  assert.deepEqual(s1.ledger.map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R3-1", 1, null], ["R3-2", 1, null]]);
+  const adj = loop.submitAdjudication(s1, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R3-1", source: "codex", category: "ops", description: "", action: "accept" },
+    { id: "R3-2", source: "codex", category: "ops", description: "", action: "accept" },
+    { source: "claude", category: "scope", description: "my own point", action: "accept" },
   ] });
-  assert.deepEqual(/** @type {any} */ (loop.finalize(end)).carry.split("\n"), [
-    "- [ops] (condition) No rollback for the queue; raised again: rehearse recovery before staging -> open when the run ended; arbiter: dismissed: staging is disposable",
-    "- [ops] No rollback for the queue; raised again: test replay before production -> open when the run ended; arbiter: kept as a condition of approval",
-  ]);
+  assert.deepEqual(adj.ledger.map((/** @type {any} */ e) => e.id), ["R3-1", "R3-2", "R3-3"]);
+  // Round 2 gives out R4-x, and a line that starts with an id of this run raises that blocker again.
+  const s2 = reviewed(loop.submitRevision(adj, "PLAN v2", "fixed"), [review("codex", "REQUEST_CHANGES", [["ops", "R3-1: not fixed"], ["ops", "R2-1: this one too"]])]);
+  assert.deepEqual(s2.ledger.slice(3).map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R4-1", 2, "R3-1"], ["R4-2", 2, null]]);
+  // What it returns starts with what it was given, and its own lines keep their text.
+  const out = /** @type {any} */ (loop.finalize({ ...loop.submitAdjudication(s2, { verdict: "REQUEST_CHANGES", decisions: [] }), status: "unresolved" })).carry.split("\n");
+  assert.deepEqual(out.slice(0, 2), given.split("\n"));
+  assert.equal(out[3], "- R3-2 [ops] R1-1: still not fixed -> accepted; answered: fixed");
+  assert.equal(out[6], "- R4-2 [ops] R2-1: this one too -> open when the run ended; arbiter: no decision recorded");
 
-  // Parentheses that group several ids stay, in the carried line and in a carry that is given back with ids in it.
-  const grouped = run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"], ["ops", "Checksums verified"]], [["ops", "CONDITION: Require (R1-1 OR R1-2) AND R1-3 before cutover, see (R1-3)."]]]);
-  assert.equal(grouped[3], "- [ops] Require (\"Snapshot restored\" OR \"Replica promoted\") AND \"Checksums verified\" before cutover, see \"Checksums verified\". -> kept as a condition of approval");
-  assert.equal(start({ carry: "- [ops] Require (R1-1 OR R1-2) AND R1-3, see (R1-3) -> kept" }).carry, "- [ops] Require (an earlier point OR an earlier point) AND an earlier point, see an earlier point -> kept");
-  // A description that starts with a group of ids raises none of them again: it is an entry of its own, carried whole.
-  const lead = run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"], ["ops", "Checksums verified"]], [["ops", "CONDITION: (R1-1 OR R1-2) AND R1-3 must hold before cutover."]]]);
-  assert.deepEqual(lead.slice(0, 3).map((/** @type {string} */ l) => l.includes("raised again")), [false, false, false]);
-  assert.equal(lead[3], "- [ops] (\"Snapshot restored\" OR \"Replica promoted\") AND \"Checksums verified\" must hold before cutover. -> kept as a condition of approval");
-  // The same without parentheses does raise the first id again, as on master, and nothing of it is lost.
-  assert.equal(run([[["ops", "Snapshot restored"], ["ops", "Replica promoted"]], [["ops", "CONDITION: R1-1 OR R1-2 must hold before cutover."]]])[1],
-    "- [ops] Snapshot restored; raised again: \"Snapshot restored\" OR \"Replica promoted\" must hold before cutover. -> kept as a condition of approval");
+  // However an id is written in the text, no id of the follow-up run occurs in it.
+  for (const [text, base] of /** @type {[string, string][]} */ ([
+    ["see _R7-2_ and *R3-1*", "7"],
+    ["PR9-1 was merged; (R3-1 OR R8-2) must hold", "9"],
+    ["`R12-4`, [R5-1], \"R11-10\", R6-1.", "12"],
+    ["R4-x, R10- and R-3 are no ids; R2-1x is", "2"],
+    ["R007-1 and R8-0", "8"],
+    [`R${"9".repeat(30)}-1`, "9".repeat(30)],
+  ])) {
+    const s = first(followUp(`- [ops] ${text} -> accepted`));
+    assert.equal(s.idBase, base, text);
+    for (const e of s.ledger) assert.ok(!s.carry.includes(e.id), `${e.id} in ${text}`);
+  }
+  assert.equal(first(followUp(`R${"9".repeat(30)}-1`)).ledger[0].id, `R1${"0".repeat(30)}-1`);
+  // A text over the limit is read as it is kept: the lines that went do not count.
+  const many = Array.from({ length: 90 }, (_, n) => `- R${90 - n}-1 [ops] point ${"x".repeat(80)} -> accepted`);
+  const clipped = followUp(many.join("\n"));
+  const kept = clipped.carry.split("\n").length - 1;
+  assert.ok(clipped.carry.startsWith("(older entries are not shown)") && kept < 90);
+  assert.equal(clipped.idBase, String(kept));
 
-  // A wording is cut at 600 characters before its ids are replaced, so the quoted blockers never cost it its end.
-  const long = (/** @type {string} */ c) => `${c.repeat(70)} tail`;
-  const refs = run([[["ops", long("a")], ["ops", long("b")], ["ops", long("c")], ["ops", long("d")]], [["ops", `CONDITION: Verify the fixes for R1-1, R1-2, R1-3 and R1-4 in staging ${"x".repeat(330)} before disabling the legacy queue in production.`]]]);
-  assert.equal(refs[4], `- [ops] Verify the fixes for ${["a", "b", "c", "d"].map((c) => `"${c.repeat(60)}..."`).join(", ").replace(/, ("d+\.\.\.")$/, " and $1")} in staging ${"x".repeat(330)} before disabling the legacy queue in production. -> kept as a condition of approval`);
-  assert.equal(run([[["ops", "z".repeat(700)]], [["ops", "CONDITION: fine"]]])[0], `- [ops] ${"z".repeat(600)}... -> accepted; answered: fix of round 1`);
+  // Within a run a line that starts with an id of the run raises that blocker again, in brackets too, so the stall check sees it.
+  let s = start({ maxRounds: 5 });
+  for (const d of ["no rollback", "no drain"]) s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", d]])]);
+  const third = loop.submitAdjudication(reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "(R1-1 OR R2-1) must hold before cutover."]])]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R3-1", source: "codex", category: "ops", description: "", action: "accept" }] });
+  assert.equal(third.ledger[2].reopens, "R1-1");
+  assert.equal(loop.progress(third).stalled, false);
 });

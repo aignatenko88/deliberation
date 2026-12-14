@@ -89,10 +89,11 @@ Fan-out and single-provider:
   first verdict in a later round is not held to that rule, and its opinion carries
   `firstLook: true`: do not defer its blockers as late. A follow-up run has no such
   exception. The reply that ends a run
-  carries `carry`: its blockers with their outcome, as text. When you review a new version
-  of the same material, pass that text as `carry` on `init`: the run is then a follow-up,
-  whose reviewers check the earlier blockers first and follow the same rule for new ones
-  from round 1. Without it every run reviews from the start and finds new points.
+  carries `carry`: its blockers with their ids and outcome, as text. When you review a new
+  version of the same material, pass that text as `carry` on `init`: the run is then a
+  follow-up, whose reviewers check the earlier blockers first and follow the same rule for
+  new ones from round 1. Its ids continue after the ones in that text (`R6-1` in round 1
+  when the highest id there is `R5-2`). Without it every run reviews from the start and finds new points.
   A voice that cannot read the repo judges only the plan text and the `files` you pass.
   When it lacks material, its opinion carries `needs[]`: attach it by passing the whole
   file list again as `files` on `submit_revision`, or answer it in the revised plan.

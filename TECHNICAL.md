@@ -119,16 +119,17 @@ needs that one peer. An errored or unparsed review does not count as responding.
   round's shared text; this holds in a closing round too. A follow-up run has neither
   the mark nor the note.
 - **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
-  line per blocker, `- [category] description -> outcome`, without ids: a later run
-  numbers its own blockers. A blocker raised again is one line, `first wording; raised
-  again: later wording` (once for each time), with the category and the outcome of the
-  last time it was raised; when the last round to raise it did so more than once, each
-  of those is a line of its own, with its own outcome. A wording is cut at 600
-  characters. An id inside a description, a reason or an answer becomes the
-  quoted start of the blocker it names, in its first wording, or `an earlier point`
-  when it names none; the same goes for an id in the `carry` that
-  `init` is given. A blocker
-  still open when the run ended reads `open when the run ended; arbiter: ...`, with
+  line per blocker of this run, `- id [category] description -> outcome`. The
+  description is the blocker's text as the ledger holds it, with line breaks as
+  spaces and cut at 600 characters, and the text the run was given comes first, as
+  the run kept it: no id in either is removed or replaced. To keep ids apart, a
+  follow-up run numbers its rounds after the highest round number of anything shaped
+  like an id in the text it kept (`R`, digits, `-`, a digit, wherever that stands):
+  when the highest is `R5-2`, the blockers of its round 1 are `R6-1`, `R6-2`. Only
+  the id counts on; `round` in every reply stays the round of this run. A line that
+  starts with an id of an earlier run is therefore not recorded as raising a blocker
+  of this run again; it is a blocker of its own whose text names the earlier one. A
+  blocker still open when the run ended reads `open when the run ended; arbiter: ...`, with
   `(condition)` before a condition of the closing round that was not kept. The
   server puts it on the reply that ends the run when it is not empty. `init` takes that
   text back as `carry` (decision mode only; a value that is not text, or blank, starts a
