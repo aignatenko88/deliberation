@@ -212,3 +212,83 @@ test("RP-SV4: a BLOCKERS label ends a NOTES block, so its bullets stay blockers"
   assert.equal(r.criticalIssues[0].category, "correctness");
   assert.deepEqual(r.notes, ["minor wording"]);
 });
+
+test("RP-CX1: a list of allowed verdicts is not a vote", () => {
+  const echo = "VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT).";
+  for (const opts of [{ notes: true }, undefined]) {
+    assert.equal(parseReview(echo, opts).verdict, null);
+    assert.equal(parseReview(`VERDICT: REJECT\n${echo}`, opts).verdict, "REJECT");
+    assert.equal(parseReview("My verdict: APPROVE or request changes", opts).verdict, null);
+    assert.equal(parseReview("VERDICT: REQUEST_CHANGES (request changes)", opts).verdict, "REQUEST_CHANGES");
+  }
+});
+
+test("RP-CX2: a verdict quoted in inline code stays in the note", () => {
+  const note = "The old report said `VERDICT: APPROVE`.";
+  const text = `### Verdict\nREJECT\nNOTES:\n- ${note}`;
+  const r = parseReview(text, { notes: true });
+  assert.equal(r.verdict, "REJECT");
+  assert.deepEqual(r.notes, [note]);
+  assert.equal(parseReview(text).verdict, "REJECT");
+  assert.equal(parseReview("### Verdict\nREJECT\n``old `VERDICT: APPROVE` example``").verdict, "REJECT");
+  assert.equal(parseReview("### Verdict\nREJECT\nNOTES:\n* VERDICT: APPROVE", { notes: true }).verdict, "REJECT");
+  const need = parseReview("### Verdict\nREJECT\nNEEDS:\n- Report with VERDICT: APPROVE", { notes: true });
+  assert.equal(need.verdict, "REJECT");
+  assert.deepEqual(need.needs, ["Report with VERDICT: APPROVE"]);
+});
+
+test("RP-CX3: a bare token in NOTES or NEEDS cannot supply a verdict", () => {
+  for (const section of ["NOTES", "NEEDS"]) {
+    assert.equal(parseReview(`${section}:\n- Example output follows\nAPPROVE`, { notes: true }).verdict, null);
+    assert.equal(parseReview(`Some analysis\nAPPROVE\n${section}:\n- Example`, { notes: true }).verdict, null);
+  }
+});
+
+test("RP-CX4: an earlier aside cannot suppress a matching blocker", () => {
+  const r = parseReview("- See [security] Tokens are logged\n- [security] Tokens are logged\nVERDICT: APPROVE", { notes: true });
+  assert.equal(r.verdict, "APPROVE");
+  assert.deepEqual(r.criticalIssues, [{ category: "security", description: "Tokens are logged" }]);
+});
+
+test("RP-CX5: a bold condition continues a category-only bullet", () => {
+  const text = "VERDICT: APPROVE\n- **[ops]**\n  **CONDITION:** Back up before migration";
+  for (const opts of [{ notes: true }, undefined]) {
+    const r = parseReview(text, opts);
+    assert.equal(r.verdict, "APPROVE");
+    assert.deepEqual(r.criticalIssues, [{ category: "ops", description: "CONDITION: Back up before migration" }]);
+  }
+});
+
+test("RP-CX6: backticks around a verdict token preserve the vote", () => {
+  for (const opts of [{ notes: true }, undefined]) {
+    assert.equal(parseReview("Looks fine.\n\nVERDICT: `APPROVE`", opts).verdict, "APPROVE");
+    const r = parseReview("VERDICT: `REQUEST_CHANGES`\n- [ops] no rollback", opts);
+    assert.equal(r.verdict, "REQUEST_CHANGES");
+    assert.deepEqual(r.criticalIssues, [{ category: "ops", description: "no rollback" }]);
+    assert.equal(parseReview("**Verdict:** `REJECT`", opts).verdict, "REJECT");
+    assert.equal(parseReview("### Verdict\n`REJECT`", opts).verdict, "REJECT");
+    assert.equal(parseReview("### Verdict\n`REQUEST_CHANGES`", opts).verdict, "REQUEST_CHANGES");
+  }
+});
+
+test("RP-CX7: prose can mention another token after the vote, while lists of alternatives are ignored", () => {
+  for (const opts of [{ notes: true }, undefined]) {
+    const r = parseReview("VERDICT: REQUEST_CHANGES (would APPROVE after the fix)\n- [ops] no rollback", opts);
+    assert.equal(r.verdict, "REQUEST_CHANGES");
+    assert.deepEqual(r.criticalIssues, [{ category: "ops", description: "no rollback" }]);
+    assert.equal(parseReview("VERDICT: REJECT - do not APPROVE this", opts).verdict, "REJECT");
+    for (const separator of [" | ", "/", ", ", " or "]) {
+      assert.equal(parseReview(`VERDICT: APPROVE${separator}REJECT`, opts).verdict, null);
+    }
+    assert.equal(parseReview("VERDICT: APPROVE | REQUEST_CHANGES | REJECT\n\nVERDICT: REJECT", opts).verdict, "REJECT");
+  }
+});
+
+test("RP-CX8: a bold condition after the verdict replaces earlier blockers", () => {
+  const text = "- [security] tokens logged\nVERDICT: APPROVE\n- **[ops]**\n  **CONDITION:** Back up first";
+  const r = parseReview(text, { notes: true });
+  assert.equal(r.verdict, "APPROVE");
+  assert.deepEqual(r.criticalIssues, [{ category: "ops", description: "CONDITION: Back up first" }]);
+  // Without notes every bullet counts, as before.
+  assert.deepEqual(parseReview(text).criticalIssues.map((c) => c.category), ["security", "ops"]);
+});
