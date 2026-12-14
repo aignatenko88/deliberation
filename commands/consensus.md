@@ -197,7 +197,7 @@ re-implement any of that here.
    It is not a vote and replaces no round.
 
    Start ONE subagent on your own model. Never use another vendor's model for it: the
-   external reviewer is the only other model in a run, and it is called only by
+   external reviewers are the only other models in a run, and they are called only by
    `dispatch_peers`. Print `/consensus: pre-review started (a fresh reader; expect 15 to
    25 minutes for a diff of several hundred lines)`. Give the subagent:
    - the repository root and the path of the diff file, with the rule that it changes no
@@ -219,8 +219,10 @@ re-implement any of that here.
       it ran, with results; and what it did not check.
 
    When it reports, run each reproduction yourself before you act on it: the report is
-   a claim, not evidence. Fix the findings that hold, rerun the checks, and write the
-   diff file again for the new head. Drop the others with a one-line reason. Then put a
+   a claim, not evidence. Fix the findings that hold, rerun the checks, and write a
+   diff file for the new head. When the change is not yours to edit (the user asked only
+   for a review), fix nothing and list those findings as open. Drop the others with a
+   one-line reason. Then put a
    section "Found before this run" into the `prompt`, one line per finding with how it
    was settled, so the reviewer starts from them. Print:
    ```
@@ -295,7 +297,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
 
 2. **Commit the blind verdict BEFORE revealing the panel.** In a message of its OWN,
    BEFORE the message that calls `record_blind`, Claude writes its own verdict from the
-   returned `blindPrompt` only (it has not seen any reviewer output). When `blindPrompt`
+   returned `blindPrompt` only (it has not seen any panel output). When `blindPrompt`
    lists files under review, open and read each listed file first and judge them too. Use the strict
    shape so it is comparable to the panel:
    ```
