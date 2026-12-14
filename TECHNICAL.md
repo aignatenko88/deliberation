@@ -185,7 +185,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   the arbiter's own points; the five outcomes add up to `raised`, and so do the counts per
   reviewed round in `blockersPerRound`. `blind` has, per round,
   the arbiter's blind verdict (`blindVerdictOf`: the one verdict word on the first line of
-  the blind text that starts with "Verdict", else `null`) and the reviewer blockers
+  the blind text that starts with "Verdict", with or without emphasis marks around it,
+  else `null`) and the reviewer blockers
   accepted in that round. The report prints the evidence, and in decision mode the number
   of rounds in which the blind verdict was APPROVE and a reviewer blocker was then
   accepted. `consensus-step` returns `evidence` with the reply that ends a run, from

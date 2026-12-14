@@ -1355,7 +1355,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       results,
       round: Math.max(1, history.length || state.round),
     };
-    const { finalReport, confidence, evidence, carry } = /** @type {any} */ (loop.finalize(terminal));
+    const { finalReport, confidence, evidence, unmetNeeds = [], carry } = /** @type {any} */ (loop.finalize(terminal));
     const taken = loopStore.take(sid);
     const { id, persisted, errorCode } = taken
       ? persistConsensusStep(terminal, sid, confidence)
@@ -1366,6 +1366,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       ...(errorCode ? { persistError: errorCode } : {}),
       status: "unresolved", converged: false, confidence, evidence, finalReport, stopReason,
       ...(dropped.length ? { droppedProviders: dropped } : {}),
+      ...(unmetNeeds.length ? { unmetNeeds: unmetNeeds.map((/** @type {any} */ x) => ({ source: x.source, text: x.text })) } : {}),
       ...(carry ? { carry } : {}),
       spent: spentOf(state),
     };

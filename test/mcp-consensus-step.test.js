@@ -423,8 +423,23 @@ test("CS-CB4: the budget counts the reviewers' time and stops before the next fa
   assert.equal(out.status, "unresolved");
   assert.equal(out.confidence, "none");
   assert.deepEqual([out.evidence.rounds, out.evidence.approvals, out.evidence.blockers.raised], [2, 0, 2]);
+  assert.equal("unmetNeeds" in out, false);
   assert.equal(out.spent.rounds, 2);
   assert.ok(out.spent.reviewerMs >= 600002);
+});
+
+test("CS-CB4g: a run cut before a fan-out still lists the material the reviewer asked for", async (t) => {
+  const clock = movedClock(t);
+  const asks = peer("codex", () => { clock.add(600001); return "**Verdict**: REQUEST_CHANGES\n- [ops] needs work\nNEEDS:\n- db/schema.sql"; });
+  const srv = buildServer({ providers: [asks], getConfig: () => budget(600000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 630)).sessionId;
+  assert.equal((await runRound(srv, sid, 631)).status, "await_adjudication");
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 641);
+  const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 642);
+  assert.equal(out.stopReason, "budget-exhausted");
+  assert.deepEqual(out.unmetNeeds, [{ source: "codex", text: "db/schema.sql" }]);
+  assert.equal(out.evidence.unmetNeeds, 1);
+  assert.match(out.finalReport, /\*\*Not seen by the reviewer\*\* \(1\)/);
 });
 
 test("CS-CB4b: the time the host takes between two calls does not count toward the budget", async (t) => {
