@@ -433,7 +433,7 @@ async function runInit(argv, deps) {
   for (const k of plan.kept) out(`config: keeping your ${k}`);
   if (bedrock.explicit && !hasBedrockGpt(plan.next)) {
     out(`config: no GPT record could be added to ${configFile}, so nothing was written.`);
-    out('Add a model record with provider "bedrock" and a model such as global.openai.gpt-6.2-astra under a free id, then rerun init.');
+    out('Add a model record with provider "bedrock" and a model such as global.openai.gpt-6.3-astra under a free id, then rerun init.');
     printInstall(out, env, returning, root);
     return 1;
   }

@@ -65,6 +65,17 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  `init` calls no provider and returns `estimate`: what the run is likely to take and cost
+  on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
+  the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
+  same voices; the time figures are `null` until every voice has a matching earlier call, the cost
+  until a voice with a price has answered with input and output tokens. `dispatch_peers`
+  and the reply that ends the run return `spent`: wall time split into reviewer and host
+  time, and per voice and model its calls, tokens and price. A price needs the model under
+  `pricing` in the config (USD per million tokens) and calls that report input and output
+  tokens; otherwise the entry has no price, and `unpriced` gives the reason. Tell the
+  user the estimate before the first round and the totals at the end. Neither covers
+  your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question
   tied to the next action), with `bar` (what blocks it) and optionally `outOfScope`; the
   reviewers see this frame in every round and may block on the frame itself. Without
@@ -75,6 +86,17 @@ Fan-out and single-provider:
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.
+  Round 1 asks the reviewers for every blocker they can find; from round 2 they are asked
+  to raise a new one only on what changed since the previous round, or with the concrete
+  failure it causes, and to put other new points under notes. A voice that returns its
+  first verdict in a later round is not held to that rule, and its opinion carries
+  `firstLook: true`: do not defer its blockers as late. A follow-up run has no such
+  exception. The reply that ends a run
+  carries `carry`: its blockers with their ids and outcome, as text. When you review a new
+  version of the same material, pass that text as `carry` on `init`: the run is then a
+  follow-up, whose reviewers check the earlier blockers first and follow the same rule for
+  new ones from round 1. Its ids continue after the ones in that text (`R6-1` in round 1
+  when the highest id there is `R5-2`). Without it every run reviews from the start and finds new points.
   A voice that cannot read the repo judges only the plan text and the `files` you pass.
   When it lacks material, its opinion carries `needs[]`: attach it by passing the whole
   file list again as `files` on `submit_revision`, or answer it in the revised plan.
@@ -94,7 +116,7 @@ Fan-out and single-provider:
   after 2 consecutive failed rounds, so they are no longer dispatched or billed; print
   them once, and stop listing them as errored. It can also return a TERMINAL
   `status: "unresolved"` with `stopReason` `all-providers-circuit-broken` (every peer
-  dropped), `no-providers`, or `budget-exhausted` (`consensus.maxWallMs` spent) - report the reason and
+  dropped), `no-providers`, or `budget-exhausted` (the reviewers' time reached `consensus.maxWallMs`; your own time between rounds does not count) - report the reason and
   the `finalReport`, then stop; there is no session left to step.
   When the review is about files, pass the artifact and its sources on `init` as
   `files: [{ path }]` (up to 20, relative to `cwd`, which is then required; duplicates are

@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const { CODEX_EFFORTS, codexModel, codexEffort } = require("../../core/codex-shape.js");
 const { isSurface } = require("../../core/surface.js");
+const { PRICE_MAX } = require("../../core/run-cost.js");
 
 const EXPERT_KEYS = new Set([
   "architect", "plan-reviewer", "scope-analyst", "code-reviewer",
@@ -202,6 +203,7 @@ function validateConfig(raw, env = {}) {
   const { sessions, warnings: sessionsWarnings } = resolveSessions(raw.sessions);
   const { debug, warnings: debugWarnings } = resolveDebug(raw.debug);
   const { dashboard, warnings: dashboardWarnings } = resolveDashboard(raw.dashboard);
+  const { pricing, warnings: pricingWarnings } = resolvePricing(raw.pricing);
   const surfaceWarnings = raw.surface === undefined || isSurface(raw.surface) ? [] : [`surface must be "all" or "consensus" (got ${JSON.stringify(raw.surface)}); ignored`];
 
   return {
@@ -218,12 +220,50 @@ function validateConfig(raw, env = {}) {
       sessions,
       debug,
       dashboard,
-      // Defaults-, sessions-, debug-, dashboard-, and models-validation warnings ride the same
+      pricing,
+      // Defaults-, sessions-, debug-, dashboard-, pricing- and models-validation warnings ride the same
       // consensusWarnings channel the bridge already surfaces, so a dropped/degraded
       // value is visible, not silent.
-      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings],
+      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...pricingWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings],
     },
   };
+}
+
+// Resolve the optional `pricing` map: model id -> USD per million tokens. Soft-degrade like
+// resolveSessions: an entry the schema would reject is dropped with a warning, and that
+// model is then reported in tokens only.
+// @param {*} raw  the raw pricing block (untrusted)
+// @returns {{pricing:Object<string,{inputPerMTok:number, outputPerMTok:number, cachedInputPerMTok?:number}>, warnings:string[]}}
+function resolvePricing(raw) {
+  const warnings = [];
+  const out = {};
+  if (raw === undefined) return { pricing: out, warnings };
+  if (!isObject(raw)) {
+    warnings.push(`pricing must be an object (got ${JSON.stringify(raw)}); no prices set`);
+    return { pricing: out, warnings };
+  }
+  const price = (v) => Number.isFinite(v) && v >= 0 && v <= PRICE_MAX;
+  const FIELDS = ["inputPerMTok", "outputPerMTok", "cachedInputPerMTok"];
+  for (const [model, p] of Object.entries(raw)) {
+    if (!isObject(p) || !price(p.inputPerMTok) || !price(p.outputPerMTok)) {
+      warnings.push(`pricing["${model}"] needs inputPerMTok and outputPerMTok as numbers from 0 to ${PRICE_MAX}; entry dropped`);
+      continue;
+    }
+    if (p.cachedInputPerMTok !== undefined && !price(p.cachedInputPerMTok)) {
+      warnings.push(`pricing["${model}"].cachedInputPerMTok must be a number from 0 to ${PRICE_MAX} (got ${JSON.stringify(p.cachedInputPerMTok)}); entry dropped`);
+      continue;
+    }
+    const unknown = Object.keys(p).filter((k) => !FIELDS.includes(k));
+    if (unknown.length) {
+      warnings.push(`pricing["${model}"] has unknown field(s) ${unknown.join(", ")}; entry dropped`);
+      continue;
+    }
+    const entry = { inputPerMTok: p.inputPerMTok, outputPerMTok: p.outputPerMTok };
+    if (p.cachedInputPerMTok !== undefined) entry.cachedInputPerMTok = p.cachedInputPerMTok;
+    // defineProperty: a plain assignment to the key "__proto__" would set the prototype.
+    Object.defineProperty(out, model, { value: entry, enumerable: true, writable: true, configurable: true });
+  }
+  return { pricing: out, warnings };
 }
 
 // Resolve the optional `debug` block (opt-in debug log; default OFF). Soft-degrade
@@ -761,6 +801,7 @@ function makeConfigReader(filePath, env = process.env) {
             version: 1,
             providers: {},
             openrouter: validateConfig({}, env).resolved.openrouter,
+            pricing: {},
             consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: true, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR },
             orientation: resolveOrientation(undefined),
             sessions: { persist: false, maxRecords: DEFAULT_SESSIONS_MAX_RECORDS, maxAgeDays: DEFAULT_SESSIONS_MAX_AGE_DAYS, captureText: false },

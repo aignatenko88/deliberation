@@ -106,7 +106,7 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 
 | Reviewer | Claude picks it when |
 | --- | --- |
-| `gpt-6.2-astra` | The work is complex or risky |
+| `gpt-6.3-astra` | The work is complex or risky |
 | `gpt-6.2-sol` | The work is routine |
 | Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
 
@@ -143,6 +143,7 @@ Costs measured on a five-line plan (2026-12-09) and on six review rounds of real
 - About 70% of the cost of those rounds was thinking. Gemini 4 Neon thinks at level `high` unless told otherwise. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
 - A run on the five-line plan took three to five minutes.
 - Each figure comes from one run. A longer plan, attached files or more rounds cost more.
+- `/consensus` reports the reviewers' side of every run: an estimate of time and cost before the first round, from the earlier calls of the same reviewers, and the time and tokens spent at the end. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
 
 What leaves your machine:
 
@@ -616,7 +617,7 @@ Full setup and configuration reference lives in **[SETUP.md](SETUP.md)**. It cov
 
 - **Expert modes** - advisory (`read-only`) vs implementation (`workspace-write`), chosen automatically from your request
 - **Config file** - location (`~/.config/deliberation/config.json`), the `DELIBERATION_CONFIG` override, and hot-reload
-- **The config sections** - `providers`, `models`, `routing`, `consensus`, `sessions`, `debug`, `orientation`, `dashboard` - with a minimal example
+- **The config sections** - `providers`, `models`, `routing`, `consensus`, `pricing`, `sessions`, `debug`, `orientation`, `dashboard` - with a minimal example
 - **OpenRouter models** - declaring records, `askAll` / `consensus` eligibility, fan-out, `reasoningEffort`, and arbiter selection; `consensus` also configures the round cap (`maxRounds`) and wall-time budget (`maxWallMs`, default 30 min)
 - **GPT model and effort** - `providers.codex.model` and `providers.codex.reasoningEffort` pin what `codex exec` runs, winning over `~/.codex/config.toml`
 - **More GPT voices** - a `models` record with `provider: "codex"` is one more GPT voice on the same Codex login, on its own model and effort (`codex:<id>` in the panel). `init` and `/deliberation:setup` write a two-voice GPT panel when they find a logged-in `codex`

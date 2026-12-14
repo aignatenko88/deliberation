@@ -251,6 +251,9 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   const review = Array.isArray(blindFiles) && !walker && !callerFiles ? blindFiles : [];
   const fileBlindNote = req.fileBlindNote;
   if (fileBlindNote !== undefined) { req = { ...req }; delete req.fileBlindNote; }
+  const voiceNote = req.voiceNotes && Object.prototype.hasOwnProperty.call(req.voiceNotes, provider.name) ? req.voiceNotes[provider.name] : "";
+  if (req.voiceNotes !== undefined) { req = { ...req }; delete req.voiceNotes; }
+  if (typeof voiceNote === "string" && voiceNote) req = { ...req, prompt: `${voiceNote}\n\n${req.prompt}` };
   // Prepended so the prompt's closing verdict-format instruction stays last.
   if (!walker && typeof fileBlindNote === "string" && fileBlindNote) req = { ...req, prompt: `${fileBlindNote}\n\n${req.prompt}` };
   if (walker && Array.isArray(blindFiles) && blindFiles.length) req = { ...req, prompt: `${loop.reviewFilesNote(blindFiles.map((b) => b.path), false)}\n\n${req.prompt}` };
@@ -372,6 +375,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   // call_end. A retry below calls this again, getting its own callId pair - the
   // same per-attempt granularity as logProviderResult's own retry logging.
   const attempt = async () => {
+    const attemptStarted = Date.now();
     const attemptReq=fitToHostBudget({ ...req, files: req.files ? req.files.map((f) => ({ ...f })) : undefined }, capStartedAt);
     const ceiling = trace && trace.journal ? ceilingOf(attemptReq, deadlineOrigin, req) : {};
     const granted=Math.min(attemptReq.timeoutMs??Infinity,attemptReq.deadlineAt===undefined?Infinity:attemptReq.deadlineAt-Date.now(),attemptReq.hostBudgetRemainingMs??Infinity);
@@ -387,7 +391,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
       // `unknown` matches askAll's existing allSettled-rejection fallback vocabulary.
       res = {
         provider: provider.name, model: "unknown", isError: true, errorKind: "unknown",
-        retryable: false, message: String((e && /** @type {any} */ (e).message) || e), ms: Date.now() - started,
+        retryable: false, message: String((e && /** @type {any} */ (e).message) || e), ms: Date.now() - attemptStarted,
       };
     }
     res={...res,provenance:{...req.provenance,callId,attemptId:require('node:crypto').randomUUID()}};
@@ -419,12 +423,14 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
       const retryRemaining=remainingHostBudgetMs(capStartedAt);
       if (!req.signal?.aborted && (req.deadlineAt===undefined||req.deadlineAt>Date.now()) && (retryRemaining===null||retryRemaining>HOST_BUDGET_MIN_MS)) {
         logProviderResult(logger, tool, r);
-        r = await attempt();
+        const first = r;
+        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) } };
       }
     }
   }
   logProviderResult(logger, tool, r);
-  if (useCache) cache.set(provider.name, req, r);
+  // A replay made no attempt, so the failed first attempt is not part of what the cache keeps.
+  if (useCache) { const { retried, ...settled } = /** @type {any} */ (r); cache.set(provider.name, req, settled); }
   return r;
 }
 
@@ -735,8 +741,7 @@ async function runToConvergence(providers, req, opts = {}) {
   // failure-isolated. Return a structured error with whatever we have so far.
   try {
     while (state.status !== "converged" && state.status !== "unresolved") {
-      // Budget gates STARTING a round; it never interrupts the in-flight fan-out
-      // below, so a legitimately slow peer answer is always collected in full.
+      // Budget gates STARTING a round. It is also the deadline of the fan-out below (deadlineAt).
       if (maxWallMs !== null && now() - startedAt >= maxWallMs) { stopReason = "budget-exhausted"; break; }
       // Same gate for the HOST's cap: once it is spent, every further leg would only get
       // the 1s floor - a guaranteed failure that still costs the margin. Stop instead.

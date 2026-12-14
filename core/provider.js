@@ -219,13 +219,17 @@ const BRACKET_CAT_RE = /\[\s*([A-Za-z_]+)\s*\]/g; // /g: consumed ONLY via match
 // Verdict-line shapes (all anchored / bounded - no backtracking):
 const SENTINEL_RE = /^[#>*_`\s]*verdict\s*[:=]\s*[*_`\s]*(APPROVE|REJECT|REQUEST[_\s]CHANGES)\b/i;
 const VERDICT_WORD_RE = /^[#>*_`\s]*verdict[*_`:\s]*$/i;   // a "Verdict" heading line, nothing else
+const VERDICT_LEAD_RE = /^[#*_\s]*(?:(?:my|final)\s+[*_\s]*)?verdict\b/i;
+const VERDICT_TOKEN_RE = /\b(?:APPROVE|REJECT|REQUEST[_\s]CHANGES)\b/gi;
+const ALTERNATIVE_SEPARATOR_RE = /^[\s*`~]*(?:[|/]|,(?:\s*or)?|\bor\b)[\s*`~]*$/i;
 const TOKEN_LINE_RE = /^(APPROVE|REJECT|REQUEST[_\s]CHANGES)$/i; // a whole line that IS just the token
-const MD_EMPHASIS = /[*_`~]/g;                             // emphasis chars to strip when isolating a token
+const MD_EMPHASIS = /[*`~]|(?<![a-z])_|_(?![a-z])/gi;     // preserve the underscore in REQUEST_CHANGES
 const FENCE_RE = /^\s*(```|~~~)/;                          // fenced code-block delimiter
 const ARTIFACT_RE = /^[*_`~\s:.\-]*$/;                     // empty or only markdown/punct
 const STRIP_LEAD = /^[*_`~\s:.\-]+/;                       // leading noise to trim off a description
 const STRIP_TRAIL = /[*_`~\s]+$/;                          // trailing emphasis to trim
 const HEADING_RE = /^#{1,6}\s/;
+const BOLD_CONDITION_RE = /^\*\*(CONDITION:)\*\*/i;
 /**
  * Normalize a verdict token: "REQUEST CHANGES" -> "REQUEST_CHANGES", upper-cased.
  * @param {string} tok
@@ -233,13 +237,38 @@ const HEADING_RE = /^#{1,6}\s/;
  */
 function normVerdict(tok) { return /** @type {any} */ (tok.replace(/\s+/g, "_").toUpperCase()); }
 
+/** @param {string} ln */
+function verdictLine(ln) {
+  // Mask quoted verdict statements, but keep backticks used to style a token.
+  let line = "", end = 0;
+  let open = null;
+  for (const ticks of ln.matchAll(/`+/g)) {
+    if (!open) { open = ticks; continue; }
+    if (ticks[0] !== open[0]) continue;
+    if (VERDICT_RE.test(ln.slice(open.index + open[0].length, ticks.index))) {
+      line += ln.slice(end, open.index) + " code ";
+      end = ticks.index + ticks[0].length;
+    }
+    open = null;
+  }
+  line += ln.slice(end);
+  // Ignore templates listing alternatives. Later prose can mention another token.
+  if (/\bverdict\b.*\bverdict\b/i.test(line)) return "...";
+  let previousEnd = -1;
+  for (const token of line.matchAll(VERDICT_TOKEN_RE)) {
+    if (previousEnd >= 0 && ALTERNATIVE_SEPARATOR_RE.test(line.slice(previousEnd, token.index))) return "...";
+    previousEnd = token.index + token[0].length;
+  }
+  return line;
+}
+
 /**
  * Parse a consensus REVIEW reply into a verdict + categorized critical issues.
  * Best-effort and NEVER throws. Line-based (no regex backtracking on large input).
  *
- * - verdict: the FIRST line whose `verdict` keyword is immediately followed by a
- *   bounded APPROVE/REJECT/REQUEST_CHANGES token wins (the reviewer's own verdict;
- *   later quoted/template mentions are ignored). No adjacent token -> null.
+ * - verdict: from the `VERDICT:` lines, the strictest unquoted one (see sentinelVerdict);
+ *   without one, the FIRST line whose `verdict` keyword is immediately followed by a
+ *   bounded APPROVE/REJECT/REQUEST_CHANGES token. No adjacent token -> null.
  * - criticalIssues: taken only from bullet/bracket lines; among multiple `[tag]`
  *   brackets the FIRST that is a known category wins (so `- [P0] [security] ...`
  *   categorizes as security), else the first bracket degrades to `ambiguity`. A
@@ -247,8 +276,8 @@ function normVerdict(tok) { return /** @type {any} */ (tok.replace(/\s+/g, "_").
  *   convergence).
  *
  * With `opts.notes`, the lines under a `NOTES:` line are returned as `notes` and the lines
- * under a `NEEDS:` line as `needs`; neither is read as a critical issue. Critical issues are
- * then the list after the last `VERDICT:` line (see blockersOf).
+ * under a `NEEDS:` line as `needs`; neither supplies a verdict or critical issue. Critical issues
+ * are then the list after the last `VERDICT:` line (see blockersOf).
  *
  * This drives the consensus loop's convergence rule.
  * @param {string} text
@@ -265,15 +294,16 @@ function parseReview(text, opts) {
     if (FENCE_RE.test(ln)) { inFence = !inFence; continue; }
     if (!inFence) lines.push(ln);
   }
-  if (!(opts && opts.notes)) return { verdict: resolveVerdict(lines), criticalIssues: resolveIssues(lines) };
-  const { body, notes, needs } = splitSections(lines);
-  const verdict = resolveVerdict(lines);
-  const { issues, asides } = blockersOf(body, verdict);
+  const { body, verdictLines, last, notes, needs } = splitSections(lines);
+  const verdict = resolveVerdict(verdictLines);
+  if (!opts?.notes) return { verdict, criticalIssues: resolveIssues(lines) };
+  const { issues, asides } = blockersOf(body, verdict, last);
   return { verdict, criticalIssues: issues, notes: notes.concat(asides).slice(0, MAX_NOTES), needs };
 }
 
 const NOTES_RE = /^[#>*_`\s]*notes\s*:?[*_`\s]*$/i;       // a line that is only the NOTES heading
 const NEEDS_RE = /^[#>*_`\s]*needs\s*:?[*_`\s]*$/i;       // a line that is only the NEEDS heading
+const BLOCKERS_HEAD_RE = /^[#>*_`\s]*(?:blockers?|blocking(?:\s+issues)?|critical\s+issues|must[-\s]fix)\s*:?[*_`\s]*$/i;
 const NOTE_BULLET_RE = /^(?:[-*+•]|\d+[.)])\s+/;
 const MAX_NOTES = 20;
 const MAX_NOTE_CHARS = 500;
@@ -296,7 +326,7 @@ const CONDITION_TEXT_RE = /^CONDITION\s*[:\-]/i;
 const replacesEarlier = (trimmed, borrowed, description) =>
   !borrowed && (!NUMBERED_RE.test(trimmed) || LEAD_TAG_RE.test(trimmed) || CONDITION_TEXT_RE.test(description));
 /** @param {string} trimmed  a line in any form the verdict is read from */
-const verdictLine = (trimmed) => SENTINEL_RE.test(trimmed) || VERDICT_WORD_RE.test(trimmed) || VERDICT_RE.test(trimmed);
+const isVerdictLine = (trimmed) => SENTINEL_RE.test(trimmed) || VERDICT_WORD_RE.test(trimmed) || VERDICT_RE.test(trimmed);
 
 /**
  * The tag a bullet is filed under and the text after it: the first bracket that is a known
@@ -320,22 +350,37 @@ function tagOf(trimmed) {
 
 /**
  * Split a reply into the lines that may carry blockers, its NOTES block and its NEEDS block.
- * A block runs from its heading line to the next verdict line or heading, so a bullet under
+ * A block runs from its heading line to the next verdict line, heading or blockers label, so a bullet under
  * it is never read as a blocker, whatever brackets it holds.
  * @param {string[]} lines
- * @returns {{body:string[], notes:string[], needs:string[]}}
+ * @returns {{body:string[], verdictLines:string[], last:number, notes:string[], needs:string[]}}
  */
 function splitSections(lines) {
   /** @type {string[]} */ const body = [];
+  /** @type {string[]} */ const verdictLines = [];
   /** @type {string[]} */ const notes = [];
   /** @type {string[]} */ const needs = [];
   /** @type {("notes"|"needs"|null)} */ let section = null;
+  let last = -1;
   for (const ln of lines) {
     const t = ln.trim();
-    if (NOTES_RE.test(t)) { section = "notes"; continue; }
-    if (NEEDS_RE.test(t)) { section = "needs"; continue; }
-    if (section && (SENTINEL_RE.test(t) || VERDICT_WORD_RE.test(t) || VERDICT_RE.test(t) || HEADING_RE.test(t))) section = null;
-    if (!section) { body.push(ln); continue; }
+    if (NOTES_RE.test(t) || NEEDS_RE.test(t)) {
+      section = NOTES_RE.test(t) ? "notes" : "needs";
+      verdictLines.push(t); // keep a mid-reply token from becoming the last line
+      continue;
+    }
+    const v = verdictLine(t);
+    const sentinel = SENTINEL_RE.test(v);
+    if (section) {
+      const verdict = !NOTE_BULLET_RE.test(t) && VERDICT_LEAD_RE.test(v) && (sentinel || VERDICT_WORD_RE.test(v) || VERDICT_RE.test(v));
+      if (verdict || HEADING_RE.test(t) || BLOCKERS_HEAD_RE.test(t)) section = null;
+    }
+    if (!section) {
+      if (sentinel) last = body.length;
+      body.push(ln);
+      verdictLines.push(v);
+      continue;
+    }
     const into = section === "notes" ? notes : needs;
     const [max, maxChars] = section === "notes" ? [MAX_NOTES, MAX_NOTE_CHARS] : [MAX_NEEDS, MAX_NEED_CHARS];
     if (!t || into.length >= max) continue;
@@ -343,7 +388,7 @@ function splitSections(lines) {
     if (!item || ARTIFACT_RE.test(item)) continue;
     into.push(item.length <= maxChars ? item : `${item.slice(0, maxChars)}...`);
   }
-  return { body, notes, needs };
+  return { body, verdictLines, last, notes, needs };
 }
 
 /**
@@ -359,11 +404,10 @@ function splitSections(lines) {
  * A reply with no VERDICT line keeps every bullet.
  * @param {string[]} body  the reply without its NOTES and NEEDS blocks
  * @param {ParsedReview["verdict"]} verdict
+ * @param {number} last  index of the last verdict sentinel in body, or -1
  * @returns {{issues:ReviewCriticalIssue[], asides:string[]}}
  */
-function blockersOf(body, verdict) {
-  let last = -1;
-  for (let i = 0; i < body.length; i++) if (SENTINEL_RE.test(body[i].trim())) last = i;
+function blockersOf(body, verdict, last) {
   if (last < 0) return { issues: resolveIssues(body), asides: [] };
   let replaces = false;
   const after = resolveIssues(body.slice(last + 1), undefined, undefined, (...bullet) => { replaces = replaces || replacesEarlier(...bullet); });
@@ -371,6 +415,28 @@ function blockersOf(body, verdict) {
   if (verdict !== "APPROVE") return { issues: resolveIssues(body), asides: [] };
   /** @type {string[]} */ const asides = [];
   return { issues: resolveIssues(body, asides, last + 1), asides };
+}
+
+const STRICTNESS = { APPROVE: 0, REQUEST_CHANGES: 1, REJECT: 2 };
+const QUOTED_RE = /^\s*>/;
+
+/**
+ * The verdict of the `VERDICT:` lines. A quoted line (`> VERDICT: ...`) counts only when no
+ * unquoted one exists, and lines that disagree read as the strictest, so a prose line such as
+ * "Verdict: approve only after X" can never turn a later REJECT into an approval.
+ * @param {string[]} lines
+ * @returns {ParsedReview["verdict"]}
+ */
+function sentinelVerdict(lines) {
+  /** @type {{v: Exclude<ParsedReview["verdict"], null>, quoted: boolean}[]} */
+  const found = [];
+  for (const ln of lines) {
+    const m = ln.match(SENTINEL_RE);
+    if (m) found.push({ v: normVerdict(m[1]), quoted: QUOTED_RE.test(ln) });
+  }
+  const own = found.some((f) => !f.quoted) ? found.filter((f) => !f.quoted) : found;
+  if (!own.length) return null;
+  return own.reduce((a, f) => (STRICTNESS[f.v] > STRICTNESS[a.v] ? f : a)).v;
 }
 
 /**
@@ -381,7 +447,8 @@ function blockersOf(body, verdict) {
  */
 function resolveVerdict(lines) {
   // a) explicit machine-readable sentinel: `VERDICT: APPROVE`
-  for (const ln of lines) { const m = ln.match(SENTINEL_RE); if (m) return normVerdict(m[1]); }
+  const sentinel = sentinelVerdict(lines);
+  if (sentinel) return sentinel;
   // b) keyword + token on the same line (legacy shape; the reviewer's own verdict)
   for (const ln of lines) { const m = ln.match(VERDICT_RE); if (m) return normVerdict(m[1]); }
   // c) heading-split: a "Verdict" heading line, then a bare token within the next 3 non-empty lines
@@ -438,7 +505,7 @@ function resolveIssues(lines, asides, asideEnd = lines.length, onIssue) {
     if (!description) {
       for (let j = i + 1; j < lines.length; j++) {
         if (asides && at < asideEnd && j >= asideEnd) break; // a line that can be a note takes no text from past its range
-        const nt = lines[j].trim();
+        const nt = lines[j].trim().replace(BOLD_CONDITION_RE, "$1");
         if (!nt) break;                                  // blank -> stop
         // A numbered line is the description of the category-only line above it, unless it leads with its own
         // category and has text. One with a tag and no text after it ("1. [ops]", "1. CONDITION: [ops]") is both:
@@ -451,9 +518,9 @@ function resolveIssues(lines, asides, asideEnd = lines.length, onIssue) {
         // its own, the line above keeps it as its description, so the reply still blocks.
         const noteOnly = !!asides && j < asideEnd && !LEAD_CAT_RE.test(nt);
         const ownIssue = !!own && !tagsOnly && !noteOnly
-          && (own.known || LEAD_TAG_RE.test(nt) || CONDITION_TEXT_RE.test(own.description) || verdictLine(trimmed));
+          && (own.known || LEAD_TAG_RE.test(nt) || CONDITION_TEXT_RE.test(own.description) || isVerdictLine(trimmed));
         if ((BULLET_RE.test(nt) && !(numbered && !ownIssue)) || HEADING_RE.test(nt)) break;  // next bullet/heading -> stop
-        if (verdictLine(nt)) break;                      // verdict line -> stop
+        if (isVerdictLine(nt)) break;                    // verdict line -> stop
         description = nt.replace(STRIP_LEAD, "").replace(STRIP_TRAIL, "").trim();
         borrowed = numbered;
         if (!tagsOnly) i = j;                            // the line is used up: it is not a bullet of its own

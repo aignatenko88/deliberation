@@ -122,7 +122,7 @@ Minimal example:
   "version": 1,
   "providers": {
     "defaults": { "timeout": 600000 },
-    "codex":  { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high" },
+    "codex":  { "enabled": true, "model": "gpt-6.3-astra", "reasoningEffort": "high" },
     "gemini": { "enabled": true, "transport": "auto", "apiModel": "gemini-flash-latest", "model": "auto-gemini-3" },
     "grok":   { "enabled": true, "apiKeyEnv": "XAI_API_KEY", "model": "grok-4.6", "reasoningEffort": "high" },
     "openrouter": {
@@ -297,7 +297,7 @@ demo on them:
     "codex": { "enabled": false }
   },
   "models": {
-    "astra": { "provider": "bedrock", "model": "global.openai.gpt-6.2-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true },
+    "astra": { "provider": "bedrock", "model": "global.openai.gpt-6.3-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true },
     "sol": { "provider": "bedrock", "model": "global.openai.gpt-6.2-sol", "reasoningEffort": "high", "consensusReasoningEffort": "high", "maxTokens": 32768, "askAll": true, "consensus": true }
   }
 }
@@ -311,9 +311,10 @@ demo on them:
   installed and only lacks a login keeps the call and starts its device login.
 - **Advisory only.** A Bedrock voice sees the prompt and the attached files. It does not
   read the repository on its own as `codex exec` does, so attach the files a review is about.
-- **Model IDs.** On this endpoint GPT-6.2 runs only through cross-Region inference profiles.
-  `global.openai.gpt-6.2-*` may process a request in any Region worldwide.
-  `us.openai.gpt-6.2-*` keeps it inside the US geography and answers only on an endpoint
+- **Model IDs.** Both records name cross-Region inference profiles; on this endpoint GPT-6.2
+  runs only through them.
+  `global.openai.gpt-*` may process a request in any Region worldwide.
+  `us.openai.gpt-*` keeps it inside the US geography and answers only on an endpoint
   in a US or Canada Region; change the two `model` values and `region` when the data must
   stay there.
 - **Effort.** `low`, `medium`, `high`, `xhigh` or `max`. `none` omits the field, so the model
@@ -525,11 +526,13 @@ falling back. A malformed value is ignored with one stderr warning at startup. T
 startup; reasoning effort can also be overridden per call or tuned for debates via `consensusReasoningEffort`.
 
 ```json
-"codex": { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high" }
+"codex": { "enabled": true, "model": "gpt-6.3-astra", "reasoningEffort": "high" }
 ```
 
 Pin both. An unpinned call runs the CLI's own default model at that model's default effort,
 which `codex` sets to `low` for its current models, and both change when the CLI updates.
+`gpt-6.3-astra` is in the Codex CLI's model catalog from version 0.177.3 (`codex debug models`
+lists the ids your login offers); update an older CLI with `codex update`.
 
 ### More GPT voices on one Codex login
 
@@ -540,7 +543,7 @@ A model record with `provider: "codex"` is one more GPT voice. It runs through t
 ```json
 {
   "providers": {
-    "codex": { "enabled": true, "model": "gpt-6.2-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high" }
+    "codex": { "enabled": true, "model": "gpt-6.3-astra", "reasoningEffort": "high", "consensusReasoningEffort": "high" }
   },
   "models": {
     "sol": { "provider": "codex", "model": "gpt-6.2-sol", "reasoningEffort": "high", "consensusReasoningEffort": "high", "askAll": true, "consensus": true }
@@ -549,7 +552,7 @@ A model record with `provider: "codex"` is one more GPT voice. It runs through t
 ```
 
 This is the panel that `init`, `/deliberation:setup` and `config/config.default.json` write:
-the built-in voice `codex` on `gpt-6.2-astra` and the record `codex:sol` on `gpt-6.2-sol`.
+the built-in voice `codex` on `gpt-6.3-astra` and the record `codex:sol` on `gpt-6.2-sol`.
 All three turn Gemini, Grok and OpenRouter off, so a key or a CLI login that happens to be on
 the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to seat one.
 
@@ -705,10 +708,28 @@ a shorthand string (`"auto"` / `"host"` / `"codex"` / `"gemini"` / `"grok"`) or
 anchoring - concrete-arbiter / non-host mode only. `consensus.maxRounds` (integer, default
 `5`, clamped to `50`) caps the multi-round convergence loop used by the `consensus` /
 `consensus-step` tools (a per-call `maxRounds` overrides it). `consensus.maxWallMs` (integer
-ms, default `1800000` = 30 min) sets a global wall-time budget for the server-side
-provider-arbiter loop (`consensus` tool only); when spent, the loop stops before the next
-round and returns UNRESOLVED with `stopReason: "budget-exhausted"` - it never aborts an
-in-flight call. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
+ms, default `1800000` = 30 min) sets the time budget of a loop; when spent, the loop stops
+before the next round and returns UNRESOLVED with `stopReason: "budget-exhausted"`. A call
+still running when the budget ends is cut and reported as a timeout. The `consensus` tool
+counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
+reviewers take, not the time Claude spends between rounds. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
+
+`/consensus` prints what a run is likely to take before the first round, and what it took
+at the end: wall time split into reviewer time and Claude's own time, and tokens per
+reviewer. The estimate comes from the earlier calls of the same reviewers, so the first
+run after a restart has none unless the debug log is on (`debug.enabled`). To get a price
+as well, add the model's list price under `pricing`, in USD per million tokens:
+
+```json
+"pricing": {
+  "gemini-4-neon": { "inputPerMTok": 3.00, "outputPerMTok": 15.00 }
+}
+```
+
+Use the model id that the run reports for the reviewer, and take the prices from the
+provider's pricing page: Deliberation ships none and looks none up. GPT through the Codex
+CLI reports one token total, so it is listed in tokens even with a price. Claude's own
+tokens are not counted; see [TECHNICAL.md - pricing](TECHNICAL.md#pricing).
 
 For the full schema, the `$schema` / VS Code validation story, apiBase override matrix
 (vLLM, HuggingFace; Ollama and LM Studio use their own blocks, see

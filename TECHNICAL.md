@@ -96,7 +96,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
   (`effectiveVerdict`), whatever the arbiter decides about that blocker.
-- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`).
+- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`;
+  in a follow-up run the round part counts on, see Follow-up runs).
   `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
   that is not a blocker of the round. `submitRevision` records the change that answers each
@@ -105,6 +106,51 @@ needs that one peer. An errored or unparsed review does not count as responding.
   first, then dropped behind a count line), and the peer is asked to check its own earlier
   blockers before raising new ones. A line that starts with an earlier id is recorded as
   raising that blocker again.
+- **Round 1 collects, later rounds check.** The peer prompt of round 1 asks for every
+  blocker the reviewer can find and says what follows. From round 2 it asks for a new
+  blocker only when the point concerns something that changed since the previous round,
+  or states the concrete failure it causes; every other new point goes under `NOTES:`.
+  This is an instruction to the reviewer, not a filter: the engine records whatever
+  blockers the reply lists, and the arbiter rules on them. A fresh run of one round gets
+  neither sentence. The arbiter's blind prompt has neither. The collecting round is the
+  first one a reviewer answers: while no voice has returned a verdict, a later round
+  that is not the closing round still asks for every blocker. A closing round never
+  has that sentence, which speaks of the rounds after it; while no voice has returned
+  a verdict it has no rule for new blockers either, like a fresh run of one round.
+  From round 2 on, the opinion of a voice that returns
+  its first verdict carries `firstLook: true`; when others answered before it (a GPT
+  login approved after round 1), its prompt also has a note saying so, before the
+  round's shared text; this holds in a closing round too. A follow-up run has neither
+  the mark nor the note.
+- **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
+  line per blocker of this run, `- id [category] description -> outcome`. The
+  description is the blocker's text as the ledger holds it, with line breaks as
+  spaces and cut at 600 characters (code points, so no cut splits a character), and the text the run was given comes first, as
+  the run kept it: no id in either is removed or replaced. To keep ids apart, the
+  round part of a follow-up run's ids counts on from the highest round number of
+  anything shaped like an id in the text it kept (`R`, digits, `-`, a digit, wherever
+  that stands): when the highest is `R5-2`, the blockers of its round 1 are `R6-1`,
+  `R6-2`. Only the id counts on; `round` in every reply stays the round of this run. A line that
+  starts with an id of an earlier run is therefore not recorded as raising a blocker
+  of this run again; it is a blocker of its own whose text names the earlier one. A
+  ruling or an answer counts as settled once a reviewer has returned a verdict in a
+  later round. In a run that did not converge, every other line reads `open when the
+  run ended; arbiter: ...`: the reviewer's blockers and the accepted points of the
+  arbiter from the last round with a verdict on (from round 1 when no reviewer
+  returned one), so an answer that no reviewer saw is `accepted; answer not reviewed`.
+  The final report lists its open blockers as before, by the last round that had
+  opinions. `(condition)` stands before a condition of the closing round that was
+  not kept. The
+  server puts it on the reply that ends the run when it is not empty. `init` takes that
+  text back as `carry` (decision mode only; a value that is not text, or blank, starts a
+  fresh run). It is kept to 6,000 characters: over that, the oldest lines go, behind the
+  line `(older entries are not shown)`; of a single line longer than that, the end is
+  kept. In a follow-up run every prompt has the text
+  under `## Raised in earlier runs`, before the run's own ledger. The peer prompt of
+  round 1 asks the reviewer to check those points first, and applies the rule for new
+  blockers from round 1, measured from the earlier run. The final report repeats the
+  text under "Raised in earlier runs". The server keeps nothing from one run for the
+  next: the host carries the text.
 - **Closing round.** The round at `consensus.maxRounds`, or the round after a
   `submit_revision` with `closing: true`, is the last. Its prompt lets the reviewer write a
   blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges
@@ -117,6 +163,31 @@ needs that one peer. An errored or unparsed review does not count as responding.
   words, the open blockers with the arbiter's position on each, the settled blockers and
   the notes. A run cut short after a revision (budget, circuit breaker) labels its plan
   "no reviewer saw this version".
+- **Estimate and totals.** `init` returns `estimate` and calls no provider. For each
+  voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
+  this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
+  reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
+  debug log, once per process. A voice whose model and preset in the config are the same as
+  at its last call is matched to the calls of the model that call reported: Codex without
+  a configured model runs the CLI's own, and Gemini through `agy` answers as
+  `agy-settings-default` when `agy` rejects the configured alias. Otherwise (the config
+  has changed since, or the voice has only calls read from the debug log) it is matched
+  to the calls of its configured model, of its preset when it is an OpenRouter record
+  without a model (`@preset/<id>`), or to its calls that reported no model when it has
+  neither, so a record that loses its model does not inherit the old model's figures.
+  Codex without a configured model is then matched to the model of its last call from
+  the log, and to no call after a config change. A voice's `ms` spans the fastest and the slowest of those calls, and its
+  `tokens` the smallest and the largest token total among them;
+  `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
+  to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
+  voice of the loop has a matching call on record. `costUsd` needs less: it sums the voices that
+  have a priced call on record, and is `null` when none has. `dispatch_peers` and the
+  reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
+  fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
+  `rounds`, and per voice and model `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
+  was retried counts as two calls, the first of them an error, with the time of both attempts.
+  Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
+  the host model's own tokens, which the server never sees.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -1293,7 +1364,7 @@ and a signed header value that an error response echoes back is masked. A signed
 sent only to an `https` URL or to this machine.
 
 **GPT through Bedrock.** `init --bedrock` writes two `provider: "bedrock"` records,
-`astra` (`global.openai.gpt-6.2-astra`) and `sol` (`global.openai.gpt-6.2-sol`), the models of
+`astra` (`global.openai.gpt-6.3-astra`) and `sol` (`global.openai.gpt-6.2-sol`), the models of
 the Codex panel (`core/bedrock-panel.js`). `ask-gpt` goes to codex; when codex is disabled in
 config or fails its health check, and Bedrock is enabled, the first Bedrock record whose
 model names an OpenAI model (`openai.` at the start or after the profile prefix) answers, and
@@ -1437,17 +1508,82 @@ loop the round at the cap is the closing round (see "Consensus flow details").
 `consensus.maxWallMs` is an optional positive integer (default `1800000`, 30 min) that sets
 the global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the
 `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and
-returns UNRESOLVED with `stopReason: "budget-exhausted"`; it never aborts an in-flight
-provider call. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
-`dispatch_peers` ends the loop as UNRESOLVED with the same `stopReason` instead of starting
-another fan-out once the budget, counted from `init`, is spent.
+returns UNRESOLVED with `stopReason: "budget-exhausted"`. The budget is also the deadline of
+the calls of a round: a call still running when it ends is cut and reported as a `timeout`
+error, and the round then ends as its results decide. The host-driven `/consensus`
+(`consensus-step`) path applies the same budget
+to the time its reviewers take: `dispatch_peers` ends the loop as UNRESOLVED with the same
+`stopReason` instead of starting another fan-out once the fan-outs so far add up to the
+budget. The time the host takes between two calls (adjudicating, revising, running tests,
+waiting for the user) does not count; `spent` reports it as `hostMs`.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.
-- **Scope.** Provider-arbiter `consensus` tool only. The host-driven `consensus-step` path
-  has no server-side wall clock; the host controls timing there.
-- The budget is forwarded to `runToConvergence` as `opts.maxWallMs` and checked in
-  `core/consensus-loop.js` at the start of each round (`now() - startedAt >= maxWallMs`).
+- **Scope.** Both drivers. The `consensus` tool counts wall time from its start: the whole
+  loop runs inside one call. `consensus-step` counts the fan-outs only.
+- **`consensus` tool.** The budget is forwarded to `runToConvergence` as `opts.maxWallMs`
+  and checked in `core/orchestrate.js` at the start of each round
+  (`now() - startedAt >= maxWallMs`).
+- **`consensus-step`.** `dispatch_peers` compares the summed fan-out time of the earlier
+  rounds (`spent.reviewerMs`) with the budget, and gives each call what is left of it as
+  its deadline. A fan-out that runs up to that deadline is counted as the whole rest of
+  the budget (a timer can fire a millisecond or two early), so no further fan-out starts
+  on a remainder of a millisecond. An idle loop is not kept for ever: the loop store drops a session that no
+  call has touched for 30 minutes.
+
+### pricing
+
+`pricing` is an optional map from a model id to its list price in USD per million tokens.
+It is empty by default: Deliberation ships no prices and looks none up.
+
+```json
+"pricing": {
+  "gemini-4-neon": { "inputPerMTok": 3.00, "outputPerMTok": 15.00, "cachedInputPerMTok": 0.30 }
+}
+```
+
+- **Key.** The model id as the voice reports it: the `model` of an entry in `opinions[]`,
+  `spent.voices[]` or `estimate.voices[]`.
+- **Fields.** `inputPerMTok` and `outputPerMTok` are required numbers from 0 to 10000.
+  `cachedInputPerMTok` is optional and prices the input tokens read from the provider's
+  prompt cache; without it they are priced as input. An entry that does not fit (a
+  required price missing or outside that range, a `cachedInputPerMTok` outside it, or a field other
+  than these three) is dropped whole with a config warning and never rejects the config.
+- **Use.** Only `estimate` and `spent` of a `consensus-step` loop read it. A price is
+  never sent to a provider and changes no routing.
+- **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
+  Bedrock, the local providers, and Gemini on an API key. Output is every token that is
+  not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
+  provider leaves out of `completionTokens` are still billed as output. A count that is
+  not a whole number from 0 to 10^9 is taken as not reported, and so is a total below
+  the input or below `completionTokens`. The Codex CLI reports one total, and Gemini through `agy` reports nothing:
+  such a voice has no cost, and `unpriced` says why: `no-split` (its calls did not all
+  report input and output), `no-price`, `no-calls`.
+- **What is complete.** The three figures have different rules:
+  - Time in `estimate` (`roundMs`, `runMs`): every voice of the loop needs a call on record.
+  - Tokens in `estimate`: a voice's range spans the token totals of its calls on record.
+    A call without a total (no usage, or only a part of it) is left out, and the range is
+    `null` when no call has one.
+  - Cost in `estimate`: a voice's range spans its calls on record that reported input and
+    output, whatever its other calls reported; the run's range sums the voices that have
+    one, and a voice without one says why in `unpriced`.
+  - `spent`: `voices[]` has one entry per voice and model. Answers that report another
+    model get an entry and a price of their own; a failed call is counted with the voice's
+    last answer, or under the model it reports while the voice has not answered, and
+    joins the model that answers first; the failed first attempt of a retried call is
+    such a call. Each of an entry's token
+    counts (`input`, `cachedInput`, `output`, `total`) is `null` unless every call that
+    answered reported it, `tokens` itself is `null` when that leaves no count, and its
+    `costUsd` is `null` unless input and output are both there and its model has a price. Cached input that only some calls reported is still priced at
+    the cached rate. The run's `costUsd` sums the entries that have one.
+- **Limits.** An errored call reports no tokens, so a provider that bills a failed call
+  is undercounted. Costs are computed in exact decimal arithmetic from each price as the
+  config loader read it (a JSON number: `0.1` is exactly 0.1, and a price written with
+  more digits than a number holds is the nearest number, so `0.49999999999999999` is
+  0.5), and summed first; each returned figure is then rounded half up to
+  a hundredth of a cent, so an entry's figure can read 0 while it adds to the run's total.
+  The limits on prices and token counts keep that rounding exact for a run of up to
+  25,000 priced calls.
 
 ### camelCase config keys, wire mapping
 
@@ -1704,11 +1840,13 @@ that finished, not the one about to start.
 ### Wall-clock budget
 
 `consensus.maxWallMs` (default 1 800 000 ms, 30 min) bounds a whole loop. It gates
-**starting** a round and never interrupts a fan-out already in flight, so a legitimately
-slow answer is always collected in full. On exhaustion the loop stops with
-`stopReason: "budget-exhausted"`. It applies to both drivers; `consensus-step` carries
-the start time on its stored state, since it is a series of stateless calls with no
-enclosing scope to hold it.
+**starting** a round: once it is spent no round starts, and the loop stops with
+`stopReason: "budget-exhausted"`. It is also the deadline of the calls of a round: a call
+still running when the budget ends is cut and reported as a `timeout` error, and that
+round ends as its results decide. Both hold for both drivers. The `consensus` tool counts
+wall time from its start. `consensus-step` is a series of calls with the host's own work
+between them, so it counts only the time its fan-outs took, which it carries on its stored
+state; see [`consensus.maxWallMs`](#consensusmaxwallms).
 
 The provider-arbiter loop also stops with `stopReason: "arbiter-revision-failed"` when the
 arbiter's revision leg returns no text (an error, a stub, a timeout): advancing with the

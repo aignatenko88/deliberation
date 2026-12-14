@@ -172,13 +172,46 @@
           "type": "integer",
           "minimum": 1,
           "default": 1800000,
-          "description": "Global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and returns UNRESOLVED with stopReason \"budget-exhausted\"; it never aborts an in-flight provider call. The host-driven /consensus (consensus-step) path applies the same budget, counted from init, before each dispatch_peers fan-out. Default 1800000 (30 min)."
+          "description": "Global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and returns UNRESOLVED with stopReason \"budget-exhausted\". A provider call still running when the budget ends is cut and reported as a timeout. The host-driven /consensus (consensus-step) path applies the same budget before each dispatch_peers fan-out, to the summed time of its earlier fan-outs: the time the host takes between two calls does not count. Default 1800000 (30 min)."
         },
         "quorumFloor": {
           "type": "integer",
           "minimum": 1,
           "default": 2,
           "description": "Minimum number of healthy, responding peer reviews required to establish consensus. If circuit breaks or provider failures reduce healthy responding peers below this threshold, the loop terminates as unresolved with stopReason \"quorum-lost\". Positive integer >= 1, default 2."
+        }
+      }
+    },
+    "pricing": {
+      "type": "object",
+      "default": {},
+      "description": "List prices per model, in USD per million tokens, keyed by the model id a voice reports (for example \"gemini-4-neon\"). Used only to turn the token counts of a consensus-step run into a price: `estimate` on init and `spent` on dispatch_peers and on the reply that ends the run. Empty by default: Deliberation ships no prices and looks none up, so a model without an entry is reported in tokens. A price is display only and is never sent to a provider. A voice that reports a token total without input and output (the Codex CLI) gets no price even with an entry.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inputPerMTok",
+          "outputPerMTok"
+        ],
+        "properties": {
+          "inputPerMTok": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "USD per million input tokens."
+          },
+          "outputPerMTok": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "USD per million output tokens. Thinking tokens are counted as output."
+          },
+          "cachedInputPerMTok": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "USD per million input tokens read from the provider's prompt cache. Default: the input price."
+          }
         }
       }
     },
@@ -344,7 +377,7 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
           "examples": [
-            "gpt-6.2-astra"
+            "gpt-6.3-astra"
           ],
           "description": "Codex model id, passed to `codex exec --model` so it wins over the `model` key in ~/.codex/config.toml. Which ids work depends on the codex login (a ChatGPT plan or an API key). A value that does not match the pattern is ignored. Read once at MCP startup, so a change needs a restart."
         },
@@ -850,7 +883,7 @@
       "providers": {
         "codex": {
           "enabled": true,
-          "model": "gpt-6.2-astra",
+          "model": "gpt-6.3-astra",
           "reasoningEffort": "high",
           "consensusReasoningEffort": "high"
         },

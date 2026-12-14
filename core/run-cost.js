@@ -1,0 +1,346 @@
+// core/run-cost.js
+"use strict";
+/**
+ * core/run-cost.js - time, tokens and price of the reviewer calls of a consensus run:
+ * an estimate for the next run from earlier calls, and the totals of a run. Pure: no I/O,
+ * no clock. Zero deps.
+ *
+ * Only the reviewers are counted. The host model's own tokens never reach the server.
+ */
+
+/** Calls kept per voice and model: an estimate spans the fastest and the slowest of them. */
+const SAMPLE_CAP = 20;
+
+/**
+ * A price in USD per million tokens, as the user wrote it under `pricing` in the config.
+ * @typedef {{inputPerMTok:number, outputPerMTok:number, cachedInputPerMTok?:number}} Price
+ */
+/** @typedef {{low:number, high:number}} Range */
+/** @typedef {{input:(number|null), cachedInput:(number|null), output:(number|null), total:(number|null)}} Tokens */
+/** @typedef {{ms:number, usage?:(import("./types.js").Usage|undefined)}} Sample */
+/**
+ * `lastModel` is the model a voice's last call reported; `lastConfig` is what the config asked
+ * of the voice at that call, absent when the call was read from the debug log.
+ * @typedef {{byKey:Map<string, Sample[]>, lastModel:Map<string, string>, lastConfig:Map<string, string>}} Samples
+ */
+/**
+ * Why a voice has no price figure: `no-price` (its model has no `pricing` entry), `no-split`
+ * (its calls did not all report input and output),
+ * `no-calls` (nothing to go by yet).
+ * @typedef {("no-price"|"no-split"|"no-calls")} Unpriced
+ */
+/**
+ * One voice's calls under one model. A voice whose calls report two models has two of these.
+ * @typedef {Object} VoiceSpent
+ * @property {string} source  the voice name
+ * @property {string} model  as the calls report it; "" when they name none
+ * @property {number} calls
+ * @property {number} errors
+ * @property {number} ms  sum of the calls' own time, failed first attempts included
+ * @property {{input:number, cachedInput:number, output:number, total:number}} seen  answered calls that reported each count
+ * @property {number} input
+ * @property {number} cachedInput
+ * @property {number} output
+ * @property {number} total
+ */
+/**
+ * `voices` is keyed by voice and model; `last` names, per voice, the entry of its last answer.
+ * @typedef {{rounds:number, reviewerMs:number, voices:Record<string, VoiceSpent>, last:Record<string, string>}} Spent
+ */
+/**
+ * An exact decimal: the integer `d` at `p` decimal places. Costs are computed in these, from
+ * the shortest decimal that names each price, so no product or sum picks up binary float noise.
+ * @typedef {{d:bigint, p:number}} Dec
+ */
+
+/** @param {unknown} v @returns {(number|null)} */
+const count = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+/**
+ * The highest price `pricing` takes, in USD per million tokens, and the highest token count
+ * taken from one call. A call then costs 2e7 USD at most, and 25,000 of them stay below 2^39,
+ * where a number still tells two hundredths of a cent apart.
+ */
+const PRICE_MAX = 1e4;
+const TOKENS_MAX = 1e9;
+/** @param {unknown} v @returns {(number|null)} */
+const tokenCount = (v) => (Number.isInteger(v) && /** @type {number} */ (v) >= 0 && /** @type {number} */ (v) <= TOKENS_MAX ? /** @type {number} */ (v) : null);
+/** @param {unknown} v @returns {(number|null)} */
+const priceCount = (v) => { const n = count(v); return n !== null && n <= PRICE_MAX ? n : null; };
+const TEN = BigInt(10);
+/** @param {number} n  a finite number of 0 or more @returns {Dec} */
+function dec(n) {
+  const [mantissa, exp = "0"] = String(n).split("e");
+  const [int, frac = ""] = mantissa.split(".");
+  const p = frac.length - Number(exp);
+  return p >= 0 ? { d: BigInt(int + frac), p } : { d: BigInt(int + frac) * TEN ** BigInt(-p), p: 0 };
+}
+/** @param {Dec} a @param {Dec} b @returns {Dec} */
+const mul = (a, b) => ({ d: a.d * b.d, p: a.p + b.p });
+/** @param {Dec} a @param {Dec} b @param {bigint} [sign] @returns {Dec} */
+function add(a, b, sign = BigInt(1)) {
+  const p = Math.max(a.p, b.p);
+  return { d: a.d * TEN ** BigInt(p - a.p) + sign * b.d * TEN ** BigInt(p - b.p), p };
+}
+/** @param {Dec} a @param {Dec} b @returns {number} */
+const cmp = (a, b) => { const d = add(a, b, BigInt(-1)).d; return d < 0 ? -1 : d > 0 ? 1 : 0; };
+/**
+ * An exact cost of 0 or more as USD, rounded half up to a hundredth of a cent. A cost has
+ * 6 places or more: it is tokens times a price per million.
+ * @param {Dec} a
+ * @returns {number}
+ */
+function roundUsd(a) {
+  const unit = TEN ** BigInt(a.p - 4);
+  return Number(`${(a.d + unit / BigInt(2)) / unit}e-4`);
+}
+const key = (/** @type {string} */ source, /** @type {string} */ model) => `${source}\u0000${model}`;
+
+/**
+ * The entry of `pricing` for a model id, or null when there is none or it is malformed.
+ * @param {unknown} pricing  the config's `pricing` map
+ * @param {(string|null|undefined)} model
+ * @returns {(Price|null)}
+ */
+function priceOf(pricing, model) {
+  if (!pricing || typeof pricing !== "object" || typeof model !== "string" || !model) return null;
+  if (!Object.prototype.hasOwnProperty.call(pricing, model)) return null;
+  const p = /** @type {Record<string, any>} */ (pricing)[model];
+  if (!p || typeof p !== "object") return null;
+  const input = priceCount(p.inputPerMTok), output = priceCount(p.outputPerMTok);
+  if (input === null || output === null) return null;
+  const cached = priceCount(p.cachedInputPerMTok);
+  if (cached === null && p.cachedInputPerMTok !== undefined) return null;
+  return { inputPerMTok: input, outputPerMTok: output, ...(cached === null ? {} : { cachedInputPerMTok: cached }) };
+}
+
+/**
+ * Token counts of one call as they are billed. Output is everything that is not input:
+ * a provider that leaves thinking out of `completionTokens` still has it in the total.
+ * @param {(import("./types.js").Usage|null|undefined)} usage
+ * @returns {Tokens}
+ */
+function tokensOf(usage) {
+  const u = usage && typeof usage === "object" ? usage : {};
+  const input = tokenCount(u.promptTokens), completion = tokenCount(u.completionTokens), cached = tokenCount(u.cachedTokens);
+  // A total below one of its parts contradicts itself: it is taken as not reported.
+  const reported = tokenCount(u.totalTokens);
+  const sum = reported !== null && reported < Math.max(input ?? 0, completion ?? 0) ? null : reported;
+  const rest = input !== null && sum !== null ? sum - input : null;
+  const output = rest !== null ? Math.max(completion ?? 0, rest) : completion;
+  return {
+    input,
+    cachedInput: input !== null && cached !== null ? Math.min(cached, input) : null,
+    output,
+    total: input !== null && output !== null ? input + output : sum,
+  };
+}
+
+/**
+ * USD for token counts at a price, or null when input and output are not both known.
+ * Cached input is billed at `cachedInputPerMTok` when the price has one, else as input.
+ * @param {Tokens} t
+ * @param {(Price|null)} price
+ * @returns {(number|null)}
+ */
+function costOf(t, price) {
+  const usd = exactCost(t, price);
+  return usd === null ? null : roundUsd(usd);
+}
+
+/**
+ * costOf before rounding, as an exact amount in USD: sums are taken over these, and each
+ * returned figure is rounded once.
+ * @param {Tokens} t
+ * @param {(Price|null)} price
+ * @returns {(Dec|null)}
+ */
+function exactCost(t, price) {
+  if (!price || t.input === null || t.output === null) return null;
+  const input = dec(t.input), cached = dec(Math.min(t.cachedInput ?? 0, t.input));
+  const cachedRate = price.cachedInputPerMTok ?? price.inputPerMTok;
+  const perMTok = add(add(mul(add(input, cached, BigInt(-1)), dec(price.inputPerMTok)), mul(cached, dec(cachedRate))), mul(dec(t.output), dec(price.outputPerMTok)));
+  return { d: perMTok.d, p: perMTok.p + 6 };
+}
+
+/** @returns {Samples} */
+function newSamples() {
+  return { byKey: new Map(), lastModel: new Map(), lastConfig: new Map() };
+}
+
+/**
+ * Remember one successful reviewer call. Keeps the last SAMPLE_CAP per voice and model.
+ * @param {Samples} samples
+ * @param {string} source  the voice name
+ * @param {(string|null|undefined)} model
+ * @param {Sample} sample
+ * @param {string} [config]  what the config asked of the voice at this call, as one string
+ */
+function addSample(samples, source, model, sample, config) {
+  if (typeof source !== "string" || !source || count(sample && sample.ms) === null) return;
+  const m = typeof model === "string" ? model : "";
+  const k = key(source, m);
+  const list = samples.byKey.get(k) || [];
+  list.push({ ms: sample.ms, usage: sample.usage });
+  if (list.length > SAMPLE_CAP) list.splice(0, list.length - SAMPLE_CAP);
+  samples.byKey.set(k, list);
+  samples.lastModel.set(source, m);
+  if (typeof config === "string") samples.lastConfig.set(source, config);
+  else samples.lastConfig.delete(source);
+}
+
+/**
+ * Remember the calls of one fan-out that answered. An errored call says nothing about how
+ * long an answer takes, and a reply from the result cache was not a call.
+ * @param {Samples} samples
+ * @param {{provider:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, usage?:(import("./types.js").Usage|undefined)}[]} results
+ * @param {Map<string, string>} [configs]  per voice, what the config asked of it at this fan-out
+ */
+function addSamples(samples, results, configs) {
+  for (const r of Array.isArray(results) ? results : []) {
+    if (r && !r.isError && !r.cached) addSample(samples, r.provider, r.model, { ms: /** @type {number} */ (r.ms), usage: r.usage }, configs && configs.get(r.provider));
+  }
+}
+
+/** @param {number[]} xs @returns {(Range|null)} */
+const span = (xs) => (xs.length ? { low: Math.min(...xs), high: Math.max(...xs) } : null);
+/** @param {Dec[]} xs @returns {({low:Dec, high:Dec}|null)} */
+const decSpan = (xs) => (xs.length ? { low: xs.reduce((a, b) => (cmp(b, a) < 0 ? b : a)), high: xs.reduce((a, b) => (cmp(b, a) > 0 ? b : a)) } : null);
+/** @type {Dec} */
+const NOTHING = { d: BigInt(0), p: 6 };
+
+/**
+ * What a run of these voices is likely to take and cost, from their earlier calls: one
+ * round takes as long as its slowest voice, from that voice's fastest to its slowest call on record, a run spans one round and
+ * `maxRounds` rounds. Reviewer time only: the host's own turns are not predictable.
+ * @param {{voices:{source:string, model:(string|null), config?:string}[], samples:Samples, pricing?:unknown, maxRounds:number}} o
+ * @returns {{rounds:number, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
+ */
+function estimateRun(o) {
+  const rounds = Math.max(1, Math.floor(o.maxRounds) || 1);
+  const voices = o.voices.map((v) => {
+    const last = o.samples.lastModel.get(v.source) ?? null, lastConfig = o.samples.lastConfig.get(v.source);
+    // Same config as at its last call: go by the model that call reported, whatever the config names.
+    // Otherwise by the model its calls should report ("" for none). null leaves the model to the
+    // voice: only a call whose config is unknown can then stand in.
+    const model = lastConfig !== undefined && lastConfig === v.config ? last : v.model !== null ? v.model : lastConfig === undefined ? last : null;
+    const list = (model !== null && o.samples.byKey.get(key(v.source, model))) || [];
+    const price = priceOf(o.pricing, model);
+    const tokens = list.map((s) => tokensOf(s.usage));
+    const costs = /** @type {Dec[]} */ (tokens.map((t) => exactCost(t, price)).filter((c) => c !== null));
+    /** @type {(Unpriced|undefined)} */
+    const unpriced = costs.length ? undefined : !list.length ? "no-calls" : !price ? "no-price" : "no-split";
+    return {
+      source: v.source, model: model || null, calls: list.length,
+      ms: span(list.map((s) => s.ms)),
+      tokens: span(/** @type {number[]} */ (tokens.map((t) => t.total).filter((n) => n !== null))),
+      exact: decSpan(costs),
+      ...(unpriced ? { unpriced } : {}),
+    };
+  });
+  // The voices of a round run in parallel: the round takes as long as its slowest voice.
+  const timed = voices.every((v) => v.ms) && voices.length > 0;
+  const roundMs = timed ? { low: Math.max(...voices.map((v) => /** @type {Range} */ (v.ms).low)), high: Math.max(...voices.map((v) => /** @type {Range} */ (v.ms).high)) } : null;
+  const priced = voices.filter((v) => v.exact);
+  const sum = (/** @type {("low"|"high")} */ side) => priced.reduce((a, v) => add(a, /** @type {{low:Dec, high:Dec}} */ (v.exact)[side]), NOTHING);
+  return {
+    rounds,
+    roundMs,
+    runMs: roundMs ? { low: roundMs.low, high: roundMs.high * rounds } : null,
+    costUsd: priced.length ? { low: roundUsd(sum("low")), high: roundUsd(mul(sum("high"), dec(rounds))) } : null,
+    voices: voices.map(({ exact, unpriced, ...v }) => ({ ...v, costUsd: exact && { low: roundUsd(exact.low), high: roundUsd(exact.high) }, ...(unpriced ? { unpriced } : {}) })),
+  };
+}
+
+/** @returns {Spent} */
+function newSpent() {
+  return { rounds: 0, reviewerMs: 0, voices: {}, last: {} };
+}
+
+/**
+ * Add one dispatched round to the totals. Returns a new object; the input is not changed.
+ * A reply served from the result cache cost nothing and adds no time or tokens.
+ * @param {(Spent|null|undefined)} spent
+ * @param {number} wallMs  how long the whole fan-out took
+ * @param {{source:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, usage?:(import("./types.js").Usage|undefined), retried?:({ms?:number, model?:(string|null)}|undefined)}[]} results
+ * @returns {Spent}
+ */
+function addRound(spent, wallMs, results) {
+  const base = spent && typeof spent === "object" ? spent : newSpent();
+  /** @type {Record<string, VoiceSpent>} */
+  const voices = {};
+  for (const [k, v] of Object.entries(base.voices || {})) voices[k] = { ...v, seen: { ...v.seen } };
+  const last = { ...(base.last || {}) };
+  const entry = (/** @type {string} */ source, /** @type {string} */ model) => {
+    const k = key(source, model);
+    if (!voices[k]) voices[k] = { source, model, calls: 0, errors: 0, ms: 0, seen: { input: 0, cachedInput: 0, output: 0, total: 0 }, input: 0, cachedInput: 0, output: 0, total: 0 };
+    return k;
+  };
+  for (const r of Array.isArray(results) ? results : []) {
+    if (!r || typeof r.source !== "string" || r.cached) continue;
+    const named = (/** @type {unknown} */ m) => (typeof m === "string" ? m : "");
+    // A failed call goes to the voice's last answer. It often names no model ("unknown"), so
+    // it stands under what it reports only while the voice has not answered.
+    const fail = (/** @type {unknown} */ model, /** @type {unknown} */ ms) => {
+      const f = voices[last[r.source] ?? entry(r.source, named(model))];
+      f.calls += 1; f.errors += 1; f.ms += count(ms) ?? 0;
+    };
+    // A call that was retried is two calls: the failed first attempt, then this result.
+    if (r.retried && typeof r.retried === "object") fail(r.retried.model ?? r.model, r.retried.ms);
+    if (r.isError) { fail(r.model, r.ms); continue; }
+    // An answer is counted under the model it reports, and priced at that model's rate.
+    const k = last[r.source] = entry(r.source, named(r.model));
+    // Calls that failed before the voice's first answer belong to the model that answered.
+    for (const [pending, held] of Object.entries(voices)) {
+      if (pending === k || held.source !== r.source || held.calls !== held.errors) continue;
+      voices[k].calls += held.calls; voices[k].errors += held.errors; voices[k].ms += held.ms;
+      delete voices[pending];
+    }
+    const v = voices[k];
+    v.calls += 1;
+    v.ms += count(r.ms) ?? 0;
+    const t = tokensOf(r.usage);
+    for (const f of /** @type {("input"|"cachedInput"|"output"|"total")[]} */ (["input", "cachedInput", "output", "total"])) {
+      if (t[f] !== null) { v.seen[f] += 1; v[f] += /** @type {number} */ (t[f]); }
+    }
+  }
+  return { rounds: (base.rounds || 0) + 1, reviewerMs: (base.reviewerMs || 0) + (count(wallMs) ?? 0), voices, last };
+}
+
+/**
+ * The totals of a run so far, for a reply: one entry per voice and model. Each token count
+ * of an entry is null unless every call that answered reported it; its cost is null unless
+ * that holds for input and output and its model has a price. An errored call reports no
+ * tokens, so its cost is not in the figures.
+ * @param {(Spent|null|undefined)} spent
+ * @param {{startedAt?:number, now:number, pricing?:unknown}} o
+ * @returns {{wallMs:(number|null), reviewerMs:number, hostMs:(number|null), rounds:number, costUsd:(number|null), voices:{source:string, model:(string|null), calls:number, errors:number, ms:number, tokens:(Tokens|null), costUsd:(number|null), unpriced?:Unpriced}[]}}
+ */
+function summarizeSpent(spent, o) {
+  const s = spent && typeof spent === "object" ? spent : newSpent();
+  const wallMs = typeof o.startedAt === "number" ? Math.max(0, o.now - o.startedAt) : null;
+  const voices = Object.values(s.voices || {}).map((v) => {
+    const ok = v.calls - v.errors;
+    // A count is given only when every answered call reported it: a partial sum would understate it.
+    const all = (/** @type {("input"|"cachedInput"|"output"|"total")} */ f) => (ok > 0 && v.seen[f] === ok ? v[f] : null);
+    /** @type {Tokens} */
+    const sums = { input: all("input"), cachedInput: all("cachedInput"), output: all("output"), total: all("total") };
+    const tokens = Object.values(sums).some((n) => n !== null) ? sums : null;
+    const price = priceOf(o.pricing, v.model);
+    // Cached input that only some calls reported still gets the cached rate; the rest is billed as input.
+    const exact = exactCost({ ...sums, cachedInput: v.seen.cachedInput ? v.cachedInput : null }, price);
+    /** @type {(Unpriced|undefined)} */
+    const unpriced = exact !== null ? undefined : ok === 0 ? "no-calls" : !price ? "no-price" : "no-split";
+    return { source: v.source, model: v.model || null, calls: v.calls, errors: v.errors, ms: v.ms, tokens, exact, ...(unpriced ? { unpriced } : {}) };
+  });
+  const priced = voices.filter((v) => v.exact !== null);
+  return {
+    wallMs,
+    reviewerMs: s.reviewerMs || 0,
+    hostMs: wallMs === null ? null : Math.max(0, wallMs - (s.reviewerMs || 0)),
+    rounds: s.rounds || 0,
+    costUsd: priced.length ? roundUsd(priced.reduce((a, v) => add(a, /** @type {Dec} */ (v.exact)), NOTHING)) : null,
+    voices: voices.map(({ exact, unpriced, ...v }) => ({ ...v, costUsd: exact === null ? null : roundUsd(exact), ...(unpriced ? { unpriced } : {}) })),
+  };
+}
+
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
