@@ -169,3 +169,13 @@ test("A bold Notes heading with the colon after the bold ends the blocker list",
   const needs = parseReview("VERDICT: REQUEST_CHANGES\n- [correctness] missing test\n\n**Needs**:\n- core/run-cost.js", { notes: true });
   assert.deepEqual(needs.needs, ["core/run-cost.js"]);
 });
+
+test("A repeated reply-format line casts no vote, but a hedge between two verdicts still does", () => {
+  const format = "End with a line by itself in exactly this form: VERDICT: APPROVE   (or VERDICT: REQUEST_CHANGES, or VERDICT: REJECT).";
+  check(`VERDICT: APPROVE\n\nlooks good for: ${format}`, "APPROVE");
+  check("VERDICT: APPROVE\n**Verdict**: APPROVE | REQUEST_CHANGES | REJECT", "APPROVE");
+  check(`VERDICT: REJECT\n${format}`, "REJECT");
+  check(format, null);
+  check("VERDICT: APPROVE\nVerdict: APPROVE / REJECT", null);
+  check("VERDICT: APPROVE\nMy verdict would be REJECT if CI fails.", null);
+});

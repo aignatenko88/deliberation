@@ -285,6 +285,12 @@ function conflictsWithApproval(plain) {
     || (/\bverdict\b/i.test(plain) && /\b(?:reject|request[_\s]changes)\b/i.test(plain));
 }
 
+// The reply format itself, repeated back: it lists every verdict and casts none.
+/** @param {string} ln */
+function formatEcho(ln) {
+  return verdictLine(ln) === "..." && /\bAPPROVE\b/i.test(ln) && /\bREJECT\b/i.test(ln) && /\bREQUEST[_\s]CHANGES\b/i.test(ln);
+}
+
 /** @param {string} text @param {boolean} decision */
 function reviewLines(text, decision) {
   const lines = [];
@@ -309,7 +315,7 @@ function reviewLines(text, decision) {
       if (hidden && !fence && NOTE_BULLET_RE.test(t)) continue;
       const plain = t.replace(MD_EMPHASIS, "").trim();
       if (/\b(?:approve|reject|request[_ ]changes)\b/i.test(plain)) votePresent = true;
-      if (conflictsWithApproval(plain)) ambiguous = true;
+      if (!formatEcho(t) && conflictsWithApproval(plain)) ambiguous = true;
       if (hidden && t) {
         hiddenContext = true;
         // Hiding a blockers heading must not move the following visible list into NOTES.
