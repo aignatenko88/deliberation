@@ -1186,7 +1186,7 @@ for (const maxRounds of [1, 2, 5]) {
       assert.equal(issue.description, `missing case ${round}`);
       const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ id: issue.id, action: "accept" }] });
       assert.equal(adj.progress.blockers.accepted, round);
-      assert.match(adj.progressLine, new RegExp(`blockers ${round}: ${round} fixed`));
+      assert.match(adj.progressLine, new RegExp(`blockers ${round}: ${round} accepted`));
       if (round === maxRounds) {
         assert.equal(adj.status, "unresolved");
         assert.equal(adj.stopReason, "closing-round");
@@ -1257,7 +1257,7 @@ test("progress: repeated and premature actions preserve the round, panel and rul
   const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions });
   assert.equal(adj.round, 1);
   assert.equal(adj.progress.reviewerMs, panel.progress.reviewerMs);
-  assert.match(adj.progressLine, /blockers 3: 1 fixed, 1 dismissed, 1 deferred/);
+  assert.match(adj.progressLine, /blockers 3: 1 accepted, 1 dismissed, 1 deferred/);
   const revision = await send("submit_revision", { revisedPlan: "covered first", closing: true });
   assert.equal(revision.round, 2);
   const closing = await send("record_blind", { blindVerdict: "APPROVE" });
@@ -1269,7 +1269,7 @@ test("progress: repeated and premature actions preserve the round, panel and rul
   const id = last.opinions[0].criticalIssues[0].id;
   const end = await send("submit_adjudication", { verdict: "APPROVE", decisions: [{ id, action: "condition" }] });
   assert.equal(end.status, "converged");
-  assert.match(end.progressLine, /blockers 4: 1 fixed, 1 dismissed, 1 deferred, 1 condition/);
+  assert.match(end.progressLine, /blockers 4: 1 accepted, 1 dismissed, 1 deferred, 1 condition/);
 });
 
 test("progress: a slow first review cannot inflate the initial estimate", async () => {

@@ -259,7 +259,7 @@ const validRange = (r) => r === null || (count(r.low) !== null && count(r.high) 
 const validLabel = (s) => typeof s === "string" && s.trim().length > 0 && !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(s);
 
 /** @param {number} ms */
-const duration = (ms) => formatDuration(ms).replace(/ 00s$/, "").replace(/h 00m$/, "h");
+const duration = (ms) => (ms < 1000 ? `${Math.round(ms / 1000)}s` : formatDuration(ms).replace(/ 00s$/, "").replace(/h 00m$/, "h"));
 const LINE_LIMIT = 160;
 
 /** @param {ReturnType<typeof estimateRun> & {budgetMs:number|null}} estimate */
@@ -303,8 +303,11 @@ function formatEstimate(estimate) {
     }
     if (!runMs || !roundMs || missing.length) return unavailable;
 
-    const low = duration(roundMs.low), high = duration(roundMs.high);
-    const time = `${prefix} · ${limit} · ${low === high ? low : low + "–" + high} per round · ≤ ${duration(runMs.high)} in all`;
+    const cap = (/** @type {number} */ ms) => (budgetMs === null ? ms : Math.min(ms, budgetMs));
+    const low = duration(cap(roundMs.low)), high = duration(cap(roundMs.high));
+    const capped = budgetMs !== null && budgetMs < runMs.high;
+    const total = `≤ ${duration(capped ? budgetMs : runMs.high)} in all${capped ? " (budget)" : ""}`;
+    const time = `${prefix} · ${limit} · ${low === high ? low : low + "–" + high} per round · ${total}`;
     const history = `from ${totalCalls} earlier ${voice ? voice.source + " " : ""}call${totalCalls === 1 ? "" : "s"}`;
     const reason = voice?.unpriced === "no-split" ? ` (${voice.source} reports no token split)`
       : voice?.unpriced === "no-price" ? ` (no price set for ${voice.model || voice.source})` : "";
@@ -360,7 +363,7 @@ function formatProgress(progress) {
     if (reviewerMs || budgetMs) parts.push(`reviewers ${duration(reviewerMs)}` + (budgetMs ? ` of ${duration(budgetMs)}` : ""));
     if (hostMs) parts.push(`Claude ${duration(hostMs)}`);
     const rulings = [
-      accepted && `${accepted} fixed`, dismissed && `${dismissed} dismissed`, deferred && `${deferred} deferred`,
+      accepted && `${accepted} accepted`, dismissed && `${dismissed} dismissed`, deferred && `${deferred} deferred`,
       conditions && `${conditions} condition${conditions === 1 ? "" : "s"}`, pending && `${pending} pending`,
     ].filter(Boolean);
     const summary = raised ? `blockers ${raised}: ${rulings.join(", ")}` : "no blockers yet";

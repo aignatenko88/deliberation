@@ -189,6 +189,23 @@ test("formatEstimate explains why a missing token split prevents pricing", () =>
     "Consensus ▸ estimate · up to 3 rounds · 20s–40s per round · ≤ 2m in all · from 2 earlier codex calls · cost not priced (codex reports no token split)");
 });
 
+test("formatEstimate caps the total at the reviewer budget and agrees with the first progress line", () => {
+  const samples = cost.newSamples();
+  cost.addSample(samples, "codex", "a", { ms: 45000, usage: { totalTokens: 40000 } });
+  const estimate = { ...cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples, maxRounds: 5 }), budgetMs: 60000 };
+  assert.equal(cost.formatEstimate(estimate),
+    "Consensus ▸ estimate · up to 5 rounds · 45s per round · ≤ 1m in all (budget) · from 1 earlier codex call · cost not priced (no price set for a)");
+  const progress = cost.progressOf({ round: 1, maxRounds: 5, status: "await_peers", spent: { rounds: 0, reviewerMs: 0, hostMs: 1000 }, budgetMs: 60000, roundMs: estimate.roundMs, ledger: [] });
+  assert.equal(progress.leftMs?.high, 60000);
+  const slow = cost.newSamples();
+  cost.addSample(slow, "codex", "a", { ms: 90000, usage: { totalTokens: 40000 } });
+  cost.addSample(slow, "codex", "a", { ms: 120000, usage: { totalTokens: 40000 } });
+  const short = { ...cost.estimateRun({ voices: [{ source: "codex", model: "a" }], samples: slow, maxRounds: 1 }), budgetMs: 60000 };
+  assert.match(cost.formatEstimate(short), /· 1m per round · ≤ 1m in all \(budget\) · /);
+  const roomy = { ...estimate, budgetMs: 1800000 };
+  assert.match(cost.formatEstimate(roomy), /≤ 3m 45s in all · /);
+});
+
 test("formatEstimate gives the time budget and names every voice without earlier calls", () => {
   const voices = [{ source: "codex", model: null }, { source: "gemini", model: "g" }];
   const estimate = cost.estimateRun({ voices, samples: cost.newSamples(), maxRounds: 5 });
@@ -249,6 +266,12 @@ test("formatProgress starts at the first filled cell without guessing a duration
   assert.equal(cost.formatProgress(progress), "Consensus ▸ round 1/5 ■□□□□ · no blockers yet");
 });
 
+test("formatProgress shows no reviewer time yet as whole seconds, never in milliseconds", () => {
+  const line = cost.formatProgress(cost.progressOf({ ...start, spent: { rounds: 0, reviewerMs: 0, hostMs: 19998 }, budgetMs: 1800000 }));
+  assert.equal(line, "Consensus ▸ round 1/5 ■□□□□ · reviewers 0s of 30m · Claude 20s · no blockers yet");
+  assert.match(cost.formatProgress(cost.progressOf({ ...start, spent: { rounds: 0, reviewerMs: 0, hostMs: 700 } })), /Claude 1s/);
+});
+
 test("formatProgress counts the ledger across rounds and includes only the remaining fan-outs", () => {
   const progress = cost.progressOf({
     ...start, round: 2, status: "await_adjudication", budgetMs: 1800000, roundMs: { low: 41000, high: 190000 },
@@ -258,7 +281,7 @@ test("formatProgress counts the ledger across rounds and includes only the remai
   });
   assert.deepEqual(progress.leftMs, { low: 41000, high: 570000 });
   assert.equal(cost.formatProgress(progress),
-    "Consensus ▸ round 2/5 ■■□□□ · reviewers 3m 10s of 30m · Claude 4m 02s · blockers 7: 3 fixed, 1 dismissed, 1 deferred, 2 pending · ≤ 9m 30s left");
+    "Consensus ▸ round 2/5 ■■□□□ · reviewers 3m 10s of 30m · Claude 4m 02s · blockers 7: 3 accepted, 1 dismissed, 1 deferred, 2 pending · ≤ 9m 30s left");
 });
 
 test("formatProgress marks the closing round, counts conditions and omits a missing budget", () => {
