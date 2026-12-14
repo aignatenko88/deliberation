@@ -801,6 +801,7 @@ function makeConfigReader(filePath, env = process.env) {
             version: 1,
             providers: {},
             openrouter: validateConfig({}, env).resolved.openrouter,
+            pricing: {},
             consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: true, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR },
             orientation: resolveOrientation(undefined),
             sessions: { persist: false, maxRecords: DEFAULT_SESSIONS_MAX_RECORDS, maxAgeDays: DEFAULT_SESSIONS_MAX_AGE_DAYS, captureText: false },

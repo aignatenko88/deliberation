@@ -204,8 +204,9 @@ reviewers only: your own turns between the rounds, and your own tokens, are not 
 ```
 /consensus: estimate = 1 to 5 rounds, 1m 16s to 3m 40s of reviewer time each, up to 18m 20s in all (gemini: 12 earlier calls); reviewer cost $0.21 to $2.75
 ```
-- `runMs` is `null` (a voice has no earlier call on record): say so and give the limits
-  instead: `no earlier calls to go by; at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes`.
+- `runMs` is `null` (at least one voice has no earlier call on record): give the limits
+  instead of a time: `no time estimate ([voices with calls: 0] not called yet); at most [rounds] rounds, and no round starts after [budgetMs as minutes] minutes`.
+  `costUsd` can still hold a figure from the other voices: print it as usual.
   Leave the minutes out when `budgetMs` is `null`.
 - `costUsd` is `null`: give tokens when a voice has them (`about 40k to 70k tokens a round`)
   and the reason from its `unpriced`: `no-price` -> `no price set for <model>` (the user can
@@ -500,7 +501,7 @@ answered call reported it (thinking counts as output), and `tokens` itself is `n
 count is left. `unpriced: "no-split"` means the answered calls did not all report input and
 output; `tokens` shows what they did report. `costUsd` is `null` unless the config's `pricing` has
 the voice's model and every answered call reported input and output. A call that was
-retried counts as two calls, one of them an error. An errored call
+retried counts as two calls, the first of them an error. An errored call
 reports no tokens, so what it cost is not in the figures: say so when `errors` is not 0.
 Format durations like the round time footer, and print the figures as given: do not
 estimate a price the server did not return.

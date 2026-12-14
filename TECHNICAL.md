@@ -122,8 +122,10 @@ needs that one peer. An errored or unparsed review does not count as responding.
   this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
   reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
   debug log, once per process. A voice is matched to the calls of its configured model,
-  of its preset when it has no model (`@preset/<id>`), else of the model its last call
-  reported. A voice's `ms` spans the fastest and the slowest of those calls, and its
+  or of its preset when it is an OpenRouter record without one (`@preset/<id>`). Codex
+  without a configured model runs the CLI's own, and is matched to the model its last
+  call reported. Any other voice without a model is matched to its calls that reported
+  none, so a record that loses its model does not inherit the old model's figures. A voice's `ms` spans the fastest and the slowest of those calls, and its
   `tokens` the smallest and the largest token total among them;
   `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
   to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
@@ -132,7 +134,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
   reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
   fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
   `rounds`, and per voice and model `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
-  was retried counts as two calls, one of them an error, with the time of both attempts.
+  was retried counts as two calls, the first of them an error, with the time of both attempts.
   Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
   the host model's own tokens, which the server never sees.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
@@ -1487,7 +1489,7 @@ It is empty by default: Deliberation ships no prices and looks none up.
     such a call. Each of an entry's token
     counts (`input`, `cachedInput`, `output`, `total`) is `null` unless every call that
     answered reported it, `tokens` itself is `null` when that leaves no count, and its
-    `costUsd` is `null` unless input and output are both there. Cached input that only some calls reported is still priced at
+    `costUsd` is `null` unless input and output are both there and its model has a price. Cached input that only some calls reported is still priced at
     the cached rate. The run's `costUsd` sums the entries that have one.
 - **Limits.** An errored call reports no tokens, so a provider that bills a failed call
   is undercounted. Costs are computed in exact decimal arithmetic from each price as the

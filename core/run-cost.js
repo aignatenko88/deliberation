@@ -210,7 +210,8 @@ const NOTHING = { d: BigInt(0), p: 6 };
 function estimateRun(o) {
   const rounds = Math.max(1, Math.floor(o.maxRounds) || 1);
   const voices = o.voices.map((v) => {
-    // A voice whose model the config does not name is matched to the model of its last call.
+    // null: the config leaves the model to the voice, so go by the model of its last call.
+    // "": the voice's calls report no model.
     const model = v.model ?? o.samples.lastModel.get(v.source) ?? null;
     const list = o.samples.byKey.get(key(v.source, model ?? "")) || [];
     const price = priceOf(o.pricing, model);
@@ -219,7 +220,7 @@ function estimateRun(o) {
     /** @type {(Unpriced|undefined)} */
     const unpriced = costs.length ? undefined : !list.length ? "no-calls" : !price ? "no-price" : "no-split";
     return {
-      source: v.source, model, calls: list.length,
+      source: v.source, model: model || null, calls: list.length,
       ms: span(list.map((s) => s.ms)),
       tokens: span(/** @type {number[]} */ (tokens.map((t) => t.total).filter((n) => n !== null))),
       exact: decSpan(costs),

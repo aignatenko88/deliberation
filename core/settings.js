@@ -1,6 +1,8 @@
 "use strict";
 const { callUsesGeminiApi, DEFAULT_GEMINI_API_MODEL } = require("./providers/gemini.js");
 const { codexEffort } = require("./codex-shape.js");
+/** The model of a Codex voice whose config names none: the CLI picks it. No model id has this form. */
+const CLI_MODEL = "CLI inherited / unknown";
 /** Resolve once, before cache/dispatch/introspection. Request overrides are separate from the baseline.
  * @param {string} name @param {any} cfg @param {any} [req] @param {any} [env] */
 function resolveSettings(name,cfg={},req={},env=process.env) {
@@ -19,7 +21,7 @@ function resolveSettings(name,cfg={},req={},env=process.env) {
   const ask=alias?.reasoning_effort??(base==='openrouter'?d.reasoning_effort:own.reasoningEffort)??(base==='grok'?env.GROK_REASONING_EFFORT||'high':null);
   const consensus=alias?.consensus_reasoning_effort??(base==='openrouter'?d.consensus_reasoning_effort:own.consensusReasoningEffort)??ask;
   const defaultModel=cfg.openrouter?.models?.find((/** @type {any} */m)=>m.alias===cfg.openrouter?.defaultModel&&(m.provider||'openrouter')==='openrouter')?.model??cfg.openrouter?.defaultModel;
-  const model=geminiApi?(c.apiModel||DEFAULT_GEMINI_API_MODEL):alias?.model??c.model??(base==='codex'?'CLI inherited / unknown':base==='gemini'?env.GEMINI_DEFAULT_MODEL||'auto-gemini-3':base==='grok'?env.GROK_DEFAULT_MODEL||'grok-4.6':req.model||defaultModel||'');
+  const model=geminiApi?(c.apiModel||DEFAULT_GEMINI_API_MODEL):alias?.model??c.model??(base==='codex'?CLI_MODEL:base==='gemini'?env.GEMINI_DEFAULT_MODEL||'auto-gemini-3':base==='grok'?env.GROK_DEFAULT_MODEL||'grok-4.6':req.model||defaultModel||'');
   const fused=agy&&/^gemini-/.test(model)?model.match(/(?:^|-)(low|medium|high)(?:$|-)/)?.[1]:null;
   const effort=agy?fused:ask;
   return {model:base==='gemini'?model:alias?.model??req.model??model, preset, reasoningEffort:agy?(fused??undefined):req.reasoningEffort??(req.context==='consensus'?consensus:effort)??undefined,
@@ -33,4 +35,4 @@ function resolveSettings(name,cfg={},req={},env=process.env) {
 function effectiveConfig(cfg,startup) {
   return {...cfg,providers:Object.fromEntries(Object.entries({...startup.providers,...cfg.providers}).map(([name,c])=>[name,{...(startup.providers?.[name]||{}),enabled:/** @type {any} */ (c)?.enabled}]))};
 }
-module.exports={resolveSettings,effectiveConfig};
+module.exports={resolveSettings,effectiveConfig,CLI_MODEL};

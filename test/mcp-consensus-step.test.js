@@ -732,18 +732,18 @@ test("CS-TC2: dispatch_peers and the closing reply return the totals of the run;
 });
 
 test("CS-TC3: an errored call counts its time, adds no tokens and is no basis for an estimate", async () => {
-  const codex = metered("codex", "gpt-x", [{ ms: 15, error: true }]);
-  const grok = metered("grok", "gem-x", [{ ms: 70, usage: GEM_USAGE }], null);
-  const srv = buildServer({ providers: [codex, grok], getConfig: () => priced() });
+  const failing = metered("grok", "gpt-x", [{ ms: 15, error: true }]);
+  const codex = metered("codex", "gem-x", [{ ms: 70, usage: GEM_USAGE }], null);
+  const srv = buildServer({ providers: [failing, codex], getConfig: () => priced() });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1420)).sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1421);
   const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1422);
-  assert.deepEqual(dp.spent.voices[0], { source: "codex", model: "gpt-x", calls: 1, errors: 1, ms: 15, tokens: null, costUsd: null, unpriced: "no-calls" });
-  assert.equal(dp.spent.voices[1].costUsd, 0.0064);
+  assert.deepEqual(dp.spent.voices[1], { source: "grok", model: "gpt-x", calls: 1, errors: 1, ms: 15, tokens: null, costUsd: null, unpriced: "no-calls" });
+  assert.equal(dp.spent.voices[0].costUsd, 0.0064);
   const next = await step(srv, { action: "init", prompt: "another" }, 1423);
-  assert.deepEqual(next.estimate.voices[0], { source: "codex", model: "gpt-x", ...NO_CALLS });
-  // A voice whose model the config does not name is matched to the model it last answered with.
-  assert.deepEqual(next.estimate.voices[1], { source: "grok", model: "gem-x", calls: 1, ms: { low: 70, high: 70 }, tokens: { low: 1500, high: 1500 }, costUsd: { low: 0.0064, high: 0.0064 } });
+  assert.deepEqual(next.estimate.voices[1], { source: "grok", model: "gpt-x", ...NO_CALLS });
+  // Codex with no model in the config is matched to the model it last answered with.
+  assert.deepEqual(next.estimate.voices[0], { source: "codex", model: "gem-x", calls: 1, ms: { low: 70, high: 70 }, tokens: { low: 1500, high: 1500 }, costUsd: { low: 0.0064, high: 0.0064 } });
   assert.equal(next.estimate.roundMs, null);
 });
 
@@ -847,4 +847,44 @@ test("CS-TC8: a voice with a preset and no model is matched to that preset's cal
   // The panel tool still shows what the config names: no model for this voice.
   const res = await srv.handle({ jsonrpc: "2.0", id: 1515, method: "tools/call", params: { name: "panel", arguments: { for: "consensus" } } });
   assert.equal(JSON.parse(res.result.content[0].text).models["grok"], null);
+});
+
+test("CS-TC9: only Codex goes by the model of its last call; another voice that loses its model starts over", async () => {
+  let settings = { model: "a" };
+  const usage = { promptTokens: 1000, completionTokens: 100, totalTokens: 1100 };
+  const run = async (/** @type {string} */ name, /** @type {number} */ id) => {
+    const voice = { ...metered(name, "", [{ ms: 40 }]), resolveSettings: () => settings,
+      async ask() { return { provider: name, model: "a", isError: false, text: "**Verdict**: APPROVE", ms: 40, usage }; } };
+    const srv = buildServer({ providers: [voice], getConfig: () => ({ ...priced({ consensus: { maxRounds: 3 } }), pricing: { a: { inputPerMTok: 2, outputPerMTok: 10 } } }) });
+    const sid = (await step(srv, { action: "init", prompt: "ship it" }, id)).sessionId;
+    await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, id + 1);
+    await step(srv, { action: "dispatch_peers", sessionId: sid }, id + 2);
+    return async () => (await step(srv, { action: "init", prompt: "again" }, id + 3)).estimate;
+  };
+  const known = { calls: 1, ms: { low: 40, high: 40 }, tokens: { low: 1100, high: 1100 }, costUsd: { low: 0.003, high: 0.003 } };
+  // A record that names its model, then loses it: its calls will report no model, and the old model's figures are not its own.
+  const delegate = await run("grok", 1520);
+  assert.deepEqual((await delegate()).voices, [{ source: "grok", model: "a", ...known }]);
+  settings = { model: "" };
+  const unnamed = await delegate();
+  assert.deepEqual(unnamed.voices, [{ source: "grok", model: null, ...NO_CALLS }]);
+  assert.equal(unnamed.costUsd, null);
+  // A model id is taken as written, whatever it looks like.
+  settings = { model: "inherited / unknown" };
+  assert.deepEqual((await delegate()).voices, [{ source: "grok", model: "inherited / unknown", ...NO_CALLS }]);
+  settings = { model: "CLI inherited / unknown" };
+  assert.deepEqual((await delegate()).voices, [{ source: "grok", model: "CLI inherited / unknown", ...NO_CALLS }]);
+  // Codex with no model in the config runs the CLI's own: the estimate goes by what its last call reported.
+  settings = { model: "CLI inherited / unknown" };
+  const codex = await run("codex", 1530);
+  const inherited = await codex();
+  assert.deepEqual(inherited.voices, [{ source: "codex", model: "a", ...known }]);
+  assert.deepEqual(inherited.costUsd, { low: 0.003, high: 0.009 });
+  // A second Codex voice (a `codex:<id>` record without a model) is Codex too.
+  const base = { ...metered("codex", "", [{ ms: 40 }]), async ask() { return { provider: "codex", model: "a", isError: false, text: "**Verdict**: APPROVE", ms: 40, usage }; } };
+  const srv = buildServer({ providers: [base], getConfig: () => ({ ...priced({ consensus: { maxRounds: 3 }, openrouter: { maxFanout: 3, models: [{ alias: "sol", provider: "codex", consensus: true }] } }), pricing: { a: { inputPerMTok: 2, outputPerMTok: 10 } } }) });
+  const first = await step(srv, { action: "init", prompt: "ship it", voices: ["codex:sol"] }, 1540);
+  await step(srv, { action: "record_blind", sessionId: first.sessionId, blindVerdict: "x" }, 1541);
+  await step(srv, { action: "dispatch_peers", sessionId: first.sessionId }, 1542);
+  assert.deepEqual((await step(srv, { action: "init", prompt: "again", voices: ["codex:sol"] }, 1543)).estimate.voices, [{ source: "codex:sol", model: "a", ...known }]);
 });

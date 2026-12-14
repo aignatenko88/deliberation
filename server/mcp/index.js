@@ -412,7 +412,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
-  const {resolveSettings,effectiveConfig} = require('../../core/settings.js');
+  const {resolveSettings,effectiveConfig,CLI_MODEL} = require('../../core/settings.js');
   const activeConfig = () => effectiveConfig(getConfig() || {}, startupConfig);
   for (const p of providers) if (!p.resolveSettings) p.resolveSettings = req => resolveSettings(p.name,activeConfig(),req);
   const history = require('../../core/config-history.js').makeConfigHistory({
@@ -1243,28 +1243,34 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     return Number.isInteger(v) && v > 0 ? v : null;
   }
 
+  const isCodexVoice = (/** @type {Provider} */ p) => p.name === "codex" || p.name.startsWith("codex:");
+
   /**
-   * The model id a voice is configured to run, or null when the config leaves it to the CLI.
+   * The model id a voice is configured to run, or null when the config names none.
    * @param {Provider} p
    * @returns {(string|null)}
    */
   function voiceModel(p) {
     const base = /** @type {any} */ (p).resolveSettings?.({ prompt: "" }) || {};
-    return typeof base.model === "string" && base.model && !/inherited \/ unknown/.test(base.model) ? base.model : null;
+    const model = typeof base.model === "string" ? base.model : "";
+    return model && !(isCodexVoice(p) && model === CLI_MODEL) ? model : null;
   }
 
   /**
-   * The model id a voice's calls will report, for matching earlier calls and a price: a
-   * record with a preset and no model reports `@preset/<id>`.
+   * The model id a voice's calls will report, for matching earlier calls and a price. A
+   * record with a preset and no model reports `@preset/<id>`, and one with neither reports
+   * no model (""). Only Codex runs a model the config does not name: null, for "go by the
+   * model its last call reported".
    * @param {Provider} p
    * @returns {(string|null)}
    */
   function reportedModel(p) {
     const model = voiceModel(p);
     if (model) return model;
+    if (isCodexVoice(p)) return null;
     const base = /** @type {any} */ (p).resolveSettings?.({ prompt: "" }) || {};
     const preset = typeof base.preset === "string" ? base.preset.trim() : "";
-    return preset ? (preset.startsWith("@preset/") ? preset : `@preset/${preset}`) : null;
+    return preset ? (preset.startsWith("@preset/") ? preset : `@preset/${preset}`) : "";
   }
 
   /**

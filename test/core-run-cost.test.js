@@ -54,6 +54,7 @@ test("RC2: tokensOf counts everything that is not input as output", () => {
   // A count is a whole number from 0 to 10^9; anything else is taken as not reported.
   assert.deepEqual(cost.tokensOf({ promptTokens: 1e9, completionTokens: 1e9 + 1, totalTokens: 1.5, cachedTokens: -1 }), { input: 1e9, cachedInput: null, output: null, total: null });
   assert.deepEqual(cost.tokensOf(/** @type {any} */ ({ promptTokens: Infinity, completionTokens: "5", totalTokens: 1e308 })), { input: null, cachedInput: null, output: null, total: null });
+  assert.deepEqual(cost.tokensOf({ promptTokens: 10.5, completionTokens: 2.5, totalTokens: 13 }), { input: null, cachedInput: null, output: null, total: 13 });
   assert.deepEqual(cost.tokensOf({ promptTokens: 1000, totalTokens: 1000 }), { input: 1000, cachedInput: null, output: 0, total: 1000 });
   assert.deepEqual(cost.tokensOf(undefined), { input: null, cachedInput: null, output: null, total: null });
   assert.deepEqual(cost.tokensOf(null), { input: null, cachedInput: null, output: null, total: null });
@@ -416,6 +417,9 @@ test("RC21: a failed first attempt goes to the model that answered last, not to 
   assert.deepEqual(p1.last, {});
   const p2 = cost.addRound(p1, 5, [{ source: "or", model: "@preset/b", ms: 5, usage: { totalTokens: 3 } }, { source: "other", model: "unknown", ms: 1, isError: true }]);
   assert.deepEqual(cost.summarizeSpent(p2, { now: 0 }).voices.map((v) => [v.source, v.model, v.calls, v.errors, v.ms]), [["or", "@preset/b", 3, 2, 124], ["other", "unknown", 1, 1, 1]]);
+  // An answer takes over the failed calls of its own voice only.
+  const p3 = cost.addRound(p2, 5, [{ source: "or", model: "@preset/c", ms: 5, usage: { totalTokens: 3 } }]);
+  assert.deepEqual(cost.summarizeSpent(p3, { now: 0 }).voices.map((v) => [v.source, v.model, v.calls, v.errors]), [["or", "@preset/b", 3, 2], ["other", "unknown", 1, 1], ["or", "@preset/c", 1, 0]]);
   // A retried call that fails again is two failures on the last answer's entry.
   const c = cost.addRound(a, 100, [{ source: "gemini", model: "unknown", ms: 25, isError: true, retried: { ms: 75 } }]);
   assert.deepEqual(cost.summarizeSpent(c, { now: 0 }).voices.map((v) => [v.model, v.calls, v.errors, v.ms]), [["A", 3, 2, 110]]);

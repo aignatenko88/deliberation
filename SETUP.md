@@ -705,8 +705,8 @@ a shorthand string (`"auto"` / `"host"` / `"codex"` / `"gemini"` / `"grok"`) or
 anchoring - concrete-arbiter / non-host mode only. `consensus.maxRounds` (integer, default
 `5`, clamped to `50`) caps the multi-round convergence loop used by the `consensus` /
 `consensus-step` tools (a per-call `maxRounds` overrides it). `consensus.maxWallMs` (integer
-ms, default `1800000` = 30 min) sets a global wall-time budget for the server-side
-provider-arbiter loop (`consensus` tool only); when spent, the loop stops before the next
+ms, default `1800000` = 30 min) sets a global wall-time budget for the convergence
+loop of the `consensus` and `consensus-step` tools; when spent, the loop stops before the next
 round and returns UNRESOLVED with `stopReason: "budget-exhausted"` - it never aborts an
 in-flight call. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
