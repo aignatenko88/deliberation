@@ -273,7 +273,9 @@ These apply to every MCP host, not just Claude Code:
   OpenRouter 180s). Raise them all with `"providers": { "defaults": { "timeout": 600000 } }`;
   override one with `providers.<name>.timeout` (`providers.openrouter.defaults.timeout` for
   OpenRouter), and a pinned model's `models.<id>.timeout` beats both. Read at server start,
-  so a change needs a restart. A result that errors with `errorKind: "timeout"` at almost
+  so a change needs a restart. Gemini on an API key, OpenRouter and the other OpenAI-compatible
+  providers wait at most 300s for a reply whatever the setting (Node's `fetch` limit; their replies
+  are not streamed). A result that errors with `errorKind: "timeout"` at almost
   exactly the ceiling hit the limit rather than the model stalling. If the host itself caps
   tool calls (`MCP_TOOL_TIMEOUT`; Claude Code on the web sets 60000), every ceiling is clamped
   5s under it and the timeout message names the cap. Hosts that take a per-server `timeout`

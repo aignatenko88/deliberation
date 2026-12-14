@@ -1975,6 +1975,14 @@ Every provider call is bounded. The ceiling resolves highest-first:
 4. `providers.defaults.timeout` - one knob for every provider
 5. the adapter's built-in default: codex 600000, gemini 300000, grok 180000, openrouter 180000
 
+**A ceiling above 300s needs a streamed reply.** Node's `fetch` stops waiting for response
+headers after 300s (undici's `headersTimeout`), and that limit cannot be raised through
+`fetch`. The OpenRouter bridge sends `stream: false`, and it also carries Gemini on an API key
+and the other OpenAI-compatible providers, so for them any configured ceiling above 300000
+still ends at about 300s, as a `timeout` with `errorCode: "UND_ERR_HEADERS_TIMEOUT"` in the debug
+log. Codex and Gemini on `agy` run a CLI and Grok streams its reply, so their higher ceilings
+hold.
+
 **The host has its own cap, and it wins.** Some MCP hosts kill any tool call from the
 outside: Claude Code on the web exports `MCP_TOOL_TIMEOUT=60000`, so every ceiling above is
 unreachable there - the host reported `tool "ask-grok" timed out after 60s` and the provider's
