@@ -220,8 +220,8 @@ function clipCarry(v) {
   let size = marker.length;
   let from = lines.length;
   while (from > 0 && size + lines[from - 1].length + 1 <= CARRY_MAX) { from--; size += lines[from].length + 1; }
-  // One line longer than the limit: keep its end.
-  const kept = from < lines.length ? lines.slice(from) : [lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX)];
+  // One line longer than the limit: keep its end, without the second half of a character cut in two.
+  const kept = from < lines.length ? lines.slice(from) : [lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX).replace(/^[\uDC00-\uDFFF]/, "")];
   return [marker].concat(kept).join("\n");
 }
 
@@ -303,7 +303,10 @@ function initConsensusLoop(opts) {
 function sanitizeDesc(text, max = 120) {
   if (typeof text !== "string") return "";
   const clean = text.replace(/[\r\n]+/g, " ").trim();
-  return clean.length <= max ? clean : clean.slice(0, max) + "...";
+  if (clean.length <= max) return clean;
+  // Counted in code points, so a cut never leaves half of a character.
+  const points = Array.from(clean);
+  return points.length <= max ? clean : points.slice(0, max).join("") + "...";
 }
 
 /**

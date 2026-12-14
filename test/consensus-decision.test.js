@@ -335,6 +335,10 @@ test("FU4: carry stays within 6,000 characters; over it the oldest lines go, beh
   const long = start({ carry: `${"a".repeat(3000)}${"z".repeat(6000)}` }).carry;
   assert.equal(long, `(older entries are not shown)\n${"z".repeat(6000 - 30)}`);
   assert.equal(long.length, 6000);
+  // The end that is kept never starts with half of a character.
+  const halved = start({ carry: `${"a".repeat(100)}\u{1F512}${"z".repeat(5969)}` }).carry;
+  assert.equal(halved, `(older entries are not shown)\n${"z".repeat(5969)}`);
+  assert.equal(start({ carry: `${"a".repeat(100)}\u{1F512}${"z".repeat(5968)}` }).carry, `(older entries are not shown)\n\u{1F512}${"z".repeat(5968)}`);
   // The text is taken as it is: ids stay, and nothing in it is rewritten.
   const withIds = "- R2-3 [ops] no rollback -> dismissed: covered by the fix for R1-1 (R2-3), see _R1-2_ and (R1-1 OR R1-2)";
   assert.equal(start({ carry: withIds }).carry, withIds);
@@ -533,6 +537,13 @@ test("FU7: carry has one line per blocker, with its id, its text as written and 
   assert.equal(run([[["ops", "z".repeat(700)]], [["ops", "CONDITION: fine"]]])[0], `- R1-1 [ops] ${"z".repeat(600)}... -> accepted; answered: fix of round 1`);
   assert.equal(run([[["ops", "CONDITION: add a rollback"]]], () => ({ action: "dismiss", reason: "r".repeat(500) }))[0],
     `- R1-1 [ops] (condition) add a rollback -> open when the run ended; arbiter: dismissed: ${"r".repeat(400)}...`);
+  // The limits count characters, not UTF-16 units: 600 characters are kept whole, and a cut never splits one.
+  for (const lock of ["\u{1F512}", "\u{1F513}"]) {
+    assert.equal(run([[["ops", `CONDITION: ${"z".repeat(599)}${lock}`]]])[0], `- R1-1 [ops] ${"z".repeat(599)}${lock} -> kept as a condition of approval`);
+    assert.equal(run([[["ops", `CONDITION: ${"z".repeat(599)}${lock}${lock}`]]])[0], `- R1-1 [ops] ${"z".repeat(599)}${lock}... -> kept as a condition of approval`);
+  }
+  assert.equal(run([[["ops", "CONDITION: add a rollback"]]], () => ({ action: "dismiss", reason: `${"r".repeat(399)}\u{1F512}\u{1F513}` }))[0],
+    `- R1-1 [ops] (condition) add a rollback -> open when the run ended; arbiter: dismissed: ${"r".repeat(399)}\u{1F512}...`);
   const dismissed = loop.submitAdjudication(reviewed(start({ maxRounds: 2 }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "dismiss", reason: "r".repeat(500) }] });
   const settled = loop.submitAdjudication(reviewed(loop.submitRevision(dismissed, "PLAN v2", "nothing"), [review("codex", "APPROVE")]), { verdict: "APPROVE", decisions: [] });
   assert.equal(settled.status, "converged");

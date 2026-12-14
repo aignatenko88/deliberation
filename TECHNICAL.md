@@ -125,7 +125,7 @@ needs that one peer. An errored or unparsed review does not count as responding.
 - **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
   line per blocker of this run, `- id [category] description -> outcome`. The
   description is the blocker's text as the ledger holds it, with line breaks as
-  spaces and cut at 600 characters, and the text the run was given comes first, as
+  spaces and cut at 600 characters (code points, so no cut splits a character), and the text the run was given comes first, as
   the run kept it: no id in either is removed or replaced. To keep ids apart, the
   round part of a follow-up run's ids counts on from the highest round number of
   anything shaped like an id in the text it kept (`R`, digits, `-`, a digit, wherever
