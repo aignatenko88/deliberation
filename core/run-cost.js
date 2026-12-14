@@ -95,6 +95,11 @@ function roundUsd(a) {
   const unit = TEN ** BigInt(a.p - 4);
   return Number(`${(a.d + unit / BigInt(2)) / unit}e-4`);
 }
+/** @param {Dec} a @returns {number} the exact cost in whole cents, rounded half up once */
+function roundCents(a) {
+  const unit = TEN ** BigInt(a.p - 2);
+  return Number((a.d + unit / BigInt(2)) / unit);
+}
 const key = (/** @type {string} */ source, /** @type {string} */ model) => `${source}\u0000${model}`;
 
 /**
@@ -215,7 +220,7 @@ const NOTHING = { d: BigInt(0), p: 6 };
  * round takes as long as its slowest voice, from that voice's fastest to its slowest call on record, a run spans one round and
  * `maxRounds` rounds. Reviewer time only: the host's own turns are not predictable.
  * @param {{voices:{source:string, model:(string|null), config?:string}[], samples:Samples, pricing?:unknown, maxRounds:number}} o
- * @returns {{rounds:number, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
+ * @returns {{rounds:number, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), costCents?:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
  */
 function estimateRun(o) {
   const rounds = Math.max(1, Math.floor(o.maxRounds) || 1);
@@ -249,6 +254,7 @@ function estimateRun(o) {
     roundMs,
     runMs: roundMs ? { low: roundMs.low, high: roundMs.high * rounds } : null,
     costUsd: priced.length ? { low: roundUsd(sum("low")), high: roundUsd(mul(sum("high"), dec(rounds))) } : null,
+    costCents: priced.length ? { low: roundCents(sum("low")), high: roundCents(mul(sum("high"), dec(rounds))) } : null,
     voices: voices.map(({ exact, unpriced, ...v }) => ({ ...v, costUsd: exact && { low: roundUsd(exact.low), high: roundUsd(exact.high) }, ...(unpriced ? { unpriced } : {}) })),
   };
 }
@@ -296,10 +302,13 @@ function roundTime(range, budget) {
 
 /** @typedef {ReturnType<typeof estimateRun> & {budgetMs:number|null}} Estimate */
 /** @param {Estimate} estimate */
-function priceText({ costUsd, voices }) {
+function priceText({ costUsd, costCents, voices }) {
   const names = (/** @type {boolean} */ priced) => panelLabel(voices.filter(v => !!v.costUsd === priced).map(v => voiceLabel(v.source)));
   if (costUsd) {
-    const price = `about ${usd.format(costUsd.low)}–${usd.format(costUsd.high)}`;
+    // Formatting costUsd, already rounded to a hundredth of a cent, would round a second time.
+    const cents = costCents && Number.isInteger(costCents.low) && Number.isInteger(costCents.high) ? costCents : null;
+    const price = cents ? `about ${usd.format(cents.low / 100)}–${usd.format(cents.high / 100)}`
+      : `about ${usd.format(costUsd.low)}–${usd.format(costUsd.high)}`;
     return voices.every(v => v.costUsd) ? price : `${price} for ${names(true)}; ${names(false)} not priced`;
   }
   const reasons = voices.map(v => v.unpriced === "no-split" ? `${voiceLabel(v.source)} reports no token split`
