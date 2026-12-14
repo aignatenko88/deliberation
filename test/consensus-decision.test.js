@@ -499,7 +499,7 @@ test("CSD-FU2: a run cut short before a fan-out still returns its carry", async 
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid });
   assert.equal(out.stopReason, "all-providers-circuit-broken");
   // The answer to the last blocker reached no reviewer: the follow-up run is told so.
-  assert.equal(out.carry, `${carry}\n- R1-1 [ops] no rollback -> accepted; answered: fix in v2\n- R2-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: fix in v3`);
+  assert.equal(out.carry, `${carry}\n- R1-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: fix in v2\n- R2-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: fix in v3`);
 });
 
 test("FU7: carry has one line per blocker, with its id, its text as written and its own outcome", () => {
@@ -537,6 +537,41 @@ test("FU7: carry has one line per blocker, with its id, its text as written and 
   const settled = loop.submitAdjudication(reviewed(loop.submitRevision(dismissed, "PLAN v2", "nothing"), [review("codex", "APPROVE")]), { verdict: "APPROVE", decisions: [] });
   assert.equal(settled.status, "converged");
   assert.equal(/** @type {any} */ (loop.finalize(settled)).carry, `- R1-1 [ops] no rollback -> dismissed: ${"r".repeat(300)}...`);
+});
+
+test("FU10: an answer no reviewer saw is carried as open, back to the last round with a verdict", () => {
+  const failed = { source: "codex", isError: true, errorKind: "timeout", verdict: null, criticalIssues: [] };
+  const accept = (/** @type {string} */ id) => ({ id, source: "codex", category: "ops", description: "", action: "accept" });
+  /** @param {number} maxRounds @param {any[]} later  the reviewer's reply in each round after the first */
+  const run = (maxRounds, later) => {
+    let s = loop.submitAdjudication(reviewed(start({ maxRounds }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]), { verdict: "REQUEST_CHANGES", decisions: [accept("R1-1")] });
+    s = loop.submitRevision(s, "PLAN v2", "x", { answers: [{ id: "R1-1", change: "added rollback" }] });
+    for (const [i, reply] of later.entries()) {
+      const adj = loop.submitAdjudication(reviewed(s, [reply]), { verdict: reply.verdict || "REQUEST_CHANGES", decisions: i < later.length - 1 ? [{ source: "claude", category: "scope", description: "my own point", action: "accept" }] : [] });
+      if (adj.status !== "await_revision") return /** @type {any} */ (loop.finalize({ ...adj, status: adj.status === "converged" ? "converged" : "unresolved" }));
+      s = loop.submitRevision(adj, `PLAN v${i + 3}`, `own fix ${i + 2}`);
+    }
+    throw new Error("the run did not end");
+  };
+  // The reviewer approved the answer: settled.
+  assert.equal(run(2, [review("codex", "APPROVE")]).carry, "- R1-1 [ops] no rollback -> accepted; answered: added rollback");
+  // The reviewer timed out in the closing round: no one saw the answer.
+  const cutOff = run(2, [failed]);
+  assert.equal(cutOff.carry, "- R1-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: added rollback");
+  // The final report keeps master's rule: it goes by the last round that had opinions.
+  assert.ok(cutOff.finalReport.includes("**Settled blockers** (1):") && !cutOff.finalReport.includes("**Open blockers**"));
+  // Two rounds without a verdict: everything from the last verdict on is open, the arbiter's own point too.
+  assert.deepEqual(run(3, [failed, failed]).carry.split("\n"), [
+    "- R1-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answer not reviewed: added rollback",
+    "- R2-1 [scope] my own point -> open when the run ended; arbiter: accepted; answer not reviewed: own fix 2",
+  ]);
+  // A verdict after a failed round settles what came before it.
+  assert.deepEqual(run(4, [failed, review("codex", "REQUEST_CHANGES", [["ops", "still no drain"]]), failed]).carry.split("\n"), [
+    "- R1-1 [ops] no rollback -> accepted; answered: added rollback",
+    "- R2-1 [scope] my own point -> accepted; answered: own fix 2",
+    "- R3-1 [ops] still no drain -> open when the run ended; arbiter: no decision recorded",
+    "- R3-2 [scope] my own point -> open when the run ended; arbiter: accepted; answer not reviewed: own fix 3",
+  ]);
 });
 
 test("FU8: a reviewer's first answer is its round for new blockers, whatever the round number", () => {

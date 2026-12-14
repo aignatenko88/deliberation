@@ -486,6 +486,25 @@ test("CS-CB4e: a fan-out that ends well before its deadline is charged what it t
   assert.equal((await step(srv, { action: "dispatch_peers", sessionId: sid }, 691)).status, "await_adjudication");
 });
 
+test("CS-CB4f: a reply that lands two milliseconds before the deadline is charged what it took", async (t) => {
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  t.after(() => { Date.now = real; });
+  /** @type {number[]} */ const limits = [];
+  const codex = { ...reject("codex"), async ask(/** @type {any} */ req) {
+    limits.push(req.timeoutMs);
+    if (limits.length === 1) now += req.timeoutMs - 2;
+    return { provider: "codex", model: "m", isError: false, text: "**Verdict**: REQUEST_CHANGES\n- [ops] needs work", ms: 1 };
+  } };
+  const srv = buildServer({ providers: [codex], getConfig: () => budget(100000) });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 692)).sessionId;
+  const dp = await runRound(srv, sid, 693);
+  assert.equal(dp.spent.reviewerMs, limits[0] - 2);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 697);
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId: sid }, 698)).status, "await_adjudication");
+});
+
 test("CS-CB5: the budget gates STARTING a round, never a round already under way", async () => {
   // A generous budget must not interfere; the loop converges normally.
   const cfg = { providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxWallMs: 600000 } };

@@ -1599,10 +1599,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         try { lg.logEvent({ event: "dispatch_start", at: Date.now(), tool: "consensus", round: cur.round, voices: selected.length }); } catch { /* never break */ }
         jemit("state", { state: "peers", round: cur.round, status: cur.status });
         const peerResults = await askAll(selected, withPersona(peerReq, ex), { logger: lg, tool: "consensus", orientationFiles: orient(peerReq), startedAt: toolStartedAt, blindFiles, trace: { journal:cur.journaled?journal:NULL_JOURNAL, runId: sid, role: "peer", round: cur.round,provenance:cur.provenance } });
-        // A timer can fire a millisecond or two before its deadline: a fan-out that ran up to the
-        // deadline has spent the rest of the budget, so the next dispatch does not start on a remainder of 1 ms.
+        // A timer can fire a millisecond or two before its deadline: a fan-out cut by the deadline
+        // has spent the rest of the budget, so the next dispatch does not start on a remainder of 1 ms.
         const endedAt = Date.now();
-        const fanMs = (deadlineAt !== undefined && endedAt >= deadlineAt - 2 ? Math.max(endedAt, deadlineAt) : endedAt) - dispatchedAt;
+        const cut = deadlineAt !== undefined && endedAt >= deadlineAt - 2 && peerResults.some((/** @type {any} */ r) => r.isError && r.errorKind === "timeout");
+        const fanMs = (cut ? Math.max(endedAt, /** @type {number} */ (deadlineAt)) : endedAt) - dispatchedAt;
         const spent = runCost.addRound(cur.spent, fanMs, peerResults.map((/** @type {any} */ r) => ({ source: r.provider, model: r.model, ms: r.ms, isError: r.isError, cached: r.cached, usage: r.usage, retried: r.retried })));
         runCost.addSamples(callSamples, /** @type {any[]} */ (peerResults), new Map(selected.map((/** @type {Provider} */ p) => [p.name, voiceConfig(p)])));
         const seen = sawFilesOf(selected, peerResults, blindFiles);

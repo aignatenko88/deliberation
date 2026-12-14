@@ -114,7 +114,10 @@ needs that one peer. An errored or unparsed review does not count as responding.
   blockers the reply lists, and the arbiter rules on them. A fresh run of one round gets
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
-  still asks for every blocker. From round 2 on, the opinion of a voice that returns
+  that is not the closing round still asks for every blocker. A closing round never
+  has that sentence, which speaks of the rounds after it; while no voice has returned
+  a verdict it has no rule for new blockers either, like a fresh run of one round.
+  From round 2 on, the opinion of a voice that returns
   its first verdict carries `firstLook: true`; when others answered before it (a GPT
   login approved after round 1), its prompt also has a note saying so, before the
   round's shared text; this holds in a closing round too. A follow-up run has neither
@@ -130,8 +133,14 @@ needs that one peer. An errored or unparsed review does not count as responding.
   `R6-2`. Only the id counts on; `round` in every reply stays the round of this run. A line that
   starts with an id of an earlier run is therefore not recorded as raising a blocker
   of this run again; it is a blocker of its own whose text names the earlier one. A
-  blocker still open when the run ended reads `open when the run ended; arbiter: ...`, with
-  `(condition)` before a condition of the closing round that was not kept. The
+  ruling or an answer counts as settled once a reviewer has returned a verdict in a
+  later round. In a run that did not converge, every other line reads `open when the
+  run ended; arbiter: ...`: the reviewer's blockers and the accepted points of the
+  arbiter from the last round with a verdict on (from round 1 when no reviewer
+  returned one), so an answer that no reviewer saw is `accepted; answer not reviewed`.
+  The final report lists its open blockers as before, by the last round that had
+  opinions. `(condition)` stands before a condition of the closing round that was
+  not kept. The
   server puts it on the reply that ends the run when it is not empty. `init` takes that
   text back as `carry` (decision mode only; a value that is not text, or blank, starts a
   fresh run). It is kept to 6,000 characters: over that, the oldest lines go, behind the

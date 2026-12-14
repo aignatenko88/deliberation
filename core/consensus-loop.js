@@ -170,6 +170,7 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [closing]  this round is the last: conditions allowed, no revision after it
  * @property {number} [reviewedRound]  the last round a peer answered
  * @property {string[]} [answered]  the voices that have returned a verdict in this run
+ * @property {number} [verdictRound]  the last round in which a peer returned a verdict
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
  * @property {string} [carry]  the blockers of earlier runs on the same material, with their ids and outcome (decision mode)
  * @property {string} [idBase]  the highest round number of an id in `carry`, in decimal: this run's ids continue after it
@@ -629,6 +630,7 @@ function addDecisionOpinions(state, owned) {
     needs,
     reviewedRound: state.round,
     answered: Array.from(new Set((state.answered || []).concat(results.filter((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))).map((r) => r.source)))),
+    ...(results.some((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))) ? { verdictRound: state.round } : {}),
     planReviewed: results.some((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))),
     errorStreak: updateErrorStreak(state.errorStreak, results),
     status: "await_adjudication",
@@ -867,7 +869,7 @@ function arbiterPosition(e) {
  * conditions of approval, the blockers still open with both sides, the settled ones, the notes.
  * `carry` is what a follow-up run on the same material starts from: the earlier runs' entries,
  * then every blocker of this run with its id and its outcome (a follow-up run numbers on after them).
- * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry">} state
+ * @param {Pick<LoopState,"status"|"round"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound">} state
  * @returns {{finalReport:string, confidence:("high"|"medium"|"low"|"none"), conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry:string}}
  */
 function finalizeDecision(state) {
@@ -891,8 +893,11 @@ function finalizeDecision(state) {
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
   // One line per ledger entry, with its id and its text as written: a follow-up run numbers its ids after these.
+  // A ruling or an answer is settled only once a reviewer returned a verdict in a later round.
+  const seenBefore = state.verdictRound || 0;
   const carriedLines = ledger.map((e) => {
-    const outcome = openBlockers.includes(e) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
+    const unseen = !converged && e.round >= seenBefore && (e.fromPeer || e.action === "accept");
+    const outcome = unseen ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
     return `- ${e.id} [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${sanitizeDesc(e.description, 600)} -> ${outcome}`;
   });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
