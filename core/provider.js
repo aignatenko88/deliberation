@@ -236,9 +236,9 @@ function normVerdict(tok) { return /** @type {any} */ (tok.replace(/\s+/g, "_").
  * Parse a consensus REVIEW reply into a verdict + categorized critical issues.
  * Best-effort and NEVER throws. Line-based (no regex backtracking on large input).
  *
- * - verdict: the FIRST line whose `verdict` keyword is immediately followed by a
- *   bounded APPROVE/REJECT/REQUEST_CHANGES token wins (the reviewer's own verdict;
- *   later quoted/template mentions are ignored). No adjacent token -> null.
+ * - verdict: from the `VERDICT:` lines, the strictest unquoted one (see sentinelVerdict);
+ *   without one, the FIRST line whose `verdict` keyword is immediately followed by a
+ *   bounded APPROVE/REJECT/REQUEST_CHANGES token. No adjacent token -> null.
  * - criticalIssues: taken only from bullet/bracket lines; among multiple `[tag]`
  *   brackets the FIRST that is a known category wins (so `- [P0] [security] ...`
  *   categorizes as security), else the first bracket degrades to `ambiguity`. A
@@ -273,6 +273,7 @@ function parseReview(text, opts) {
 
 const NOTES_RE = /^[#>*_`\s]*notes\s*:?[*_`\s]*$/i;       // a line that is only the NOTES heading
 const NEEDS_RE = /^[#>*_`\s]*needs\s*:?[*_`\s]*$/i;       // a line that is only the NEEDS heading
+const BLOCKERS_HEAD_RE = /^[#>*_`\s]*(?:blockers?|blocking(?:\s+issues)?|critical\s+issues|must[-\s]fix)\s*:?[*_`\s]*$/i;
 const NOTE_BULLET_RE = /^(?:[-*+•]|\d+[.)])\s+/;
 const MAX_NOTES = 20;
 const MAX_NOTE_CHARS = 500;
@@ -283,7 +284,7 @@ const LEAD_CAT_RE = /^(?:(?:[-*+•]|\d+[.)])\s*)?[*_`\s]*(?:\[[^\][]{0,40}\][*_
 
 /**
  * Split a reply into the lines that may carry blockers, its NOTES block and its NEEDS block.
- * A block runs from its heading line to the next verdict line or heading, so a bullet under
+ * A block runs from its heading line to the next verdict line, heading or blockers label, so a bullet under
  * it is never read as a blocker, whatever brackets it holds.
  * @param {string[]} lines
  * @returns {{body:string[], notes:string[], needs:string[]}}
@@ -297,7 +298,7 @@ function splitSections(lines) {
     const t = ln.trim();
     if (NOTES_RE.test(t)) { section = "notes"; continue; }
     if (NEEDS_RE.test(t)) { section = "needs"; continue; }
-    if (section && (SENTINEL_RE.test(t) || VERDICT_WORD_RE.test(t) || VERDICT_RE.test(t) || HEADING_RE.test(t))) section = null;
+    if (section && (SENTINEL_RE.test(t) || VERDICT_WORD_RE.test(t) || VERDICT_RE.test(t) || HEADING_RE.test(t) || BLOCKERS_HEAD_RE.test(t))) section = null;
     if (!section) { body.push(ln); continue; }
     const into = section === "notes" ? notes : needs;
     const [max, maxChars] = section === "notes" ? [MAX_NOTES, MAX_NOTE_CHARS] : [MAX_NEEDS, MAX_NEED_CHARS];
@@ -332,6 +333,28 @@ function blockersOf(body, verdict) {
   return { issues: resolveIssues(body, asides), asides };
 }
 
+const STRICTNESS = { APPROVE: 0, REQUEST_CHANGES: 1, REJECT: 2 };
+const QUOTED_RE = /^\s*>/;
+
+/**
+ * The verdict of the `VERDICT:` lines. A quoted line (`> VERDICT: ...`) counts only when no
+ * unquoted one exists, and lines that disagree read as the strictest, so a prose line such as
+ * "Verdict: approve only after X" can never turn a later REJECT into an approval.
+ * @param {string[]} lines
+ * @returns {ParsedReview["verdict"]}
+ */
+function sentinelVerdict(lines) {
+  /** @type {{v: Exclude<ParsedReview["verdict"], null>, quoted: boolean}[]} */
+  const found = [];
+  for (const ln of lines) {
+    const m = ln.match(SENTINEL_RE);
+    if (m) found.push({ v: normVerdict(m[1]), quoted: QUOTED_RE.test(ln) });
+  }
+  const own = found.some((f) => !f.quoted) ? found.filter((f) => !f.quoted) : found;
+  if (!own.length) return null;
+  return own.reduce((a, f) => (STRICTNESS[f.v] > STRICTNESS[a.v] ? f : a)).v;
+}
+
 /**
  * Verdict ladder, first match wins (priority a > b > c > d). All passes scan a
  * small fence-filtered line array - no backtracking.
@@ -340,7 +363,8 @@ function blockersOf(body, verdict) {
  */
 function resolveVerdict(lines) {
   // a) explicit machine-readable sentinel: `VERDICT: APPROVE`
-  for (const ln of lines) { const m = ln.match(SENTINEL_RE); if (m) return normVerdict(m[1]); }
+  const sentinel = sentinelVerdict(lines);
+  if (sentinel) return sentinel;
   // b) keyword + token on the same line (legacy shape; the reviewer's own verdict)
   for (const ln of lines) { const m = ln.match(VERDICT_RE); if (m) return normVerdict(m[1]); }
   // c) heading-split: a "Verdict" heading line, then a bare token within the next 3 non-empty lines
