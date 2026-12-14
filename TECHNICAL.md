@@ -191,9 +191,14 @@ needs that one peer. An errored or unparsed review does not count as responding.
   of rounds in which the blind verdict was APPROVE and a reviewer blocker was then
   accepted. `consensus-step` returns `evidence` with the reply that ends a run, from
   `submit_adjudication` or from a `dispatch_peers` that ends it.
-- **Estimate and totals.** `init` returns the structured `estimate` and a plain-text
-  `estimateLine` without calling a provider. `/consensus` prints that line verbatim
-  before reading files or writing the blind verdict. The server keeps the last 20 successful
+- **Estimate and totals.** `init` accepts an optional `host` display name for the model
+  running the session. The server trims it and uses `Claude` for missing, blank,
+  non-string, multiline or control-character values and names over 40 characters.
+  The name stays on the in-memory loop. `init` returns the structured `estimate`
+  and `estimateLines` without calling a provider. The first line introduces the models.
+  The second gives timing and any available price information. The displayed durations
+  are capped at the review budget. The structured ranges retain their original values.
+  `/consensus` prints these lines verbatim before writing the first blind verdict. The server keeps the last 20 successful
   `dispatch_peers` calls per voice and model in this process (`core/run-cost.js`). With
   `debug.enabled` it first
   reads the `provider_result` events of `consensus` calls from the last 512 KiB of the
@@ -219,10 +224,15 @@ needs that one peer. An errored or unparsed review does not count as responding.
   Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
   the host model's own tokens, which the server never sees.
 - **Progress.** `record_blind`, `dispatch_peers` and `submit_adjudication` return `progress`
-  and a printable `progressLine`, including on terminal replies. `progress` gives `round`,
-  `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`, `blockers` and `leftMs`.
-  The ledger counts all blockers `raised` in this run, including the arbiter's own, split
-  into `accepted` (shown as fixed), `dismissed`, `deferred`, `conditions` and `pending`
+  and `progressLines`, including on terminal replies. The first line describes the
+  current step. An indented second line gives timing when available. For older hosts,
+  `estimateLine` and `progressLine` join each array with a single space.
+  `progress` gives `round`, `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`,
+  `blockers`, `leftMs`, `roundMs`, `step` (the resulting status), `host`, `reviewer`
+  (display name), `panel` (individual names), `opinions` (name, effective verdict and count), this round's
+  `rulings`, `openProblems` and `stopReason`.
+  The cumulative `blockers` ledger counts all blockers `raised` in this run, including the arbiter's own, split
+  into `accepted`, `dismissed`, `deferred`, `conditions` and `pending`
   (no ruling). The run uses the per-round range from `init` or, if unavailable, the
   first complete range from its fan-outs. `leftMs` spans one round to all remaining
   rounds, including the current one until dispatch,

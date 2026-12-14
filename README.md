@@ -143,7 +143,7 @@ Costs measured on a five-line plan (2026-12-09) and on six review rounds of real
 - About 70% of the cost of those rounds was thinking. Gemini 4 Neon thinks at level `high` unless told otherwise. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
 - A run on the five-line plan took three to five minutes.
 - Each figure comes from one run. A longer plan, attached files or more rounds cost more.
-- `/consensus` estimates reviewer time and cost from earlier calls before the first round. Each round shows the time spent, reviewer budget, blocker counts and estimated time left when available. The final report includes time and token totals. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
+- `/consensus` estimates reviewer time and cost from earlier calls before the first round. It names the models and shows who is checking the plan, what they found and what Claude is changing. When timing data is available, it also shows time spent and how much longer the review could take. The final report includes time and token totals. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
 
 What leaves your machine:
 
@@ -586,7 +586,7 @@ The four guards:
 - **No self-approval.** A round converges only when every responding external approves and at least `consensus.quorumFloor` externals actually answered (default 2; a panel smaller than that needs every member to answer). Claude's own approval never carries a round by itself. A provider that errors (an unconfigured Grok returning `missing-auth`, for example) drops out of the count instead of jamming the loop.
 - **No silent dismissal.** Every critical issue that gets dismissed or deferred ships with a one-line reason in the final report, including the times Claude walks back one of its own blind objections. The engine rejects an adjudication that dismisses an issue without a reason.
 
-Before a diff review, `/consensus` also has a fresh reader go first: a subagent on Claude's own model that has not seen the conversation gets the diff and the decision, must reproduce each finding by running code, and reports before the external model is called. Claude wrote the change and reads it as its author; the fresh reader does not. It is not a vote. Say "skip the pre-review" for a quick run.
+On request ("with a fresh reader"), a fresh Claude Fable 5.2 reader checks a plan against the files it cites or tries to reproduce problems in a diff before round 1. It sees the decision without the conversation. Claude verifies the evidence before acting on it. This usually takes 15–25 minutes and adds no vote. If Fable is unavailable, the command names the host model it uses instead. It is off by default: it adds 15–25 minutes and its value is not measured yet. A follow-up that already had a fresh read skips it.
 
 The `/ask-*` commands carry a lighter version of the same rule. The external model only advises: Claude reads the output, applies its own judgment, and owns the synthesized answer. When the models agree, that is input, not a verdict.
 

@@ -714,10 +714,16 @@ still running when the budget ends is cut and reported as a timeout. The `consen
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
 reviewers take, not the time Claude spends between rounds. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
-`/consensus` prints an estimate before the first round. Before and after the reviewers
-run and after each adjudication, a progress line shows the round, time spent, reviewer
-budget, blocker counts and estimated reviewer time left when available. The final report
-splits wall time between reviewers and Claude and gives tokens per reviewer. The estimate comes from the earlier calls of the same reviewers, so the first
+`/consensus` starts with a fresh read on Claude Fable 5.2 for plans of about 30 lines
+or more and diffs of about 50 changed lines or more. It uses the host model if Fable
+is unavailable. Ask for a quick run to skip this step. A follow-up skips it if the
+earlier run already had one.
+
+After `init`, the command names the models and prints the estimated review time and cost.
+Each round shows who is checking the plan, which problems need a decision and what
+Claude will fix. The time line separates review time from Claude's time and shows
+the estimated time left when available. The final report includes tokens per model.
+The estimate comes from earlier calls to the same models, so the first
 run after a restart has none unless the debug log is on (`debug.enabled`). To get a price
 as well, add the model's list price under `pricing`, in USD per million tokens:
 

@@ -843,12 +843,12 @@ test("CS-TC2: dispatch_peers and the closing reply return the totals of the run;
 test("init returns a printable estimateLine before and after reviewer calls", async () => {
   const srv = buildServer({ providers: [metered("codex", "gpt-x", [{ ms: 4000, usage: { totalTokens: 900 } }])], getConfig: () => priced() });
   const first = await step(srv, { action: "init", prompt: "first" }, 1);
-  assert.match(first.estimateLine, /^Consensus ▸ estimate · no time data yet \(codex not called before\) · up to 5 rounds$/);
+  assert.match(first.estimateLine, /^Consensus review: GPT \(gpt-x\) checks the plan; Claude fixes what it finds\. No timing data for GPT yet\. Up to 5 rounds\.$/);
   const sessionId = first.sessionId;
   await step(srv, { action: "record_blind", sessionId, blindVerdict: "APPROVE" }, 2);
   await step(srv, { action: "dispatch_peers", sessionId }, 3);
   const next = await step(srv, { action: "init", prompt: "next" }, 4);
-  assert.match(next.estimateLine, /^Consensus ▸ estimate · up to 5 rounds · 4s per round · ≤ 20s in all · from 1 earlier codex call/);
+  assert.match(next.estimateLine, /^Consensus review: GPT \(gpt-x\) checks the plan; Claude fixes what it finds\. Expect 1 to 5 rounds of 4s each, at most 20s\./);
 });
 
 test("CS-TC3: an errored call counts its time, adds no tokens and is no basis for an estimate", async () => {
@@ -1137,10 +1137,10 @@ async function progressRun(srv, maxRounds, budgetMs) {
       expected.pending--;
     }
     const { progress: p, progressLine, spent } = reply;
-    assert.match(progressLine, /^Consensus ▸ round /);
+    assert.match(progressLine, /^Round /);
     assert.equal(p.maxRounds, maxRounds);
     assert.ok(p.round >= 1 && p.round <= maxRounds);
-    assert.ok(progressLine.startsWith(`Consensus ▸ round ${p.round}/${maxRounds} `));
+    assert.ok(progressLine.startsWith(`Round ${p.round} of ${maxRounds} `));
     assert.equal(p.round, reply.round ?? spent.rounds);
     assert.deepEqual(p.blockers, expected);
     const { raised, accepted, dismissed, deferred, conditions, pending } = p.blockers;
@@ -1181,12 +1181,12 @@ for (const maxRounds of [1, 2, 5]) {
       const panel = await send("dispatch_peers");
       assert.equal(panel.spent.rounds, round);
       assert.equal(panel.progress.blockers.pending, 1);
-      assert.match(panel.progressLine, /1 pending/);
+      assert.match(panel.progressLine, /GPT asked for changes: 1 problem that must be fixed/);
       const [issue] = panel.opinions[0].criticalIssues;
       assert.equal(issue.description, `missing case ${round}`);
       const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ id: issue.id, action: "accept" }] });
       assert.equal(adj.progress.blockers.accepted, round);
-      assert.match(adj.progressLine, new RegExp(`blockers ${round}: ${round} accepted`));
+      assert.match(adj.progressLine, round === maxRounds ? /1 problem still open/ : /Claude agreed with 1 and is fixing the plan/);
       if (round === maxRounds) {
         assert.equal(adj.status, "unresolved");
         assert.equal(adj.stopReason, "closing-round");
@@ -1257,7 +1257,7 @@ test("progress: repeated and premature actions preserve the round, panel and rul
   const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions });
   assert.equal(adj.round, 1);
   assert.equal(adj.progress.reviewerMs, panel.progress.reviewerMs);
-  assert.match(adj.progressLine, /blockers 3: 1 accepted, 1 dismissed, 1 deferred/);
+  assert.match(adj.progressLine, /Claude agreed with 1, rejected 1, postponed 1 and is fixing the plan/);
   const revision = await send("submit_revision", { revisedPlan: "covered first", closing: true });
   assert.equal(revision.round, 2);
   const closing = await send("record_blind", { blindVerdict: "APPROVE" });
@@ -1269,7 +1269,7 @@ test("progress: repeated and premature actions preserve the round, panel and rul
   const id = last.opinions[0].criticalIssues[0].id;
   const end = await send("submit_adjudication", { verdict: "APPROVE", decisions: [{ id, action: "condition" }] });
   assert.equal(end.status, "converged");
-  assert.match(end.progressLine, /blockers 4: 1 accepted, 1 dismissed, 1 deferred, 1 condition/);
+  assert.match(end.progressLine, /Done: GPT and Claude agree after 2 rounds with 1 condition/);
 });
 
 test("progress: a slow first review cannot inflate the initial estimate", async () => {
@@ -1286,4 +1286,108 @@ test("progress: a slow first review cannot inflate the initial estimate", async 
   const panel = await send("dispatch_peers");
   assert.deepEqual(panel.progress.leftMs, { low: 2000, high: 8000 });
   await send("submit_adjudication", { verdict: "APPROVE" });
+});
+
+test("init advertises the optional host and stores a bounded one-line display name", async () => {
+  const srv = buildServer({ providers: [approve("codex")], getConfig: () => config });
+  const res = await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const schema = res.result.tools.find(t => t.name === "consensus-step").inputSchema;
+  assert.equal(schema.properties.host.type, "string");
+  assert.equal(schema.properties.host.maxLength, 40);
+  assert.ok(!schema.required.includes("host"));
+  let id = 2;
+  for (const host of [undefined, "", "   ", 3, "a".repeat(41), "Claude\nOpus", "bad\x00name", "bad\u2028line", "  Claude Fable 5.2  "]) {
+    const expected = host === "  Claude Fable 5.2  " ? "Claude Fable 5.2" : "Claude";
+    const init = await step(srv, { action: "init", prompt: "plan", host }, id++);
+    assert.deepEqual(init.estimateLines, [
+      `Consensus review: GPT checks the plan; ${expected} fixes what it finds.`,
+      "No timing data for GPT yet. Up to 5 rounds.",
+    ]);
+    assert.equal(init.estimateLine, init.estimateLines.join(" "));
+    assert.equal(init.progressLines, undefined);
+    const blind = await step(srv, { action: "record_blind", sessionId: init.sessionId, blindVerdict: "APPROVE" }, id++);
+    assert.equal(blind.progress.host, expected);
+    assert.equal(blind.progressLines[0], "Round 1 of 5 ■□□□□  Sending the plan to GPT for review (no timing data yet)…");
+  }
+});
+
+test("the printed lines follow a two-round review from estimate through revision to agreement", async t => {
+  const host = "Claude Opus 5.5";
+  const model = "gpt-6.3-astra";
+  let now = Date.now();
+  const real = Date.now;
+  Date.now = () => now;
+  t.after(() => { Date.now = real; });
+  const reviewer = metered("codex", model, [
+    { ms: 32000 }, { ms: 180000 }, { ms: 125000, text: "VERDICT: REQUEST_CHANGES\n- [ops] add rollback" }, { ms: 105000 },
+  ]);
+  const ask = reviewer.ask;
+  reviewer.ask = async () => {
+    const reply = await ask();
+    now += reply.ms;
+    return reply;
+  };
+  const srv = buildServer({ providers: [reviewer, approve("gemini")], getConfig: () => priced({ consensus: { maxRounds: 5, maxWallMs: 1800000 } }) });
+  let id = 1;
+  const init = () => step(srv, { action: "init", prompt: "plan", voices: ["codex"], host }, id++);
+  for (let i = 0; i < 2; i++) {
+    const { sessionId } = await init();
+    await step(srv, { action: "record_blind", sessionId, blindVerdict: "APPROVE" }, id++);
+    await step(srv, { action: "dispatch_peers", sessionId }, id++);
+    await step(srv, { action: "submit_adjudication", sessionId, verdict: "APPROVE" }, id++);
+  }
+  const first = await init();
+  assert.deepEqual(first.estimateLines, [
+    "Consensus review: GPT (gpt-6.3-astra) checks the plan; Claude Opus 5.5 fixes what it finds.",
+    "Expect 1 to 5 rounds of 32s–3m each, at most 15 minutes. Hard stop at 30 minutes. Cost: not priced (no price set for gpt-6.3-astra).",
+  ]);
+  assert.equal(first.estimateLine, first.estimateLines.join(" "));
+  const send = async (action, args = {}) => {
+    const reply = await step(srv, { action, sessionId: first.sessionId, ...args }, id++);
+    assert.equal(reply.estimateLines, undefined);
+    if (action === "submit_revision") assert.equal(reply.progressLines, undefined);
+    else {
+      assert.equal(reply.progressLine, reply.progressLines.join(" "));
+      assert.equal(reply.progressLines.length, 2);
+      assert.equal(reply.progressLines[1].indexOf("Time:"), 20);
+    }
+    return reply;
+  };
+  const blind = () => send("record_blind", { blindVerdict: "APPROVE" });
+  const r1 = "Round 1 of 5 ■□□□□  ", r2 = "Round 2 of 5 ■■□□□  ";
+  now += 25000;
+  assert.equal((await blind()).progressLines[0], r1 + "Sending the plan to GPT for review (usually 32s–3m)…");
+  const changes = await send("dispatch_peers");
+  assert.equal(changes.progressLines[0], r1 + "GPT asked for changes: 1 problem that must be fixed before it says yes. Claude Opus 5.5 is deciding on it.");
+  const decisions = [{ id: changes.opinions[0].criticalIssues[0].id, action: "accept" }];
+  const adj = await send("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions });
+  assert.equal(adj.progressLines[0], r1 + "Claude Opus 5.5 agreed with 1 and is fixing the plan. Next: GPT checks the fix.");
+  assert.equal(adj.progressLines[1].trim(), "Time: GPT 2m 05s, Claude Opus 5.5 25s. At most 12 minutes more if it goes all 5 rounds; hard stop at 30 minutes.");
+  now += 35000;
+  await send("submit_revision", { revisedPlan: "plan with rollback" });
+  assert.equal((await blind()).progressLines[0], r2 + "Sending the plan to GPT for review (usually 32s–3m)…");
+  assert.equal((await send("dispatch_peers")).progressLines[0], r2 + "GPT approved.");
+  const end = await send("submit_adjudication", { verdict: "APPROVE" });
+  assert.equal(end.progressLines[0], r2 + "Done: GPT and Claude Opus 5.5 agree after 2 rounds.");
+  assert.equal(end.progressLines[1].trim(), "Time: GPT 3m 50s, Claude Opus 5.5 1m in total.");
+});
+
+test("terminal dispatch and closing adjudication print the actual stop reason and open count", async () => {
+  const empty = buildServer({ providers: [], getConfig: () => config });
+  const init = await step(empty, { action: "init", prompt: "plan" }, 1);
+  const stopped = await runRound(empty, init.sessionId, 2);
+  assert.equal(stopped.progress.stopReason, "no-providers");
+  assert.equal(stopped.progressLines[0], "Round 1 of 5 ■□□□□  Stopped: no reviewer could answer.");
+  assert.equal(stopped.progressLine, stopped.progressLines.join(" "));
+
+  const srv = buildServer({ providers: [reject("codex")], getConfig: () => configCap(1) });
+  const { sessionId } = await step(srv, { action: "init", prompt: "plan" }, 4);
+  await step(srv, { action: "record_blind", sessionId, blindVerdict: "APPROVE" }, 5);
+  const panel = await step(srv, { action: "dispatch_peers", sessionId }, 6);
+  const end = await step(srv, { action: "submit_adjudication", sessionId, verdict: "REQUEST_CHANGES", decisions: [
+    { id: panel.opinions[0].criticalIssues[0].id, action: "accept" },
+    { source: "host", description: "extra check", action: "dismiss", reason: "already covered" },
+  ] }, 7);
+  assert.equal(end.progress.openProblems, end.openBlockers.length);
+  assert.equal(end.progressLines[0], "Round 1 of 1 (last round) ■  Done without agreement after 1 round: 1 problem still open.");
 });
