@@ -284,11 +284,14 @@ test("RP-CX7: prose can mention another token after the vote, while lists of alt
   }
 });
 
-test("RP-CX8: a bold condition after the verdict replaces earlier blockers", () => {
+test("RP-CX8: an earlier blocker survives a bold condition after an approval", () => {
   const text = "- [security] tokens logged\nVERDICT: APPROVE\n- **[ops]**\n  **CONDITION:** Back up first";
   const r = parseReview(text, { notes: true });
   assert.equal(r.verdict, "APPROVE");
-  assert.deepEqual(r.criticalIssues, [{ category: "ops", description: "CONDITION: Back up first" }]);
+  assert.deepEqual(r.criticalIssues, [
+    { category: "security", description: "tokens logged" },
+    { category: "ops", description: "CONDITION: Back up first" },
+  ]);
   // Without notes every bullet counts, as before.
   assert.deepEqual(parseReview(text).criticalIssues.map((c) => c.category), ["security", "ops"]);
 });
