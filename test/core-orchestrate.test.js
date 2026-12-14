@@ -346,6 +346,30 @@ function countingProvider(/** @type {any[]} */ results) {
 const errResult = (/** @type {any} */ extra) => ({ provider: "p", model: "m", isError: true, retryable: true, ms: 1, ...extra });
 const okResult = { provider: "p", model: "m", isError: false, text: "fine", ms: 1, reasoningEffort: null };
 
+test("RT0: a call cut at its deadline keeps the adapter's report that its run changed the workspace", async () => {
+  const { boundedAsk } = require("../core/orchestrate.js");
+  /** A provider that stops on the signal and reports `late` a few microtasks later, as a bridge does; or never settles. */
+  const onCut = (/** @type {any} */ late) => ({
+    name: "p", capabilities: { canImplement: false, fileUpload: false, multiTurn: false },
+    async health() { return { ok: true }; },
+    ask: (/** @type {any} */ req) => new Promise((resolve, reject) => {
+      if (late !== undefined) req.signal.addEventListener("abort", async () => { for (let i = 0; i < 5; i++) await null; if (late instanceof Error) reject(late); else resolve(late); }, { once: true });
+    }),
+  });
+  /** @returns {Promise<any>} */
+  const cutAfter = (/** @type {any} */ late) => boundedAsk(/** @type {any} */ (onCut(late)), { prompt: "x", timeoutMs: 20 });
+  const wrote = await cutAfter(errResult({ errorKind: "timeout", workspaceMutated: true }));
+  assert.deepEqual([wrote.isError, wrote.errorKind, wrote.message, wrote.workspaceMutated], [true, "timeout", "Call deadline expired", true]);
+  // The cut result stays the orchestrator's own, flag or not.
+  for (const late of [errResult({ errorKind: "timeout" }), new Error("adapter threw"), undefined]) {
+    const r = await cutAfter(late);
+    assert.deepEqual([r.errorKind, r.message, "workspaceMutated" in r], ["timeout", "Call deadline expired", false]);
+  }
+  // An answer that arrives before the deadline is returned as it is.
+  const quick = { ...onCut(undefined), ask: async () => okResult };
+  assert.equal(await boundedAsk(/** @type {any} */ (quick), { prompt: "x", timeoutMs: 5000 }), okResult);
+});
+
 test("RT1: a rate-limit is retried once and the retry's success is returned", async () => {
   const p = countingProvider([errResult({ errorKind: "rate-limit", retryAfterMs: 0 }), okResult]);
   const r = await askOne(p, { prompt: "x" });
@@ -360,6 +384,10 @@ test("RT2: an empty (non-answer) result is retried once", async () => {
   assert.equal(r.isError, false);
   // The result names the failed first attempt, so a caller can count both.
   assert.deepEqual(r.retried, { ms: 75, errorKind: "empty", model: "m" });
+  assert.equal("workspaceMutated" in r, false);
+  // A first attempt that changed the workspace taints the call, though the retry answered.
+  const dirty = await askOne(countingProvider([errResult({ errorKind: "empty", workspaceMutated: true }), okResult]), { prompt: "x" });
+  assert.deepEqual([dirty.isError, dirty.workspaceMutated], [false, true]);
   // The cache keeps the answer, not the failed attempt: a replay made no attempt.
   const cache = makeResultCache();
   const flaky = countingProvider([errResult({ errorKind: "empty", ms: 5 }), okResult]);

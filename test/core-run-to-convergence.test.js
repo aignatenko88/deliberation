@@ -43,12 +43,12 @@ function smartArbiter(name = "arbiter") {
 
 const REQ = { prompt: "ship the widget" };
 
-test("RC1: all peers + arbiter APPROVE -> converged round 1, high confidence", async () => {
+test("RC1: all peers + arbiter APPROVE -> converged round 1; this loop does not know what its voices saw, so medium", async () => {
   const peers = [stub("gpt", () => "**Verdict**: APPROVE"), stub("gemini", () => "**Verdict**: APPROVE")];
   const out = await runToConvergence(peers, REQ, { arbiter: smartArbiter() });
   assert.equal(out.converged, true);
   assert.equal(out.verdict, "APPROVE");
-  assert.equal(out.confidence, "high");
+  assert.equal(out.confidence, "medium");
   assert.equal(out.rounds.length, 0); // converged in round 1, no revision recorded
 });
 
@@ -57,7 +57,7 @@ test("RC2: dissent then revise -> converges in round 2", async () => {
   const out = await runToConvergence(peers, REQ, { arbiter: smartArbiter(), maxRounds: 5 });
   assert.equal(out.converged, true);
   assert.equal(out.verdict, "APPROVE");
-  assert.equal(out.confidence, "medium"); // round 2
+  assert.equal(out.confidence, "medium");
   assert.equal(out.rounds.length, 1); // one revision happened
 });
 
@@ -364,4 +364,12 @@ test("RC-quorum-lost: circuit breaker dropping active providers below quorumFloo
   assert.equal(out.rounds.length, 2);
   assert.equal(flaky.calls, 2);
   assert.match(String(out.finalReport), /UNRESOLVED after 2 round/);
+});
+
+test("RC-evidence: a loop stopped after a revision reports the approvals of the last round that ran", async () => {
+  const arb = stub("arb", (p) => (p.includes("ADJUDICATE") ? "**Verdict**: REQUEST_CHANGES" : p.includes("REVISE") ? "nope" : "**Verdict**: REQUEST_CHANGES"));
+  const out = await runToConvergence([flakyTimeoutPeer("flaky"), stub("healthy", () => "**Verdict**: APPROVE")], REQ, { arbiter: arb, maxRounds: 5 });
+  assert.equal(out.stopReason, "quorum-lost");
+  assert.equal(out.confidence, "none");
+  assert.match(String(out.finalReport), /UNRESOLVED after 2 round\(s\)\n\n\*\*Evidence\*\* \(what the confidence label rests on\):\n- Approvals in the last round: 1; whether they had the material under review is not known\n/);
 });

@@ -163,6 +163,34 @@ needs that one peer. An errored or unparsed review does not count as responding.
   words, the open blockers with the arbiter's position on each, the settled blockers and
   the notes. A run cut short after a revision (budget, circuit breaker) labels its plan
   "no reviewer saw this version".
+- **Confidence and evidence.** `finalize` returns `evidence` and derives `confidence`
+  from it (`confidenceOf`); the round the loop settled in does not enter. `none`: the loop
+  did not converge. `low`: a condition of approval was kept, or a reviewer asked for
+  material in the last reviewed round, or every approving voice is known not to have had
+  the material. `high`: at least two approving voices had it. `medium`: everything else.
+  A voice had the material by the `sawMaterial` flag on its result, which the caller sets.
+  `consensus-step` sets it per voice. With files under review it is `sawFiles`, and
+  `false` for every voice of a round in which any voice, errored or not, changed the
+  workspace: the files may have changed under each reader. Without files the plan text is
+  the material, so it is `true`, except for a voice whose own run changed the workspace.
+  The `consensus` tool does not set it, so its converged runs are `medium`. `evidence` is
+  `{rounds, approvals, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
+  {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound,
+  blind}`. `approvals` counts the replies that count as APPROVE (in decision mode an
+  APPROVE that lists a blocker does not) in the last round that got replies: a loop
+  stopped after a revision takes them from the round before. `conditions` is the number of
+  conditions of approval, so it is 0 unless the loop converged. `unmetNeeds` counts the
+  `NEEDS:` lines of the last reviewed round, also those of a reply without a verdict.
+  `blockers` counts the reviewers' blockers of this run by the arbiter's decision, without
+  the arbiter's own points; the five outcomes add up to `raised`, and so do the counts per
+  reviewed round in `blockersPerRound`. `blind` has, per round,
+  the arbiter's blind verdict (`blindVerdictOf`: the one verdict word on the first line of
+  the blind text that starts with "Verdict", with or without emphasis marks around it
+  and with no letter or digit of any script next to it, else `null`) and the reviewer blockers
+  accepted in that round. The report prints the evidence, and in decision mode the number
+  of rounds in which the blind verdict was APPROVE and a reviewer blocker was then
+  accepted. `consensus-step` returns `evidence` with the reply that ends a run, from
+  `submit_adjudication` or from a `dispatch_peers` that ends it.
 - **Estimate and totals.** `init` returns `estimate` and calls no provider. For each
   voice of the loop the server keeps the last 20 successful `dispatch_peers` calls of
   this process, per voice and model (`core/run-cost.js`); with `debug.enabled` it first
@@ -226,7 +254,8 @@ needs that one peer. An errored or unparsed review does not count as responding.
   asks it to name missing material in a blocker and under `NEEDS:`. `parseReview` returns
   that block as `needs[]` (at most 10 lines of 300 characters, never read as blockers).
   The opinion carries it, and a terminal reply and the report list the needs of the last
-  reviewed round as `unmetNeeds[]` ("Not seen by the reviewer").
+  reviewed round as `unmetNeeds[]` ("Not seen by the reviewer"), also those of a reply
+  that gives no verdict.
 
 **One voice by default.** `/consensus` runs Claude plus one external voice. After `panel`
 it picks a GPT voice when one can answer (the most capable model for complex work, the fast
@@ -396,7 +425,12 @@ on every read-only run:
 3. **Git mutation detection** (all platforms) - the bridge snapshots `git rev-parse
    HEAD` + `git status --porcelain` of the consulted cwd (and any `--add-dir` roots)
    before and after the run; on a diff it prepends a `WORKSPACE MUTATION DETECTED`
-   warning and sets `workspaceMutated: true` on the result. No auto-revert - the
+   warning and sets `workspaceMutated: true` on the result. A run that fails or times
+   out is compared too, and its error carries the flag. The flag stays on the call when
+   the bridge runs again without a rejected model pin, when the call is retried once,
+   and when the orchestrator cuts the call at its deadline (it reads the adapter's
+   result if that settles at once). A change to a file git ignores does not show in
+   that comparison. No auto-revert - the
    result is surfaced as tainted for the caller to act on.
 4. **Env scrub** (both modes, not only read-only) - the child env drops the kill-switch and push/exfil credentials
    (`GITHUB_TOKEN`, `GH_TOKEN`, `GIT_ASKPASS`, `SSH_AUTH_SOCK`). It also drops the host's

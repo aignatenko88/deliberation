@@ -57,7 +57,7 @@ the next action:
 | `init` | `prompt` (the plan), `expert`, `cwd`, optional `voices` (panel names; the loop uses only these), optional `files` (`[{path}]`, up to 20, relative to `cwd`; `cwd` is required with them), `decision`, `bar`, optional `outOfScope` (the frame, Setup step 5), optional `carry` (the `carry` of an earlier run on the same material, Setup step 6) | `sessionId`, `status: await_blind`, `round`, `maxRounds`, `closing`, `frame`, `blindPrompt`, `estimate` (reviewer time and price of the run, from earlier calls) | write blind, `record_blind` |
 | `record_blind` | `sessionId`, `blindVerdict` (your verdict text) | `status: await_peers` | `dispatch_peers` |
 | `dispatch_peers` | `sessionId` | `status: await_adjudication`, `closing`, `opinions[]` (per-voice `{source, isError, message?, verdict, countsAs?, firstLook?, criticalIssues, notes?, needs?, sawFiles, fileNotes?}`; each critical issue is a blocker `{id, category, description, condition?}`), `fileBlind[]` (responding voices that cannot be shown to have the files: undelivered, or tainted by a workspace mutation), `reviewFiles[]` (echo of the paths this round reviewed), `workspaceMutated[]` (every voice, errored or not, whose read-only run changed the workspace), optional `droppedProviders[]`, optional `unavailableProviders[]` (`{name, reason}`: skipped before dispatch - no CLI / no credential), `spent` (the run's reviewer time, tokens and price so far); or a terminal `status: unresolved` + `stopReason` + `spent` + `carry` (when the run has blockers on record) | adjudicate, `submit_adjudication` |
-| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
+| `submit_adjudication` | `sessionId`, `verdict`, `decisions[]` (each with the blocker's `id`) | `converged: true` + `finalReport` + `confidence` + `evidence` + optional `conditions[]`, OR `status: await_revision` + `blockersPerRound` + `stalled`, OR in the closing round `status: unresolved` + `finalReport` + `openBlockers[]`; a terminal reply also carries `spent`, `carry` when a blocker was raised or carried in, and `unmetNeeds[]` when the reviewer still asked for material | done, OR revise, OR done |
 | `submit_revision` | `sessionId`, `revisedPlan`, `diffSummary`, optional `answers[]` (`{id, change}`), optional `closing: true`, optional `files` (the whole list for the rounds that follow; `cwd` too when the loop has no files yet) | `status: await_blind` (next round) + `closing`, and `reviewFiles[]` when `files` was given | next round |
 
 The engine injects the expert persona server-side from the `expert` key (no prompt-file
@@ -562,7 +562,7 @@ in-memory `LoopState` for that `sessionId` may be gone, so recover by re-running
 
 ### Final output
 
-Synthesize from the engine's terminal response (`finalReport`, `confidence`, the round
+Synthesize from the engine's terminal response (`finalReport`, `confidence`, `evidence`, the round
 count, `conditions[]`, `openBlockers[]`, `unmetNeeds[]`, `spent`) plus the adjudication decisions you recorded
 across the loop. Never paste raw reviewer text, with one exception: conditions of
 approval are given in the reviewer's words, as the engine's report lists them.
@@ -580,6 +580,31 @@ retried counts as two calls, the first of them an error. An errored call
 reports no tokens, so what it cost is not in the figures: say so when `errors` is not 0.
 Format durations like the round time footer, and print the figures as given: do not
 estimate a price the server did not return.
+
+`confidence` says how much stands behind the outcome, not how fast the run settled. The
+engine sets it from `evidence`, by the first line that applies:
+- `none`: the run did not converge.
+- `low`: the approval is on conditions, or a reviewer asked in the last round for
+  material it did not get, or no approving voice had the material.
+- `high`: two or more approving voices had the material under review.
+- `medium`: one approving voice had it.
+
+A voice had the material when it got every file under review (or reads the repo itself)
+and no voice of that round changed the workspace; without files under review the plan
+text is the material, which every voice has unless its own run changed the workspace.
+The number of rounds does not change the label. `high` takes a
+second approving voice that had the material, so a run with one reviewer is `medium` at
+most.
+
+`evidence` is `{ rounds, approvals, withMaterial, materialUnknown, conditions, unmetNeeds,
+blockers: { raised, accepted, dismissed, deferred, asCondition, undecided },
+blockersPerRound[], blind[] }`. `blockers` counts the reviewers' blockers of this run by
+your decision, without points of your own. `blind[]` has one entry per round, `{ round, verdict, accepted }`:
+your blind verdict as the engine read it (the one verdict word on the first line of your
+text that starts with "Verdict"; `null` when that line names none or several) and the
+reviewer blockers you then accepted. `finalReport` prints the evidence; give those
+lines as they are. Where your blind verdict was APPROVE in a round in which you then
+accepted a reviewer blocker, say so in one line: it is what your own first reading missed.
 
 Keep the `carry` text of the terminal reply as it is: if the material changes and is
 reviewed again in this conversation, that run starts from it (Setup step 6).
@@ -600,6 +625,7 @@ The run ends in one of three ways. Say which in the first line of your answer:
 **Mode**: arbiter-mediated consensus (external voices vote; Claude adjudicates + synthesizes; engine-driven loop)
 **Decision**: [the frame's decision] (blocks: [the bar])
 **Outcome**: CONVERGED in N rounds (confidence: high|medium|low) | CONVERGED WITH CONDITIONS (n) in N rounds (confidence: low) | UNRESOLVED after N rounds (confidence: none)
+**Evidence**: [the evidence lines of `finalReport`]
 **Time**: [spent.wallMs] in all across N rounds: reviewers [spent.reviewerMs], Claude [spent.hostMs] (blind verdicts, adjudication, revisions and any work between the rounds)
 **Reviewer cost**: [per entry of spent.voices: `$costUsd (input / output tokens)`, or the counts its `tokens` holds, if any, and the reason from `unpriced`]; total [spent.costUsd, when not null]. Claude's own tokens are not included.
 **Final plan**:

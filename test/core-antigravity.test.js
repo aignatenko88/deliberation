@@ -55,6 +55,11 @@ test("AG3: thrown runGemini classifies from the real message, not an empty strin
   const r = await makeAntigravityProvider({ bridge: throwing }).ask({ prompt: "x", cwd: "/tmp" });
   assert.equal(r.isError, true);
   assert.equal(r.errorKind, "missing-cli"); // would be "unknown" if message were dropped
+  assert.equal("workspaceMutated" in r, false);
+  // A failed run that changed the workspace says so on its error result.
+  const wrote = { ...fakeBridge, classifyGeminiError, runGemini: async () => { throw Object.assign(new Error("agy exited with code 1"), { workspaceMutated: true }); } };
+  const failed = await makeAntigravityProvider({ bridge: wrote }).ask({ prompt: "x", cwd: "/tmp" });
+  assert.deepEqual([failed.isError, failed.workspaceMutated], [true, true]);
 });
 
 test("AG4: capabilities.canImplement reflects the construction lock (default off)", () => {
@@ -132,3 +137,44 @@ test("AG-health-1: health asks the bridge whether agy is spawnable (stat-only) a
   // A bridge without the probe (older / test doubles) is trusted, as before.
   assert.deepEqual(await makeAntigravityProvider({ bridge: fakeBridge }).health(), { ok: true });
 });
+
+test("AG6: the real bridge reports a workspace change by a run that failed, and by one the orchestrator cut", { skip: !hasGit() }, async () => {
+  const { execFileSync } = require("node:child_process");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { boundedAsk } = require("../core/orchestrate.js");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ag5-"));
+  const repo = () => {
+    const dir = fs.mkdtempSync(path.join(scratch, "repo-"));
+    const run = (/** @type {string[]} */ args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    run(["init"]); run(["config", "user.email", "t@t.t"]); run(["config", "user.name", "t"]);
+    fs.writeFileSync(path.join(dir, "seed.txt"), "seed");
+    run(["add", "."]); run(["commit", "-m", "seed"]);
+    return dir;
+  };
+  const env = {
+    AGY_BIN: path.join(__dirname, "fixtures", "fake-agy-mutates.sh"), CDG_ARGV_LOG: path.join(scratch, "argv.log"),
+    DELIBERATION_DISABLE_OS_SANDBOX: "1", GEMINI_MIN_ANSWER_CHARS: "0", GEMINI_API_KEY: "", GOOGLE_API_KEY: "",
+  };
+  const saved = Object.fromEntries(Object.keys({ ...env, FAKE_AGY_FAIL: "", FAKE_AGY_HANG: "" }).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    // The bridge reads AGY_BIN when it loads, so it loads here, after the environment is set.
+    const provider = makeAntigravityProvider({ bridge: require("../server/gemini/index.js") });
+    process.env.FAKE_AGY_FAIL = "1";
+    const failed = /** @type {any} */ (await provider.ask({ prompt: "advise", cwd: repo() }));
+    assert.deepEqual([failed.isError, failed.workspaceMutated], [true, true], JSON.stringify(failed));
+    delete process.env.FAKE_AGY_FAIL;
+    process.env.FAKE_AGY_HANG = "1";
+    const cut = /** @type {any} */ (await boundedAsk(provider, { prompt: "advise", cwd: repo(), deadlineAt: Date.now() + 1500 }));
+    assert.deepEqual([cut.errorKind, cut.message, cut.workspaceMutated], ["timeout", "Call deadline expired", true], JSON.stringify(cut));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+function hasGit() {
+  try { require("node:child_process").execFileSync("git", ["--version"], { stdio: "ignore" }); return true; } catch { return false; }
+}

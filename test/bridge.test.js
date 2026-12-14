@@ -743,6 +743,51 @@ test("S8: an advisory run that writes into the consulted repo is flagged workspa
   assert.ok(/WORKSPACE MUTATION DETECTED/.test(r.result.content[0].text), "warning prepended to text");
 });
 
+/**
+ * One advisory `gemini` call against the mutating fake, in a fresh git repo.
+ * @param {Record<string,string>} env @param {Record<string,any>} [args]
+ */
+async function mutatingCall(env, args = {}) {
+  const repo = makeGitRepo();
+  const child = startBridge({ fakeBin: "fake-agy-mutates.sh", env });
+  const got = awaitResponse(child, 2);
+  send(child, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  send(child, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "gemini", arguments: { prompt: "advise", cwd: repo, ...args } } });
+  const r = await got;
+  child.stdin.end();
+  child.kill();
+  return r.result;
+}
+
+test("S8b: an advisory run that writes into the repo and then fails is flagged on its error", { skip: !hasGit() }, async () => {
+  const failed = await mutatingCall({ FAKE_AGY_FAIL: "1" });
+  assert.deepEqual([failed.isError, failed.workspaceMutated], [true, true], JSON.stringify(failed));
+  // A run cut by its timeout has written too.
+  const cut = await mutatingCall({ FAKE_AGY_HANG: "1" }, { timeout: 1500, "recovery-grace": 0 });
+  assert.deepEqual([cut.isError, cut.errorKind, cut.workspaceMutated], [true, "timeout", true], JSON.stringify(cut));
+});
+
+test("S8c: a run that wrote before agy rejected its model pin stays flagged after the run without the pin", { skip: !hasGit() }, async () => {
+  // The second run writes the same file again, so only the first run's change shows.
+  const answered = await mutatingCall({ FAKE_AGY_REJECT_MODEL: "1" }, { model: "auto-gemini-3" });
+  assert.deepEqual([answered.isError, answered.pinDropped, answered.workspaceMutated], [undefined, true, true], JSON.stringify(answered));
+  const failed = await mutatingCall({ FAKE_AGY_REJECT_MODEL: "1", FAKE_AGY_FAIL: "1" }, { model: "auto-gemini-3" });
+  assert.deepEqual([failed.isError, failed.workspaceMutated], [true, true], JSON.stringify(failed));
+});
+
+test("S8d: a failed advisory run that wrote nothing carries no workspaceMutated flag", { skip: !hasGit() }, async () => {
+  const repo = makeGitRepo();
+  const child = startBridge({ fakeBin: "fake-agy-stderr-fail.sh" });
+  const got = awaitResponse(child, 2);
+  send(child, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  send(child, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "gemini", arguments: { prompt: "advise", cwd: repo } } });
+  const r = await got;
+  child.stdin.end();
+  child.kill();
+  assert.equal(r.result.isError, true);
+  assert.equal("workspaceMutated" in r.result, false);
+});
+
 test("S9: a clean advisory run carries no workspaceMutated flag", { skip: !hasGit() }, async () => {
   const repo = makeGitRepo();
   const child = startBridge({ fakeBin: "fake-agy.sh" });

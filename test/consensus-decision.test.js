@@ -676,3 +676,145 @@ test("FU9: a follow-up run numbers its blockers after every id in the text it wa
   assert.equal(third.ledger[2].reopens, "R1-1");
   assert.equal(loop.progress(third).stalled, false);
 });
+
+/** @param {any} r @param {boolean} saw @returns {any} */
+const seen = (r, saw) => ({ ...r, sawMaterial: saw });
+
+test("EV1: the confidence label follows who approved with the material, not the round", () => {
+  const settle = (/** @type {any} */ s, /** @type {any[]} */ results) => loop.finalize(loop.submitAdjudication(reviewed(s, results), { verdict: "APPROVE", decisions: [] }));
+  const first = settle(start(), [seen(review("codex", "APPROVE"), true)]);
+  assert.equal(first.confidence, "medium");
+  assert.ok(first.finalReport.includes("CONVERGED in 1 round(s) (confidence: medium)"));
+  // Three rounds of accepted blockers, then the same single approval: still medium.
+  let s = start({ maxRounds: 5 });
+  for (let i = 0; i < 3; i++) s = revisedRound(s, [seen(review("codex", "REQUEST_CHANGES", [["ops", `gap ${i}`]]), true)]);
+  const late = settle(s, [seen(review("codex", "APPROVE"), true)]);
+  assert.equal(late.evidence.rounds, 4);
+  assert.equal(late.confidence, "medium");
+  assert.equal(settle(start(), [seen(review("codex", "APPROVE"), true), seen(review("gemini", "APPROVE"), true)]).confidence, "high");
+  assert.equal(settle(start(), [seen(review("codex", "APPROVE"), true), seen(review("gemini", "APPROVE"), false)]).confidence, "medium");
+  assert.equal(settle(start(), [seen(review("codex", "APPROVE"), false)]).confidence, "low");
+  assert.equal(settle(start(), [review("codex", "APPROVE")]).confidence, "medium");
+});
+
+test("EV2: conditions and material the reviewer still asked for give low, whoever approved", () => {
+  const two = (/** @type {[string, string][]} */ issues, /** @type {any} */ extra = {}) => [seen({ ...review("codex", "APPROVE", issues), ...extra }, true), seen(review("gemini", "APPROVE"), true)];
+  const cond = loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), two([["ops", "CONDITION: add a rollback before step 2"]])), { verdict: "APPROVE", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "condition" }] });
+  assert.equal(cond.status, "converged");
+  const c = loop.finalize(cond);
+  assert.deepEqual([c.confidence, c.evidence.conditions, c.evidence.withMaterial], ["low", 1, 2]);
+  assert.deepEqual(c.evidence.blockers, { raised: 1, accepted: 0, dismissed: 0, deferred: 0, asCondition: 1, undecided: 0 });
+  assert.ok(c.finalReport.includes("- Reviewer blockers: 1 raised (0 accepted, 0 dismissed, 0 deferred, 1 kept as a condition); per round: 1\n- Conditions of approval: 1; "), c.finalReport);
+  // Two conditions, one kept and one dismissed: no approval, so no condition of approval, and both are counted as blockers.
+  const half = loop.finalize(loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), two([["ops", "CONDITION: add a rollback before step 2"], ["ops", "CONDITION: page the owner before step 3"]])), { verdict: "APPROVE", decisions: [
+    { id: "R1-1", source: "codex", category: "ops", description: "", action: "condition" },
+    { id: "R1-2", source: "codex", category: "ops", description: "", action: "dismiss", reason: "not needed" }] }));
+  assert.deepEqual([half.confidence, half.evidence.conditions], ["none", 0]);
+  assert.deepEqual(half.evidence.blockers, { raised: 2, accepted: 0, dismissed: 1, deferred: 0, asCondition: 1, undecided: 0 });
+  assert.ok(half.finalReport.includes("- Conditions of approval: 0; "), half.finalReport);
+  // A reply that asks for material and gives no verdict still counts as material not given.
+  const silent = loop.finalize(loop.submitAdjudication(reviewed(start(), [seen(review("codex", "APPROVE"), true), seen(review("gemini", "APPROVE"), true), seen({ ...review("grok", "APPROVE"), verdict: null, needs: ["db/migrate.sql"] }, true)]), { verdict: "APPROVE", decisions: [] }));
+  assert.deepEqual([silent.confidence, silent.evidence.approvals, silent.evidence.unmetNeeds, silent.unmetNeeds.length], ["low", 2, 1, 1]);
+  const need = loop.finalize(loop.submitAdjudication(reviewed(start(), two([], { needs: ["the migration script"] })), { verdict: "APPROVE", decisions: [] }));
+  assert.deepEqual([need.confidence, need.evidence.unmetNeeds, need.evidence.withMaterial], ["low", 1, 2]);
+  // A need of an earlier round that was answered does not count.
+  let s = revisedRound(start(), [seen({ ...review("codex", "REQUEST_CHANGES", [["ops", "gap"]]), needs: ["the diff"] }, true)]);
+  const met = loop.finalize(loop.submitAdjudication(reviewed(s, [seen(review("codex", "APPROVE"), true)]), { verdict: "APPROVE", decisions: [] }));
+  assert.deepEqual([met.confidence, met.evidence.unmetNeeds], ["medium", 0]);
+});
+
+test("EV3: the evidence counts the reviewer's blockers by outcome and sets the blind verdict against them", () => {
+  let s = start({ maxRounds: 5 });
+  // Round 1: blind APPROVE, the reviewer raises three; one accepted, one dismissed, one deferred.
+  s = loop.addOpinions(loop.recordBlindVerdict(s, "**Verdict**: APPROVE\n**Critical issues**: none"), [seen(review("codex", "REQUEST_CHANGES", [["ops", "a"], ["scope", "b"], ["security", "c"]]), true)]);
+  s = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R1-1", source: "codex", category: "ops", description: "a", action: "accept" },
+    { id: "R1-2", source: "codex", category: "scope", description: "b", action: "dismiss", reason: "handled" },
+    { id: "R1-3", source: "codex", category: "security", description: "c", action: "defer", reason: "before go-live" },
+    { source: "arbiter", category: "ops", description: "my own point", action: "accept" },
+  ] });
+  s = loop.submitRevision(s, "PLAN v2", "fix");
+  // Round 2: blind REQUEST CHANGES, the reviewer raises one, accepted.
+  s = loop.addOpinions(loop.recordBlindVerdict(s, "**Verdict**: REQUEST CHANGES\n- [ops] still thin"), [seen(review("codex", "REQUEST_CHANGES", [["ops", "d"]]), true)]);
+  s = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R2-1", source: "codex", category: "ops", description: "d", action: "accept" }] });
+  s = loop.submitRevision(s, "PLAN v3", "fix");
+  // Round 3: blind text without a verdict line, the reviewer approves.
+  s = loop.addOpinions(loop.recordBlindVerdict(s, "looks fine now"), [seen(review("codex", "APPROVE"), true)]);
+  s = loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] });
+  const out = loop.finalize(s);
+  assert.deepEqual(out.evidence, {
+    rounds: 3, approvals: 1, withMaterial: 1, materialUnknown: 0, conditions: 0, unmetNeeds: 0,
+    blockers: { raised: 4, accepted: 2, dismissed: 1, deferred: 1, asCondition: 0, undecided: 0 },
+    blockersPerRound: [3, 1, 0],
+    blind: [{ round: 1, verdict: "APPROVE", accepted: 1 }, { round: 2, verdict: "REQUEST_CHANGES", accepted: 1 }, { round: 3, verdict: null, accepted: 0 }],
+  });
+  assert.ok(out.finalReport.includes([
+    "**Evidence** (what the confidence label rests on):",
+    "- Approvals in the last round: 1; 1 had the material under review",
+    "- Reviewer blockers: 4 raised (2 accepted, 1 dismissed, 1 deferred); per round: 3, 1, 0",
+    "- Conditions of approval: 0; material asked for and not given: 0",
+    "- Arbiter's blind verdict: APPROVE in 1 of the 2 round(s) in which it then accepted a reviewer blocker",
+  ].join("\n") + "\n\n**Decision**"), out.finalReport);
+});
+
+test("EV4: an unresolved run has confidence none and still reports its evidence; no blind line without an accepted blocker", () => {
+  const open = loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), [seen(review("codex", "REQUEST_CHANGES", [["ops", "gap"]]), true)]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "gap", action: "dismiss", reason: "not in scope" }] });
+  assert.equal(open.status, "unresolved");
+  const out = loop.finalize(open);
+  assert.equal(out.confidence, "none");
+  assert.deepEqual([out.evidence.approvals, out.evidence.blockers.raised, out.evidence.blockers.dismissed], [0, 1, 1]);
+  assert.ok(out.finalReport.includes("- Approvals in the last round: 0\n- Reviewer blockers: 1 raised (0 accepted, 1 dismissed, 0 deferred); per round: 1\n"));
+  assert.ok(!out.finalReport.includes("Arbiter's blind verdict"));
+  // A blocker the arbiter left without a decision is counted as such, so the outcomes add up.
+  const left = loop.finalize(loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), [seen(review("codex", "REQUEST_CHANGES", [["ops", "gap"], ["scope", "wide"]]), true)]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "gap", action: "accept" }] }));
+  assert.deepEqual(left.evidence.blockers, { raised: 2, accepted: 1, dismissed: 0, deferred: 0, asCondition: 0, undecided: 1 });
+  assert.ok(left.finalReport.includes("- Reviewer blockers: 2 raised (1 accepted, 0 dismissed, 0 deferred, 1 undecided); per round: 2\n"), left.finalReport);
+  // A loop stopped after a revision has no replies of its own: its approvals are those of the last round that ran.
+  let cut = loop.submitAdjudication(reviewed(start({ maxRounds: 5 }), [seen(review("codex", "APPROVE"), true)]), { verdict: "REQUEST_CHANGES", decisions: [{ source: "arbiter", category: "ops", description: "my own point", action: "accept" }] });
+  cut = loop.submitRevision(cut, "PLAN v2", "fix");
+  assert.deepEqual(cut.results, []);
+  const stopped = loop.finalize({ ...cut, status: "unresolved", round: 1 });
+  assert.deepEqual([stopped.confidence, stopped.evidence.approvals, stopped.evidence.withMaterial], ["none", 1, 1]);
+  // An approval that still lists a blocker is not an approval.
+  const mixed = loop.finalize(loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), [seen(review("codex", "APPROVE", [["ops", "gap"]]), true)]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "gap", action: "accept" }] }));
+  assert.equal(mixed.evidence.approvals, 0);
+  // Nor is a reply that errored, whatever verdict its record carries.
+  const failed = loop.finalize(loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), [seen(review("codex", "APPROVE"), true), seen({ ...review("gemini", "APPROVE"), isError: true }, true)]), { verdict: "APPROVE", decisions: [] }));
+  assert.deepEqual([failed.confidence, failed.evidence.approvals, failed.evidence.withMaterial], ["medium", 1, 1]);
+  // A blind text the engine cannot read is said so.
+  const unread = loop.finalize(loop.submitAdjudication(reviewed(start({ maxRounds: 1 }), [seen(review("codex", "REQUEST_CHANGES", [["ops", "gap"]]), true)]), { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "gap", action: "accept" }] }));
+  assert.ok(unread.finalReport.includes("- Arbiter's blind verdict: APPROVE in 0 of the 1 round(s) in which it then accepted a reviewer blocker (1 not readable)"));
+});
+
+test("EV5: blindVerdictOf reads the one verdict on the first Verdict line, and nothing else", () => {
+  const v = loop.blindVerdictOf;
+  assert.equal(v("**Verdict**: APPROVE\n**Critical issues**: none"), "APPROVE");
+  assert.equal(v("Some preface.\n- Verdict: request changes\n- [ops] gap"), "REQUEST_CHANGES");
+  assert.equal(v("> **Verdict**: REQUEST_CHANGES"), "REQUEST_CHANGES");
+  assert.equal(v("## verdict - REJECT"), "REJECT");
+  assert.equal(v("__Verdict__: APPROVE"), "APPROVE");
+  assert.equal(v("_Verdict_: REJECT"), "REJECT");
+  assert.equal(v("Verdicts so far: APPROVE"), null);
+  // Emphasis marks around the verdict word do not hide it, and "APPROVED" is not the word.
+  assert.equal(v("Verdict: __APPROVE__"), "APPROVE");
+  assert.equal(v("**Verdict**: _REQUEST_CHANGES_"), "REQUEST_CHANGES");
+  assert.equal(v("Verdict: _REJECT_ or APPROVE"), null);
+  assert.equal(v("Verdict: APPROVED"), null);
+  assert.equal(v("Verdict: PREAPPROVE"), null);
+  // A letter or digit of any script next to the word means it is not the verdict word.
+  assert.equal(v("Verdict: APPROVE\u524d\u306b\u4fee\u6b63\u304c\u5fc5\u8981"), null);
+  assert.equal(v("Verdict: \u00e9APPROVE"), null);
+  assert.equal(v("Verdict: APPROVE\uff12"), null);
+  assert.equal(v("Verdict: 2APPROVE"), null);
+  assert.equal(v("Verdict\u00e9: APPROVE"), null);
+  assert.equal(v("Verdict: \u300cAPPROVE\u300d"), "APPROVE");
+  // The first Verdict line decides, whatever a later line says.
+  assert.equal(v("**Verdict**: REJECT\nVerdict: APPROVE"), "REJECT");
+  // The template line names all three, so it names none.
+  assert.equal(v("**Verdict**: APPROVE | REQUEST CHANGES | REJECT"), null);
+  assert.equal(v("**Verdict**: undecided\nI would APPROVE this later"), null);
+  assert.equal(v("I would APPROVE this. My verdict is APPROVE."), null);
+  assert.equal(v("My verdict is APPROVE"), null);
+  assert.equal(v("APPROVED by me\nVerdict: APPROVED"), null);
+  for (const empty of ["", "looks good", null, undefined]) assert.equal(v(empty), null);
+});
