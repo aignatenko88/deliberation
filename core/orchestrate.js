@@ -738,8 +738,7 @@ async function runToConvergence(providers, req, opts = {}) {
   // failure-isolated. Return a structured error with whatever we have so far.
   try {
     while (state.status !== "converged" && state.status !== "unresolved") {
-      // Budget gates STARTING a round; it never interrupts the in-flight fan-out
-      // below, so a legitimately slow peer answer is always collected in full.
+      // Budget gates STARTING a round. It is also the deadline of the fan-out below (deadlineAt).
       if (maxWallMs !== null && now() - startedAt >= maxWallMs) { stopReason = "budget-exhausted"; break; }
       // Same gate for the HOST's cap: once it is spent, every further leg would only get
       // the 1s floor - a guaranteed failure that still costs the margin. Stop instead.

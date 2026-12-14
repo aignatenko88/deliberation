@@ -1439,12 +1439,11 @@ loop the round at the cap is the closing round (see "Consensus flow details").
 `consensus.maxWallMs` is an optional positive integer (default `1800000`, 30 min) that sets
 the global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the
 `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and
-returns UNRESOLVED with `stopReason: "budget-exhausted"`; it never aborts an in-flight
-provider call. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
+returns UNRESOLVED with `stopReason: "budget-exhausted"`. The budget is also the deadline of
+the calls of a round: a call still running when it ends is cut and reported as a `timeout`
+error, and the round then ends as its results decide. The host-driven `/consensus` (`consensus-step`) path applies the same budget:
 `dispatch_peers` ends the loop as UNRESOLVED with the same `stopReason` instead of starting
-another fan-out once the budget, counted from `init`, is spent. There the budget is
-also the deadline of each reviewer call: a call still running when it ends is cut and
-reported as a `timeout` error.
+another fan-out once the budget, counted from `init`, is spent.
 
 - **Default.** `1800000` (30 min). A non-integer or non-positive value is ignored (no budget
   is applied) without failing the config.
@@ -1762,10 +1761,10 @@ that finished, not the one about to start.
 ### Wall-clock budget
 
 `consensus.maxWallMs` (default 1 800 000 ms, 30 min) bounds a whole loop. It gates
-**starting** a round. The provider-arbiter loop never interrupts a fan-out already in
-flight, so a legitimately slow answer is always collected in full; in a `consensus-step`
-loop the budget is also the deadline of each reviewer call. On exhaustion the loop stops with
-`stopReason: "budget-exhausted"`. It applies to both drivers; `consensus-step` carries
+**starting** a round: once it is spent no round starts, and the loop stops with
+`stopReason: "budget-exhausted"`. It is also the deadline of the calls of a round: a call
+still running when the budget ends is cut and reported as a `timeout` error, and that
+round ends as its results decide. Both hold for both drivers; `consensus-step` carries
 the start time on its stored state, since it is a series of stateless calls with no
 enclosing scope to hold it.
 
