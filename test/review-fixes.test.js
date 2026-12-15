@@ -98,3 +98,14 @@ test('cancellation during rate-limit backoff does not create another attempt',as
  await askOne(p,{prompt:'retry',signal:controller.signal},{logger:{logEvent:e=>logs.push(e)},trace:{journal:{emit:(_id,kind,e)=>events.push({kind,...e})},runId:'retry'}});
  assert.equal(calls,1);assert.equal(events.filter(e=>e.kind==='call_start').length,1);assert.equal(logs.filter(e=>e.event==='provider_result').length,1);
 });
+
+test('R1-20: MCP preserves UTF-8 at every byte split of a request',async()=>{
+ const request=message(1,'consensus-step',{userRequest:'Київ € 😀'});
+ const bytes=Buffer.from(JSON.stringify(request)+'\n');
+ for(let split=1;split<bytes.length;split++){
+  const seen=[],read=makeLineReader({handle:async msg=>{seen.push(msg);}},()=>{});
+  await read(bytes.subarray(0,split));
+  await read(bytes.subarray(split));
+  assert.deepEqual(seen,[request],'split at byte '+split);
+ }
+});
