@@ -762,18 +762,10 @@ function resolveConsensus(rawConsensus, models) {
   }
 
   const qualification = {};
-  for (const key of ["signersRef", "signersFile", "signingKey"]) {
-    const value = block[key];
-    if (value == null) continue;
-    const valid = typeof value === "string" && value.trim() && !/[\0\r\n]/.test(value)
-      && (key !== "signersFile" || require("node:path").isAbsolute(value))
-      && (key !== "signersRef" || !/^-|[:\s]/.test(value));
-    if (valid) qualification[key] = value;
-    else if (key === "signingKey") warnings.push("Invalid consensus.signingKey, using the default key path");
-    else {
-      qualification[key] = "";
-      warnings.push("Invalid consensus." + key + ", signature verification disabled");
-    }
+  if (block.signingKey != null) {
+    const value = block.signingKey;
+    if (typeof value === "string" && value.trim() && !/[\0\r\n]/.test(value)) qualification.signingKey = value;
+    else warnings.push("Invalid consensus.signingKey, using the default key path");
   }
   if (block.freshVoice != null) {
     if (typeof block.freshVoice === "string" && block.freshVoice.trim()) qualification.freshVoice = block.freshVoice.trim();

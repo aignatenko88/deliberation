@@ -10,9 +10,11 @@ const { canonical } = require("./config-history.js");
 const { resolveSignoffDir } = require("./paths.js");
 
 /** @typedef {import("./consensus-loop.js").ReportState} State */
-/** @typedef {{principal:string, keyFingerprint:string, digest:string}} Signature */
-/** @typedef {Pick<import("./attest.js").Verification,"allowSoftwareKeysForTest"|"sshKeygen">} TestOptions */
-/** @typedef {{signersRef?:string|null, signersFile?:string|null, signingKey?:string}} Config */
+/** @typedef {{principal:string, keyFingerprint:string, digest:string, keyType:string, hardware:boolean, signersSource:string}} Signature */
+/** @typedef {{signingKey?:string}} Config */
+
+const SIGNERS_PATH = ".github/consensus/allowed_signers";
+const PLUGIN_ROOT = path.resolve(__dirname, "..");
 
 /** @param {unknown} value */
 const hash = value => createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
@@ -35,7 +37,7 @@ function acceptancePayload(state) {
 function git(cwd, ...args) {
   try {
     return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
-  } catch { return ""; }
+  } catch { return null; }
 }
 
 /** @param {string} file */
@@ -50,31 +52,41 @@ function readText(file) {
   } catch { return ""; }
 }
 
+/** @param {string} root @param {string} ref */
+function remoteCommit(root, ref) {
+  if (!ref.startsWith("refs/remotes/")) return;
+  const target = git(root, "symbolic-ref", "--quiet", ref)?.trim() || ref;
+  if (!target.startsWith("refs/remotes/")) return;
+  const commit = git(root, "show-ref", "--verify", "--hash", target)?.trim();
+  if (commit) return { root, ref: target.slice("refs/remotes/".length), commit };
+}
+
 /** @param {string} cwd */
-function defaultRef(cwd) {
-  const remote = git(cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD").trim();
-  for (const ref of [remote, "refs/remotes/origin/master"]) {
-    if (ref && git(cwd, "show-ref", "--verify", ref)) return ref;
+function signers(cwd) {
+  const reviewed = remoteCommit(cwd, "refs/remotes/origin/HEAD")
+    || remoteCommit(cwd, "refs/remotes/origin/master")
+    || remoteCommit(cwd, "refs/remotes/origin/main");
+  if (reviewed) {
+    const entry = git(cwd, "ls-tree", "--full-tree", reviewed.commit, "--", SIGNERS_PATH);
+    if (entry === null) return;
+    if (entry) return reviewed;
   }
-  return "refs/heads/master";
+  if (!fs.existsSync(path.join(PLUGIN_ROOT, ".git"))) return;
+  const upstream = git(PLUGIN_ROOT, "rev-parse", "--symbolic-full-name", "@{upstream}")?.trim();
+  if (upstream) return remoteCommit(PLUGIN_ROOT, upstream);
 }
 
-/** @param {string} cwd @param {Config} config */
-function signers(cwd, { signersFile, signersRef }) {
-  if (signersFile != null) return path.isAbsolute(signersFile) ? readText(signersFile) : "";
-  const ref = signersRef ?? defaultRef(cwd);
-  if (!ref || /^-|[:\s\0]/.test(ref)) return "";
-  return git(cwd, "show", ref + ":.github/consensus/allowed_signers");
-}
-
-/** @param {{reviewRoot:string,config:{consensus?:Config}}} state @param {unknown} payload @param {{signaturePath:string,principal:string}} args @param {TestOptions} [options] */
-function verify(state, payload, { signaturePath, principal }, options) {
-  const allowedSignersText = signers(state.reviewRoot, state.config.consensus || {});
-  const result = attest.verify({ ...options, payload, allowedSignersText, signature: readText(signaturePath),
+/** @param {{reviewRoot:string}} state @param {unknown} payload @param {{signaturePath:string,principal:string}} args */
+function verify(state, payload, { signaturePath, principal }) {
+  const source = signers(state.reviewRoot);
+  const text = source && git(source.root, "cat-file", "blob", source.commit + ":" + SIGNERS_PATH);
+  const result = attest.verify({ payload, allowedSignersText: text || "", signature: readText(signaturePath),
     principal: typeof principal === "string" ? principal : "" });
-  if (result.error === "No allowed signers") return { error: "no-signers", detail: "enroll a key: docs/dev/signing.md" };
+  if (!source || result.error === "No allowed signers") return { error: "no-signers", detail: "enroll a key: docs/dev/signing.md" };
   if (!result.ok || !result.keyFingerprint) return { error: "signature-invalid", detail: result.error || "Missing key fingerprint" };
-  return { signature: { principal, keyFingerprint: result.keyFingerprint, digest: attest.digest(payload) } };
+  const signersSource = repository(source.root, source.ref.split("/")[0]) + "@" + source.ref;
+  return { signature: { principal, keyFingerprint: result.keyFingerprint, digest: attest.digest(payload),
+    keyType: result.keyType, hardware: result.hardware, signersSource } };
 }
 
 /** @param {string} sessionId @param {{kind:string}} payload */
@@ -96,7 +108,7 @@ function quote(value) {
 }
 
 /** @param {string} sessionId @param {{kind:string}} payload @param {Config} config */
-function request(sessionId, payload, { signingKey = "~/.ssh/id_ed25519_sk" }) {
+function request(sessionId, payload, { signingKey = "~/.deliberation-signing/deliberation_sk" }) {
   const key = signingKey.startsWith("~/") ? path.join(homedir(), signingKey.slice(2)) : signingKey;
   const script = path.resolve(__dirname, "../scripts/attest.js");
   const { payloadPath, digest } = writePayload(sessionId, payload);
@@ -104,11 +116,16 @@ function request(sessionId, payload, { signingKey = "~/.ssh/id_ed25519_sk" }) {
   return { payloadPath, digest, command: command.map(quote).join(" ") };
 }
 
-/** @param {string} root */
-function repository(root) {
-  const origin = git(root, "remote", "get-url", "origin").trim();
+/** @param {string} root @param {string} [remote] */
+function repository(root, remote = "origin") {
+  const origin = git(root, "remote", "get-url", remote)?.trim() || "";
   const match = /^(?:\w+:\/\/[^/]+\/|(?:[^@/]+@)?[\w.-]+:)([\w.-]+\/[\w.-]+?)\/?$/.exec(origin);
   return match ? match[1].replace(/\.git$/, "") : path.basename(root);
+}
+
+/** @param {Pick<State,"scopeSignature"|"unverifiedAccepted">} state */
+function signerHardware(state) {
+  return state.scopeSignature?.hardware === true && (!state.unverifiedAccepted || state.unverifiedAccepted.hardware === true);
 }
 
 /** @param {State} state @param {ReturnType<typeof import("./consensus-loop.js").finalize>} report */
@@ -120,7 +137,7 @@ function receiptPayload(state, report) {
     unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null, attempts: state.attempts || [],
   };
   return { kind: "receipt", version: 1, repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
-    frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, missing: [],
+    frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, signerHardware: signerHardware(state), missing: [],
     conditions: (report.conditions || []).map(c => c.id), recordDigest: hash(record), lineageId: state.lineageId };
 }
 
@@ -130,4 +147,4 @@ function writeReceipt(state, report) {
   if (payload && state.loopSessionId) return writePayload(state.loopSessionId, payload);
 }
 
-module.exports = { scopePayload, acceptancePayload, verify, request, receiptPayload, writeReceipt };
+module.exports = { scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };

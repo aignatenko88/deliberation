@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const { PROMPTS } = require("./prompts/index.js");
+const { signerHardware } = require("./signing.js");
 const { CHECKLIST } = require("./review-schema.js");
 
 /** @typedef {import("./consensus-loop.js").LoopState} State */
@@ -365,6 +366,7 @@ function reportFields(state, approved) {
   }));
   const notChecked = CHECKLIST.filter(key => !coverage.some(r => r.approving && r.coverage?.[key]?.status === "checked"));
   return {
+    signerHardware: signerHardware(state),
     scopeSignature: state.scopeSignature, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
     freshVoice: state.freshVoice, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
     lineageId: state.lineageId, attempts: state.attempts || [],
@@ -384,7 +386,10 @@ const cell = s => s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
 function renderSignatures(state, missing) {
   /** @param {import("./signing.js").Signature | undefined} signature @param {string} fact @param {string} [command] */
   function status(signature, fact, command) {
-    if (signature && !missing.includes(fact)) return "signed by " + signature.principal + " " + signature.keyFingerprint;
+    if (signature && !missing.includes(fact)) {
+      const key = signature.hardware ? "hardware key" : "software key (passphrase)";
+      return `signed by ${signature.principal} ${signature.keyFingerprint}, signed with a ${key}, signers from ${signature.signersSource}`;
+    }
     return "not signed" + (command ? "\n\n    " + command + "\n" : "");
   }
   return [
@@ -392,6 +397,8 @@ function renderSignatures(state, missing) {
     "Scope: " + status(state.scopeSignature, "scope-signature", state.scope?.command),
     "Unverified acceptance: " + (state.unverified?.length
       ? status(state.unverifiedAccepted, "unverified-claims", state.unverifiedAcceptance?.command) : "not needed"),
+    "Any process running as your user can move local Git refs, so local verification is advisory against a hostile local process.",
+    "The CI gate using the base branch from GitHub is authoritative. It currently checks maintainer comments only.",
   ].join("\n");
 }
 

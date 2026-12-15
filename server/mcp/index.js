@@ -218,7 +218,7 @@ function consensusStepInputSchema() {
     type: "object",
     required: ["action"],
     properties: {
-      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and unverifiedAcceptance.command after convergence when needed. Never sign yourself. After the user signs, call confirm_scope or accept_unverified with the original loop id." },
+      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After the user signs, call confirm_scope or accept_unverified with the original loop id." },
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope or accept_unverified." },
       principal: { type: "string", description: "Signoff only. The user's enrolled SSH principal." },
       sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
@@ -421,7 +421,6 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {Provider[]} deps.providers
  * @param {() => any} deps.getConfig
  * @param {() => (string|null)} [deps.getConfigError]  // last config load error (e.g. JSON parse), or null
- * @param {import("../../core/signing.js").TestOptions} [deps.attest]
  * @param {string} [deps.sessionsDir]  // dir for the opt-in session store; omit to disable persistence
  * @param {string} [deps.configPath]  // config file `doctor` checks; default: the resolved config path
  * @param {(method:string, params:any) => void} [deps.notify]  // server->client JSON-RPC notification sender (Phase 4); no-op if omitted
@@ -429,7 +428,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {import("../../core/journal.js").Journal} [deps.journal]  // dashboard run journal; default NULL_JOURNAL (writes nothing)
  * @param {Record<string, string|undefined>} [deps.env]  // read for DELIBERATION_SURFACE only; default process.env
  */
-function buildServer({ providers, getConfig, attest, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env }) {
+function buildServer({ providers, getConfig, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env }) {
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
@@ -1408,7 +1407,7 @@ function buildServer({ providers, getConfig, attest, getConfigError, sessionsDir
       return { error: "unexpected-action-for-status", detail: "accept_unverified requires convergence with unverified claims" };
     }
     const payload = scope ? signing.scopePayload(state) : signing.acceptancePayload(state);
-    const result = signing.verify(state, payload, args, attest);
+    const result = signing.verify(state, payload, args);
     if (result.error) return result;
     const recorded = scope ? { scopeSignature: result.signature } : { unverifiedAccepted: result.signature };
     const next = { ...state, ...recorded };

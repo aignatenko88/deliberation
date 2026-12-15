@@ -191,8 +191,9 @@ If init ends unresolved, go straight to Final output.
 after every successful `init`. Do this before reading files or writing the blind verdict.**
 
 For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
-the payload and run the command themselves (prefix with `!` in Claude Code).
-**Never run a signing command yourself.** After they sign, call `confirm_scope`
+the payload and run the command in their own terminal window.
+Users can sign with a hardware key or a passphrase-protected Ed25519 software key, and **you must never run the signing command or see the passphrase**.
+After they sign, call `confirm_scope`
 with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig`
 and their enrolled `principal`.
 

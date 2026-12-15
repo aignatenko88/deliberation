@@ -93,7 +93,8 @@ What each one holds:
   premises, hashes and any claims offered for acceptance. User-created signatures
   and any local receipt share the directory. Files remain until you delete them,
   even with session persistence off. The report can show the signing principal,
-  public key fingerprint and local paths. The engine never reads your private key.
+  public key fingerprint, key type, signer repository and ref, and local paths.
+  The engine never reads your private key. Keep your passphrase out of chat.
 - **Sign-off attempts** keep loop ids, timestamps, material hashes, status and
   unredacted open findings until you delete the registry. Later reviews of the
   same lineage can send those findings to reviewers, even across projects that

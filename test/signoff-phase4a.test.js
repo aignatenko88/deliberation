@@ -10,6 +10,7 @@ const attest = require("../core/attest.js");
 const { receiptPayload, writeReceipt } = require("../core/signing.js");
 const { canonical } = require("../core/config-history.js");
 const { qualify } = require("../core/qualify.js");
+const { renderSignatures } = require("../core/signoff.js");
 const { readSession } = require("../core/sessions.js");
 const { CHECKLIST } = require("../core/review-schema.js");
 const { buildServer } = require("../server/mcp/index.js");
@@ -80,7 +81,7 @@ function payload(request) {
   return data;
 }
 
-async function start(init = {}, consensus = {}, software = true, persist = false) {
+async function start(init = {}, consensus = {}, persist = false) {
   let calls = 0;
   const provider = { name: "codex", structuredReplies: true, health: async () => ({ ok: true }),
     capabilities: { walksFilesystem: true }, async ask() {
@@ -89,7 +90,6 @@ async function start(init = {}, consensus = {}, software = true, persist = false
     } };
   const sessionsDir = path.join(cwd, "sessions");
   const srv = buildServer({ providers: [provider], sessionsDir,
-    attest: software ? { allowSoftwareKeysForTest: true, sshKeygen: "ssh-keygen" } : undefined,
     getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist },
       consensus: { quorumFloor: 1, qualifyQuorum: 1, ...consensus } }) });
   let sessionId;
@@ -117,13 +117,16 @@ test("scope uses initial material and the user's key, and confirmation survives 
   const { scope, material, lineageId, sessionId } = s.initial;
   const file = path.join(process.env.XDG_CACHE_HOME, "deliberation", "signoff", sessionId, "scope.json");
   assert.equal(scope.payloadPath, file);
-  const defaultKey = path.join(os.homedir(), ".ssh", "id_ed25519_sk");
+  const defaultKey = path.join(os.homedir(), ".deliberation-signing", "deliberation_sk");
   assert.equal(scope.command, `node ${script} sign --kind scope --payload ${file} --key ${defaultKey} --out ${file}.sig`);
   assert.deepEqual(payload(scope), { kind: "scope", version: 1, sessionId, decision: frame.decision, bar: frame.bar,
     requiredChecks: frame.requiredChecks, premises: [], materialHash: hash(JSON.stringify(material)), lineageId });
   const confirmed = await s.step("confirm_scope", sign(file));
   assert.equal(confirmed.status, "await_blind");
   assert.equal(confirmed.scopeSignature.principal, principal);
+  assert.equal(confirmed.scopeSignature.keyType, "ssh-ed25519");
+  assert.equal(confirmed.scopeSignature.hardware, false);
+  assert.equal(confirmed.scopeSignature.signersSource, "owner/project@origin/main");
   assert.match(confirmed.scopeSignature.keyFingerprint, /^SHA256:/);
   assert.equal(confirmed.scopeSignature.digest, scope.digest);
   assert.ok(!confirmed.missing.includes("scope-signature"));
@@ -132,6 +135,10 @@ test("scope uses initial material and the user's key, and confirmation survives 
   assert.notEqual(end.materialHash, hash(JSON.stringify(material)));
   assert.deepEqual(end.missing, ["inline-delivery", "checks-evidence"]);
   assert.deepEqual(end.scopeSignature, confirmed.scopeSignature);
+  assert.equal(end.signerHardware, false);
+  assert.match(end.finalReport, /signed with a software key \(passphrase\)/);
+  assert.match(end.finalReport, /signers from owner\/project@origin\/main/);
+  assert.match(end.finalReport, /local Git refs.*advisory[\s\S]*CI gate.*GitHub/);
   assert.match(end.finalReport, /Unverified acceptance: not needed/);
   assert.ok(!end.unverifiedAcceptance && !end.receipt && !end.finalReport.includes(scope.command));
   const state = { ...end, initialMaterialHash: hash(JSON.stringify(material)) };
@@ -140,7 +147,7 @@ test("scope uses initial material and the user's key, and confirmation survives 
 });
 
 test("scope rejects unsigned, wrong principal, edited payload, another session and working-tree-only key", async () => {
-  const s = await start({ signersFile: path.join(cwd, signers), signingKey: other });
+  const s = await start({ signingKey: other });
   const file = s.initial.scope.payloadPath;
   assert.equal((await s.step("confirm_scope", { signaturePath: file + ".sig", principal })).error, "signature-invalid");
   assert.equal((await s.step("confirm_scope", { ...sign(file), principal: "stranger" })).error, "signature-invalid");
@@ -158,7 +165,7 @@ test("scope rejects unsigned, wrong principal, edited payload, another session a
 
 test("the remote default branch outranks a proposal that changes the committed signer list", async () => {
   git("commit", "-qam", "replace signer");
-  const s = await start({ signersRef: "HEAD", frameConfirmed: true });
+  const s = await start({ frameConfirmed: true });
   const file = s.initial.scope.payloadPath;
   assert.equal((await s.step("confirm_scope", sign(file, other))).error, "signature-invalid");
   assert.equal((await s.step("record_blind", { blindVerdict: "VERDICT: APPROVE" })).status, "await_peers");
@@ -167,41 +174,80 @@ test("the remote default branch outranks a proposal that changes the committed s
   assert.ok(!result.missing.includes("scope-signature"));
 });
 
-test("trusted config selects a signer file or ref, with no fallback for an empty or absent source", async () => {
-  const signersFile = path.join(cwd, "trusted");
-  fs.writeFileSync(signersFile, entry(other));
-  const settings = { signersFile, signingKey: other, signersRef: "absent" };
+test("config selects the signing key only and remote refs take precedence in order", async () => {
+  const settings = { signingKey: other };
   const { resolved } = validateConfig({ version: 1, consensus: settings });
   for (const name of Object.keys(settings)) assert.equal(resolved.consensus[name], settings[name]);
   const s = await start({}, resolved.consensus);
   assert.ok(s.initial.scope.command.includes(" --key " + other + " --out "));
-  assert.equal((await s.step("confirm_scope", sign(s.initial.scope.payloadPath, other))).scopeSignature.principal, principal);
-  fs.writeFileSync(signersFile, "# no keys\n");
-  for (const config of [{ signersFile }, { signersRef: "absent" }, { signersFile: "relative" }]) {
-    const run = await start({ premises: ["unverified"] }, config);
+  assert.equal((await s.step("confirm_scope", sign(s.initial.scope.payloadPath, other))).error, "signature-invalid");
+  async function confirm(source, file = key) {
+    const run = await start();
+    const result = await run.step("confirm_scope", sign(run.initial.scope.payloadPath, file));
+    assert.equal(result.scopeSignature.principal, principal);
+    assert.equal(result.scopeSignature.signersSource, "owner/project@" + source);
+  }
+  git("commit", "-qam", "alternate key");
+  git("update-ref", "refs/remotes/origin/master", "HEAD");
+  await confirm("origin/main");
+  git("symbolic-ref", "-d", "refs/remotes/origin/HEAD");
+  await confirm("origin/master", other);
+  git("update-ref", "-d", "refs/remotes/origin/master");
+  await confirm("origin/main");
+});
+
+test("empty remote signer files block both actions", async () => {
+  for (const text of ["", "# no keys\n"]) {
+    fs.writeFileSync(path.join(cwd, signers), text);
+    git("commit", "-qam", "empty list");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const run = await start({ premises: ["unverified"] });
     const fail = { error: "no-signers", detail: "enroll a key: docs/dev/signing.md" };
     assert.deepEqual(await run.step("confirm_scope", sign(run.initial.scope.payloadPath)), fail);
     const end = await run.converge();
     assert.deepEqual(await run.step("accept_unverified", sign(end.unverifiedAcceptance.payloadPath)), fail);
   }
-  git("symbolic-ref", "-d", "refs/remotes/origin/HEAD");
-  const empty = await start();
-  assert.equal((await empty.step("confirm_scope", sign(empty.initial.scope.payloadPath))).error, "no-signers");
-  async function confirm(config) {
-    const run = await start({}, config);
-    assert.equal((await run.step("confirm_scope", sign(run.initial.scope.payloadPath))).scopeSignature.principal, principal);
+});
+
+test("only an absent reviewed file permits the plugin's remote upstream, never a local branch or working tree", async () => {
+  const plugin = path.join(cwd, "plugin");
+  git("clone", "-q", "-o", "fork", "-b", "main", ".", plugin);
+  git("-C", plugin, "remote", "set-url", "fork", "git@example.org:owner/plugin.git");
+  fs.writeFileSync(path.join(plugin, signers), entry(other));
+  git("-C", plugin, "commit", "-qam", "unpublished plugin key");
+  fs.mkdirSync(path.join(plugin, "core"));
+  for (const file of ["signing.js", "attest.js", "config-history.js", "paths.js"]) {
+    fs.copyFileSync(path.resolve(__dirname, "../core", file), path.join(plugin, "core", file));
   }
-  await confirm({ signersRef: "main" });
-  git("update-ref", "refs/remotes/origin/master", base);
-  await confirm();
-  git("update-ref", "-d", "refs/remotes/origin/master");
+  const { verify } = require(path.join(plugin, "core/signing.js"));
+  const { initial } = await start();
+  const scope = payload(initial.scope);
+  const check = file => verify({ reviewRoot: cwd }, scope, sign(initial.scope.payloadPath, file));
+  for (const [text, error] of [["", "no-signers"], ["bad entry", "signature-invalid"], [entry(other), "signature-invalid"]]) {
+    fs.writeFileSync(path.join(cwd, signers), text);
+    git("commit", "-qam", "reviewed policy");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    assert.equal(check(key).error, error);
+  }
+  git("rm", "-q", signers);
+  git("commit", "-qm", "remove policy");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.equal(check(key).signature.signersSource, "owner/plugin@fork/main");
+  assert.equal(check(other).error, "signature-invalid");
+  git("symbolic-ref", "-d", "refs/remotes/origin/HEAD");
+  git("update-ref", "-d", "refs/remotes/origin/main");
   git("branch", "master", base);
-  await confirm();
+  assert.equal(check(key).signature.signersSource, "owner/plugin@fork/main");
+  git("-C", plugin, "branch", "topic", "fork/main");
+  git("-C", plugin, "branch", "--set-upstream-to=topic", "main");
+  assert.equal(check(key).error, "no-signers");
+  git("-C", plugin, "switch", "--detach");
+  assert.equal(check(key).error, "no-signers");
 });
 
 test("both signatures after convergence update one terminal record without repeating the fresh pass or lineage", async () => {
   const premises = ["Backups available", "Service drains"];
-  const s = await start({ premises, diff: { target: "main", head: "HEAD" } }, { signingKey: key }, true, true);
+  const s = await start({ premises, diff: { target: "main", head: "HEAD" } }, { signingKey: key }, true);
   assert.equal((await s.step("accept_unverified")).error, "unexpected-action-for-status");
   const end = await s.converge();
   const { unverifiedAcceptance, loopSessionId, unverified } = end;
@@ -225,6 +271,10 @@ test("both signatures after convergence update one terminal record without repea
   const accepted = await s.step("accept_unverified", sign(file));
   assert.deepEqual(accepted.unverifiedAccepted, { ...confirmed.scopeSignature, digest: unverifiedAcceptance.digest });
   assert.ok(accepted.finalReport.includes("Unverified acceptance: signed by " + principal));
+  assert.equal(accepted.unverifiedAccepted.hardware, false);
+  assert.equal(accepted.unverifiedAccepted.keyType, "ssh-ed25519");
+  assert.equal(accepted.signerHardware, false);
+  assert.match(accepted.finalReport, /Unverified acceptance: .*signed with a software key \(passphrase\)/);
   assert.ok(!accepted.finalReport.includes(unverifiedAcceptance.command));
   assert.deepEqual(accepted.unverifiedAcceptance, unverifiedAcceptance);
   assert.deepEqual(accepted.missing, ["inline-delivery", "checks-evidence"]);
@@ -245,13 +295,13 @@ test("both signatures after convergence update one terminal record without repea
   assert.equal(fs.readFileSync(attempts, "utf8").trim().split("\n").length, 2);
 });
 
-test("software verification is unavailable through arguments and config, and advisory has no signing actions", async () => {
-  const options = { allowSoftwareKeysForTest: true, sshKeygen: "ssh-keygen" };
+test("software verification needs no arguments or config, and advisory has no signing actions", async () => {
+  const options = { sshKeygen: "missing-executable" };
   const injected = { ...options, attest: options };
-  const s = await start(injected, injected, false);
+  const s = await start(injected, injected);
   const reply = await s.step("confirm_scope", { ...sign(s.initial.scope.payloadPath), ...injected });
-  assert.equal(reply.error, "signature-invalid");
-  assert.match(reply.detail, /unsupported key type/);
+  assert.equal(reply.scopeSignature.hardware, false);
+  assert.equal(reply.scopeSignature.keyType, "ssh-ed25519");
   const advisory = await start({ mode: "advisory" });
   assert.ok(!advisory.initial.scope);
   for (const action of ["confirm_scope", "accept_unverified"]) {
@@ -271,8 +321,18 @@ test("receipt binds the engine diff and canonical final record only for signed-o
   assert.ok(!fs.existsSync(path.join(path.dirname(s.initial.scope.payloadPath), "receipt.json")));
   const receipt = receiptPayload(state, report);
   assert.deepEqual(receipt, { kind: "receipt", version: 1, repo: "owner/project", base, head, diffHash: hash(git("diff", base, head)),
-    frameHash: end.frameConfirmation.frameHash, outcome: "converged", signedOff: true, missing: [], conditions: ["R2-1"],
+    frameHash: end.frameConfirmation.frameHash, outcome: "converged", signedOff: true, signerHardware: false, missing: [], conditions: ["R2-1"],
     recordDigest: digest(record), lineageId: end.lineageId });
+  for (const scope of [false, true]) {
+    for (const acceptance of [false, true]) {
+      const signed = { ...state, scopeSignature: { hardware: scope }, unverifiedAccepted: { hardware: acceptance } };
+      assert.equal(receiptPayload(signed, report).signerHardware, scope && acceptance);
+    }
+  }
+  const hardware = { hardware: true, principal, keyFingerprint: "SHA256:abc", signersSource: "owner/project@origin/main" };
+  const scopeOnly = { ...state, scopeSignature: hardware, unverified: [] };
+  assert.equal(receiptPayload(scopeOnly, report).signerHardware, true);
+  assert.match(renderSignatures(scopeOnly, []), /signed with a hardware key/);
   const written = writeReceipt(state, report);
   assert.equal(written.payloadPath, path.join(path.dirname(s.initial.scope.payloadPath), "receipt.json"));
   assert.deepEqual(payload(written), receipt);

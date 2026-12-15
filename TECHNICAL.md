@@ -202,22 +202,27 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 
 ### Sign-off signatures and receipts
 
-The host prints the command for the user and never runs it. See the
-[enrolment and signing instructions](docs/dev/signing.md). These settings
-belong in the `consensus` config block. Tool arguments cannot set them.
+Users can [enrol a hardware key or a passphrase-protected Ed25519 software key](docs/dev/signing.md), and the host must never run the signing command or see the passphrase.
+The host prints the command for the user to run in a separate terminal.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `signersRef` | `null` | Trusted Git ref for `.github/consensus/allowed_signers`. Resolve the default with `git symbolic-ref --quiet refs/remotes/origin/HEAD`, falling back to `origin/master`, then `master`. |
-| `signersFile` | `null` | Absolute path to a trusted file in place of Git. Anyone able to edit it can authorize a key. |
-| `signingKey` | `~/.ssh/id_ed25519_sk` | Key path in the printed command. The engine expands a leading `~/`. |
+| `consensus.signingKey` | `~/.deliberation-signing/deliberation_sk` | Key path in the printed command. The engine expands a leading `~/`. Config only. |
 
-At verification the engine reads the committed blob with
-`git -C <init cwd> show <ref>:.github/consensus/allowed_signers`. Working-tree edits
-have no effect. Missing or empty sources return `no-signers`. The verifier requires
-a touch-backed SSH security key and the namespace `deliberation-signoff@v1`.
-A signature proves that the holder touched the key for this payload. It cannot
-prove that the local engine was unmodified.
+The engine reads `.github/consensus/allowed_signers` from the reviewed
+repository's remote default branch (`origin/HEAD`, then `origin/master`, then
+`origin/main`). If the file is absent, the engine checks the remote
+upstream of the current branch in the plugin checkout. Local branches, the working tree and config
+cannot supply signer lists. An absent or empty list yields `no-signers`.
+Any process running as the same user can move local Git refs, so the local
+check is advisory against a hostile local process. The authoritative check
+belongs in the CI gate using the base branch from GitHub. Today's gate
+checks maintainer comments.
+
+Both key types qualify equally in the `deliberation-signoff@v1` namespace.
+The verifier requires signed user presence for hardware keys. The signing
+script removes `SSH_AUTH_SOCK` and refuses unencrypted software keys.
+A signature alone cannot prove passphrase use or local engine integrity.
 
 - Sign-off `init` returns `scope: {payloadPath, digest, command}`. The canonical
   scope binds the loop id, decision, bar, exclusions when present, required
@@ -231,7 +236,7 @@ prove that the local engine was unmodified.
   `signaturePath` and enrolled `principal`. The verifier reconstructs the payload
   from live state. Failure returns `signature-invalid` with verification details.
   Success records `scopeSignature` or `unverifiedAccepted` as
-  `{principal, keyFingerprint, digest}`. Only matching digests qualify.
+  `{principal, keyFingerprint, digest, keyType, hardware, signersSource}`. Only matching digests qualify.
   The reply includes updated qualification and, after convergence, the full
   terminal report. Only these actions remain available after convergence until
   the normal 30-minute idle timeout, eviction or restart. Restoring a record
@@ -248,7 +253,9 @@ Only a signed-off run with an engine-built `diff` writes a local receipt and
 returns `receipt: {payloadPath, digest}`. It binds the origin's `owner/name`
 (or repository directory name), merge base, head commit, diff SHA-256, frame
 hash, converged outcome, sign-off flag, empty missing list, condition ids and
-lineage id. `recordDigest` hashes the canonical object with `ledger` (including
+lineage id. The receipt and terminal reply include `signerHardware`, true
+only for a hardware-signed scope with no software signatures.
+`recordDigest` hashes the canonical object with `ledger` (including
 carried entries), `risks`, `needs`, `unverified`, `voiceStates` including identities,
 `freshPass` and `attempts`. The receipt is not yet published or checked by CI.
 

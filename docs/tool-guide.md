@@ -75,7 +75,9 @@ Fan-out and single-provider:
   `signedOff`, `missing`, the request, last challenge answers and checks still required.
   The engine currently lacks evidence for full sign-off, so `signedOff` stays false.
   Print `scope.command` once after the sign-off init estimate. Ask the user to
-  inspect the payload and run the command themselves. Never sign for the user.
+  inspect the payload and run the command in their own terminal. Hardware keys
+  and passphrase-protected Ed25519 keys both qualify. Never sign for the user
+  or ask for their passphrase.
   After they sign, call `confirm_scope` with the init `sessionId`, their enrolled
   `principal` and `signaturePath` set to `scope.payloadPath` plus `.sig`.
   After convergence, if `unverified-claims` is missing, show the list and repeat
