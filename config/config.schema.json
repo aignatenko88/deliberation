@@ -312,7 +312,7 @@
         "enabled": {
           "type": "boolean",
           "default": true,
-          "description": "When true, dispatch auto-attaches existing high-signal repo files to file-blind providers (Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key); never to Codex or Gemini on agy, which walk cwd. Default ON."
+          "description": "When true, dispatch auto-attaches existing high-signal repo files to file-blind providers (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key); never to Codex or Gemini on agy, which walk cwd. Default ON."
         },
         "maxFiles": {
           "type": "integer",
@@ -421,7 +421,7 @@
     },
     "surface": {
       "enum": ["all", "consensus"],
-      "description": "Which MCP tools the servers list and answer. `all`: every tool. `consensus`: the consensus loop and its helpers only (consensus, consensus-step, panel, codex-login, analyze, doctor, session-*); the Gemini, Grok and OpenRouter bridges list no tools. Wins over the DELIBERATION_SURFACE environment variable, which the Claude Code plugin manifest sets to `consensus`. With neither set the surface is `all`. The host reads the tool list at start, so restart the MCP servers after a change."
+      "description": "Which MCP tools the servers list and answer. `all`: every tool. `consensus`: the consensus loop and its helpers only (consensus, consensus-step, panel, codex-login, analyze, doctor, ping-models, session-*); the Gemini, Grok and OpenRouter bridges list no tools. Wins over the DELIBERATION_SURFACE environment variable, which the Claude Code plugin manifest sets to `consensus`. With neither set the surface is `all`. The host reads the tool list at start, so restart the MCP servers after a change."
     }
   },
   "$defs": {

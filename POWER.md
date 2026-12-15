@@ -394,7 +394,7 @@ self-contained prompt gets a better answer.
 The config key `surface` (or `DELIBERATION_SURFACE` in the server's environment; the config
 key wins) decides which tools the server lists. `all`, the default, lists everything above.
 `consensus` lists only `consensus`, `consensus-step`, `panel`, `codex-login`, `analyze`,
-`doctor` and the session tools; a call to any other tool returns an error that names the
+`doctor`, `ping-models` and the session tools; a call to any other tool returns an error that names the
 setting. When a tool this guide describes is not in your tool list, the surface is
 `consensus`: use `consensus` or `consensus-step` and do not look for the others.
 

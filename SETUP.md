@@ -228,8 +228,6 @@ Completions endpoint, configured via `providers.bedrock`. The default endpoint i
 Set `apiBase` to pin another endpoint. Like the local providers, both are read once at server
 startup. Your records' model and inference profile IDs must be available in that region.
 
-The Region comes from `providers.bedrock.region` first, then from those variables.
-
 Authentication is one of two, chosen with `providers.bedrock.auth`:
 
 - **`"api-key"`** (default): a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK` (override the

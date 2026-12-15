@@ -1662,7 +1662,7 @@ smallest of its timeout, an outer deadline and what was left of the host's tool-
 after a retry it is the retry's) and `deadlineSource` (what set it: `own`, `host`, `outer` or
 `shared`). `callProvider` records both on every result's `provenance` (`grantedTimeoutMs`,
 `ceilingSource`),
-`tokensIn` / `tokensOut` (`null` for CLI providers, which report no usage), and `reply` (cut to
+`tokensIn` / `tokensOut` (`null` for Codex and Gemini on `agy`, which report no usage), and `reply` (cut to
 80 characters) plus `pong` (the reply was "pong", ignoring case, with at most one trailing `.` or `!`) on
 success. `summary` counts answered,
 failed (sent and failed), not called and unavailable models. Every call is billed; a model with a high reasoning effort can

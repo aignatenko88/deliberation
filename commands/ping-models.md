@@ -44,12 +44,13 @@ The result is `{ results[], unavailable[], summary }`. Render one table, one row
 |-------|--------|----------------|-----------------|--------|-----------|
 
 - **Model**: `name`, then `model` in parentheses. Add `(consensus)` when `context` is `consensus`.
-- **Status**: `OK` when `ok` and `pong`; `OK (reply: "<reply>")` when `ok` but not `pong`;
+- **Status**: `OK` when `ok` and `pong`, or when `ok` and the model is `claude` (it always answers
+  with its review JSON); `OK (reply: "<reply>")` when `ok` but not `pong`;
   `FAIL <errorKind>` otherwise.
 - **Time / timeout**: `ms` and `timeoutMs` are milliseconds; divide each by 1000 and show seconds
   with one decimal (`4200` and `600000` become `4.2s / 600.0s`).
   `-` for a missing value.
-- **Tokens in / out**: `tokensIn / tokensOut`; `-` when `null` (CLI providers do not report
+- **Tokens in / out**: `tokensIn / tokensOut`; `-` when `null` (Codex and Gemini on `agy` do not report
   usage).
 - **Effort**, **maxTokens**: `reasoningEffort` and `maxTokens`, `-` when `null`.
 

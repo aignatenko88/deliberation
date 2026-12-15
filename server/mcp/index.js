@@ -2779,10 +2779,9 @@ function bedrockBridge(bridge) {
  */
 function bedrockApiBase(block, env) {
   if (block && block.apiBase) return block.apiBase;
-  // The region becomes part of the host that receives the Bearer key: skip any source that is not a region code.
-  const { AWS_REGION_RE } = require("../openrouter/config.js");
-  const region = [block && block.region, env.AWS_REGION, env.AWS_DEFAULT_REGION].find((r) => typeof r === "string" && AWS_REGION_RE.test(r)) || "us-east-1";
-  return `https://bedrock-runtime.${region}.amazonaws.com/openai/v1`;
+  // The region becomes part of the host that receives the key or the signature, so endpoint and
+  // signer share one resolver, which skips any source that is not a region code.
+  return `https://bedrock-runtime.${require("../../core/aws-auth.js").awsRegion(block && block.region, env)}.amazonaws.com/openai/v1`;
 }
 
 /**

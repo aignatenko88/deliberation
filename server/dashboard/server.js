@@ -145,7 +145,8 @@ function publicConfig(cfg, env) {
   if (out.providers && typeof out.providers === "object") {
     for (const [name, envName] of Object.entries(FIXED_KEY_ENVS)) {
       const p = out.providers[name];
-      if (p && typeof p === "object" && !p.apiKeyEnv) p.apiKeyEnv = { env: envName, set: !!env[envName] };
+      // Bedrock with auth "aws" signs its requests and needs no key.
+      if (p && typeof p === "object" && !p.apiKeyEnv && p.auth !== "aws") p.apiKeyEnv = { env: envName, set: !!env[envName] };
     }
   }
   return out;

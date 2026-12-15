@@ -36,6 +36,8 @@ test("BR2: endpoint precedence is apiBase, region, AWS_REGION, AWS_DEFAULT_REGIO
   assert.equal(bedrockApiBase(undefined, { AWS_DEFAULT_REGION: "ap-south-1" }), "https://bedrock-runtime.ap-south-1.amazonaws.com/openai/v1");
   assert.equal(bedrockApiBase(undefined, {}), "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1");
   assert.equal(bedrockApiBase(undefined, { AWS_REGION: "evil.example/x", AWS_DEFAULT_REGION: "eu-central-1" }), "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1", "a bad env region is skipped");
+  assert.equal(bedrockApiBase({ region: " eu-west-1 " }, env), "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1");
+  assert.equal(bedrockApiBase(undefined, { AWS_REGION: "eu-west-1\n" }), "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1", "whitespace never moves the call to another region");
 });
 
 test("BR3: defaults map to wire names, drop bad values, and own the timeout below providers.bedrock.timeout", () => {

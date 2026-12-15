@@ -158,6 +158,12 @@ test("S5: /api/config never carries a key value", async () => {
   }
 });
 
+test("S5b: Bedrock that signs with AWS credentials is not shown as missing a key", () => {
+  const { publicConfig } = require("../server/dashboard/server.js");
+  assert.equal(publicConfig({ providers: { bedrock: { auth: "aws" } } }, {}).providers.bedrock.apiKeyEnv, undefined);
+  assert.equal(publicConfig({ providers: { bedrock: {} } }, {}).providers.bedrock.apiKeyEnv.set, false);
+});
+
 test("S6: showPII toggles redaction per request", async () => {
   cfg.dashboard.showPII = false;
   const red = await req("/api/runs/run-1", { cookie: true });
