@@ -67,6 +67,10 @@ Fan-out and single-provider:
   Use sign-off only when the user asks for it by name or the run continues an earlier sign-off.
   If you do not know the mode of an earlier review, ask. In an advisory run Codex and `agy`-backed
   Gemini can read the live project folder, including files Git ignores. Sign-off gives them a snapshot.
+  After `session-expired` start a new `init` in the same mode with the latest plan and the latest
+  `files` and `diff` that run used. List its unresolved findings in `prompt`.
+  In sign-off do not change the reviewed files between `dispatch_peers` and `submit_adjudication`:
+  a change ends the run.
   For sign-off pass `mode: "signoff"`, `decision`, `bar`
   and `requiredChecks` (a nonempty array of checks to execute, or `unknown: <why>`).
   Include `userRequest`, the user's unedited message asking for the decision (up to

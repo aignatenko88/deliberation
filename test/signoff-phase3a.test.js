@@ -224,6 +224,33 @@ test("a new identity cannot clear its predecessor's objection or inherit its sto
   }
 });
 
+test("the report counts approving models and asks for more only when the panel is too small", async () => {
+  const opening = { maxRounds: 1 };
+  const enough = "0 of 1 needed model approved the final work. Next: Get the final version approved in a follow-up run. The panel has enough models.";
+  const short = "1 of 2 needed models approved the final work. Next: Only 1 known model answered. Restart with more reviewers or lower consensus.qualifyQuorum.";
+  for (const [replies, consensus, text, decisions] of [
+    [{ codex: [{ ...dissent, identity: "one" }] }, opening, enough, [dismiss("R1-1")]],
+    [{ codex: [{ identity: "one" }], gemini: [{ identity: "openai/one" }] }, { ...opening, qualifyQuorum: 2 }, short, []],
+    [{ codex: [{ ...dissent, identity: "one" }], gemini: [{ identity: "two" }] }, { ...opening, qualifyQuorum: 2 },
+      "1 of 2 needed models approved the final work. Next: Get the final version approved", [dismiss("R1-1")]],
+  ]) {
+    process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
+    const s = await start(replies, {}, consensus);
+    await s.dispatch();
+    const end = await s.rule({ decisions });
+    assert.ok(end.finalReport.includes("- " + text), end.finalReport);
+    assert.ok(fs.readFileSync(end.summaryPath, "utf8").includes("- " + text));
+  }
+});
+
+test("sign-off replies that ask for rulings say not to change the reviewed files", async () => {
+  for (const [init, maxRounds, warns] of [[{}, 3, true], [{}, 1, true], [{ mode: "advisory" }, 3, false]]) {
+    process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
+    const s = await start({ codex: [dissent] }, { ...init, files: files("app") }, { maxRounds });
+    assert.equal(/do not change the reviewed files: a change ends the run/.test((await s.dispatch()).note), warns);
+  }
+});
+
 test("only approvals on current material contribute to independence", async () => {
   const s = await start({ codex: [{ identity: "first" }] }, { files: files("app") });
   await s.dispatch();

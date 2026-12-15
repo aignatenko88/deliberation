@@ -96,6 +96,7 @@ test("CS4: unknown/expired sessionId -> session-expired error", async () => {
   const srv = buildServer({ providers: [approve("codex")], getConfig: () => config });
   const out = await step(srv, { action: "record_blind", sessionId: "nope-not-real", blindVerdict: "x" }, 8);
   assert.equal(out.error, "session-expired");
+  assert.match(out.note, /in the same mode/);
 });
 
 test("CS5: dissent -> revise -> converge in round 2", async () => {

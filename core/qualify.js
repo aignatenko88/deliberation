@@ -36,6 +36,13 @@ function currentVoices(state) {
   });
 }
 
+/** Distinct known models among all voices and among those that approve the current version. @param {State} state */
+function modelCounts(state) {
+  const distinct = (/** @type {VoiceState[]} */ voices) => new Set(voices.map(v => normalizeIdentity(v.identity)).filter(Boolean)).size;
+  const voices = currentVoices(state);
+  return { known: distinct(voices), approved: distinct(voices.filter(v => !v.openObjection)), needed: Math.max(1, state.qualifyQuorum ?? 1) };
+}
+
 /**
  * Only a new, effective approval from this voice can clear an objection.
  * @param {State} state
@@ -185,8 +192,8 @@ function qualify(state) {
   if (!state.scopeSignature || !authorized(state.scopeSignature, policy) || !material || !frame?.decisionClass || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
     || state.scopeSignature.digest !== digest(scopePayload(state))) missing.push("scope-signature");
   const voters = currentVoices(state).filter(v => !v.openObjection);
-  const identities = new Set(voters.map(v => normalizeIdentity(v.identity)).filter(Boolean));
-  if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
+  const models = modelCounts(state);
+  if (models.approved < models.needed) missing.push("independence");
   const approvals = voters.filter(v => state.round === undefined || v.lastApproval?.round === state.round);
   const historyFree = /** @param {{source:string}} v */ v => state.freshJoined && v.source === state.freshVoice && freshApproved(state);
   const missingIndependentFrames = approvals.filter(v => !historyFree(v) && (!v.identity || !state.independentFrames?.some(pass =>
@@ -208,4 +215,4 @@ function qualify(state) {
     })) } };
 }
 
-module.exports = { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared };
+module.exports = { normalizeIdentity, voiceKey, modelCounts, qualify, recordVoices, currentVoices, dissentCleared };
