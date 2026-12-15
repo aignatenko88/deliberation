@@ -73,7 +73,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
       title: 'Consensus',
       brief: 'Blind verdict first, no self-approval, no silent dismissal. Round cap, quorum and arbiter are settings.',
       html: `
-<p>${c('/deliberation:consensus')} requests sign-off by default. Every selected reviewer must approve with valid JSON. Quick and exploratory runs are advisory, the default for direct ${c('consensus-step')} calls. The host agent writes the review prompt, votes, and rules on objections, so the engine holds it to three rules.</p>
+<p>${c('/deliberation:consensus')} runs an advisory review by default, as do direct ${c('consensus-step')} calls. Ask for a sign-off by name when you need signed proof. Then every selected reviewer must approve with valid JSON. The host agent writes the review prompt, votes, and rules on objections, so the engine holds it to three rules.</p>
 <ul class="rules">
 <li><b>Blind verdict first.</b> The host agent records its own verdict before the panel is revealed. The engine does not reveal the panel until it is recorded.</li>
 <li><b>No self-approval.</b> A round converges only when enough reviewers answered, every reviewer that answered approves (in advisory mode, a request for changes counts as an approval when the stop rule demoted all its blockers), none rejects, no accepted issue is left open, and the host approves. The host's own vote cannot close a round.</li>

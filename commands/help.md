@@ -60,6 +60,9 @@ how to bring them back.
 # Use every configured model for a decision that is expensive to get wrong
 /consensus with all models: keep provider routing in one module or split it per provider?
 
+# Get signed proof of approval (asks for your signatures)
+/consensus sign off the release plan in docs/release.md
+
 # Plain words work too
 get consensus on the retry design in src/queue.js
 ```

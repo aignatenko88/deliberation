@@ -7,7 +7,7 @@ timeout: 900000
 
 # Consensus
 
-Review a plan, design, tradeoff, proposal or diff for sign-off.
+Review a plan, design, tradeoff, proposal or diff with another model.
 Allow several minutes. Avoid time-sensitive work and answer one-off lookups yourself
 unless the user asks for another model.
 
@@ -16,8 +16,10 @@ Send one `action` per call. Only `dispatch_peers` and `dispatch_fresh` call exte
 Pass the `sessionId` from `init` on every subsequent call. Follow the returned `status`,
 `round` and `closing`. The engine owns the prompts, rounds, cap (`consensus.maxRounds`,
 default 5), history, blocker ledger, convergence, confidence and final report.
-Use `mode: "signoff"` on init by default. Use `mode: "advisory"` only for a quick or
-exploratory run the user requests. Sign-off needs valid structured JSON from every
+Use `mode: "advisory"` on init by default. It needs no signatures or required checks.
+Use `mode: "signoff"` only when the user asks for it by name ("sign off", "signed sign-off",
+"certify") or the run continues an earlier sign-off. A risky change is not a request: run
+advisory and say in one line that sign-off is available. Sign-off needs valid structured JSON from every
 selected voice in the deciding round. Tell the user if a selected voice is text-only.
 You cannot self-approve. Consensus requires a quorum and every responding peer's approval, as counted after the stop rule.
 
@@ -27,7 +29,7 @@ $ARGUMENTS
 
 ## Setup (once)
 
-1. **Choose `expert`.** Use `signoff-reviewer` for sign-off and `plan-reviewer` for advisory by default.
+1. **Choose `expert`.** Use `plan-reviewer` for advisory and `signoff-reviewer` for sign-off by default.
    Use `architect` for architecture or design tradeoffs, `security-analyst` for threats or security,
    `code-reviewer` for a concrete diff and `writing-editor` for prose in the author's voice.
    Pass the exact key (unknown sign-off keys fail init). The server supplies the
@@ -94,7 +96,7 @@ $ARGUMENTS
    Every other entry needs signed evidence from the user. Include any `premises` (up to 10 strings of 300 characters each) in the
    frame shown to the owner. They always remain unverified. Use `unknown: <why>` for gaps. Set `decisionClass` to `design`,
    `infrastructure`, `security`, `data` or `other` (default).
-   For infrastructure, security and data, **before init** use one `AskUserQuestion`
+   For infrastructure, security and data sign-offs, **before init** use one `AskUserQuestion`
    showing decision, bar, out of scope and required checks. Ask the owner to confirm
    that exact frame. Pass `frameConfirmed: true` only for explicit confirmation,
    otherwise false. Ask again if the frame changes.

@@ -557,9 +557,9 @@ printed command. A missing checks file is fine for manual checks. Keep the
 signing key outside `~/.ssh` and out of the SSH agent. Doctor checks software
 key protection without asking for a passphrase.
 
-The Claude command requests sign-off by default. Choose reviewers that support structured JSON.
-Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step` calls
-default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
+The Claude command runs an advisory review by default. Ask for a sign-off by name, for
+example "sign off this plan", and choose reviewers that support structured JSON. Direct
+`consensus-step` calls also default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
 stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when sessions are off.
 Budget one extra call per initial reviewer on each sign-off run. After round 1,
 compare their independent decision lines with the host's question. The report
