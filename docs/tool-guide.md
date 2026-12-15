@@ -80,7 +80,8 @@ Fan-out and single-provider:
   for the user to inspect and run in their own terminal. Never run it yourself.
   Repeat `attest_check` with `check`, `signaturePath` and `principal`. Use the
   original loop id throughout. Report the latest `checks` and qualification.
-  Changed material requires fresh evidence.
+  Changed plans or material require fresh evidence. If `convergedOnEarlierMaterial`
+  is true, start a new review of the changed material.
   Print `scope.command` once after the sign-off init estimate. Ask the user to
   inspect the payload and run the command in their own terminal. Hardware keys
   and passphrase-protected Ed25519 keys both qualify. Never sign for the user
@@ -96,7 +97,9 @@ Fan-out and single-provider:
   `impact` flags are for display only. A changed model `identity` creates a new voice.
   Only distinct known identities count toward `consensus.qualifyQuorum` (config only, default 1).
   Sign-off init returns a `lineageId`. The local registry retains open findings for
-  this user and machine even with session persistence off. On `await_fresh`, print
+  this project even with session persistence off or after a restart. Evidence
+  updates can return `await_adjudication` if another attempt raised a finding.
+  Continue with the original loop id. On `await_fresh`, print
   the progress line and call `dispatch_fresh` with `sessionId` and `cwd`. The server
   sends the final plan, frame, request and material without prior reviews to
   `consensus.freshVoice` or automatically selects Claude, Gemini or Codex, preferring
@@ -104,7 +107,10 @@ Fan-out and single-provider:
   Fresh findings and findings from other attempts can return `await_adjudication`
   even after a closing round. Rule only on entries without an action. Accept or
   dismiss `fresh:<voice>` blockers. The fresh reviewer joins the panel after an
-  objection, with up to two extra rounds. Report the Fresh pass and Lineage sections.
+  objection, with up to two extra rounds. After that panel approves, follow
+  `await_fresh` again for a history-free review. A second objection ends the run
+  unresolved with `fresh-reopened-twice`. Each final panel approver needs a valid
+  round-1 frame. Report `missingIndependentFrames` when present. Report the Fresh pass and Lineage sections.
   The default `expert` is `signoff-reviewer`. Unknown keys fail sign-off init.
   Every persona reports `coverage` of correctness, security, data loss, rollback,
   failure modes and operability. A negative `frame.ok` creates a blocker.
@@ -167,7 +173,11 @@ Fan-out and single-provider:
   first verdict in a later round is not held to that rule, and its opinion carries
   `firstLook: true`: do not defer its blockers as late. For a follow-up, pass the
   terminal `carry` unchanged on `init`. Advisory accepts text. Sign-off requires an
-  authenticated local `carry:<id>` token. The new ids continue after earlier ids.
+  authenticated local `carry:<id>` token. Conditions, unresolved blockers, needs
+  and risks reopen with their original ids. Include their original providers
+  and model identities. Passing a token across projects explicitly shares these
+  findings. Reconcile legacy tokens with the original report and local lineage
+  before use. The new ids continue after earlier ids.
   Follow-ups apply the late blocker rule immediately without a first look, except
   when `followUpOnChangedMaterial` is true. Then round 1 collects all blockers.
   In both consensus loops, `opinions[].structured` indicates whether the reviewer was
@@ -304,11 +314,12 @@ tools to apply one persona to every delegate):
 Session tools (only useful when `sessions.persist` is enabled in config; they report
 "persistence disabled" otherwise). When on, `consensus`, the host-driven `consensus-step`
 loop (on a terminal converged/stopped/unresolved transition), and `ask-all` return a `sessionId`.
-By default the record stores the question + verdict/issue summaries only; set
+Records include the question, verdict, issue summaries and any sign-off plan. Set
 `sessions.captureText: true` to also persist each provider's response body (secret-scrubbed
 plus a best-effort PII pass). The metrics-only debug log never stores body text either way:
 
 - `session-get { sessionId }` - fetch a recorded run (opinions, verdict, annotations).
+  Sign-off includes `finalPlan`, `planVersion` and `finalPlanHash` alongside `question`.
 - `session-revisit { sessionId }` - re-run the recorded question with the current
   providers/config and save a linked child record. A `consensus` record replays its
   mode (the loop, or a synthesize pass). A `consensus-step` record keeps its files under

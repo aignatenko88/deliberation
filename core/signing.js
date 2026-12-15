@@ -28,9 +28,14 @@ function scopePayload(state) {
     ...(outOfScope ? { outOfScope } : {}), materialHash: state.initialMaterialHash, lineageId: state.lineageId };
 }
 
+/** @param {Pick<State,"currentPlan"|"planVersion">} state */
+function planBinding(state) {
+  return { planVersion: state.planVersion ?? 1, planHash: createHash("sha256").update(state.currentPlan).digest("hex") };
+}
+
 /** @param {State} state @param {string} check @param {string} evidence @param {string} materialHash */
 function checkPayload(state, check, evidence, materialHash) {
-  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, check, evidence, materialHash, lineageId: state.lineageId };
+  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, check, evidence, ...planBinding(state), materialHash, lineageId: state.lineageId };
 }
 
 /** @param {State} state */
@@ -190,4 +195,4 @@ function currentReceipt(receipt) {
     && readText(path.join(dir, "receipt.json")) === attest.canonical(receipt);
 }
 
-module.exports = { SIGNERS_PATH, defaultBranch, repository, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };
+module.exports = { SIGNERS_PATH, defaultBranch, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };

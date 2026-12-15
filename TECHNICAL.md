@@ -133,6 +133,9 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   A refusal, cutoff, invalid reply, workspace mutation or provider error leaves
   that voice without a frame. The engine still requests its review and does
   not retry the frame pass. A failed pass alone does not block convergence.
+  `missingIndependentFrames` lists the source and identity of each final panel
+  approver without a matching frame. This includes a reviewer who joined after
+  round 1 without framing. Include that reviewer from the start in a new run.
 - Every sign-off terminal reply includes `signedOff`, `missing` and `checks`. The report and saved session
   use the same result from `core/qualify.js`. The outcome line reads
   `CONVERGED (signed off)` or `CONVERGED (not signed off: <comma-separated missing facts>)`.
@@ -149,11 +152,11 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `coverage` | A complete checklist with no approving voice reporting `could-not-check`, even if another checked that item. |
   | `frame` | The request, decision, bar and required checks are complete. |
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
-  | `independent-frame` | At least one current approving voice has a valid round-1 frame from this run with the same source and known normalized identity. |
+  | `independent-frame` | Every final panel approver has a valid round-1 frame from this run with the same source and known normalized identity. A fresh reviewer that joined after a reopen is exempt once its history-free pass on the final version approved. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
   | `lineage` | This attempt registered in every lineage it visited and the final locked reconciliation found no new open findings to import. |
   | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
-  | `checks-evidence` | Every required check has a passing latest engine run or verified manual evidence for the current material hash. |
+  | `checks-evidence` | Every required check has a passing latest engine run or verified manual evidence for the current material hash, plan version and plan hash. |
   | `scope-signature` | An enrolled key signed the current scope for this run. |
   | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
   | `resumed-from-disk` (reported on restore) | The loop has stayed in memory since init. |
@@ -203,19 +206,28 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   rounds. A promoted or reopened risk appears once under its blocker id.
 - Every terminal reply returns `carry:<id>` in `carry`. Pass it unchanged at init.
   The local record in `$XDG_CACHE_HOME/deliberation/carry/<id>.json` binds the random
-  16-byte hex id, loop session, material hash, plan version, decision, entries and
-  last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
+  16-byte hex id, loop session, material hash, plan version, decision, entries, open needs,
+  outstanding risks, reviewer identities, format version and last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
   `$XDG_CONFIG_HOME/deliberation/carry.key` (0600). Defaults use `~/.cache` and
   `~/.config`. Free text, unknown ids and invalid records return `carry-invalid`.
   The record keeps the latest ruling per blocker id. At init, `carriedLedger`
-  shows the prior outcomes. Unruled and deferred entries and rulings without
-  final acknowledgement reopen in `ledger` with their original id and source,
-  `round: 1`, `carried: true` and `action: null`. Older records without an
-  acknowledgement marker also reopen. Rule on these ids even if the decision
-  changed. Include the original reviewer in the panel. A different panel cannot
-  settle a missing reviewer's objection. New ids continue after the highest
+  shows the prior outcomes. Conditions, unruled and deferred entries and rulings
+  without final acknowledgement reopen in `ledger` with their original id, source
+  and model identity, `round: 1`, `carried: true` and `action: null`. Resolve the
+  reopened `needs` and rule again on outstanding `risks`, including residual risks.
+  Include the original provider and model in the panel even if the decision changed.
+  The original reviewer must approve answers to transferred needs and acknowledge
+  its rulings. New ids continue after the highest
   earlier round. A different snapshot sets
   `followUpOnChangedMaterial: true` and round 1 collects all blockers.
+- An authenticated legacy token alone returns `carry-migration-required`. From
+  a source checkout, run `node scripts/migrate-carry.js terminal.json` with the
+  trusted original structured terminal reply, including its token. The script
+  checks the ledger against the authenticated record, matches the open findings
+  against the original local lineage, and recovers identities from delivery rows
+  for the raising rounds. Use the new token it prints. Missing or ambiguous
+  identities, previously carried entries or mismatched findings require separate
+  reconciliation. A Markdown summary alone cannot establish the original ledger.
 - The full blocker ledger, including carry, goes to later reviewers and the report.
   More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
   The report also preserves all suggestions, risks and needs.
@@ -236,7 +248,8 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   vendor and slash (including `models/`), `openai.` or a Bedrock region and vendor
   such as `us.anthropic.`. It removes a trailing `-vN:M` or `:N` version and then
   a `-YYYY-MM-DD` or `-YYYYMMDD` date. Matching aliases count once for independence.
-  A new identity cannot clear an earlier voice's objection.
+  A new identity cannot clear an earlier voice's objection. A transport failure
+  goes into `failures` and blocks that round without creating a new objection.
 - `voiceStates[]` records each voice's `openObjection` and its last effective approval
   as `lastApproval: {round, planVersion, materialHash}`. Even without bullets, a request
   for changes, rejection, invalid reply or unmet need blocks agreement until that voice
@@ -244,8 +257,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - Every selected voice must give a valid answer in the deciding round. Errors and
   invalid replies at closing end with `voice-failed`. A circuit breaker drop ends
   with `voice-dropped`. The report lists failures and exclusions even after recovery.
-  In both modes the OpenAI-compatible bridge treats streamed and ordinary completions
-  with `finish_reason: "length"` as `truncated` errors.
+  In sign-off, refusals and cutoffs invalidate both deciding and fresh reviews,
+  even when the reply contains a complete approval. OpenAI-compatible providers
+  (including the Gemini API) must return `finish_reason: "stop"` in JSON and streams.
+  Advisory calls still report `finish_reason: "length"` as a `truncated` error.
 - The [material snapshots](#files-under-review-consensus-step) bind the review to file
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
@@ -289,7 +304,7 @@ material, including after convergence. A concurrent dispatch returns
   The engine snapshots material before and after each command. A changed
   hash fails that run with `material-changed`. The reply includes `results`
   and `needsAttestation`. The live loop appends each result to `checkRuns` as
-  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, materialHash, checksSource, ranAt}`.
+  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, planVersion, planHash, materialHash, checksSource, ranAt}`.
   The digest is SHA-256 of the combined output before redaction. The tail
   retains up to 4,000 characters after best-effort secret scrubbing.
   `checksSource` records `<repo>@<ref> <commit>`. The latest run per id wins.
@@ -298,15 +313,20 @@ material, including after convergence. A concurrent dispatch returns
   `{payloadPath, digest, command}`. The user inspects and signs the payload
   in their own terminal. Call again with `check`, `signaturePath` and
   `principal`. The engine reconstructs the payload from the pending text,
-  session id, check, current material hash and lineage id. Verification uses
+  session id, check, plan version, plan hash, material hash and lineage id. Verification uses
   the same signers as scope. Success records `checkAttestations[check]` as
-  `{evidence, signature, materialHash}`. An engine entry returns `engine-check`.
+  `{evidence, signature, planVersion, planHash, materialHash}`. An engine entry returns `engine-check`.
 
 Qualification returns `checks` in frame order with `check`, `kind` (`engine`
 or `manual`), `status` and a plain-language `detail`. Engine statuses are
 `not-run`, `passed` and `failed`. Manual statuses are `needs-attestation` and
 `attested`. Either kind becomes `stale` when the material hash changes.
-Rerun checks and obtain new signatures for the revised material. A failed
+With unchanged material, either becomes `stale-plan` if `planVersion` or
+`planHash` (SHA-256 of the exact UTF-8 plan text) differs or is missing.
+Rerun checks and obtain new evidence signatures after a revision. If a
+post-convergence evidence update detects changed material, the result becomes
+`unresolved` with `converged: false`, `convergedOnEarlierMaterial: true` and
+`stopReason: "material-changed"`. Start a new review of the current material. A failed
 rerun can remove sign-off. The report lists only outstanding checks at the end.
 
 ### Sign-off signatures and receipts
@@ -438,8 +458,10 @@ the first and last 600 characters of the reply (the whole text if shorter)
 or the error diagnostic when there is no reply text.
 
 The discovery reply stays in `freshPass` with its original round, plan version,
-material hash, verdict and evidence. If that reviewer joins the panel, the deciding
-approval appears separately in `freshApproval` and supplies the final binding.
+material hash, verdict and evidence. If that reviewer joins the panel, agreement
+returns `await_fresh` again. Only a separate history-free approval of the final
+plan supplies `freshApproval`. A second objection ends the run unresolved with
+`fresh-reopened-twice`. The second failed review appears in `freshFailure`.
 Terminal `conditions` and progress lines include conditions from the entire active
 ledger, including closing rounds before a reopen.
 
@@ -462,17 +484,22 @@ without agreement leaves the fresh blockers open and ends `unresolved`.
 
 Sign-off `init` returns `lineageId`, a lowercase SHA-256 hex digest. For
 `diff: {target, head}` the input is the real repository root, merge-base commit
-and head tree id separated by newlines. Otherwise it is the trimmed, lowercased
-decision with whitespace runs collapsed to one space, a newline and the sorted
-material paths joined by newlines. Edits to file contents alone preserve a
-path-based lineage. Two plan-only reviews of the same decision can therefore
-share findings across projects.
+and head tree id separated by newlines. Otherwise the input is a JSON array of the project identity,
+the trimmed, lowercased decision with whitespace collapsed and the sorted path list.
+At init the server uses the normalized Git remote host, port and repository path
+(origin or the first remote), falling back to the real review root when it cannot
+identify a remote repository. It excludes credentials. Content edits preserve
+the lineage. Only explicit carry transfers findings between projects. Older
+unscoped path registries require explicit migration.
 
 The registry is local to this machine and its user. It uses
 `$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
 snapshot store's fallback under `~/.cache`. It operates even with sessions off.
 Init appends `{session, startedAt, materialHash}`. Revisions and dispatches
-register each new lineage once. The terminal reply lists all visited ids in
+register each new lineage once. Under the lineage locks the server atomically
+replaces `<session>.open.json` with outstanding findings before returning them.
+These checkpoints survive server restart and loop eviction. Terminal writes
+replace them with the corresponding log entry. The terminal reply lists all visited ids in
 `lineageIds` and the current one in `lineageId`. The first terminal transition
 appends `{session, endedAt, status, open}` to every registry. The session is
 the loop id. The open array keeps undecided, deferred and conditional blockers,
@@ -485,13 +512,16 @@ attempt count and other sessions' statuses. A start without an end appears as
 Before convergence the server acquires an exclusive `lock` in every visited
 lineage directory in sorted order. A missing registration returns `lineage-missing`.
 It retries each lock for up to 10 seconds and can remove a lock
-older than 60 seconds. It imports findings from every other completed attempt
-once per run, assigning new ids under `lineage:<session>`. A blocker already
-reopened from the same session by carry keeps its original id. Blockers need
+older than 60 seconds. It imports findings from completed and interrupted
+attempts, assigning local ids while preserving the original source, model identity
+and `origin` (loop id and original finding id). It checks individual findings so
+later additions from the same session can still reopen review. A finding already
+reopened by carry keeps its original id. Blockers need
 rulings, needs need answers and both kinds of risk need dispositions. Any import returns
 `await_adjudication` and reopens the loop within the same extended cap. A changed
-plan or material needs fresh approval again. Each proposed convergence repeats
-the check. The server records the terminal result before releasing the locks.
+plan or material needs fresh approval again. Each proposed convergence and
+each subsequent evidence update repeats the locked check before qualification.
+When evidence reopens adjudication, continue with the original loop id. The server records the terminal result before releasing the locks.
 Deleting the registry loses this history. Anyone with write access to the cache
 can change it.
 
@@ -638,7 +668,7 @@ can change it.
   `estimate.voices` includes its samples once, even if it also sits on the panel.
   The low estimate includes framing, one main round and the separate fresh pass.
   The high estimate allows discovery after round one and includes the joined panel
-  for all remaining rounds, up to `maxRounds + 2` in `estimate.rounds`. The initial
+  for all remaining rounds, up to `maxRounds + 2` in `estimate.rounds`, plus a second fresh pass. The initial
   `maxRounds` stays unchanged. Framing and fresh discovery contribute to samples,
   reviewer time, tokens and price without incrementing `spent.rounds`.
   `roundMs` and `runMs` are `null` until every
@@ -783,7 +813,7 @@ Version 2 also requires these fields, with no extra keys.
   a whole nonblank line. Whitespace changes can alter meaning. In `.diff` and
   `.patch` files only context and added lines qualify. A short whole line can omit
   its diff marker. A match establishes presence only. Dispatch and terminal replies list `unverified`
-  items as `{text, source, reason}`, deduplicated by case and whitespace. These include
+  items as `{text, source, reason}`, deduplicated only when all three fields match exactly, including case and whitespace. These include
   every premise, current critical assumptions without a match and each failed quote.
 - `challenge` is a nonblank string up to 2,000 characters. Every round asks
   “What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.”
@@ -2889,7 +2919,7 @@ and isolated walkers report `walkerRoot: "snapshot"`. A missing delivery hash is
 `null`. Terminal replies and saved sessions record `deliveries[]` by source,
 identity and round, with the same rows in `files`. Qualification matches these
 records to current approvals. A fresh reviewer that joins the panel must deliver
-the final files in its deciding panel call. A path list alone cannot set
+the final files in both its deciding panel call and the final history-free pass. A path list alone cannot set
 `sawFiles` in sign-off. A failed or workspace-mutating voice also has `sawFiles: false`.
 
 The terminal `material` contains `files: [{path, sha256}]`, `gitHead` and, when used,
@@ -3059,9 +3089,11 @@ tool, `ask-all`, and `session-revisit` (child record). The host-driven `consensu
 loop (the live `/consensus`) also persists ONE record on a terminal transition -
 converged, stopped or unresolved - via `persistConsensusStep`. It takes the loop entry with an
 atomic `loopStore.take()` BEFORE the synchronous write, so a concurrent/retried terminal
-call cannot repeat finalization. Signature actions on a converged live loop update
-the qualification in the same saved record without repeating review or lineage.
-The record keeps the original `init` prompt in `question` throughout revisions. On a write
+call cannot repeat finalization. Evidence updates recheck lineage and update the same saved record.
+The record keeps the original `init` prompt in `question` throughout revisions.
+Sign-off records also expose `finalPlan`, `planVersion` and `finalPlanHash` through
+`session-get`. The hash covers the full UTF-8 plan before secret scrubbing and
+the same 100 KiB cap applied to the question. On a write
 failure it emits a CONTENT-FREE `persist_failed` event to the debug log (fs errno or
 `"write_failed"`, plus the ephemeral loop id - never `err.message`) and returns
 `persisted:false` with no `sessionId`.
@@ -3077,7 +3109,7 @@ failure it emits a CONTENT-FREE `persist_failed` event to the debug log (fs errn
 | `persist` | boolean | `false` | Save each run and return a `sessionId`. Non-boolean degrades to `false` + warning. |
 | `maxRecords` | integer | `200` | Keep at most this many newest records. `-1` = unlimited (never trim by count). `0`/invalid -> default + warning. |
 | `maxAgeDays` | integer | `30` | Delete records older than this. `-1` = unlimited (never delete by age). `0`/invalid -> default + warning. |
-| `captureText` | boolean | `false` | Also store each provider's raw RESPONSE body (`opinion.text`). OFF (default) = summaries only (question + verdict/criticalIssues); the body is dropped at `persistRun` for every path. ON (and `persist` on) stores the body, secret-scrubbed (mandatory) then best-effort PII (email) stripped, then capped. Non-boolean degrades to `false` + warning. The metrics-only debug log NEVER receives body text either way. |
+| `captureText` | boolean | `false` | Also store each provider's raw RESPONSE body (`opinion.text`). With capture off (default), `persistRun` drops response bodies and keeps the question, verdicts, issue summaries and any sign-off plan. ON (and `persist` on) stores the body, secret-scrubbed (mandatory) then best-effort PII (email) stripped, then capped. Non-boolean degrades to `false` + warning. The metrics-only debug log NEVER receives body text either way. |
 
 Validation soft-degrades: a bad value never rejects the config, it falls back to the
 default and the reason rides the same `consensusWarnings` channel the bridge already
@@ -3109,6 +3141,7 @@ surfaces.
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
+  finalPlan?, planVersion?, finalPlanHash?,
   status?, signedOff?, missing?, checks?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
   independentFrames?: [{ source, identity, round: 1, frame } | { source, error }],
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
@@ -3129,15 +3162,15 @@ Slack `xox[baprs]-`, Stripe `[sr]k_(live|test)_`, and `Bearer` tokens), multi-li
 blocks (`[REDACTED_PRIVATE_KEY]`), compact serialized JWT tokens (`[REDACTED_JWT]`), and
 syntax-aware key-value secrets in JSON, YAML, .env, and Shell assignments (`api_key`,
 `secret_key`, `client_secret`, `access_token`, `auth_token`, `refresh_token`, `private_key`,
-`password`, `passwd` mapped to `[REDACTED]`) in the question, opinion/verdict text, each
-critical-issue description, `warnings`, annotation notes, and the file `path`/`dir` strings; the question and each opinion/verdict
+`password`, `passwd` mapped to `[REDACTED]`) in the question, final plan, opinion/verdict text, each
+critical-issue description, `warnings`, annotation notes, and the file `path`/`dir` strings; the question, final plan and each opinion/verdict
 are capped at ~100 KB, and an opinion `verdict` is whitelisted to the closed enum (anything
 else is coerced to `null`) so no free text rides the unscrubbed verdict field. Scrubbing is
 best-effort - user transcript text may still carry secrets in unrecognized shapes.
 
 Opinion RESPONSE bodies (`opinion.text`) are persisted ONLY under the opt-in
 `sessions.captureText` (default off); `persistRun` drops the field for every path when it
-is off, so the default record holds only the question + verdict/issue summaries. When on,
+is off. The sign-off plan remains in the record. When on,
 the body is secret-scrubbed (the mandatory primary control, always run) and then passed
 through a best-effort `stripPII` (email addresses only; RFC-bounded so it stays linear on
 long provider text) as defense-in-depth - NOT a guarantee, never the gate. `captureText` is

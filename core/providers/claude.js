@@ -122,6 +122,9 @@ function makeClaudeProvider(opts = {}) {
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
         if (reply.is_error === true || reply.subtype !== "success") return fail("unknown", `Claude reported an error (subtype: ${reply.subtype}).`);
         if (reply.structured_output == null) return fail("parse", "Claude returned no structured_output.");
+        const invalid = (req.framePass || req.reviewMode === "signoff") && (reply.refusal
+          || ["refusal", "max_tokens", "model_context_window_exceeded", "pause_turn"].includes(reply.stop_reason)
+          || (reply.terminal_reason !== undefined && reply.terminal_reason !== "completed"));
         const served = servedModel(reply.modelUsage);
         const { input_tokens, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens } = reply.usage || {};
         const promptTokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens;
@@ -129,8 +132,7 @@ function makeClaudeProvider(opts = {}) {
         const fileNotes = fileDelivery.filter(row => !row.delivered);
         return { provider: name, model: served ?? model, servedModel: served,
           ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
-          isError: false, text: repeatsKey(stdout) || req.framePass && (reply.refusal || ["refusal", "max_tokens", "model_context_window_exceeded"].includes(reply.stop_reason))
-            ? "" : JSON.stringify(reply.structured_output), ms: Date.now() - started,
+          isError: false, text: repeatsKey(stdout) || invalid ? "" : JSON.stringify(reply.structured_output), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),
           ...(fileDelivery.length ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };

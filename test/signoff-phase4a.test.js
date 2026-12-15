@@ -139,7 +139,7 @@ test("scope uses initial material and the user's key, and confirmation survives 
   assert.deepEqual(end.missing, ["checks-evidence"]);
   assert.deepEqual(end.scopeSignature, confirmed.scopeSignature);
   assert.equal(end.signerHardware, false);
-  assert.match(end.finalReport, /signed with a software key \(passphrase\)/);
+  assert.match(end.finalReport, /signed with a software key,/);
   assert.match(end.finalReport, /signers from owner\/project@origin\/main/);
   assert.match(end.finalReport, /local Git refs.*advisory[\s\S]*CI gate.*GitHub/);
   assert.match(end.finalReport, /Unverified acceptance: not needed/);
@@ -277,7 +277,7 @@ test("both signatures after convergence update one terminal record without repea
   assert.equal(accepted.unverifiedAccepted.hardware, false);
   assert.equal(accepted.unverifiedAccepted.keyType, "ssh-ed25519");
   assert.equal(accepted.signerHardware, false);
-  assert.match(accepted.finalReport, /Unverified acceptance: .*signed with a software key \(passphrase\)/);
+  assert.match(accepted.finalReport, /Unverified acceptance: .*signed with a software key,/);
   assert.ok(!accepted.finalReport.includes(unverifiedAcceptance.command));
   assert.deepEqual(accepted.unverifiedAcceptance, unverifiedAcceptance);
   assert.deepEqual(accepted.missing, ["checks-evidence"]);

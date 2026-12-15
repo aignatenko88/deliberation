@@ -13,7 +13,7 @@ const FIRST_KEY = "first key must be enrolled by a pull request the maintainer m
 /** @type {Record<string, string[]>} */
 const FIELDS = {
   scope: ["userRequest", "decisionClass", "paths", "decision", "bar", "requiredChecks", "premises", "materialHash", "lineageId"],
-  "check-evidence": ["sessionId", "check", "evidence", "materialHash", "lineageId"],
+  "check-evidence": ["sessionId", "check", "evidence", "planVersion", "planHash", "materialHash", "lineageId"],
   "unverified-acceptance": ["sessionId", "unverifiedDigest", "items"],
   receipt: ["repo", "base", "head", "diffHash", "frameHash", "outcome", "signedOff", "missing", "conditions", "recordDigest", "lineageId"],
   attestation: ["repo", "pr", "head", "receiptDigest"],
@@ -48,7 +48,8 @@ function canonical(input) {
     const value = payload[field];
     const valid = ARRAYS.has(field) ? Array.isArray(value)
       : field === "signedOff" ? typeof value === "boolean"
-      : field === "pr" ? typeof value === "number" && Number.isSafeInteger(value) && value > 0
+      : field === "planHash" ? typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
+      : field === "pr" || field === "planVersion" ? typeof value === "number" && Number.isSafeInteger(value) && value > 0
       : typeof value === "string" && value.trim();
     if (!valid || !Object.hasOwn(payload, field)) throw new TypeError(`Missing or invalid ${kind} field: ${field}`);
   }

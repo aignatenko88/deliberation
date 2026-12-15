@@ -8,7 +8,7 @@ const { CHECKLIST } = require("./review-schema.js");
 /** @typedef {import("./consensus-loop.js").LoopState} State */
 /** @typedef {import("./consensus-loop.js").LedgerEntry} Entry */
 /** @typedef {import("./consensus-loop.js").Decision} Decision */
-/** @typedef {{round:number, source:string, text:string}} Point */
+/** @typedef {{round:number, source:string, identity?:string|null, origin?:string, text:string}} Point */
 /** @typedef {{id:string, action:"blocker"|"noted"|"duplicate", reason:string, evidence?:string, of?:string}} RiskDecision */
 /** @typedef {Point & {id:string, kind:"risk"|"residualRisk", category?:Entry["category"], action?:RiskDecision["action"], reason?:string, evidence?:string, blockerId?:string, of?:string}} Risk */
 /** @typedef {{id:string, how:"supplied"|"unnecessary", reason:string}} NeedAnswer */
@@ -45,7 +45,7 @@ const CHECKLIST_PROMPT = [
 /** @typedef {{userRequest?:unknown, decision?:unknown, bar?:unknown, outOfScope?:unknown, requiredChecks?:unknown, premises?:unknown, decisionClass?:unknown, frameConfirmed?:unknown}} FrameInput */
 /** @typedef {import("./consensus-loop.js").Frame} Frame */
 /** @typedef {import("./review-schema.js").Settlement & {source:string, identity:string|null, round:number, planVersion:number, materialHash:string, ignored?:boolean}} Acknowledgement */
-/** @typedef {Pick<State,"ledger"|"risks"|"acknowledgements"|"material"|"materialSince"|"planVersion"|"initialPeerNames"|"results">} ReviewState */
+/** @typedef {Pick<State,"ledger"|"needs"|"risks"|"acknowledgements"|"material"|"materialSince"|"planVersion"|"initialPeerNames"|"results">} ReviewState */
 
 /** @param {string} text */
 const sha256 = text => createHash("sha256").update(text).digest("hex");
@@ -108,8 +108,6 @@ function initialize(input, limit, expert = DEFAULT_EXPERT) {
 
 /** @typedef {{text:string, source:string, reason:string}} Unverified */
 /** @typedef {import("./consensus-loop.js").ReviewResult} ReviewResult */
-/** @param {string} text */
-const collapse = text => text.replace(/\s+/g, " ").trim();
 
 /** @param {{path:string,text:string}} file */
 function evidenceSource(file) {
@@ -181,12 +179,13 @@ function recordDelivery(state, reviews) {
 /** @param {Frame} frame @param {ReviewResult[]} results @param {State} [state] */
 function unverifiedClaims(frame, results, state) {
   const reviews = results.filter(r => !r.isError && !r.invalidReply);
-  const fresh = state?.freshPass && freshApproved(state) && !state.freshJoined ? [state.freshPass] : [];
+  const pass = state?.freshJoined ? state.freshApproval : state?.freshPass;
+  const fresh = state && pass && freshApproved(state) ? [pass] : [];
   /** @type {Map<string, Unverified>} */
   const items = new Map();
   /** @param {string} text @param {string} source @param {string} reason */
   function add(text, source, reason) {
-    const key = collapse(text).toLowerCase();
+    const key = JSON.stringify([text, source, reason]);
     if (!items.has(key)) items.set(key, { text, source, reason });
   }
   for (const premise of frame.premises || []) add(premise, "frame", "premise");
@@ -212,11 +211,12 @@ function binding(state) {
   return { planVersion: state.planVersion ?? 1, materialHash: sha256(JSON.stringify(state.material ?? null)) };
 }
 
-/** @param {ReviewState & Pick<State,"freshPass"|"freshJoined"|"freshApproval">} state */
+/** @param {ReviewState & Pick<State,"freshPass"|"freshJoined"|"freshApproval"|"freshVoice">} state */
 function freshApproved(state) {
   const { planVersion, materialHash } = binding(state);
   const pass = state.freshJoined ? state.freshApproval : state.freshPass;
-  return pass?.approved && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
+  return pass?.approved && pass.source === "fresh:" + state.freshVoice
+    && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
 }
 
 /** @param {ReviewState} state @param {string} [source] */
@@ -225,7 +225,7 @@ function rulings(state, source) {
   const risks = (state.risks || []).filter(r => {
     if (r.blockerId) return false;
     if (r.action !== "duplicate") return r.action === "noted";
-    return !source || r.source === source || r.source === "fresh:" + source || r.source.startsWith("lineage:");
+    return !source || r.source === source || r.source === "fresh:" + source;
   });
   return new Map([...blockers, ...risks].map(e => [e.id, e.round]));
 }
@@ -245,9 +245,16 @@ function pending(state, source, identity = state.results?.find(r => r.source ===
 function unacknowledged(state) {
   const voices = state.initialPeerNames ?? (state.results || []).map(r => r.source);
   const due = new Set(voices.flatMap(source => pending(state, source)));
-  for (const e of state.ledger || []) {
-    if (!e.carried || !e.action || !e.fromPeer || e.source.startsWith("lineage:")) continue;
-    if (!voices.includes(e.source.replace(/^fresh:/, ""))) due.add(e.id);
+  for (const e of [...(state.ledger || []), ...(state.risks || [])]) {
+    if (!e.action || e.action === "condition" || e.source === "host" || ("blockerId" in e && e.blockerId)) continue;
+    const source = e.source.replace(/^fresh:/, "");
+    const voter = state.results?.find(r => r.source === source);
+    if (!voices.includes(source) || (e.identity ?? null) !== (voter?.identity ?? null)) due.add(e.id);
+  }
+  for (const n of state.needs || []) {
+    if (!n.how || !n.id || !n.origin) continue;
+    const voter = state.results?.find(r => r.source === n.source.replace(/^fresh:/, ""));
+    if (voter?.verdict !== "APPROVE" || (voter.identity ?? null) !== (n.identity ?? null)) due.add(n.id);
   }
   return [...due];
 }
@@ -284,13 +291,13 @@ function acknowledge(state, results, ledger, risks) {
         const pos = risks.findIndex(k => k.id === id);
         const risk = risks[pos];
         risks[pos] = { ...risk, blockerId: id };
-        index = ledger.push({ id, source: risk.source, fromPeer: true, category: risk.category || "ambiguity",
+        index = ledger.push({ id, source: risk.source, identity: risk.identity, origin: risk.origin, fromPeer: true, category: risk.category || "ambiguity",
           description: risk.text, round: state.round, raisedRound: state.round, action: null }) - 1;
       }
       const old = ledger[index];
       const prior = old.action ? [...(old.priorRulings || []), "R" + old.round + " " + disposition(old)] : old.priorRulings;
       const description = old.description + "\n" + r.source + " disagrees: " + reason;
-      ledger[index] = { id, carried: old.carried, source: old.source, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
+      ledger[index] = { id, carried: old.carried, source: old.source, identity: old.identity, origin: old.origin, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
         round: state.round, raisedRound: old.raisedRound ?? old.round, action: null, reopens: id, priorRulings: prior };
       r.criticalIssues.push({ id, category: old.category, impact: old.impact, description });
     }
@@ -357,7 +364,7 @@ function adjudicate(state, decisions, rulings, prefix) {
     if (d.action === "blocker") {
       const id = prefix + ++n;
       const issue = { id, source: r.source, category: r.category || /** @type {const} */ ("ambiguity"), description: r.text };
-      ledger.push({ ...issue, round: state.round, raisedRound: state.round, fromPeer: true, action: null });
+      ledger.push({ ...issue, identity: r.identity, origin: r.origin, round: state.round, raisedRound: state.round, fromPeer: true, action: null });
       decisions.push({ ...issue, action: "accept", reason: d.reason, evidence: d.evidence });
       return { ...ruling, blockerId: id };
     }
@@ -427,7 +434,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"checkAttestations"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"checkAttestations"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -441,7 +448,7 @@ function reportFields(state, approved) {
       .map(e => ({ id: e.id, source: e.source, text: e.description })),
     signerHardware: signerHardware(state),
     scopeSignature: state.scopeSignature, signedPaths: state.signedPaths, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
-    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass, freshApproval: state.freshApproval,
+    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass, freshApproval: state.freshApproval, freshFailure: state.freshFailure,
     lineageId: state.lineageId, lineageIds: state.lineageIds, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
@@ -460,7 +467,7 @@ function renderSignatures(state, missing) {
   /** @param {import("./signing.js").Signature | undefined} signature @param {string} fact @param {string} [command] */
   function status(signature, fact, command) {
     if (signature && !missing.includes(fact)) {
-      const key = signature.hardware ? "hardware key" : "software key (passphrase)";
+      const key = signature.hardware ? "hardware key" : "software key";
       return `signed by ${signature.principal} ${signature.keyFingerprint}, signed with a ${key}, signers from ${signature.signersSource}`;
     }
     return "not signed" + (command ? "\n\n    " + command + "\n" : "");
@@ -474,6 +481,7 @@ function renderSignatures(state, missing) {
     ...[...signed].filter(path => !current.has(path)).map(path => "Removed from signed scope: " + path),
     "Unverified acceptance: " + (state.unverified?.length
       ? status(state.unverifiedAccepted, "unverified-claims", state.unverifiedAcceptance?.command) : "not needed"),
+    "Software key passphrase protection is an unverified owner premise.",
     "Any process running as your user can move local Git refs, so local verification is advisory against a hostile local process.",
     "The CI gate using the base branch from GitHub is authoritative. It currently checks maintainer comments only.",
   ].join("\n");
@@ -497,7 +505,7 @@ function renderFraming({ frame, independentFrames }) {
   return ["**Independent framing**", rows.join("\n"), failures.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReturnType<typeof reportFields> & {checks:import("./qualify.js").CheckStatus[]}} fields */
+/** @param {ReturnType<typeof reportFields> & ReturnType<typeof import("./qualify.js").qualify>} fields */
 function renderReport(fields) {
   const { frame, frameConfirmation, coverage, notChecked, acknowledgements, unacknowledged } = fields;
   const pass = fields.freshPass, approval = fields.freshApproval;
@@ -509,7 +517,8 @@ function renderReport(fields) {
     pass?.excerpt && pass.excerpt !== pass.error && pass.excerpt,
     pass && "Blockers: " + (pass.blockers.map(b => b.id + " " + b.description).join("\n") || "none"),
     pass?.challenge && "Challenge: " + pass.challenge,
-    approval && `Joined approval in R${approval.round} (plan v${approval.planVersion}, ${approval.identity || "unknown"}): ${approval.verdict}`,
+    fields.freshFailure && "Final fresh pass failed. " + (fields.freshFailure.excerpt || fields.freshFailure.verdict),
+    approval && `History-free approval in R${approval.round} (plan v${approval.planVersion}, ${approval.identity || "unknown"}): ${approval.verdict}`,
     approval?.challenge && "Final challenge: " + approval.challenge,
   ].filter(Boolean).join("\n");
   const table = ["| Reviewer | Item | Status | Detail |", "|---|---|---|---|"];
@@ -527,6 +536,7 @@ function renderReport(fields) {
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
     renderFraming(fields),
+    ...fields.missingIndependentFrames.map(v => "Missing independent frame for " + v.source + " (" + (v.identity || "unknown") + ")"),
     fresh,
     fields.workspaceMutated.length && "**Workspace changed during review** — approvals excluded for " + fields.workspaceMutated.join(", "),
     fields.workspaceScanCapped && "Workspace fingerprinting reached the 5,000-path limit.",

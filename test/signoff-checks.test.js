@@ -10,6 +10,7 @@ const path = require("node:path");
 const { frameReply } = require("./_helpers.js");
 const { buildServer } = require("../server/mcp/index.js");
 const { CHECKLIST } = require("../core/review-schema.js");
+const { qualify } = require("../core/qualify.js");
 const { readSession } = require("../core/sessions.js");
 const { canonical, digest, NAMESPACE } = require("../core/attest.js");
 
@@ -221,7 +222,7 @@ test("manual evidence verifies the pending payload with the enrolled origin key"
   const evidence = "Restored backup in 3 minutes.";
   const request = await step("attest_check", { check: manual, evidence });
   const payload = { kind: "check-evidence", version: 1, sessionId, check: manual, evidence,
-    materialHash: hash(JSON.stringify(material)), lineageId };
+    planVersion: 1, planHash: hash("Deploy the change"), materialHash: hash(JSON.stringify(material)), lineageId };
   assert.equal(fs.readFileSync(request.payloadPath, "utf8"), canonical(payload));
   assert.equal(request.digest, digest(payload));
   assert.match(request.command, /sign --kind check-evidence --payload/);
@@ -385,4 +386,111 @@ test("a timeout kills the check's child processes too", { skip: process.platform
   assert.equal(run.reason, "timeout");
   await new Promise(resolve => setTimeout(resolve, 3000));
   assert.ok(!fs.existsSync(marker));
+});
+
+test("R1-13: late evidence reconciles a newer attempt before issuing a receipt", async () => {
+  enroll();
+  const target = publish();
+  const init = { diff: { target, head: "HEAD" } };
+  const a = await start([engine], init);
+  await a.step("confirm_scope", sign(a.initial.scope));
+  const end = await a.converge();
+  const b = await start([engine], init);
+  await b.step("record_blind", { blindVerdict: "VERDICT: REQUEST_CHANGES\n- [ops] Missing rollback" });
+  await b.step("dispatch_peers");
+  write("app", "edited");
+  assert.equal((await b.step("submit_adjudication", { verdict: "APPROVE" })).status, "unresolved");
+  write("app", "first");
+  const late = await a.step("run_checks");
+  assert.equal(late.signedOff, false);
+  assert.equal(late.status, "await_adjudication");
+  assert.equal(late.ledger[0].description, "Missing rollback");
+  assert.ok(late.attempts.some(row => row.session === b.initial.sessionId));
+  assert.ok(!late.receipt);
+  assert.equal(readSession(end.sessionId, { dir: sessionsDir }).signedOff, false);
+  assert.equal((await a.step("submit_adjudication", { verdict: "APPROVE" })).error, "adjudication-incomplete");
+});
+
+test("R2-7: session-get binds sign-off to the revised plan and version", async () => {
+  enroll();
+  publish();
+  const s = await start();
+  await s.dispatch();
+  await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+  const revisedPlan = "Deploy with rollback";
+  await s.step("submit_revision", { revisedPlan });
+  const end = await s.converge();
+  await s.step("confirm_scope", sign(s.initial.scope));
+  assert.equal((await s.step("run_checks")).signedOff, true);
+  const srv = buildServer({ providers: [], sessionsDir, getConfig: () => ({ sessions: { persist: true } }) });
+  const result = await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "session-get", arguments: { sessionId: end.sessionId } } });
+  const { session } = JSON.parse(result.result.content[0].text);
+  assert.equal(session.signedOff, true);
+  assert.equal(session.question, "Deploy the change");
+  assert.equal(session.finalPlan, revisedPlan);
+  assert.equal(session.planVersion, 2);
+  assert.equal(session.finalPlanHash, hash(revisedPlan));
+});
+
+test("R1-6: plan-only revisions invalidate manual and engine evidence", async () => {
+  enroll();
+  publish();
+  const s = await start([engine, manual]);
+  await s.step("confirm_scope", sign(s.initial.scope));
+  const request = await s.step("attest_check", { check: manual, evidence: "Rolled back" });
+  const { attestation } = await s.step("attest_check", { check: manual, ...sign(request) });
+  const before = await s.step("run_checks");
+  assert.deepEqual(before.checks.map(c => c.status), ["passed", "attested"]);
+  const state = { ...s.initial, currentPlan: "Deploy the change", planVersion: 1, loopSessionId: s.initial.sessionId,
+    checkRuns: before.results, checkAttestations: { [manual]: attestation } };
+  assert.deepEqual(qualify(state).checks, before.checks);
+  for (const patch of [{ planVersion: 2 }, { currentPlan: "Deploy  the change" }]) {
+    assert.deepEqual(qualify({ ...state, ...patch }).checks.map(c => c.status), ["stale-plan", "stale-plan"]);
+  }
+  await s.dispatch();
+  await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+  await s.step("submit_revision", { revisedPlan: "Deploy to TenantA" });
+  const end = await s.converge();
+  assert.deepEqual(end.checks.map(c => c.status), ["stale-plan", "stale-plan"]);
+  assert.equal(end.signedOff, false);
+  assert.ok(end.missing.includes("checks-evidence"));
+  const rerun = await s.step("run_checks");
+  assert.equal(rerun.results[0].planVersion, 2);
+  assert.equal(rerun.results[0].planHash, hash("Deploy to TenantA"));
+  const next = await s.step("attest_check", { check: manual, evidence: "Rolled back" });
+  assert.notEqual(next.digest, request.digest);
+  assert.equal((await s.step("attest_check", { check: manual, ...sign(next) })).signedOff, true);
+});
+
+test("R2-6: rerunning checks on changed material revokes agreement", async () => {
+  publish();
+  const s = await start();
+  const end = await s.converge();
+  write("app", "changed");
+  for (let i = 0; i < 2; i++) {
+    const reply = await s.step("run_checks");
+    assert.deepEqual(reply.changedPaths, ["app"]);
+    assert.equal(reply.converged, false);
+    assert.equal(reply.convergedOnEarlierMaterial, true);
+    assert.equal(reply.signedOff, false);
+    assert.equal(reply.status, "unresolved");
+    assert.equal(reply.confidence, "none");
+    assert.equal(reply.progress.step, "unresolved");
+    assert.match(reply.progressLine, /material changed.*new review/i);
+    assert.doesNotMatch(reply.progressLine, /agree/i);
+    assert.match(reply.finalReport, /Outcome\*\*: UNRESOLVED/);
+    assert.equal(readSession(end.sessionId, { dir: sessionsDir }).converged, false);
+  }
+});
+
+test("R2-11: software signatures leave passphrase protection unverified", async () => {
+  enroll();
+  publish();
+  const s = await start();
+  await s.step("confirm_scope", sign(s.initial.scope));
+  const end = await s.converge();
+  assert.match(end.finalReport, /signed with a software key,/);
+  assert.doesNotMatch(end.finalReport, /\(passphrase\)/);
+  assert.match(end.finalReport, /passphrase protection.*unverified/i);
 });

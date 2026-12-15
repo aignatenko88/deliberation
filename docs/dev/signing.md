@@ -21,7 +21,7 @@ mkdir -m 700 -p ~/.deliberation-signing && ssh-keygen -t ed25519-sk -f ~/.delibe
 
 Use `-t ecdsa-sk` if your token requires P-256.
 
-### Software key (passphrase)
+### Software key
 
 ```sh
 mkdir -m 700 -p ~/.deliberation-signing && ssh-keygen -t ed25519 -f ~/.deliberation-signing/deliberation_sk
@@ -113,8 +113,9 @@ gate still checks maintainer comments separately.
    and evidence. Inspect `check-evidence-<digest>.json` and run the printed
    command yourself in your own terminal. The host repeats `attest_check`
    with the original loop id, check, principal and signature path. The
-   signature binds your evidence to that session, material and lineage.
-   Changed material needs new evidence. An engine check cannot be signed
+   signature binds your evidence to that session, plan version, SHA-256 of the
+   exact plan text, material and lineage. A changed plan or material needs
+   new evidence. An engine check cannot be signed
    manually.
 
 The engine checks the signature against live state and returns
@@ -236,7 +237,7 @@ and nonempty strings for the other scalar fields.
 | Kind | Required fields |
 | --- | --- |
 | `scope` | `userRequest`, `decisionClass`, `paths[]`, `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
-| `check-evidence` | `sessionId`, `check`, `evidence`, `materialHash`, `lineageId` |
+| `check-evidence` | `sessionId`, `check`, `evidence`, `planVersion`, `planHash`, `materialHash`, `lineageId` |
 | `unverified-acceptance` | `sessionId`, `unverifiedDigest`, `items[]` |
 | `receipt` | `repo`, `base`, `head`, `diffHash`, `frameHash`, `outcome`, `signedOff`, `missing[]`, `conditions[]`, `recordDigest`, `lineageId` |
 | `attestation` | `repo`, `pr`, `head`, `receiptDigest` |
