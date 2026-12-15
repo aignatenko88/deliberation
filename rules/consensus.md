@@ -15,6 +15,9 @@ Start a consensus run only when the user asks for it in the current session:
 | "get consensus", "run consensus" | Run `/consensus` on the plan, change or question in hand |
 | "ask GPT", "ask Gemini", "get a second opinion", "what would another model say" | Run `/consensus` on the question; a model the user named is the reviewer |
 | "ask all models", "with all models", "full panel" | Run `/consensus` with the whole panel |
+| "sign off", "signed sign-off", "certify" | Run `/consensus` in sign-off mode, which needs the user's signatures |
+
+Every other run is advisory: the same review without signatures.
 
 A task that another model could help with is not an ask. Plans, code and security reviews,
 architecture decisions, repeated failed fixes and prose drafts stay with you until the user

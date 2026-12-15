@@ -89,7 +89,7 @@ mismatch counts as a response and blocks agreement.
 
 `consensus-step` defaults to `mode: "advisory"` on `init`. The terminal JSON includes
 `mode` and an advisory `notice`, also the first line of `finalReport` — “Advisory run: not a sign-off.”
-The Claude command requests `mode: "signoff"` unless the user asks for a quick or exploratory run.
+The Claude command also runs advisory. It requests `mode: "signoff"` only when the user asks for sign-off by name or continues one.
 The server-side `consensus` tool stays advisory. The following rules apply to sign-off.
 
 - Pass the user's unedited message asking for the decision in `userRequest` at init.
