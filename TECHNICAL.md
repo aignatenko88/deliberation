@@ -216,9 +216,8 @@ repository's remote default branch (`origin/HEAD`, then `origin/master`, then
 upstream of the current branch in the plugin checkout. Local branches, the working tree and config
 cannot supply signer lists. An absent or empty list yields `no-signers`.
 Any process running as the same user can move local Git refs, so the local
-check is advisory against a hostile local process. The authoritative check
-belongs in the CI gate using the base branch from GitHub. Today's gate
-checks maintainer comments.
+check is advisory against a hostile local process. The separate certification
+workflow reads the signer list from the pull request's base commit on GitHub.
 
 Both key types qualify equally in the `deliberation-signoff@v1` namespace.
 The verifier requires signed user presence for hardware keys. The signing
@@ -258,7 +257,28 @@ lineage id. The receipt and terminal reply include `signerHardware`, true
 only for a hardware-signed scope with no software signatures.
 `recordDigest` hashes the canonical object with `ledger` (including
 carried entries), `risks`, `needs`, `unverified`, `voiceStates` including identities,
-`freshPass` and `attempts`. The receipt is not yet published or checked by CI.
+`freshPass` and `attempts`. The engine leaves publication to the maintainer.
+
+### Pull request certifications
+
+The [certification commands](docs/dev/signing.md#certify-a-pull-request) require
+the reviewed head to be on GitHub. A maintainer signs a version 1 attestation
+containing `repo`, `pr`, `head`, `receiptDigest`, `seq` and `prev`. Sequence
+numbers start at 1 for each PR. The first `prev` is empty. Later values are
+the SHA-256 of the previous canonical attestation. The comment starts with
+`consensus-cert: v1 seq=<n> head=<sha>`, followed by the base64 canonical
+receipt and attestation, then the armored SSH signature.
+
+Before posting, the publisher records the SHA-256 of the exact comment body
+in the description of `consensus-cert-<n>` on the head and sets
+`consensus-cert` pending. The informational workflow checks every registration
+on that head against visible OWNER, MEMBER or COLLABORATOR comments and
+checks the chain across the PR. The latest certification must be registered
+on the current head. CI verifies its signature against the base commit's
+signers without fallback, checks the signed-off receipt and recomputes its
+merge base and diff hash with the engine. It rereads registrations before
+reporting success. GitHub's final status read and write are separate requests.
+The required `consensus-review` check remains independent.
 
 ### Fresh pass
 

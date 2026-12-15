@@ -147,4 +147,4 @@ function writeReceipt(state, report) {
   if (payload && state.loopSessionId) return writePayload(state.loopSessionId, payload);
 }
 
-module.exports = { scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };
+module.exports = { SIGNERS_PATH, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };

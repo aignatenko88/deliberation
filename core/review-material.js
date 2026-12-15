@@ -124,4 +124,4 @@ function lineageId({ diff, files }, decision) {
   return digest(decision.toLowerCase().trim().replace(/\s+/g, " ") + "\n" + files.map(f => f.path).sort().join("\n"));
 }
 
-module.exports = { snapshot, changes, materialDiff, lineageId };
+module.exports = { gitDiff, snapshot, changes, materialDiff, lineageId };

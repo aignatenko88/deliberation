@@ -84,9 +84,9 @@ Config, local branches and working-tree edits cannot enrol a signer.
 The report identifies the source for each signature as
 `signers from <repo>@<ref>`. Any process running as your user can move local
 Git refs, so local verification is advisory against a hostile local process.
-The authoritative check belongs in the CI gate using the base branch from
-GitHub. The current gate checks maintainer comments and does not yet verify
-signatures or receipts.
+For pull request certifications, CI verifies the signature with the signer
+list from GitHub at the exact base commit. The required `consensus-review`
+gate still checks maintainer comments separately.
 
 ### Confirm scope and accept claims
 
@@ -118,6 +118,63 @@ reply include a boolean `signerHardware`. It is true for a hardware-signed
 scope with no software signature, and false for a software or mixed set of
 signatures or an unsigned scope. Even with both signatures,
 `inline-delivery` and `checks-evidence` still prevent full sign-off today.
+
+## Certify a pull request
+
+Start with a signed-off run on an engine-built Git diff. You need the actual
+`receipt.json` from that run, an enrolled key, and an authenticated GitHub CLI
+(`gh`) with permission to read the repository, post comments and set statuses.
+Use a trusted checkout for the scripts. Follow the existing
+[review gate](../../AGENTS.md#cross-model-review-gate-required) before pushing.
+
+Push the exact reviewed commit to the pull request. Once GitHub shows it as
+the head, you or the host agent can prepare the attestation. Replace the
+directory and PR number in this example.
+
+```sh
+dir="$HOME/.cache/deliberation/signoff/SESSION_ID"
+node scripts/certify.js prepare --receipt "$dir/receipt.json" --pr 42
+node scripts/attest.js digest --payload "$dir/receipt.json"
+```
+
+Preparation uses the receipt's repository. Pass `--repo owner/name` to check
+it explicitly. Inspect the receipt and the new `attestation.json` beside it.
+Check the repository, PR number, full head SHA and receipt digest. The first
+attestation has `seq` 1 and an empty `prev`. Each later one increments `seq`
+and binds the preceding attestation's digest, even across pushes.
+
+**Sign and publish yourself in your own terminal.** Run the printed signing
+command, adjusting the default key path if needed. Then publish the result.
+
+```sh
+node scripts/attest.js sign --kind attestation --payload "$dir/attestation.json" \
+  --key "$HOME/.deliberation-signing/deliberation_sk" --out "$dir/attestation.sig"
+node scripts/certify.js publish --receipt "$dir/receipt.json" --pr 42 \
+  --attestation "$dir/attestation.json" --sig "$dir/attestation.sig"
+```
+
+Publication rechecks the head, chain and signature against GitHub's base
+commit. It registers the exact comment digest on the head, sets
+`consensus-cert` pending, then posts the receipt, attestation and signature
+as one comment. Leave that comment intact. If publication stops after
+registration and the comment is absent, retry with the same files.
+
+A successful check shows that a maintainer's enrolled key approved the local
+engine's receipt for this exact head and diff. It cannot establish that the
+engine ran unmodified on that machine or that the decision was correct.
+**`consensus-cert` is informational until the gate switch.** Keep following
+the required `consensus-review` process.
+
+To repeat CI's verification locally, fetch both commit histories into the
+trusted checkout and supply the full commit IDs and base branch name.
+
+```sh
+node scripts/verify-certs.js --repo owner/name --pr 42 --head "$head" \
+  --base-sha "$base" --base-ref master --merge-base "$(git merge-base "$base" "$head")"
+```
+
+The verifier prints one JSON line with `ok`, `state` and `description` and
+exits zero only on success.
 
 ## Sign and verify
 
