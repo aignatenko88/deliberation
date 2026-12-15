@@ -18,6 +18,7 @@ const CONSENSUS_TOOLS = new Set([
   "panel",
   "analyze",
   "doctor",
+  "ping-models",
   "session-get",
   "session-revisit",
   "session-annotate",

@@ -59,6 +59,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
   [c('/deliberation:setup'), 'Configures the provider servers and the orchestration rules. One time.'],
   [c('/deliberation:help'), 'How to use Deliberation on your host, with example prompts to paste.'],
   [c('/deliberation:doctor'), 'Health check of config, provider CLIs and keys, sessions and debug flags, and path drift, with fixes. Read-only.'],
+  [c('/deliberation:ping-models'), 'Sends one short call to every model in ask-all or consensus and prints status, time against timeout, tokens in and out. Billed: one call per model, plus one retry on a transient error.'],
   [c('/deliberation:dashboard'), 'Starts the local read-only dashboard and prints its URL.'],
   [c('/deliberation:analyze'), 'Reads recent runs and suggests model, reasoning effort and fan-out changes. Advisory.'],
   [c('/deliberation:codex-login'), 'Logs GPT in on this machine with a ChatGPT device login: a link and a one-time code.'],
@@ -108,7 +109,7 @@ ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it
     {
       id: 'providers',
       title: 'Providers and models',
-      brief: 'Choose from GPT, Claude, Gemini, Grok, OpenRouter, Bedrock and local models.',
+      brief: 'Choose from GPT, Claude, Gemini, Grok, OpenRouter, Amazon Bedrock and local models.',
       html: `
 <p>You need at least one provider. Any subset works. Every provider advises; only Gemini can also implement, through the Antigravity CLI in the Claude Code plugin.</p>
 ${tbl('Providers', ['Provider', 'How it connects', 'You need'], providers)}
@@ -121,7 +122,7 @@ ${tbl('Providers', ['Provider', 'How it connects', 'You need'], providers)}
 <h3 id="local">Local models</h3>
 <p>Ollama and LM Studio need no key by default. Each has its own block, ${c('providers.ollama')} (default ${d('providers.ollama.apiBase')}) and ${c('providers.lmstudio')} (default ${d('providers.lmstudio.apiBase')}). Declare a model with ${c('provider: "ollama"')} or ${c('provider: "lmstudio"')}.</p>
 <h3 id="bedrock">Amazon Bedrock</h3>
-<p>Set ${c('AWS_BEARER_TOKEN_BEDROCK')} to a Bedrock API key and declare a model with ${c('provider: "bedrock"')} and a Bedrock model or inference profile ID. ${c('providers.bedrock')} defaults to the bedrock-runtime endpoint in ${c('AWS_REGION')}. With ${c('providers.bedrock.auth')} set to ${c('"aws"')}, requests are signed with the AWS credentials you already have and no API key is needed. Without the Codex CLI, ${c('init --bedrock')} seats two GPT voices on Bedrock.</p>
+<p>Set ${c('AWS_BEARER_TOKEN_BEDROCK')} to a Bedrock API key and declare a model with ${c('provider: "bedrock"')} and a Bedrock model or inference profile ID. ${c('providers.bedrock')} defaults to the bedrock-runtime endpoint in ${c('providers.bedrock.region')}, else ${c('AWS_REGION')}, and its ${c('defaults')} block sets effort, temperature, ${c('maxTokens')} and timeout for every Bedrock record. With ${c('providers.bedrock.auth')} set to ${c('"aws"')}, requests are signed with the AWS credentials you already have and no API key is needed. Without the Codex CLI, ${c('init --bedrock')} seats two GPT voices on Bedrock.</p>
 <h3 id="gemini">Gemini: API key or agy</h3>
 <p>With ${c('GEMINI_API_KEY')} set, every advisory Gemini call goes to the Gemini API, model ${c('providers.gemini.apiModel')} (default ${d('providers.gemini.apiModel')}). Without a key, Gemini falls back to the Antigravity CLI ${c('agy')}. ${c('providers.gemini.transport')} (default ${d('providers.gemini.transport')}) pins the choice: ${c('auto')}, ${c('api')} or ${c('agy')}.</p>
 <p class="warn">Before choosing ${c('agy')}, read the Antigravity terms, section 6. They list using third-party software to access the service as a breach that may be grounds for suspension. Deliberation drives ${c('agy')} as third-party software. An API key avoids that.</p>
@@ -188,7 +189,7 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
     {
       id: 'analyze',
       title: 'Analyze and doctor',
-      brief: 'Tuning advice from your own runs, and a read-only health check. Neither calls a provider.',
+      brief: 'Tuning advice from your own runs, a read-only health check, and a live ping of every model.',
       html: `
 <p>${c('analyze')} reads the opt-in debug log and the session store and returns tuning advice. It writes nothing. Timing and agreement are reported side by side and are not joined.</p>
 <ul>
@@ -197,7 +198,9 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
 <li>Advice: drop a slow or redundant model from ${c('ask-all')}, lower a model's reasoning effort, change ${c('routing.maxFanout')}.</li>
 </ul>
 <p>${c('doctor')} is a read-only health check. Each finding has a status (${c('ok')}, ${c('warn')}, ${c('fail')}, ${c('info')}), a message and, where one exists, a fix. Pass the project ${c('cwd')} to check the policy commit, signers, checks, signing key and sign-off reviewers. It makes no provider call and starts no login. Run it first when a provider is missing from ${c('panel')}.</p>
-<p>The debug log is off by default (${c('debug.enabled')}). It records one line per provider call and per consensus round, and never prompts, responses or issue descriptions.</p>`,
+<p>${c('ping-models')} is the live check that comes after: one short billed call (plus one retry on a transient error) to every model in ${c('ask-all')} or ${c('consensus')}, with its configured model, effort, timeout and ${c('maxTokens')}. It reports each model's status, time against its timeout, and tokens in and out, so a dead key, a model without access or a too-small ${c('maxTokens')} shows up before a real run.</p>
+<p>The debug log is off by default (${c('debug.enabled')}). It records one line per provider call and per consensus round, and never prompts, responses or issue descriptions.</p>
+<p>The problems log is off by default too (${c('debug.problems.enabled')}). It records each attachment a voice did not receive and each failed call, with the file path or the error kind, so you can watch for failures a session did not show.</p>`,
     },
     {
       id: 'privacy',
@@ -209,9 +212,10 @@ ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Me
   [c('sessions.persist'), onOff('sessions.persist'), 'No run history on disk.'],
   [c('sessions.captureText'), onOff('sessions.captureText'), 'No response bodies stored, even with history on.'],
   [c('debug.enabled'), 'off', 'No latency and token log.'],
+  [c('debug.problems.enabled'), 'off', 'No log of skipped attachments and failed calls.'],
   [c('dashboard.enabled'), onOff('dashboard.enabled'), 'No run journal, no local page.'],
   [c('dashboard.capture'), d('dashboard.capture'), 'With the dashboard on, prompts and responses are still not journaled.'],
-  [c('orientation.enabled'), onOff('orientation.enabled'), `Up to ${raw('orientation.maxFiles')} repo files and ${raw('orientation.maxBytes')} bytes (one of ${c('AGENTS.md')} or ${c('CLAUDE.md')}, manifests, ${c('README.md')}) are added to requests for file-blind providers including Claude, Grok and OpenRouter outside sign-off runs. Set it to ${c('false')} to stop this.`],
+  [c('orientation.enabled'), onOff('orientation.enabled'), `Up to ${raw('orientation.maxFiles')} repo files and ${raw('orientation.maxBytes')} bytes (one of ${c('AGENTS.md')} or ${c('CLAUDE.md')}, manifests, ${c('README.md')}) are added to requests for file-blind providers (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key) outside sign-off runs. Set it to ${c('false')} to stop this. Files you pass to ${c('/consensus')} for review go to the same providers either way.`],
 ])}
 <p>Each vendor's own terms apply to what it receives. The ${c('codex')} and ${c('agy')} CLIs run in the current directory and can read files there.</p>`,
     },
@@ -223,11 +227,11 @@ ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Me
 <p>One JSON file: ${c('~/.config/deliberation/config.json')} (Windows: ${c('%APPDATA%\\deliberation\\config.json')}). ${c('DELIBERATION_CONFIG')} overrides the path. Most keys hot-reload; timeouts and model pins are read once at server start.</p>
 ${tbl('Top-level sections', ['Section', 'Holds'], [
   [c('providers'), 'Connection settings per provider: enabled, key variable, endpoint, model, reasoning effort, timeout.'],
-  [c('models'), 'Named model records for OpenRouter, Ollama and LM Studio, with their fan-out and consensus eligibility.'],
+  [c('models'), 'Named model records for OpenRouter, Amazon Bedrock, Ollama and LM Studio, with their fan-out and consensus eligibility.'],
   [c('routing'), 'Fan-out cap and the timeout policy for parallel calls.'],
   [c('consensus'), 'Arbiter, round cap, quorum, blind vote, wall-time budget.'],
   [c('sessions'), 'Run history on disk.'],
-  [c('debug'), 'Latency, token and voting log.'],
+  [c('debug'), 'Latency, token and voting log, and the problems log.'],
   [c('orientation'), 'The repo files sent to providers that cannot read your files.'],
   [c('dashboard'), 'The local read-only dashboard.'],
 ])}

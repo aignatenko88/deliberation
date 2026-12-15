@@ -282,6 +282,7 @@ function toolList(surface = "all") {
     { name: "panel", description: "Return the names of the providers `ask-all` WOULD dispatch for the current config + expert (enabled built-ins + eligible OpenRouter aliases, fanout cap applied), WITHOUT calling them. Use this to discover the panel, then issue one `ask-one` call per provider in parallel for visible per-provider progress. Pass `for: \"consensus\"` for the /consensus panel instead. `needsLogin` lists panel members with no login yet (codex on a fresh machine): run `codex-login` and let the user approve BEFORE dispatching, so they answer from the first call. No provider calls and never starts a login; when the dashboard journal is enabled (`dashboard.enabled`) it writes one local journal line opening a fan-out run and returns its `runId` - pass that to every `ask-one`. Returns a text-wrapped JSON envelope { providers[], models{}, omitted[], unavailable[], needsLogin[], runId? }; `models` maps each name to its model id (null when only the CLI knows it).", inputSchema: panelInputSchema(), annotations: LOCAL_RO },
     { name: "ask-one", description: "Second opinion from ONE named provider in the active panel (e.g. `codex`, `gemini`, `grok`, `openrouter:<alias>` - get the names from `panel`). Issue N in parallel (one per panel name) so each renders independently as it lands. For `codex` with no login, the call itself starts a device login and returns its link + code (errorKind auth): never skip it for that reason. Better: when `panel` lists codex in `needsLogin`, run `codex-login` first so GPT answers from this call. Calls one external LLM provider (needs its key/CLI; rate limits apply); returns a text-wrapped JSON envelope { result }, or { error, panel } when the name is not in the panel. Advisory, single-shot.", inputSchema: askOneInputSchema(), annotations: EXT_RO },
     { name: "analyze", description: "Analyze recent runs from the opt-in debug log (latency/tokens/reasoning-effort per model) plus the session store (verdict agreement rate), and return advisory tuning suggestions (disable a slow/redundant model in ask-all, lower an OpenRouter model's reasoning, adjust maxFanout). Two lenses reported side by side - timing and agreement are NOT joined (no shared run id). Requires `debug.enabled` for the timing lens. Local and read-only (no provider calls, writes nothing); returns a text-wrapped JSON envelope with the two lenses + suggestions. The `/deliberation:analyze` slash command renders this for humans.", inputSchema: analyzeInputSchema(), annotations: LOCAL_RO },
+    { name: "ping-models", description: "Send one tiny prompt (reply \"pong\") to every model that takes part in ask-all or consensus: the enabled built-ins and every model record with askAll or consensus on, whatever its experts list and routing.maxFanout. Each call uses the model's configured settings (model, reasoning effort, timeout, maxTokens) and skips the result cache, so it checks config, credentials, auth and timeouts for real. A CLI with no login yet is reported, never logged in. Calls every listed model once, plus one retry on a transient error (tokens are billed; rate limits apply); models queued after a cancellation or a spent host cap are not called, though a call already running may still be billed. Returns a text-wrapped JSON envelope { results[] (name, context, model, reasoningEffort, timeoutMs, maxTokens, ms, ok, errorKind?, message?, called, deadlineMs and deadlineSource (the deadline the call ran under and what set it: own timeout, host cap, outer or shared deadline), tokensIn, tokensOut, reply?, pong?), unavailable[], summary { ok, failed, notCalled, unavailable } }. The `/deliberation:ping-models` slash command renders this for humans.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: EXT_RO },
     { name: "doctor", description: "Health check for this deliberation install: config validity (config/config.schema.json), provider CLIs and keys (codex, agy, XAI_API_KEY, OpenRouter key, local providers), sessions/debug flags, the host tool-call cap, the session store dir and, when `shellSessionsDir` is passed, path drift between your shell and this server. The signoff section checks local Git policy, signers, checks, the signing key and reviewers for cwd. Local and read-only: Git and SSH probes plus `codex --version` and `codex exec --help`, no provider API calls, no login, writes nothing. Returns a text-wrapped JSON envelope { findings[] (check, status ok|warn|fail|info, message, fix?), summary, paths, signoff[] }. The `/deliberation:doctor` slash command renders this for humans.", inputSchema: doctorInputSchema(), annotations: LOCAL_RO },
   ];
   for (const t of Object.keys(ASK_PROVIDER)) {
@@ -695,7 +696,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   // flag or path changes (hot-reload). Returns NULL_LOGGER when debug is off, so
   // the orchestrate call sites can always pass `logger` unconditionally.
   const debugLog = require("../../core/debug-log.js");
-  const { resolveDebugLogPath } = require("../../core/paths.js");
+  const { resolveDebugLogPath, resolveProblemsLogPath } = require("../../core/paths.js");
   /** @type {{key:string, logger:import("../../core/debug-log.js").Logger}} */
   let _fileCache = { key: "", logger: debugLog.NULL_LOGGER };
   /** Build (or reuse) the file sink for the current config. NULL when debug off. */
@@ -708,6 +709,17 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     return _fileCache.logger;
   }
 
+  /** @type {{key:string, logger:import("../../core/debug-log.js").Logger}} */
+  let _problemCache = { key: "", logger: debugLog.NULL_LOGGER };
+  /** Problems log sink (`debug.problems.enabled`), independent of `debug.enabled`. */
+  function problemSink() {
+    const pr = ((getConfig() || {}).debug || {}).problems || {};
+    if (!pr.enabled) { _problemCache = { key: "", logger: debugLog.NULL_LOGGER }; return debugLog.NULL_LOGGER; }
+    const path = (typeof pr.path === "string" && pr.path) || resolveProblemsLogPath();
+    if (_problemCache.key !== path) _problemCache = { key: path, logger: debugLog.createProblemLogger(path) };
+    return _problemCache.logger;
+  }
+
   // Phase 4 spike: live MCP-notification sink. Emits a `notifications/message`
   // (spec: server/utilities/logging) per core event so the host can render
   // per-provider progress DURING the one blocking tool call. Syslog levels;
@@ -718,12 +730,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   const notifySink = {
     /** @param {import("../../core/debug-log.js").DebugEvent} e */
     logEvent(e) {
-      if (LEVEL_RANK.info < LEVEL_RANK[notifyMinLevel]) return; // client raised the bar
+      const level = e.event === "problem" ? "warning" : "info";
+      if (LEVEL_RANK[level] < LEVEL_RANK[notifyMinLevel]) return; // client raised the bar
       try {
         sendNotify("notifications/message", {
-          level: "info",
+          level,
           logger: "deliberation",
-          data: { event: e.event, tool: e.tool, provider: e.provider, providerLabel:e.provider?require('../../core/display.js').providerLabel(e.provider):undefined,duration:require('../../core/display.js').formatDuration(e.ms),ms: e.ms, round: e.round, verdict: e.verdict, isError: e.isError, errorKind: e.errorKind },
+          data: { event: e.event, kind: e.kind, tool: e.tool, provider: e.provider, providerLabel:e.provider?require('../../core/display.js').providerLabel(e.provider):undefined,duration:require('../../core/display.js').formatDuration(e.ms),ms: e.ms, round: e.round, verdict: e.verdict, isError: e.isError, errorKind: e.errorKind },
         });
       } catch { /* notifications must never break a call */ }
     },
@@ -735,7 +748,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
   /** Composite logger: file sink (when debug on) + live notification sink (always). */
   function currentLogger() {
-    const sink=debugLog.composeLoggers([fileSink(), notifySink]);
+    const sink=debugLog.composeLoggers([fileSink(), problemSink(), notifySink]);
     const ctx=runContext.getStore();
     return {logEvent(/** @type {any} */ event){sink.logEvent({...event,...(ctx?{configId:ctx.configId,activationId:ctx.activationId,runtimeId:ctx.runtimeId,runId:ctx.runId,runStartedAt:ctx.startedAt}: {})});}};
   }
@@ -996,6 +1009,19 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
 
   /**
+   * One warning per voice that answered without some of its attachments, so the host sees
+   * it next to the results instead of only inside each result's `fileNotes`.
+   * @param {any[]} results
+   * @returns {{warnings?: string[]}}
+   */
+  function fileWarnings(results) {
+    const { undeliveredSummary } = require("../../core/review-files.js");
+    const warnings = results.filter((r) => r && !r.isError && Array.isArray(r.fileNotes) && r.fileNotes.length)
+      .map((r) => `${r.provider} answered without: ${undeliveredSummary(r.fileNotes)}`);
+    return warnings.length ? { warnings } : {};
+  }
+
+  /**
    * Run the ask-all fan-out. Returns the response payload plus the parts needed
    * to persist a record. Shared by the ask-all tool and session-revisit.
    * @param {DelegationRequest} req
@@ -1012,7 +1038,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const results = await askAll(selected, withPersona(req, expert), { logger: lg, tool: "ask-all", cache: opts.noCache ? undefined : resultCache, orientationFiles: orient(req), startedAt: opts.startedAt, trace: trace && { ...trace, role: "peer" } });
     endRun(trace, { status: fanoutStatus(results) });
     return {
-      payload: { results, omitted, unavailable },
+      payload: { results, omitted, unavailable, ...fileWarnings(results) },
       parts: { opinions: results, blindVerdict: null, verdict: null, arbiter: null, warnings: [] },
     };
   }
@@ -2500,6 +2526,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     if (name === "analyze") {
       return jsonResult(runAnalyze(args));
     }
+    if (name === "ping-models") {
+      return jsonResult(await require("./ping.js").runPing({ registry, providers, config: dispatchConfig(), probeHealth, askOne, logger: currentLogger(), startedAt: toolStartedAt, signal: req.signal }));
+    }
     if (name === "doctor") {
       const paths = require("../../core/paths.js");
       // Session verdict counts come from analyze; with persistence off there are no records to count.
@@ -2669,7 +2698,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // that line (quotes, spacing, key order) - the sync would silently stop finding it.
         // Deliberately not restated here: a comment carrying that shape would shadow the
         // real line and the sync would rewrite the comment instead.
-        return { jsonrpc: "2.0", id: msg.id, result: { protocolVersion, capabilities: { tools: {}, logging: {} }, serverInfo: { name: "deliberation-mcp", version: "4.8.0" } } };
+        return { jsonrpc: "2.0", id: msg.id, result: { protocolVersion, capabilities: { tools: {}, logging: {} }, serverInfo: { name: "deliberation-mcp", version: "4.10.1" } } };
       }
       if (msg.method === "logging/setLevel") {
         const level = msg.params && msg.params.level;
@@ -2742,6 +2771,21 @@ function bedrockBridge(bridge) {
 }
 
 /**
+ * Bedrock's OpenAI-compatible endpoint: providers.bedrock.apiBase, else the bedrock-runtime
+ * host in providers.bedrock.region, then AWS_REGION, then AWS_DEFAULT_REGION, then us-east-1.
+ * A source that is not an AWS region code is skipped.
+ * @param {{apiBase?: string, region?: string}|undefined} block  resolved providers.bedrock
+ * @param {Record<string, string|undefined>} env
+ */
+function bedrockApiBase(block, env) {
+  if (block && block.apiBase) return block.apiBase;
+  // The region becomes part of the host that receives the Bearer key: skip any source that is not a region code.
+  const { AWS_REGION_RE } = require("../openrouter/config.js");
+  const region = [block && block.region, env.AWS_REGION, env.AWS_DEFAULT_REGION].find((r) => typeof r === "string" && AWS_REGION_RE.test(r)) || "us-east-1";
+  return `https://bedrock-runtime.${region}.amazonaws.com/openai/v1`;
+}
+
+/**
  * The composition root: config reader, the four providers wired to their bridges, and the
  * session store dir. Shared by the stdio server and the dashboard's health endpoint.
  * @param {{getServer?: () => any}} [opts]  getServer returns the built MCP server (for codex login dialogs), or null
@@ -2780,7 +2824,7 @@ function makeRuntime({ getServer = () => null } = {}) {
   const awsAuth = require("../../core/aws-auth.js");
   const bedrockCfg = initialProviders.bedrock || {};
   const bedrockRegion = awsAuth.awsRegion(bedrockCfg.region);
-  const bedrockBase = bedrockCfg.apiBase || `https://bedrock-runtime.${bedrockRegion}.amazonaws.com/openai/v1`;
+  const bedrockBase = bedrockApiBase(bedrockCfg, process.env);
   /** @type {Provider[]} */
   // Composition root: core is transport-agnostic, so wire each adapter to its
   // bridge here. Codex spawns the `codex` CLI directly and needs no bridge.
@@ -2929,7 +2973,7 @@ function startStdio() {
   }
 }
 
-module.exports = { buildServer, toolList, makeLineReader, makeRuntime, probeHealth, bedrockBridge };
+module.exports = { buildServer, toolList, makeLineReader, makeRuntime, probeHealth, bedrockBridge, bedrockApiBase };
 
 // After module.exports: the dashboard requires this module back, and must see its exports.
 // That circular require makes esbuild wrap this entry in the npm bundle, where `module` is the

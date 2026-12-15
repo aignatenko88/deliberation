@@ -287,7 +287,8 @@ function aggregateByModel(events) {
     // full `ms`, so counting errors here reports the timeout ceiling as model latency -
     // which is how an aborted round showed up as a 935s p95 instead of the model's 488s.
     if (!e.isError && typeof e.ms === "number" && Number.isFinite(e.ms)) g.ms.push(e.ms);
-    const tot = e.usage && typeof e.usage.totalTokens === "number" ? e.usage.totalTokens : undefined;
+    // Token means, like latency, describe successful calls; a failed call's usage is logged for diagnosis only.
+    const tot = !e.isError && e.usage && typeof e.usage.totalTokens === "number" ? e.usage.totalTokens : undefined;
     if (typeof tot === "number" && Number.isFinite(tot)) g.tokens.push(tot);
     const u = e.usage;
     // Gemini leaves the cached count out when nothing was cached: such a call counts as 0.

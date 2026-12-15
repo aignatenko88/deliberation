@@ -219,9 +219,33 @@ function logProviderResult(logger, tool, r) {
       // 300s undici ceiling and an instant DNS failure were indistinguishable in the
       // log - which is the only place provider health is diagnosed.
       errorCode: r.isError ? r.transportCode : undefined,
-      usage: r.isError || r.cached ? undefined : r.usage,
+      // A failed call keeps its usage when the upstream reported one (an output limit spent on reasoning).
+      usage: r.cached ? undefined : r.usage,
       cached:r.cached, ...r.provenance,
     });
+  } catch { /* logging must never break a call */ }
+  logProblems(logger, tool, r);
+}
+
+/**
+ * Emit one `problem` event per attachment the voice did not receive and one for a failed
+ * call, so a skipped file or an error is on disk even when the host never shows it. Never throws.
+ * @param {Logger} logger
+ * @param {string} tool
+ * @param {DelegationResult} r
+ */
+function logProblems(logger, tool, r) {
+  if (r.cached) return;
+  const base = { event: "problem", tool, provider: r.provider, model: r.model, ...(r.provenance ? { runId: r.provenance.runId, configId: r.provenance.configId, callId: r.provenance.callId } : {}) };
+  try {
+    const notes = /** @type {any} */ (r).fileNotes;
+    for (const n of Array.isArray(notes) ? notes : []) {
+      logger.logEvent({ ...base, at: Date.now(), kind: "file_not_delivered", path: n && n.path, reason: n && n.reason });
+    }
+    if (r.isError) {
+      // No message: Codex echoes the prompt on stderr, and this log must never hold prompt text.
+      logger.logEvent({ ...base, at: Date.now(), kind: "provider_error", errorKind: r.errorKind, errorCode: r.transportCode });
+    }
   } catch { /* logging must never break a call */ }
 }
 
@@ -392,7 +416,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   const attempt = async () => {
     const attemptStarted = Date.now();
     const attemptReq=fitToHostBudget({ ...req, files: req.files ? req.files.map((f) => ({ ...f })) : undefined }, capStartedAt);
-    const ceiling = trace && trace.journal ? ceilingOf(attemptReq, deadlineOrigin, req) : {};
+    const ceil = ceilingOf(attemptReq, deadlineOrigin, req);
+    const ceiling = trace && trace.journal ? ceil : {};
     const granted=Math.min(attemptReq.timeoutMs??Infinity,attemptReq.deadlineAt===undefined?Infinity:attemptReq.deadlineAt-Date.now(),attemptReq.hostBudgetRemainingMs??Infinity);
     if(Number.isFinite(granted))attemptReq.timeoutMs=Math.max(1,granted);
     const callId = traceCallStart(trace, provider.name, attemptReq, { ...size, ...ceiling });
@@ -424,7 +449,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
     }
     if (snapshot) res = { ...res, walkerRoot: "snapshot", ...(snapshot.mutated() ? { workspaceMutated: true } : {}),
       ...(snapshot.scanCapped ? { workspaceScanCapped: true } : {}) };
-    res={...res,provenance:{...req.provenance,callId,attemptId:require('node:crypto').randomUUID()}};
+    // grantedTimeoutMs / ceilingSource: the deadline this attempt ran under and what set it (own timeout, host cap, outer or shared deadline).
+    res={...res,provenance:{...req.provenance,callId,attemptId:require('node:crypto').randomUUID(),...(Number.isFinite(granted)?{grantedTimeoutMs:attemptReq.timeoutMs,ceilingSource:ceil.ceilingSource}:{})}};
     traceCallEnd(trace, callId, res);
     return res;
   };
