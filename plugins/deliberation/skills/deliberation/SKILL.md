@@ -86,7 +86,8 @@ Fan-out and single-provider:
   for the user to inspect and run in their own terminal. Never run it yourself.
   Repeat `attest_check` with `check`, `signaturePath` and `principal`. Use the
   original loop id throughout. Report the latest `checks` and qualification.
-  Changed material requires fresh evidence.
+  Changed plans or material require fresh evidence. If `convergedOnEarlierMaterial`
+  is true, start a new review of the changed material.
   Print `scope.command` once after the sign-off init estimate. Ask the user to
   inspect the payload and run the command in their own terminal. Hardware keys
   and passphrase-protected Ed25519 keys both qualify. Never sign for the user
@@ -110,7 +111,10 @@ Fan-out and single-provider:
   Fresh findings and findings from other attempts can return `await_adjudication`
   even after a closing round. Rule only on entries without an action. Accept or
   dismiss `fresh:<voice>` blockers. The fresh reviewer joins the panel after an
-  objection, with up to two extra rounds. Report the Fresh pass and Lineage sections.
+  objection, with up to two extra rounds. After that panel approves, follow
+  `await_fresh` again for a history-free review. A second objection ends the run
+  unresolved with `fresh-reopened-twice`. Each final panel approver needs a valid
+  round-1 frame. Report `missingIndependentFrames` when present. Report the Fresh pass and Lineage sections.
   The default `expert` is `signoff-reviewer`. Unknown keys fail sign-off init.
   Every persona reports `coverage` of correctness, security, data loss, rollback,
   failure modes and operability. A negative `frame.ok` creates a blocker.

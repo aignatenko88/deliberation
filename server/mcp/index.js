@@ -1450,7 +1450,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const payload = signing.checkPayload(state, check, pending[check], materialHash);
     const result = signing.verify(state, payload, args);
     if (result.error) return result;
-    const attestation = { evidence: pending[check], signature: result.signature, materialHash };
+    const attestation = { evidence: pending[check], signature: result.signature, materialHash, planVersion: payload.planVersion, planHash: payload.planHash };
     delete pending[check];
     return { ...updateEvidence(sid, { ...state, pendingCheckEvidence: pending,
       checkAttestations: { ...state.checkAttestations, [check]: attestation } }), attestation };
@@ -1482,16 +1482,20 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const snap = reviewMaterial.snapshot(next.reviewRoot, next.reviewFiles, next.diff, true);
       if ("error" in snap) throw new SignoffError("material-changed", "Cannot verify final material");
       if (signoff.binding(next).materialHash !== signoff.binding(snap).materialHash) {
-        next = { ...next, material: snap.material, changedPaths: reviewMaterial.changes(next.dispatchMaterial, snap.material).map(c => c.path) };
+        next = { ...next, material: snap.material, changedPaths: reviewMaterial.changes(next.dispatchMaterial, snap.material).map(c => c.path),
+          status: "unresolved", stopReason: "material-changed", convergedOnEarlierMaterial: true };
       }
     }
     const report = finalizeStep(sid, next);
-    const reply = { ...next.terminalReply, ...terminalFields(next, report), finalReport: report.finalReport };
+    const invalidated = next.convergedOnEarlierMaterial ? { status: next.status, stopReason: next.stopReason,
+      converged: false, convergedOnEarlierMaterial: true, verdict: null, confidence: report.confidence } : {};
+    const reply = { ...next.terminalReply, ...terminalFields(next, report), ...invalidated,
+      ...(next.convergedOnEarlierMaterial ? stepMetrics(next) : {}), finalReport: report.finalReport };
     if (reply.persisted && persistEnabled()) {
       try {
         const saved = sessions.readSession(reply.sessionId, { dir: sessionsDir });
         if (!saved || saved.id !== reply.sessionId) throw new Error("Missing session");
-        sessions.writeSession({ ...saved, signedOff: report.signedOff, missing: report.missing, checks: report.checks }, { dir: sessionsDir, ...sessionsCfg() });
+        sessions.writeSession({ ...saved, ...invalidated, signedOff: report.signedOff, missing: report.missing, checks: report.checks }, { dir: sessionsDir, ...sessionsCfg() });
       } catch {
         reply.persisted = false;
         reply.persistError = "write_failed";
