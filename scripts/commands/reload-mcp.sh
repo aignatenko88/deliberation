@@ -353,6 +353,8 @@ PROCS=$(ps -eo pid,ppid,command 2>/dev/null | grep -E "server/(mcp|gemini|grok|o
 
 if [ -z "$PROCS" ]; then
   echo "  No active Deliberation worker processes found."
+  echo ""
+  echo "Audit Summary: 0 workers scanned (0 active workloads protected, 0 host-attached preserved, 0 orphaned cleaned)."
 else
   WORKER_COUNT=0
   SAFEGUARD_COUNT=0

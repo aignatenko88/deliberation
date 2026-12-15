@@ -76,3 +76,17 @@ test("host artifacts: reload-mcp artifacts exist across hosts", () => {
     assert.match(content, /reload-mcp\.sh/);
   }
 });
+
+test("reload-mcp.sh: prints the audit summary when no worker process is running", () => {
+  const bin = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "reload-ps-"));
+  fs.writeFileSync(path.join(bin, "ps"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const res = spawnSync("bash", [RELOAD_SCRIPT, "--dry-run", "--no-update-agents"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH },
+  });
+  fs.rmSync(bin, { recursive: true, force: true });
+  assert.strictEqual(res.status, 0);
+  assert.ok(res.stdout.includes("No active Deliberation worker processes found."));
+  assert.ok(res.stdout.includes("Audit Summary: 0 workers scanned"));
+});
