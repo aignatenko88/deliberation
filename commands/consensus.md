@@ -477,8 +477,10 @@ After reopening, distinguish discovery (`freshPass`) from the final history-free
 approval (`freshApproval`). Use `raisedRound` for when a blocker first appeared.
 
 Print the latest **Not signed off because** section from `finalReport` verbatim,
-including check details. Do not paraphrase codes. Give the user `summaryPath` in
-the final message when present.
+including check details. Do not paraphrase codes. Keep the **Verifier** line. If
+`missing` includes `verifier-disagreement`, say that the engine and its independent
+verifier disagree, so the result cannot be relied on. Give the user `summaryPath`
+in the final message when present.
 
 For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. Include the Required checks section and end with the outstanding checks

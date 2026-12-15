@@ -99,6 +99,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {(string|null)} [expert]
  * @property {string} [personaHash]
  * @property {{confirmed:boolean,frameHash:string}} [frameConfirmation]
+ * @property {object} [signoffRecord]
  * @property {boolean} [signedOff]
  * @property {boolean} [resumedFromDisk]
  * @property {string[]} [missing]
@@ -280,6 +281,8 @@ function sanitizeRecord(record) {
   const out = { ...record };
   delete out.resumedFromDisk;
   if(record.provenance)out.provenance=require("./config-history.js").safeProvenance(record.provenance);
+  if (record.signoffRecord) out.signoffRecord = JSON.parse(JSON.stringify(record.signoffRecord,
+    (_, value) => typeof value === "string" ? scrubSecrets(value) : value));
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
   if (typeof record.finalPlan === "string") out.finalPlan = capText(scrubSecrets(record.finalPlan));
   if (record.checks) out.checks = record.checks.map(({ check, kind, status, detail }) => ({

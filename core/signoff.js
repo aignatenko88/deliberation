@@ -2,7 +2,7 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const { PROMPTS } = require("./prompts/index.js");
-const { signerHardware } = require("./signing.js");
+const { signerHardware, metadata } = require("./signing.js");
 const { CHECKLIST } = require("./review-schema.js");
 
 /** @typedef {import("./consensus-loop.js").LoopState} State */
@@ -160,8 +160,20 @@ function checkEvidence(results, files) {
 
 /** @typedef {{source:string,identity:string|null,round:number,walkerRoot?:"snapshot",files:{path:string,sha256:string|null,delivered:boolean}[]}} Delivery */
 
+/** @typedef {Pick<ReviewResult,"source"|"model"|"reportedIdentity"|"identity"|"structured"|"isError"|"errorKind"|"invalidReply"|"workspaceMutated"|"assumptions"> & {kind:string, round:number, history:boolean, reply:unknown, planHash:string, planVersion:number, material:State["material"]}} ReviewFact */
+
 /** @param {State} state @param {ReviewResult[]} reviews */
 function recordDelivery(state, reviews) {
+  const facts = reviews.map(r => {
+    let reply = null;
+    if (r.text && !r.isError && !r.invalidReply) {
+      try { reply = JSON.parse(r.text); } catch { /* no parsed reply */ }
+    }
+    return { source: r.source, model: r.model, reportedIdentity: r.reportedIdentity, identity: r.identity, structured: r.structured, isError: r.isError, errorKind: r.errorKind,
+      invalidReply: r.invalidReply, workspaceMutated: r.workspaceMutated, assumptions: r.assumptions, reply,
+      round: state.round, kind: state.status === "await_fresh" ? "fresh" : "review", history: !!state.sentHistory,
+      planVersion: state.planVersion ?? 1, planHash: sha256(state.currentPlan), material: state.material };
+  });
   const rows = reviews.map(r => ({ source: r.source, identity: r.identity ?? null, round: state.round, walkerRoot: r.walkerRoot,
     files: (r.fileDelivery || []).map(f => ({ ...f })) }));
   const mutated = new Set(state.workspaceMutated);
@@ -170,7 +182,7 @@ function recordDelivery(state, reviews) {
     if (review.workspaceMutated) mutated.add(voice);
     if (mutated.has(voice)) review.disqualified = true;
   }
-  return { ...state, workspaceMutated: [...mutated], deliveries: [...(state.deliveries || []), ...rows],
+  return { ...state, replies: [...(state.replies || []), ...facts], workspaceMutated: [...mutated], deliveries: [...(state.deliveries || []), ...rows],
     results: state.results?.map(r => mutated.has(r.source) ? { ...r, disqualified: true } : r) };
 }
 
@@ -447,7 +459,7 @@ function reportFields(state, approved) {
     securityFindings: [...(state.carriedLedger || []), ...(state.ledger || [])].filter(e => e.category === "security")
       .map(e => ({ id: e.id, source: e.source, text: e.description })),
     signerHardware: signerHardware(state),
-    scopeSignature: state.scopeSignature, signedPaths: state.signedPaths, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
+    scopeSignature: metadata(state.scopeSignature), signedPaths: state.signedPaths, unverifiedAccepted: metadata(state.unverifiedAccepted), unverifiedAcceptance: state.unverifiedAcceptance,
     freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass, freshApproval: state.freshApproval, freshFailure: state.freshFailure,
     lineageId: state.lineageId, lineageIds: state.lineageIds, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],

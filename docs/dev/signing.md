@@ -157,7 +157,7 @@ gate still checks maintainer comments separately.
    command yourself in your own terminal. The host repeats `attest_check`
    with the original loop id, check, principal and signature path. The
    signature binds your evidence to that session, policy commit, plan version, SHA-256 of the
-   exact plan text, material and lineage. A changed plan or material needs
+   exact plan text, reviewed Git tree, material and lineage. A changed plan or material needs
    new evidence. An engine check cannot be signed
    manually.
 
@@ -168,10 +168,11 @@ fails qualification with `resumed-from-disk`.
 
 Look under `$XDG_CACHE_HOME/deliberation/signoff/<sessionId>/` (default
 `~/.cache/deliberation/signoff/<sessionId>/`) for payloads and signatures.
-Only a signed-off Git diff review produces `receipt.json`. It binds the
+Every ended sign-off run writes a [replayable record](signoff-invariants.md#replay) to `record.json`. Only a signed-off Git diff review also produces `receipt.json`. The receipt binds the
 repository, loop id, target branch and commit, merge base, head, diff,
 frame, outcome, review record digest and lineage. A check rerun removes the
-receipt and its local qualification digest until the session qualifies again.
+receipt, record and local qualification digest. The result after the rerun writes a new record,
+and a new receipt once the session qualifies again.
 The report names the key type for each signature. The receipt and terminal
 reply include a boolean `signerHardware`. It is true for a hardware-signed
 scope with no software signature, and false for a software or mixed set of
@@ -281,7 +282,7 @@ and nonempty strings for the other scalar fields.
 | --- | --- |
 | `scope` | `userRequest`, `decisionClass`, `paths[]`, `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
 | `check-run` | `sessionId`, `policyCommit`, `check`, `argv[]`, `tree`, `materialHash`, `planVersion`, `planHash`, `nonce` |
-| `check-evidence` | `sessionId`, `policyCommit`, `check`, `evidence`, `planVersion`, `planHash`, `materialHash`, `lineageId` |
+| `check-evidence` | `sessionId`, `policyCommit`, `check`, `evidence`, `tree`, `planVersion`, `planHash`, `materialHash`, `lineageId` |
 | `unverified-acceptance` | `sessionId`, `unverifiedDigest`, `items[]` |
 | `receipt` | `repo`, `base`, `head`, `diffHash`, `frameHash`, `outcome`, `signedOff`, `missing[]`, `conditions[]`, `recordDigest`, `lineageId` |
 | `attestation` | `repo`, `pr`, `head`, `receiptDigest` |

@@ -93,10 +93,12 @@ acknowledgements. The first sign-off dispatch runs two parallel fan-outs in sequ
 over one snapshot. The engine validates independent frames with `core/review-schema.js`
 and gives each voice its own frame for comparison in the review. Only the review
 enters the verdict and blocker paths. `core/qualify.js` tracks per-voice objections and approvals,
-then computes `signedOff` and `missing` from engine state for reports, replies and
-saved sessions. `core/signoff-explain.js` maps missing facts to actions for
-the report and `core/signoff-summary.js` writes the private summary after the
-driver knows the saved record path. The driver computes each voice’s pending ids after
+then computes the live qualification decision. At finalization
+`core/verify-record.js` independently replays the recorded facts using an injected
+signature verifier. Both decisions must pass for reports, replies, saved
+sessions and receipts to show sign-off. `core/signoff-explain.js` maps missing
+facts to actions for the report and `core/signoff-summary.js` writes the private
+summary after the driver knows the saved record path. The driver computes each voice’s pending ids after
 snapshotting the dispatch, so a file edit after revision also invalidates old votes. The MCP driver calls
 `core/review-material.js` to hash and store reviewed files and resolve Git refs.
 `core/review-diff.js` produces bounded unified diffs for both files and plans.
@@ -116,7 +118,7 @@ check evidence, claim acceptance and receipt payloads. `core/checks.js` reads
 commands from the pinned remote default branch and compares material snapshots
 around each execution. It builds a temporary Git tree with reviewed overlays
 and shares the raw blob exporter with walker snapshots.
-Both engine and manual evidence bind the material hash, plan version and exact plan text hash.
+Both engine and manual evidence bind the Git tree, material hash, plan version and exact plan text hash.
 The driver requests a separate signature per command and tree after convergence.
 Qualification rechecks each pinned policy against current refs and fetch URL hashes.
 The driver prints signing commands for the user and verifies the returned

@@ -58,7 +58,7 @@ before(() => {
   assert.equal(diff.sha256, hash(git("diff", mergeBase, head)));
   state = { policy, loopSessionId: "48e328c7-ca9e-471d-8fe8-83af79966908", material: { diff }, status: "converged", lineageId: "lineage",
     frameConfirmation: { frameHash: hash("frame") } };
-  report = { signedOff: true, missing: [] };
+  report = { signedOff: true, missing: [], record: { recordVersion: 1 }, verifier: { signedOff: true, violations: [] } };
   receipt = receiptPayload(state, report);
   writeReceipt(state, report);
   inputs = { repo, pr, head, baseSha, baseRef, mergeBase, cwd };

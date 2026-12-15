@@ -20,6 +20,7 @@ const reasons = {
   "resumed-from-disk": { what: "A saved session cannot receive sign-off.", who: "restart", next: "Start a new live review and keep the server running through signing." },
   independence: { what: "Too few distinct known models approved.", who: "restart", next: "Restart with enough different models to meet the configured approval count." },
   "independent-frame": { what: "An independent first-round assessment is missing.", who: "restart", next: "Restart and have each reviewer define the decision and checks before seeing the host’s proposal." },
+  "verifier-disagreement": { what: "The engine and its independent verifier disagree about this result.", who: "restart", next: "Do not rely on this result. Keep the record file and report it as a bug." },
   "inline-delivery": { what: "Delivery of every reviewed file to every approver is unconfirmed.", who: "restart", next: "Restart with reviewers that can receive all file contents in their prompts." },
 };
 

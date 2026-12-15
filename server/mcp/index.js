@@ -919,6 +919,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       record.planVersion = parts.planVersion;
       record.personaHash = parts.personaHash;
       record.frameConfirmation = parts.frameConfirmation;
+      record.signoffRecord = parts.signoffRecord;
       record.signedOff = parts.signedOff;
       record.missing = parts.missing;
       record.checks = parts.checks;
@@ -982,7 +983,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       arbiter: { mode: "host", provider: null },
       warnings: [],
       converged: state.status === "converged",
-      confidence: report.confidence, signedOff: report.signedOff, missing: report.missing, checks: report.checks,
+      confidence: report.confidence, signoffRecord: report.record, signedOff: report.signedOff, missing: report.missing, checks: report.checks,
       voiceStates: report.voiceStates?.map(({ source, identity, openObjection, lastApproval }) => ({ source, identity, openObjection, lastApproval })),
       rounds: state.round,
       reviewFiles: Array.isArray(state.reviewFiles) && state.reviewFiles.length ? { root: state.reviewRoot, paths: state.reviewFiles } : undefined,
@@ -1464,7 +1465,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   /** @param {any} state @param {any} report */
   function terminalFields(state, report) {
     if (state.mode !== "signoff") return { notice: ADVISORY_NOTICE, mode: "advisory" };
-    const { finalReport, confidence, evidence, conditions, openBlockers, unmetNeeds, carry, ...details } = report;
+    const { observation, record, finalReport, confidence, evidence, conditions, openBlockers, unmetNeeds, carry, ...details } = report;
     return {
       ...details, signersPolicy: state.signersPolicy, signersPolicyUrlHash: state.signersPolicyUrlHash, policy: state.policy, policyUrlHash: state.policyUrlHash, policyRemote: state.policyRemote, reviewRoot: state.reviewRoot, ...(conditions?.length ? { conditions } : {}), material: state.material, snapshots: state.snapshots, ledger: state.ledger,
       risks: state.risks || [], needs: state.needs, failures: state.failures || [], changedPaths: state.changedPaths,
@@ -1481,7 +1482,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const result = signing.verify(state, payload, args);
     if (result.error) return result;
     const recorded = "paths" in payload ? { scopeSignature: result.signature, signedPaths: payload.paths } : { unverifiedAccepted: result.signature };
-    return updateEvidence(sid, { ...state, ...recorded }, recorded);
+    return updateEvidence(sid, { ...state, ...recorded }, scope ? { ...recorded, scopeSignature: signing.metadata(result.signature) } : { unverifiedAccepted: signing.metadata(result.signature) });
   }
 
   /** @param {string} sid @param {any} state @param {any} args */
@@ -1499,15 +1500,15 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       if (typeof evidence !== "string" || !evidence.trim() || evidence.length > 16000 || [...evidence].length > 8000) {
         return { error: "evidence-invalid", detail: "Supply 1..8000 characters of completion evidence" };
       }
-      const request = signing.request(sid, signing.checkPayload(state, check, evidence, materialHash), state.config.consensus || {});
+      const request = signing.request(sid, signing.checkPayload(state, check, evidence, materialHash, checks.evidenceTree(state)), state.config.consensus || {});
       loopStore.put(sid, { ...state, pendingCheckEvidence: { ...pending, [check]: evidence } });
       return request;
     }
     if (!Object.hasOwn(pending, check)) return { error: "evidence-missing", detail: "Request a payload for this check first" };
-    const payload = signing.checkPayload(state, check, pending[check], materialHash);
+    const payload = signing.checkPayload(state, check, pending[check], materialHash, checks.evidenceTree(state));
     const result = signing.verify(state, payload, args);
     if (result.error) return result;
-    const attestation = { evidence: pending[check], signature: result.signature, materialHash, policyCommit: state.policy.commit, planVersion: payload.planVersion, planHash: payload.planHash };
+    const attestation = { tree: payload.tree, evidence: pending[check], signature: result.signature, materialHash, policyCommit: state.policy.commit, planVersion: payload.planVersion, planHash: payload.planHash };
     delete pending[check];
     return { ...await updateEvidence(sid, { ...state, pendingCheckEvidence: pending,
       checkAttestations: { ...state.checkAttestations, [check]: attestation } }), attestation };
@@ -1532,7 +1533,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           if (args.signaturePath === undefined || !state.pendingRun) {
             const request = signing.request(sid, payload, state.config.consensus || {});
             loopStore.put(sid, { ...state, pendingRun: { nonce: payload.nonce, results } });
-            return { ...request, payload, results, ...qualify(state) };
+            const previous = qualify(state);
+            return { ...request, payload, results, ...previous, signedOff: false, missing: [...new Set([...previous.missing, "checks-evidence"])] };
           }
           const verified = signing.verify(state, payload, args);
           if (!verified.signature) return verified;
@@ -1578,7 +1580,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       try {
         const saved = sessions.readSession(reply.sessionId, { dir: sessionsDir });
         if (!saved || saved.id !== reply.sessionId) throw new Error("Missing session");
-        sessions.writeSession({ ...saved, status: next.status, converged: reply.converged, ...invalidated, signedOff: report.signedOff, missing: report.missing, checks: report.checks }, { dir: sessionsDir, ...sessionsCfg() });
+        sessions.writeSession({ ...saved, status: next.status, converged: reply.converged, ...invalidated, signoffRecord: report.record, signedOff: report.signedOff, missing: report.missing, checks: report.checks }, { dir: sessionsDir, ...sessionsCfg() });
       } catch {
         reply.persisted = false;
         reply.persistError = "write_failed";
@@ -1801,7 +1803,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
               followUpOnChangedMaterial: carried.materialHash !== signoff.binding(snap).materialHash } : {}),
             diff: args.diff, material: snap.material, lineageProject, freshStart: !carried && args.continue === false,
             excludedAtInit: voices ? [] : excludedAtInit,
-            snapshots: [{ action, round: 1, ...snap.material }], initialPeerNames });
+            initialMaterial: snap.material, originalPanel: initialPeerNames, snapshots: [{ action, round: 1, ...snap.material }], initialPeerNames });
         }
         const entered = state.stopReason ? { state, blindPrompt: "" } : enterBlind(state, review, blindFiles);
         const sid = sessions.newSessionId();
@@ -2060,6 +2062,12 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           frameResults = await review({ ...peerReq, framePass: true });
           const passes = frameResults.map((r, i) => loop.framePassResult(r, selected[i]));
           dispatch.independentFrames = passes;
+          dispatch.frameFacts = passes.map((pass, i) => {
+            const r = frameResults[i];
+            return { ...pass, kind: "frame", round: dispatch.round, model: r.model, reportedIdentity: r.isError ? null : r.identity ?? null,
+              history: !!(peerReq.voiceNotes || peerReq.retain || peerReq.threadId), material: dispatch.material, ...signing.planBinding(dispatch),
+              files: deliveryOf(r, dispatch.material).fileDelivery };
+          });
           dispatch.dataToken = loop.roundBoundary(dispatch, blindFiles || [], "", dispatch.dataToken);
           peerReq.dataToken = dispatch.dataToken;
           peerPrompts = passes.map(pass => loop.prepareRound({ ...dispatch, status: "await_blind" }, pass).peerPrompt);
@@ -2069,6 +2077,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           full && !discovery && signoff.reviewNote(dispatch, p.name),
         ].filter(Boolean).join("\n")]));
         if (!discovery && (full || firstLook.voices.length)) peerReq.voiceNotes = voiceNotes;
+        if (full) dispatch.sentHistory = !!(peerReq.voiceNotes || peerReq.retain || peerReq.threadId || peerPrompts);
         const reviews = await review(peerReq, peerPrompts);
         const peerResults = reviews.map((r, i) => frameResults[i]?.workspaceMutated ? { ...r, workspaceMutated: true } : r);
         const calls = [...frameResults, ...peerResults];

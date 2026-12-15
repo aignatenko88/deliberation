@@ -123,8 +123,9 @@ function main() {
 
   for (const [rel, content] of Object.entries(artifacts)) {
     const file = path.join(REPO_ROOT, rel);
+    if (readDiskLF(file) === content) continue;
     if (check) {
-      if (readDiskLF(file) !== content) drifted.push(rel);
+      drifted.push(rel);
       continue;
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });

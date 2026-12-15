@@ -602,6 +602,8 @@ yourself with `node scripts/attest.js watch`. Pass `--key <path>` for a custom k
 Never share the passphrase with the host. The host submits
 your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
 Check the original request, decision class and sorted paths when signing scope.
+For manual evidence, check the reviewed tree as well as the plan and material hashes.
+See [replaying a sign-off record](docs/dev/signoff-invariants.md#replay) to verify the result locally.
 Sign again if you agree to a changed path list or lineage.
 For [pull request certification](docs/dev/signing.md#certify-a-pull-request),
 authenticate `gh` as a maintainer and enrol the key on the PR's base branch.

@@ -10,7 +10,7 @@ const { canonical } = require("./config-history.js");
 const { resolveSignoffDir } = require("./paths.js");
 
 /** @typedef {import("./consensus-loop.js").ReportState} State */
-/** @typedef {{principal:string, keyFingerprint:string, digest:string, keyType:string, hardware:boolean, signersSource:string, policyCommit:string}} Signature */
+/** @typedef {{armor:string, payload:unknown, principal:string, keyFingerprint:string, digest:string, keyType:string, hardware:boolean, signersSource:string, policyCommit:string}} Signature */
 /** @typedef {{signingKey?:string}} Config */
 
 const DEFAULT_KEY = "~/.deliberation-signing/deliberation_sk";
@@ -34,9 +34,9 @@ function planBinding(state) {
   return { planVersion: state.planVersion ?? 1, planHash: createHash("sha256").update(state.currentPlan).digest("hex") };
 }
 
-/** @param {State} state @param {string} check @param {string} evidence @param {string} materialHash */
-function checkPayload(state, check, evidence, materialHash) {
-  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, policyCommit: state.policy?.commit, check, evidence, ...planBinding(state), materialHash, lineageId: state.lineageId };
+/** @param {State} state @param {string} check @param {string} evidence @param {string} materialHash @param {string} tree */
+function checkPayload(state, check, evidence, materialHash, tree) {
+  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, policyCommit: state.policy?.commit, check, tree, evidence, ...planBinding(state), materialHash, lineageId: state.lineageId };
 }
 
 /** @param {State} state */
@@ -139,12 +139,13 @@ function verify(state, payload, { signaturePath, principal }) {
   if (!resolved.policy) return { error: resolved.error, detail: resolved.detail };
   const source = state.signersPolicy ?? resolved.policy;
   const text = signerList(state.signersRoot ?? state.reviewRoot, source);
-  const result = attest.verify({ payload, allowedSignersText: text || "", signature: readText(signaturePath),
+  const armor = readText(signaturePath);
+  const result = attest.verify({ payload, allowedSignersText: text || "", signature: armor,
     principal: typeof principal === "string" ? principal : "" });
   if (result.error === "No allowed signers") return { error: "no-signers", detail: source.ref + ": enroll a key: docs/dev/signing.md" };
   if (!result.ok || !result.keyFingerprint) return { error: "signature-invalid", detail: source.ref + ": " + (result.error || "Missing key fingerprint") };
   const signersSource = source.repository + "@" + source.ref + (state.signersPolicy ? " (configured fallback for " + resolved.policy.repository + ")" : "");
-  return { signature: { principal, keyFingerprint: result.keyFingerprint, digest: attest.digest(payload),
+  return { signature: { armor, payload, principal, keyFingerprint: result.keyFingerprint, digest: attest.digest(payload),
     keyType: result.keyType, hardware: result.hardware, policyCommit: source.commit, signersSource } };
 }
 
@@ -204,18 +205,12 @@ function signerHardware(state) {
 function receiptPayload(state, report) {
   const diff = state.material?.diff;
   if (!diff || !state.policy || state.status !== "converged" || report.signedOff !== true || report.missing?.length !== 0) return;
-  const record = {
-    ledger: [...(state.carriedLedger || []), ...(state.ledger || [])], risks: state.risks || [], needs: state.needs || [],
-    unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null,
-    ...(state.checkRuns?.length ? { checkRuns: state.checkRuns } : {}),
-    ...(state.checkAttestations ? { checkAttestations: state.checkAttestations } : {}),
-    ...(state.freshApproval ? { freshApproval: state.freshApproval } : {}), attempts: state.attempts || [],
-  };
+  if (!report.record || report.verifier?.signedOff !== true) return;
   const targetRef = diff.target.replace(/^(?:refs\/heads\/|(?:refs\/remotes\/)?origin\/)/, "");
   return { kind: "receipt", version: 1, sessionId: state.loopSessionId, targetRef, targetSha: diff.targetSha,
     repo: state.policy.repository, base: diff.base, head: diff.head, diffHash: diff.sha256,
     frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, signerHardware: signerHardware(state), missing: [],
-    conditions: (report.conditions || []).map(c => c.id), recordDigest: hash(record), lineageId: state.lineageId };
+    conditions: (report.conditions || []).map(c => c.id), recordDigest: hash(report.record), lineageId: state.lineageId };
 }
 
 /** @param {string} sessionId */
@@ -223,6 +218,7 @@ function invalidateReceipt(sessionId) {
   const dir = path.join(resolveSignoffDir(), sessionId);
   fs.rmSync(path.join(dir, "qualification.sha256"), { force: true });
   fs.rmSync(path.join(dir, "receipt.json"), { force: true });
+  fs.rmSync(path.join(dir, "record.json"), { force: true });
 }
 
 /** @param {State} state @param {ReturnType<typeof import("./consensus-loop.js").finalize>} report */
@@ -230,10 +226,15 @@ function writeReceipt(state, report) {
   const sessionId = state.loopSessionId;
   if (!sessionId) return;
   invalidateReceipt(sessionId);
+  const dir = path.join(resolveSignoffDir(), sessionId);
+  if (report.record) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writePrivate(path.join(dir, "record.json"), JSON.stringify(report.record));
+  }
   const payload = receiptPayload(state, report);
   if (!payload) return;
   const receipt = writePayload(sessionId, payload);
-  fs.writeFileSync(path.join(resolveSignoffDir(), sessionId, "qualification.sha256"), receipt.digest, { flag: "wx", mode: 0o600 });
+  fs.writeFileSync(path.join(dir, "qualification.sha256"), receipt.digest, { flag: "wx", mode: 0o600 });
   return receipt;
 }
 
@@ -247,8 +248,23 @@ function currentReceipt(receipt) {
     && readText(path.join(dir, "receipt.json")) === attest.canonical(receipt);
 }
 
+/** @param {string} allowedSignersText */
+function signatureVerifier(allowedSignersText) {
+  return (/** @type {unknown} */ payload, /** @type {Signature} */ signature) => {
+    const result = attest.verify({ payload, allowedSignersText, signature: signature.armor, principal: signature.principal });
+    return result.ok && result.keyFingerprint === signature.keyFingerprint && result.hardware === signature.hardware && result.keyType === signature.keyType;
+  };
+}
+
+/** @param {Signature|undefined} signature */
+function metadata(signature) {
+  if (!signature) return;
+  const { armor, payload, ...fields } = signature;
+  return fields;
+}
+
 function localGitEnv() {
   return { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0" };
 }
 
-module.exports = { localGitEnv, DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };
+module.exports = { localGitEnv, metadata, signatureVerifier, DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };

@@ -138,7 +138,11 @@ What each one holds:
   invalidates its token. Deleting the key invalidates all prior tokens.
 - **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. Sign-off
-  records also keep the final plan, its hash and version, the independent frames and any frame pass errors. With
+  records also keep plan versions, parsed reviews, independent frames, lineage findings,
+  check results, signed payloads and signatures in `signoffRecord` even with response
+  capture off. Signed-off diff reviews also store the exact replay record beside
+  the receipt in the sign-off cache, independently of sessions. That copy is
+  unredacted and may contain sensitive material. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,
   private keys, JWTs, `key=value` secrets), and from response text also likely personal

@@ -95,4 +95,4 @@ test("bundle: `dashboard` prints its URL and serves the copied UI", { skip: !esb
   }
 });
 
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));

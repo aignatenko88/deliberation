@@ -22,12 +22,15 @@ function dataBlock(token, name, text, label = false) {
 /** @param {import("./types.js").DelegationResult} result @param {import("./review-material.js").Material} material */
 function deliveryOf(result, material) {
   const rows = !result.isError && Array.isArray(result.fileDelivery) ? result.fileDelivery : [];
+  const pending = rows.filter(d => d?.channel === "review");
   const fileDelivery = material.files.map(({ path }) => {
-    const row = rows.find(d => d?.channel === "review" && d.id === "review:" + path && d.path === path);
+    const index = pending.findIndex(d => d.id === "review:" + path && d.path === path);
+    const row = index < 0 ? undefined : pending.splice(index, 1)[0];
     const sha256 = row?.sha256 && /^[a-f0-9]{64}$/.test(row.sha256) ? row.sha256 : null;
     return { path, sha256, delivered: row?.delivered === true && !!sha256 };
   });
-  const fileNotes = fileDelivery.filter((d, i) => !d.delivered || d.sha256 !== material.files[i].sha256);
+  for (const row of pending) fileDelivery.push({ path: row.path, sha256: row.sha256 ?? null, delivered: row.delivered });
+  const fileNotes = fileDelivery.filter((d, i) => !d.delivered || d.sha256 !== material.files[i]?.sha256);
   const sawFiles = !result.isError && !result.workspaceMutated && fileDelivery.length > 0 && !fileNotes.length;
   return { fileDelivery, sawFiles, fileNotes };
 }

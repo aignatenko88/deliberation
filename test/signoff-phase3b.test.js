@@ -742,7 +742,7 @@ test("R1-11: a timeout before a known identity approves leaves no phantom dissen
 
 test("sign-off explains every qualification code in action order", () => {
   const { reasons, explain } = require("../core/signoff-explain.js");
-  const source = fs.readFileSync(require.resolve("../core/qualify.js"), "utf8");
+  const source = ["qualify", "consensus-loop"].map(f => fs.readFileSync(require.resolve("../core/" + f + ".js"), "utf8")).join("\n");
   const codes = [...source.matchAll(/missing\.push\(["']([^"']+)["']\)/g)].map(m => m[1]);
   assert.deepEqual(Object.keys(reasons).sort(), codes.sort());
   const owners = ["you", "host", "reviewer", "restart"];
@@ -760,6 +760,9 @@ test("init offers a follow-up and only imports when requested", async () => {
   const end = await a.rule([dismiss("R1-1")]);
   const summary = fs.readFileSync(end.summaryPath, "utf8");
   assert.match(summary, /UNRESOLVED[\s\S]*Missing rollback -> dismissed.*verified/);
+  assert.match(end.finalReport, /\*\*Verifier\*\*: agrees, not signed off/);
+  const record = summary.match(/^Verifier record: (.+)$/m)[1];
+  assert.equal(JSON.parse(fs.readFileSync(record, "utf8")).recordVersion, 1);
   const b = await start();
   assert.deepEqual(b.initial.followUpOf, { sessionId: a.initial.sessionId, endedAt: a.rows()[1].endedAt,
     outcome: "unresolved", openFindings: 1, carry: end.carry });

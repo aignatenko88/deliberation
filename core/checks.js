@@ -109,16 +109,17 @@ function snapshotHash(state) {
 }
 
 /** @param {RegExp} pattern @param {string} text @param {number} min */
-function enoughMatches(pattern, text, min) {
-  if (min === 1) return pattern.test(text);
+function countMatches(pattern, text, min) {
+  if (min === 1) return Number(pattern.test(text));
+  let count = 0;
   for (const match of text.matchAll(new RegExp(pattern.source, "gm"))) {
-    if (--min === 0) return true;
+    if (++count >= min) break;
   }
-  return false;
+  return count;
 }
 
 /** @param {Workspace} state @param {string} dir */
-function prepare(state, dir) {
+function overlayTree(state, dir) {
   const { reviewRoot, material } = state;
   const head = material.diff?.head ?? material.gitHead;
   if (binding({ material: state.dispatchMaterial }).materialHash !== binding(state).materialHash) throw new Error("Material differs from agreement");
@@ -147,6 +148,21 @@ function prepare(state, dir) {
     git(["update-index", "--add", "--cacheinfo", mode, blob, name]);
   }
   const tree = git(["write-tree"]);
+  return { tree, prefix, root, env };
+}
+
+/** @param {Workspace} state */
+function evidenceTree(state) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deliberation-evidence-"));
+  try { return overlayTree({ ...state, dispatchMaterial: state.material }, dir).tree; }
+  catch { throw new SignoffError("checks-tree-mismatch", "Cannot identify the reviewed tree"); }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** @param {Workspace} state @param {string} dir */
+function prepare(state, dir) {
+  const { reviewRoot, material } = state;
+  const { tree, prefix, root, env } = overlayTree(state, dir);
   exportTree(reviewRoot, tree, root, env);
   const cwd = path.resolve(root, prefix);
   if (fs.realpathSync.native(cwd) !== cwd) throw new Error("Invalid execution directory");
@@ -229,14 +245,23 @@ async function run(state, check, prepared, payload, signature) {
   const start = Date.now();
   const { exitCode, signal, timedOut, failure, output } = await execute(prepared.cwd, prepared.home, check);
   const durationMs = Date.now() - start;
-  const changed = !prepared.matches() || snapshotHash(state) !== materialHash;
+  const exportMatches = prepared.matches();
+  const afterHash = snapshotHash(state);
+  const changed = !exportMatches || afterHash !== materialHash;
   const text = output.toString("utf8");
   let reason = changed ? "material-changed" : failure;
-  if (!reason && failPatterns.some(pattern => pattern.test(text))) reason = "fail-pattern";
-  if (!reason && !passPatterns.every(pattern => enoughMatches(pattern, text, minMatches))) reason = "pass-pattern-missing";
-  return { id, argv, tree, prefix, dependencies, nonce, planVersion, planHash, policyCommit, signature, exitCode, signal, timedOut, durationMs,
-    outputDigest: createHash("sha256").update(output).digest("hex"),
+  const failHit = reason ? null : failPatterns.findIndex(pattern => pattern.test(text));
+  if (failHit !== null && failHit >= 0) reason = "fail-pattern";
+  const matchCounts = [];
+  for (const pattern of passPatterns) {
+    if (reason) break;
+    const count = countMatches(pattern, text, minMatches);
+    matchCounts.push(count);
+    if (count < minMatches) reason = "pass-pattern-missing";
+  }
+  return { id, argv, tree, executedTree: prepared.tree, prefix, dependencies, nonce, planVersion, planHash, policyCommit, signature, exitCode, signal, timedOut, durationMs,
+    failHit, matchCounts, exportMatches, afterHash, outputDigest: createHash("sha256").update(output).digest("hex"),
     tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, materialHash, checksSource, ranAt: new Date(start).toISOString() };
 }
 
-module.exports = { load, resolveChecks, prepareCheck, runPayload, run, snapshotHash };
+module.exports = { evidenceTree, load, resolveChecks, prepareCheck, runPayload, run, snapshotHash };

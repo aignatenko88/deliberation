@@ -69,7 +69,8 @@ function writeSummary(state, reply, sessionsDir) {
     `\nTime: ${formatDuration(spent.wallMs)}. Reviewer cost: ${cost}.`,
     "Scope: " + scope,
     "Receipt: " + (reply.receipt?.payloadPath || "not issued"),
-    "Record: " + (reply.persisted && sessionsDir ? path.join(sessionsDir, reply.sessionId + ".json") : "not saved"),
+    "Verifier record: " + path.join(path.dirname(scope), "record.json"),
+    "Session record: " + (reply.persisted && sessionsDir ? path.join(sessionsDir, reply.sessionId + ".json") : "not saved"),
   ];
   writePrivate(file, lines.filter(Boolean).join("\n") + "\n");
   return file;

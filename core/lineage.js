@@ -189,7 +189,7 @@ async function finish(session, state, verify, onResult, refresh = false) {
   return withLocks(dirs, () => {
     /** @type {Map<string, Attempt>} */
     const attempts = new Map();
-    let registered = dirs.length > 0;
+    const registrations = [];
     for (const dir of dirs) {
       let found = false;
       for (const line of fs.readFileSync(path.join(dir, "attempts.jsonl"), "utf8").split("\n")) {
@@ -198,7 +198,7 @@ async function finish(session, state, verify, onResult, refresh = false) {
         if (row.session === session) found = true;
         else if (row.status || !attempts.has(row.session)) attempts.set(row.session, row);
       }
-      registered &&= found;
+      if (found) registrations.push(path.basename(dir));
       for (const name of fs.readdirSync(dir)) {
         if (!name.endsWith(".open.json")) continue;
         const other = name.slice(0, -".open.json".length);
@@ -211,8 +211,8 @@ async function finish(session, state, verify, onResult, refresh = false) {
     const others = [...attempts.values()];
     state = { ...state, attempts: others.map(({ session, status }) => ({ session, status: status || "abandoned or running" })) };
     if (state.status === "converged") {
-      if (!registered) throw new SignoffError("lineage-missing", "Cannot verify every lineage registration");
-      state = reconcile(state, others);
+      if (!dirs.length || registrations.length !== dirs.length) throw new SignoffError("lineage-missing", "Cannot verify every lineage registration");
+      state = reconcile({ ...state, lineageScans: [...(state.lineageScans || []), { round: state.round, registrations, attempts: others }] }, others);
     }
     if (state.status === "await_adjudication") {
       saveOpen(dirs, session, state);

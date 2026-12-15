@@ -318,7 +318,7 @@ test("receipt binds the engine diff and canonical final record only for signed-o
   const record = { ledger: [{ id: "R1-1", action: "dismiss" }], risks: [{ text: "slow" }], needs: [{ text: "trace" }],
     unverified: end.unverified, voiceStates: end.voiceStates, freshPass: end.freshPass, attempts: [{ session: "prior", status: "unresolved" }] };
   const state = { ...end, ...record };
-  const report = { ...end, signedOff: true, missing: [], conditions: [{ id: "R2-1" }] };
+  const report = { ...end, record, verifier: { signedOff: true, violations: [] }, signedOff: true, missing: [], conditions: [{ id: "R2-1" }] };
   assert.equal(writeReceipt(state, end), undefined);
   assert.equal(writeReceipt({ ...state, material: { files: [] } }, report), undefined);
   assert.ok(!fs.existsSync(path.join(path.dirname(s.initial.scope.payloadPath), "receipt.json")));

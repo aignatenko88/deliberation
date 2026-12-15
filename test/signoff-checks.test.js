@@ -233,7 +233,7 @@ test("manual evidence verifies the pending payload with the enrolled origin key"
   const { sessionId, lineageId, material } = initial;
   const evidence = "Restored backup in 3 minutes.";
   const request = await step("attest_check", { check: manual, evidence });
-  const payload = { kind: "check-evidence", version: 1, sessionId, check: manual, evidence,
+  const payload = { kind: "check-evidence", version: 1, sessionId, check: manual, evidence, tree: git("rev-parse", "HEAD^{tree}"),
     planVersion: 1, planHash: hash("Deploy the change"), materialHash: hash(JSON.stringify(material)), policyCommit: initial.policy.commit, lineageId };
   assert.equal(fs.readFileSync(request.payloadPath, "utf8"), canonical(payload));
   assert.equal(request.digest, digest(payload));

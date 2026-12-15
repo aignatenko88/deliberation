@@ -29,6 +29,8 @@ const CIRCUIT_BREAK_AFTER = 2;
 const DEFAULT_QUORUM_FLOOR = 2;
 const signoff = require("./signoff.js");
 const { boundary, dataBlock, DATA_RULE } = require("./review-data.js");
+const { buildRecord, verifyRecord } = require("./verify-record.js");
+const { signatureVerifier, signerList } = require("./signing.js");
 const { explain, section } = require("./signoff-explain.js");
 const { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared } = require("./qualify.js");
 const { unifiedDiff } = require("./review-diff.js");
@@ -137,6 +139,8 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [workspaceMutated]
  * @property {boolean} [disqualified]
  * @property {string|null} [identity]
+ * @property {string|null} [reportedIdentity]
+ * @property {string} [model]
  * @property {boolean} [firstLook]
  * @property {import("./review-schema.js").Assumption[]} [assumptions]
  * @property {string} source
@@ -207,6 +211,13 @@ const STALL_FROM_ROUND = 3;
  * @property {import("./signoff.js").FreshPass} [freshApproval]
  * @property {import("./signoff.js").FreshPass} [freshFailure]
  * @property {FramePass[]} [independentFrames]
+ * @property {import("./signoff.js").ReviewFact[]} [replies]
+ * @property {boolean} [sentHistory]
+ * @property {{source:string, id?:string, text:string, round:number, identity?:string|null}[]} [raised]
+ * @property {object[]} [frameFacts]
+ * @property {string[]} [originalPanel]
+ * @property {import("./review-material.js").Material} [initialMaterial]
+ * @property {{round:number, registrations:string[], attempts:import("./lineage.js").Attempt[]}[]} [lineageScans]
  * @property {string} [loopSessionId]
  * @property {string} [initialMaterialHash]
  * @property {boolean} [resumedFromDisk]
@@ -223,7 +234,7 @@ const STALL_FROM_ROUND = 3;
  * @property {import("./signing.js").Signature} [unverifiedAccepted]
  * @property {import("./checks.js").CheckRun[]} [checkRuns]
  * @property {Record<string,string>} [pendingCheckEvidence]
- * @property {Record<string,{evidence:string, signature:import("./signing.js").Signature, materialHash:string, policyCommit:string, planVersion:number, planHash:string}>} [checkAttestations]
+ * @property {Record<string,{tree:string, evidence:string, signature:import("./signing.js").Signature, materialHash:string, policyCommit:string, planVersion:number, planHash:string}>} [checkAttestations]
  * @property {string[]} [signedPaths]
  * @property {string[]} [lineageIds]
  * @property {string} [terminalCarry]
@@ -792,7 +803,10 @@ function addOpinions(state, results, files = []) {
       }))
     : [];
   if (state.mode === "signoff") {
-    for (const r of owned) r.identity = normalizeIdentity(r.identity);
+    for (const r of owned) {
+      r.reportedIdentity = r.identity ?? null;
+      r.identity = normalizeIdentity(r.identity);
+    }
     signoff.checkEvidence(owned, files);
     state = signoff.recordDelivery(state, owned);
   }
@@ -896,11 +910,16 @@ function addDecisionOpinions(state, owned) {
       ...(!full && allEligible ? { verdict: /** @type {const} */ ("APPROVE"), demotedFrom: "REQUEST_CHANGES" } : {}),
     };
   });
-  if (state.status === "await_fresh") return finishFresh({ ...state, ledger, risks, notes, needs }, results[0]);
-  if (full) {
+  if (full && state.status !== "await_fresh") {
     for (const issue of state.blindIssues || []) {
       ledger.push({ ...issue, id: prefix + ++n, round: state.round, raisedRound: state.round, source: "host", fromPeer: false, action: null });
     }
+  }
+  if (full) {
+    const added = [...ledger.slice(state.ledger?.length ?? 0), ...risks.slice(state.risks?.length ?? 0), ...needs.slice(state.needs?.length ?? 0)];
+    const raised = added.map(e => ({ id: e.id, source: e.source, identity: e.identity, round: e.round, text: "description" in e ? e.description : e.text }));
+    state = { ...state, raised: [...(state.raised || []), ...raised] };
+    if (state.status === "await_fresh") return finishFresh({ ...state, ledger, risks, notes, needs }, results[0]);
   }
   const acknowledgements = full ? signoff.acknowledge(state, results, ledger, risks) : undefined;
   // A frame objection or reopened ruling adds a protected blocker after parsing.
@@ -931,7 +950,7 @@ function addDecisionOpinions(state, owned) {
 /** @param {LoopState} state @param {ReviewResult} result @param {{path:string,text:string}[]} [files] */
 function addFresh(state, result, files = []) {
   assertStatus(state, "await_fresh", "addFresh");
-  const review = { ...result, source: "fresh:" + state.freshVoice, identity: normalizeIdentity(result.identity),
+  const review = { ...result, source: "fresh:" + state.freshVoice, reportedIdentity: result.identity ?? null, identity: normalizeIdentity(result.identity),
     criticalIssues: result.criticalIssues.map(issue => ({ ...issue })) };
   if (review.settled?.length) {
     review.invalidReply = true;
@@ -1343,13 +1362,25 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"policy"|"policyRemote"|"policyUrlHash"|"signersPolicy"|"signersPolicyUrlHash"|"signersRoot"|"reviewRoot"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} ReportState */
+/** @param {ReportState} state */
+function audit(state) {
+  const engine = qualify(state);
+  const record = buildRecord(state, engine);
+  const root = state.signersRoot ?? state.reviewRoot;
+  const policy = state.signersPolicy ?? state.policy;
+  const signers = root && policy && engine.observation ? signerList(root, policy) : "";
+  const verifier = verifyRecord(record, { verifySignature: signatureVerifier(signers) });
+  if (engine.signedOff !== verifier.signedOff) engine.missing.push("verifier-disagreement");
+  return { ...engine, signedOff: engine.signedOff && verifier.signedOff, verifier, record };
+}
+
+/** @typedef {Pick<LoopState,"frameFacts"|"raised"|"replies"|"originalPanel"|"initialMaterial"|"lineageScans"|"hostVerdict"|"mode"|"policy"|"policyRemote"|"policyUrlHash"|"signersPolicy"|"signersPolicyUrlHash"|"signersRoot"|"reviewRoot"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
  * not the round the loop settled in; an unresolved loop = none.
  * @param {ReportState} state
- * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify> & {notSignedOff:ReturnType<typeof explain>}> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
+ * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify> & ReturnType<typeof audit> & {notSignedOff:ReturnType<typeof explain>}> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
  */
 function finalize(state) {
   if (state.frame) return finalizeDecision(state);
@@ -1386,7 +1417,7 @@ function arbiterPosition(e) {
  * `carry` is what a follow-up run on the same material starts from: the earlier runs' entries,
  * then every blocker of this run with its id and its outcome (a follow-up run numbers on after them).
  * @param {ReportState} state
- * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify> & {notSignedOff:ReturnType<typeof explain>}> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry?:string}}
+ * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify> & ReturnType<typeof audit> & {notSignedOff:ReturnType<typeof explain>}> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry?:string}}
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
@@ -1396,7 +1427,7 @@ function finalizeDecision(state) {
   const last = state.reviewedRound || 0;
   const full = state.mode === "signoff";
   const conditions = ledger.filter(e => e.action === "condition" && (full || (converged && e.round === last)));
-  const details = full ? { ...signoff.reportFields({ ...state, voiceStates: currentVoices(state) }, approved), ...qualify(state) } : undefined;
+  const details = full ? { ...signoff.reportFields({ ...state, voiceStates: currentVoices(state) }, approved), ...audit(state) } : undefined;
   const pending = new Set(details?.unacknowledged);
   const openBlockers = converged ? [] : ledger.filter(e => full
     ? !e.action || pending.has(e.id) : e.round === last && (e.fromPeer || e.action === "accept"));
@@ -1433,6 +1464,9 @@ function finalizeDecision(state) {
       section(notSignedOff, details.checks),
       `Rounds: ${state.round}. Confidence: ${confidence}.` + (state.stopReason ? " Reason: " + state.stopReason : ""),
       renderEvidence(evidence, true),
+      "**Verifier**: " + (details.missing.includes("verifier-disagreement")
+        ? "disagrees with the engine. " + (details.verifier.violations.map(v => v.invariant + " " + v.detail).join(", ") || "It found no violation.")
+        : details.verifier.signedOff ? "agrees, all invariants hold" : "agrees, not signed off"),
       signoff.renderReport(details),
       signoff.renderSignatures(state, details.missing),
       diff && (details.signedOff ? "The receipt is local. See docs/dev/signing.md to certify the pull request."
