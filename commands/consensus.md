@@ -18,8 +18,11 @@ Pass the `sessionId` from `init` on every subsequent call. Follow the returned `
 default 5), history, blocker ledger, convergence, confidence and final report.
 Use `mode: "advisory"` on init by default. It needs no signatures or required checks.
 Use `mode: "signoff"` only when the user asks for it by name ("sign off", "signed sign-off",
-"certify") or the run continues an earlier sign-off. A risky change is not a request: run
-advisory and say in one line that sign-off is available. Sign-off needs valid structured JSON from every
+"certify") or the run continues an earlier sign-off. If the user refers to an earlier review
+and you do not know its mode, ask before `init`: only a sign-off init can find an earlier sign-off.
+A risky change is not a request: run advisory and say in one line that sign-off is available.
+In an advisory run Codex and `agy`-backed Gemini can read the live project folder, including
+files Git ignores. Only sign-off gives them a snapshot. Sign-off needs valid structured JSON from every
 selected voice in the deciding round. Tell the user if a selected voice is text-only.
 You cannot self-approve. Consensus requires a quorum and every responding peer's approval, as counted after the stop rule.
 
@@ -108,11 +111,12 @@ $ARGUMENTS
    /consensus: out of scope = [outOfScope or "nothing"]
    ```
 
-6. **Follow-ups.** Say what changed in `prompt`. For sign-off, if the user said
-   "fresh", omit `carry` and set `continue: false`. Otherwise pass a known earlier
+6. **Follow-ups.** Say what changed in `prompt`. For sign-off, if the user asked
+   to start the sign-off over, omit `carry` and set `continue: false`. A request for a "fresh
+   reader" (step 7) is not a request to start over. Otherwise pass a known earlier
    `carry` unchanged for the same review or omit it to check for a match.
    Show any `followUpNotice`. When `followUpOf` is present and the user did not
-   say "fresh", call `init` again with the same arguments and `continue: true`
+   ask to start over, call `init` again with the same arguments and `continue: true`
    before showing the estimate or signing command. Use the new session only.
    If only a notice appears, check the original report before proceeding.
    Advisory follow-ups still use the earlier text `carry`.
@@ -224,8 +228,10 @@ print every entry of `progressLines` word for word, one per line, even on termin
 Never rebuild either set of lines.
 
 Report any `consensus-step` `error` and stop the run. Recovery after `session-expired`
-(timeout or server restart) requires a new `init`. The one setup retry is for
-`voices-unavailable`. Report it, reselect from `available` by step 4 and retry `init` once.
+(timeout or server restart) requires a new `init` in the same mode with the latest plan and the
+latest `files` and `diff` that run used. List every unresolved finding from the lost run in `prompt` and follow
+step 6. The one setup retry is for `voices-unavailable`. Report it, reselect from `available` by
+step 4 and retry `init` once.
 
 ## Round loop
 
