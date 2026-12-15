@@ -46,13 +46,15 @@ bundled_command() {
 # Copy the .md file $1 into folder $2 under a name that is free, so no earlier copy is lost.
 # noclobber claims the name atomically: another run may be picking one at the same time, and
 # only a file this run created may be removed. It lets devices and pipes through, so the name
-# is checked first.
+# is checked first. Sets KEPT_COPY to the path of the copy.
+# shellcheck disable=SC2034
 keep_copy() {
   local name to n=0
   name="$(basename "$1" .md)"
   mkdir -p "$2" || return 1
   while :; do
     if [ "$n" -eq 0 ]; then to="$2/$name.md"; else to="$2/$name.$n.md"; fi
+    KEPT_COPY="$to"
     if [ ! -e "$to" ] && [ ! -L "$to" ] && (umask 077; set -C; : >"$to") 2>/dev/null; then
       cat "$1" >"$to" && return 0
       rm -f "$to"

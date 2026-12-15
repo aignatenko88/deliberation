@@ -22,23 +22,38 @@ for s in deliberation deliberation-codex deliberation-gemini deliberation-grok d
 done
 echo "Removed MCP registrations (user scope)."
 
-# --- rules: the files setup installs, for either surface; any other file stays ---
-RULES_DIR="$HOME/.claude/rules/deliberation"
-OFF="$HOME/.claude/deliberation-off"
 FAILED=""; saved=""
-for r in consensus delegation-format model-selection orchestration triggers; do
-  dest="$RULES_DIR/$r.md"
-  [ -e "$dest" ] || [ -L "$dest" ] || continue
-  if [ -f "$dest" ] && ! cmp -s "$PLUGIN_ROOT/rules/$r.md" "$dest" && ! cmp -s "$PLUGIN_ROOT/extras/rules/$r.md" "$dest"; then
-    keep_copy "$dest" "$OFF/rules" || { FAILED="$FAILED $dest"; continue; }
-    saved="$saved $r.md"
-  fi
-  rm -f "$dest" || FAILED="$FAILED $dest"
+OFF="$HOME/.claude/deliberation-off"
+RULES_DIR="$HOME/.claude/rules/deliberation"
+for d in "$HOME/.claude/rules" "$RULES_DIR" "$HOME/.claude/commands"; do
+  if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then FAILED="$FAILED $d"; fi
 done
-rmdir "$RULES_DIR" 2>/dev/null
-if [ -d "$RULES_DIR" ]; then echo "Rules: some files are still in $RULES_DIR, and Claude Code still loads them."
-else echo "Removed rules dir."; fi
-[ -n "$saved" ] && echo "Rules that differ from the bundled ones are kept in $OFF/rules:$saved"
+
+# Keep a copy of $1 in folder $2, then remove it. A file that is gone by now was handled by
+# another run.
+retire() {
+  if keep_copy "$1" "$2" && rm -f "$1"; then saved="$saved $KEPT_COPY"
+  elif [ -e "$1" ]; then FAILED="$FAILED $1"; fi
+}
+
+# --- rules: the files setup installs, for either surface; any other file stays ---
+if [ -L "$RULES_DIR" ]; then
+  # The files behind a link can be the plugin's own, so only the link goes.
+  if rm -f "$RULES_DIR"; then echo "Removed the link $RULES_DIR. The folder it pointed to is unchanged."
+  else FAILED="$FAILED $RULES_DIR"; fi
+else
+  for r in consensus delegation-format model-selection orchestration triggers; do
+    dest="$RULES_DIR/$r.md"
+    if [ -f "$dest" ] && ! cmp -s "$PLUGIN_ROOT/rules/$r.md" "$dest" && ! cmp -s "$PLUGIN_ROOT/extras/rules/$r.md" "$dest"; then
+      retire "$dest" "$OFF/rules"
+    elif [ -e "$dest" ] || [ -L "$dest" ]; then rm -f "$dest" || FAILED="$FAILED $dest"; fi
+  done
+  rmdir "$RULES_DIR" 2>/dev/null
+  left=""
+  for f in "$RULES_DIR"/*.md; do [ -e "$f" ] && left="$left $f"; done
+  if [ -n "$left" ]; then echo "Rules still in place, and Claude Code still loads them:$left"
+  else echo "Removed the installed rules."; fi
+fi
 
 # --- Grok dedup cache; metadata only, safe to drop. Canonical XDG. ---
 # The same folder holds sign-off records, sessions and run history, so only this file goes.
@@ -50,9 +65,11 @@ else
 fi
 CACHE_DIR="$CACHE_BASE/deliberation"
 GROK_CACHE="$CACHE_DIR/grok-files.json"
-if rm -f "$GROK_CACHE"; then echo "Removed Grok file cache."; else FAILED="$FAILED $GROK_CACHE"; fi
+if [ -n "${DELIBERATION_CACHE:-}" ]; then echo "Left the Grok file cache set by DELIBERATION_CACHE: $DELIBERATION_CACHE"
+elif rm -f "$GROK_CACHE"; then echo "Removed Grok file cache."
+else FAILED="$FAILED $GROK_CACHE"; fi
 rmdir "$CACHE_DIR" 2>/dev/null
-[ -d "$CACHE_DIR" ] && echo "Kept sign-off records, sessions and run history in $CACHE_DIR. Delete that folder for a full wipe."
+[ -d "$CACHE_DIR" ] && echo "Kept the rest of $CACHE_DIR: by default it holds sign-off records, sessions and run history."
 
 # --- short command aliases: remove ONLY if byte-identical to the bundled command ---
 removed=""; kept=""
@@ -62,7 +79,7 @@ for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files
   dest="$HOME/.claude/commands/$c.md"
   src="$(bundled_command "$PLUGIN_ROOT" "$c")"
   [ ! -e "$dest" ] && continue
-  if [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest"; then
+  if [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest" && { [ -L "$dest" ] || [ ! "$src" -ef "$dest" ]; }; then
     if rm -f "$dest"; then removed="$removed /$c"; else FAILED="$FAILED $dest"; fi
   else
     kept="$kept /$c"
@@ -72,12 +89,13 @@ done
 # fingerprint, so a user-authored ask-both.md is left untouched.
 ob="$HOME/.claude/commands/ask-both.md"
 if [ -e "$ob" ] && grep -q "name: ask-both" "$ob" 2>/dev/null && grep -q "deliberation" "$ob" 2>/dev/null; then
-  if keep_copy "$ob" "$OFF/commands" && rm -f "$ob"; then removed="$removed /ask-both (copy in $OFF/commands)"
-  else FAILED="$FAILED $ob"; fi
+  retire "$ob" "$OFF/commands"
+  [ -e "$ob" ] || removed="$removed /ask-both"
 elif [ -e "$ob" ]; then
   kept="$kept /ask-both"
 fi
 echo "Aliases removed:${removed:- none}"
+[ -n "$saved" ] && echo "Copies of files that may hold your edits:$saved"
 [ -n "$kept" ] && echo "Aliases left untouched (differ from bundled / user-authored):$kept"
 
 echo

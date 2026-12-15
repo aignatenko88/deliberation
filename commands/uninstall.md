@@ -34,7 +34,7 @@ It removes the namespaced `deliberation-*` servers, the unified `deliberation` s
 files that setup installs, the Grok file cache (`grok-files.json`), and only the aliases that are
 byte-identical to the bundled commands (a user-authored same-named command is left untouched).
 A rule file that differs from the bundled one is first copied to `~/.claude/deliberation-off/rules`.
-Other files in the rules folder stay.
+Other files in the rules folder stay. If that folder is a link, only the link is removed.
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/commands/uninstall.sh"
@@ -56,6 +56,7 @@ only cleans up the user-scope MCP registrations, rules, cache, and copied aliase
 - Sign-off records, saved sessions, run history and the debug log are left in place in
   `~/.cache/deliberation` (or under `XDG_CACHE_HOME`). The script prints the path. Remove the
   folder manually for a full wipe.
+- Copies of edited files stay in `~/.claude/deliberation-off`.
 - Config is left in place - it holds your OpenRouter model setup and API-key env names. Remove it
-  manually if you want a full wipe: `~/.config/deliberation/config.json` (Windows:
+  manually if you want a full wipe, with `carry.key` next to it: `~/.config/deliberation/config.json` (Windows:
   `%APPDATA%\deliberation\config.json`), or the path set by `DELIBERATION_CONFIG`.
