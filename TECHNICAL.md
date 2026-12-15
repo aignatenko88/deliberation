@@ -137,7 +137,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   approver without a matching frame. This includes a reviewer who joined after
   round 1 without framing. Include that reviewer from the start in a new run.
 - Every sign-off terminal reply includes `signedOff`, `missing` and `checks`. The report and saved session
-  use the same result from `core/qualify.js`. The outcome line reads
+  use the same [joint decision](#invariants-and-the-independent-verifier). The outcome line reads
   `CONVERGED (signed off)` or `CONVERGED (not signed off: <comma-separated missing facts>)`.
   Stopped and unresolved runs retain their own status and cannot sign off.
   The report labels exclusions "not reviewed" and ends with the checks still required.
@@ -265,6 +265,17 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
 
+### Invariants and the independent verifier
+
+Sign-off requires both `core/qualify.js` and `core/verify-record.js` to approve.
+The latter replays the [13 invariants](docs/dev/signoff-invariants.md) from
+version 1 records and rechecks the SSH signatures. Terminal responses include
+`verifier: {signedOff, violations: [{invariant, detail}]}`. The **Verifier** line
+names failed invariants. A disagreement adds `verifier-disagreement` to
+`missing`, prevents sign-off and invalidates any previous receipt.
+Replay with `node scripts/verify-record.js record.json --signers base.signers`
+using the signer list from the pinned commit. The CLI exits 1 on rejection.
+
 ### Required checks and completion evidence
 
 Use `check:<id>` in `requiredChecks` for an engine check, for example
@@ -317,7 +328,10 @@ Use the original loop id. A concurrent dispatch returns `dispatch-in-flight`.
   The engine snapshots material before and after each command. A changed
   hash fails that run with `material-changed`. The reply includes `results`
   and `needsAttestation`. The live loop appends each result to `checkRuns` as
-  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, materialHash, planVersion, planHash, tree, prefix, dependencies, nonce, policyCommit, signature, checksSource, ranAt}`.
+  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, failHit, matchCounts, exportMatches, afterHash, materialHash, planVersion, planHash, tree, executedTree, prefix, dependencies, nonce, policyCommit, signature, checksSource, ranAt}`.
+  Replay checks the first fail-pattern index (`-1` for none, `null` when skipped),
+  pass-pattern counts capped at the required minimum, exported file matches,
+  post-run material hash and the executed tree against the signed tree.
   The digest is SHA-256 of the combined output before redaction. The tail
   retains up to 4,000 characters after best-effort secret scrubbing.
   `checksSource` records `<repo>@<ref> <commit>`. The latest run per id wins.
@@ -326,9 +340,9 @@ Use the original loop id. A concurrent dispatch returns `dispatch-in-flight`.
   `{payloadPath, digest, command}`. The user inspects and signs the payload
   in their own terminal. Call again with `check`, `signaturePath` and
   `principal`. The engine reconstructs the payload from the pending text,
-  session id, policy commit, check, plan version, plan hash, current material hash and lineage id. Verification uses
+  session id, policy commit, check, plan version, plan hash, reviewed Git tree, current material hash and lineage id. Verification uses
   the same signers as scope. Success records `checkAttestations[check]` as
-  `{evidence, signature, planVersion, planHash, materialHash, policyCommit}`. An engine entry returns `engine-check`.
+  `{evidence, signature, tree, planVersion, planHash, materialHash, policyCommit}`. An engine entry returns `engine-check`.
 
 Qualification returns `checks` in frame order with `check`, `kind` (`engine`
 or `manual`), `status` and a plain-language `detail`. Engine statuses are
@@ -435,12 +449,12 @@ target commit `targetSha`, merge base, head commit, diff SHA-256, frame
 hash, converged outcome, sign-off flag, empty missing list, condition ids and
 lineage id. The receipt and terminal reply include `signerHardware`, true
 only for a hardware-signed scope with no software signatures.
-`recordDigest` hashes the canonical object with `ledger` (including
-carried entries), `risks`, `needs`, `unverified`, `voiceStates` including identities,
-`freshPass`, `attempts` and any `freshApproval`, `checkRuns` and `checkAttestations`.
+`recordDigest` hashes the canonical version 1 record stored beside the receipt
+as `record.json` (0600). This private file includes plan versions, parsed replies,
+lineage findings, signed payloads and signatures. It can contain sensitive text.
 The engine stores the current receipt digest in `qualification.sha256` (0600)
 in the loop directory independently of optional session logging. Starting a
-check rerun or losing qualification removes both files. A new qualifying
+check rerun or losing qualification removes all three files. A new qualifying
 result replaces them. Prepare and publish check the local session digest
 and canonical receipt, including immediately before posting. A copy of an
 obsolete receipt or signed proposal cannot establish current qualification.
@@ -3186,7 +3200,7 @@ surfaces.
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
   finalPlan?, planVersion?, finalPlanHash?,
-  status?, signedOff?, missing?, checks?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
+  status?, signedOff?, signoffRecord?, missing?, checks?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
   independentFrames?: [{ source, identity, round: 1, frame } | { source, error }],
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
   deliveries?: [{ source, identity, round, walkerRoot?, files }],

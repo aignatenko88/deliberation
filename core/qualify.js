@@ -83,7 +83,7 @@ function inlineDelivered(state) {
   }
   return approvals.every(({ key, round }) => {
     const row = state.deliveries?.find(d => d.round === round && voiceKey(d) === key);
-    return row && files.every(f => f.sha256 && row.files.some(d => d.path === f.path && d.delivered === true && d.sha256 === f.sha256));
+    return row && row.files.length === files.length && files.every(f => f.sha256 && row.files.some(d => d.path === f.path && d.delivered === true && d.sha256 === f.sha256));
   });
 }
 
@@ -97,11 +97,12 @@ function evidencePolicy(state) {
     const policy = currentPolicy(state);
     if (!policy) return;
     const signers = state.signersPolicy ?? policy;
-    const entries = parseAllowedSigners(signerList(state.signersRoot ?? state.reviewRoot, signers));
+    const signersText = signerList(state.signersRoot ?? state.reviewRoot, signers);
+    const entries = parseAllowedSigners(signersText);
     const fingerprints = new Set(entries.map(entry => "SHA256:" + createHash("sha256")
       .update(Buffer.from(entry.key, "base64")).digest("base64").replace(/=+$/, "")));
     const definitions = resolveChecks(state.reviewRoot, state.frame?.requiredChecks || [], policy);
-    return { commit: policy.commit, signersCommit: signers.commit, definitions, fingerprints };
+    return { current: policy, commit: policy.commit, signersCommit: signers.commit, definitions, fingerprints };
   } catch { return; }
 }
 
@@ -146,7 +147,7 @@ function checkStatuses(state, policy) {
       if (entry.materialHash !== materialHash) return { check, kind, status: "stale", detail: "out of date: the material changed after it was attested" };
       if (stalePlan(entry)) return { check, kind, status: "stale-plan", detail: "out of date: the plan changed after it was attested" };
       const { signature, evidence } = entry;
-      if (evidence?.trim() && signature.digest === digest(checkPayload(state, check, evidence, materialHash))) {
+      if (evidence?.trim() && signature.digest === digest(checkPayload(state, check, evidence, materialHash, entry.tree))) {
         const key = signature.hardware ? "hardware" : "software";
         return { check, kind, status: "attested", detail: "attested by " + signature.principal + ", " + key + " key — evidence supplied by the user, not run by the engine" };
       }
@@ -200,7 +201,11 @@ function qualify(state) {
   if (state.unverified?.length && (!state.loopSessionId || !authorized(state.unverifiedAccepted, policy) || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
     missing.push("unverified-claims");
   }
-  return { signedOff: state.status === "converged" && !missing.length, missing, checks, missingIndependentFrames };
+  const result = { signedOff: state.status === "converged" && !missing.length, missing, checks, missingIndependentFrames };
+  return { ...result, observation: policy && { policy: policy.current, signerCommit: policy.signersCommit,
+    definitions: policy.definitions.map(({ id, argv, checksSource, minMatches, passPatterns, failPatterns }) => ({
+      id, argv, checksSource, minMatches, passPatterns: passPatterns.map(p => p.source), failPatterns: failPatterns.map(p => p.source),
+    })) } };
 }
 
 module.exports = { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared };

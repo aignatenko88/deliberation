@@ -472,6 +472,10 @@ List every approver in `missingIndependentFrames`. Each needs a valid round-1 fr
 After reopening, distinguish discovery (`freshPass`) from the final history-free
 approval (`freshApproval`). Use `raisedRound` for when a blocker first appeared.
 
+Keep the **Verifier** line and list each failed invariant from `verifier.violations`.
+If `missing` includes `verifier-disagreement`, report that replay and live qualification
+disagree. Sign-off is withheld and no receipt is valid.
+
 For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. Include the Required checks section and end with the outstanding checks
 line from `finalReport` when present. Unknown checks or gaps in approving coverage cap confidence at low.
