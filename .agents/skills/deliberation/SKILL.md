@@ -95,6 +95,10 @@ Fan-out and single-provider:
   original loop id throughout. Report the latest `checks` and qualification.
   Changed plans or material require fresh evidence. If `convergedOnEarlierMaterial`
   is true, start a new review of the changed material.
+  Print the **Not signed off because** section of the latest `finalReport`
+  verbatim, including check details. `notSignedOff` gives the code, what is
+  missing, who acts and the next step. Give the user `summaryPath` in your
+  final message. The private Markdown file updates after evidence changes.
   Print `scope.command` once after the sign-off init estimate. Ask the user to
   inspect the payload and run the command in their own terminal. Hardware keys
   and passphrase-protected Ed25519 keys both qualify. Never sign for the user
@@ -186,7 +190,12 @@ Fan-out and single-provider:
   to raise a new one only on what changed since the previous round, or with the concrete
   failure it causes, and to put other new points under notes. A voice that returns its
   first verdict in a later round is not held to that rule, and its opinion carries
-  `firstLook: true`: do not defer its blockers as late. For a follow-up, pass the
+  `firstLook: true`: do not defer its blockers as late.
+  Sign-off init without `carry` can return `followUpOf` for the latest matching
+  project, decision and files. Show `followUpNotice`. If a match exists and
+  the user did not ask for a fresh start, repeat init with `continue: true`
+  and use the new session. Set `continue: false` for a fresh start. Without
+  a choice, init imports nothing. You can also pass the
   terminal `carry` unchanged on `init`. Advisory accepts text. Sign-off requires an
   authenticated local `carry:<id>` token. Conditions, unresolved blockers, needs
   and risks reopen with their original ids. Include their original providers
@@ -297,7 +306,10 @@ Fan-out and single-provider:
   current config so a retired model cannot drive the numbers; `since` (`24h`, `7d`, ...)
   windows both lenses. Needs `debug.enabled` for the timing lens. Writes nothing.
 - `doctor` - read-only health check, the same one the Claude Code doctor command runs. Returns
-  `{ findings[], summary, paths }`; each finding has `check`, `status`
+  `{ findings[], summary, paths, signoff[] }`. Pass the project `cwd` or the server
+  uses its working directory. Show the separate `signoff` checks for local policy,
+  allowed signers, check ids, signing key protection and main and fresh reviewers.
+  No fetching or prompting occurs. Each finding has `check`, `status`
   (`ok`/`warn`/`fail`/`info`), `message` and an optional `fix`. It covers config validity
   (including unknown top-level keys the schema rejects), provider CLIs and keys (codex with
   its credential source, agy, `XAI_API_KEY`, the OpenRouter key, local provider records), the

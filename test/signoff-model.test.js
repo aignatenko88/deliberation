@@ -547,7 +547,8 @@ test("single-fact mutations fail their own invariants and real signatures replay
       assert.deepEqual(veto.missing, ["verifier-disagreement"]);
       assert.match(veto.finalReport, /Verifier.*I9/);
       assert.equal(fs.existsSync(h.outcome.receipt.payloadPath), false);
-      assert.equal(fs.existsSync(sibling), false);
+      assert.equal(veto.notSignedOff[0].code, "verifier-disagreement");
+      assert.equal(JSON.parse(fs.readFileSync(sibling, "utf8")).replies.at(-1).history, true);
     });
   } finally { real = false; }
 });

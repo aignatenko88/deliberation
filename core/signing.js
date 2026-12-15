@@ -49,7 +49,7 @@ function acceptancePayload(state) {
 /** @param {string} cwd @param {string[]} args */
 function git(cwd, ...args) {
   try {
-    return execFileSync("git", ["--no-replace-objects", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
+    return execFileSync("git", ["--no-replace-objects", "-C", cwd, ...args], { env: localGitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
   } catch { return null; }
 }
 
@@ -65,7 +65,7 @@ function readText(file) {
   } catch { return ""; }
 }
 
-/** @param {string} cwd @param {string|string[]|null} [configured] */
+/** @param {string} cwd @param {string|string[]|null} [configured] @returns {{error:string, detail:string, remotes?:string[], policy?:undefined, policyUrlHash?:undefined}|{policy:Policy, policyUrlHash:string, error?:undefined}} */
 function defaultBranch(cwd, configured) {
   const remotes = git(cwd, "remote")?.trim().split(/\r?\n/).filter(Boolean) || [];
   const names = configured == null ? [] : Array.isArray(configured) ? configured : [configured];
@@ -74,7 +74,7 @@ function defaultBranch(cwd, configured) {
   }
   const selected = names.find(name => remotes.includes(name));
   if (!selected && remotes.length > 1) {
-    return { error: "policy-remote-ambiguous", detail: "Remotes: " + remotes.join(", ") + ". Configured consensus.policyRemote: " + (names.join(", ") || "none") + ". Choose a trusted remote in config" };
+    return { error: "policy-remote-ambiguous", remotes, detail: "Remotes: " + remotes.join(", ") + ". Configured consensus.policyRemote: " + (names.join(", ") || "none") + ". Choose a trusted remote in config" };
   }
   return remoteHead(cwd, selected ?? remotes[0]);
 }
@@ -226,12 +226,15 @@ function writeReceipt(state, report) {
   const sessionId = state.loopSessionId;
   if (!sessionId) return;
   invalidateReceipt(sessionId);
+  const dir = path.join(resolveSignoffDir(), sessionId);
+  if (report.record) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writePrivate(path.join(dir, "record.json"), JSON.stringify(report.record));
+  }
   const payload = receiptPayload(state, report);
   if (!payload) return;
-  fs.mkdirSync(path.join(resolveSignoffDir(), sessionId), { recursive: true, mode: 0o700 });
-  writePrivate(path.join(resolveSignoffDir(), sessionId, "record.json"), JSON.stringify(report.record));
   const receipt = writePayload(sessionId, payload);
-  fs.writeFileSync(path.join(resolveSignoffDir(), sessionId, "qualification.sha256"), receipt.digest, { flag: "wx", mode: 0o600 });
+  fs.writeFileSync(path.join(dir, "qualification.sha256"), receipt.digest, { flag: "wx", mode: 0o600 });
   return receipt;
 }
 
@@ -260,4 +263,8 @@ function metadata(signature) {
   return fields;
 }
 
-module.exports = { metadata, signatureVerifier, DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };
+function localGitEnv() {
+  return { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0" };
+}
+
+module.exports = { localGitEnv, metadata, signatureVerifier, DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };

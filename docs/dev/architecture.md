@@ -96,7 +96,9 @@ enters the verdict and blocker paths. `core/qualify.js` tracks per-voice objecti
 then computes the live qualification decision. At finalization
 `core/verify-record.js` independently replays the recorded facts using an injected
 signature verifier. Both decisions must pass for reports, replies, saved
-sessions and receipts to show sign-off. The driver computes each voice’s pending ids after
+sessions and receipts to show sign-off. `core/signoff-explain.js` maps missing
+facts to actions for the report and `core/signoff-summary.js` writes the private
+summary after the driver knows the saved record path. The driver computes each voice’s pending ids after
 snapshotting the dispatch, so a file edit after revision also invalidates old votes. The MCP driver calls
 `core/review-material.js` to hash and store reviewed files and resolve Git refs.
 `core/review-diff.js` produces bounded unified diffs for both files and plans.

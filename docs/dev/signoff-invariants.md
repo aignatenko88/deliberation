@@ -37,8 +37,8 @@ node scripts/verify-record.js record.json --signers base.signers
 ```
 
 The CLI prints JSON with `signedOff` and `violations` and exits 1 on rejection.
-A successful diff review stores `record.json` beside `receipt.json`. Compare the
-SHA-256 of the recursively key-sorted compact record with the trusted receipt’s
+Every ended sign-off run stores `record.json`, signed off or not. A successful
+diff review stores `receipt.json` beside it. Compare the SHA-256 of the recursively key-sorted compact record with the trusted receipt’s
 `recordDigest`. Keep material object key order intact in the input file because
 the live engine hashes snapshots using ordinary JSON serialization. With session
 persistence enabled, extract `signoffRecord` from the saved session. Secret

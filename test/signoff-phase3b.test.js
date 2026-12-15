@@ -130,7 +130,10 @@ test("fresh approval is independent, bound to final material and recorded once",
   const rows = s.rows();
   assert.equal(rows.length, 2);
   assert.ok(rows[1].endedAt >= registration.startedAt);
-  assert.deepEqual(rows[1], { session: sessionId, endedAt: rows[1].endedAt, status: "converged", open: [] });
+  assert.deepEqual(rows[1], { session: sessionId, endedAt: rows[1].endedAt, status: "converged", open: [], carry: end.carry });
+  const next = await start(undefined, { files: [{ path: "app" }] });
+  assert.equal(next.initial.followUpOf.openFindings, 0);
+  assert.equal(next.initial.followUpOf.carry, end.carry);
 });
 
 test("same vendor uses a new call, an unavailable configured voice leaves fresh-pass missing", async () => {
@@ -647,6 +650,7 @@ test("R1-14: unrelated roots never exchange findings automatically", async () =>
   fs.mkdirSync(root);
   const b = await start(undefined, { cwd: root });
   assert.notEqual(b.initial.lineageId, a.initial.lineageId);
+  assert.equal(b.initial.followUpOf, undefined);
   await b.ready();
   const end = await b.step("dispatch_fresh");
   assert.deepEqual(end.attempts, []);
@@ -734,4 +738,88 @@ test("R1-11: a timeout before a known identity approves leaves no phantom dissen
   assert.deepEqual(end.voiceStates.map(v => v.identity), ["codex-model"]);
   assert.ok(end.failures.some(f => f.reason === "timeout"));
   assert.ok(!end.missing.includes("dissent"));
+});
+
+test("sign-off explains every qualification code in action order", () => {
+  const { reasons, explain } = require("../core/signoff-explain.js");
+  const source = ["qualify", "consensus-loop"].map(f => fs.readFileSync(require.resolve("../core/" + f + ".js"), "utf8")).join("\n");
+  const codes = [...source.matchAll(/missing\.push\(["']([^"']+)["']\)/g)].map(m => m[1]);
+  assert.deepEqual(Object.keys(reasons).sort(), codes.sort());
+  const owners = ["you", "host", "reviewer", "restart"];
+  const order = explain(codes.reverse()).map(e => {
+    assert.ok(e.what && e.next && owners.includes(e.who));
+    return owners.indexOf(e.who);
+  });
+  assert.deepEqual(order, [...order].sort());
+});
+
+test("init offers a follow-up and only imports when requested", async () => {
+  const a = await start({ codex: [dissent] });
+  assert.equal(a.initial.followUpOf, undefined);
+  await a.dispatch();
+  const end = await a.rule([dismiss("R1-1")]);
+  const summary = fs.readFileSync(end.summaryPath, "utf8");
+  assert.match(summary, /UNRESOLVED[\s\S]*Missing rollback -> dismissed.*verified/);
+  assert.match(end.finalReport, /\*\*Verifier\*\*: agrees, not signed off/);
+  const record = summary.match(/^Verifier record: (.+)$/m)[1];
+  assert.equal(JSON.parse(fs.readFileSync(record, "utf8")).recordVersion, 1);
+  const b = await start();
+  assert.deepEqual(b.initial.followUpOf, { sessionId: a.initial.sessionId, endedAt: a.rows()[1].endedAt,
+    outcome: "unresolved", openFindings: 1, carry: end.carry });
+  assert.match(b.initial.followUpNotice, /continue: true/);
+  assert.deepEqual(b.initial.ledger, []);
+  const explicit = await start(undefined, { carry: b.initial.followUpOf.carry });
+  const automatic = await start(undefined, { continue: true });
+  assert.deepEqual(automatic.initial.ledger, explicit.initial.ledger);
+  assert.deepEqual(automatic.initial.carriedLedger, explicit.initial.carriedLedger);
+  assert.equal(automatic.initial.ledger[0].description, "Missing rollback");
+  const fresh = await start(undefined, { continue: false });
+  assert.equal(fresh.rows().at(-1).continue, false);
+  assert.deepEqual(fresh.initial.ledger, []);
+  assert.equal((await start(undefined, { decision: "Different?" })).initial.followUpOf, undefined);
+  assert.equal((await start(undefined, { files: [{ path: "app" }] })).initial.followUpOf, undefined);
+});
+
+test("old registry rows give a notice and summary write failure leaves the result intact", async () => {
+  const a = await start();
+  fs.appendFileSync(path.join(a.dir, "attempts.jsonl"), JSON.stringify({ session: "old", endedAt: 1, status: "unresolved", open: [{ text: "legacy" }] }) + "\n");
+  const b = await start({ codex: [dissent] }, { continue: true });
+  assert.match(b.initial.followUpNotice, /original report/);
+  assert.equal(b.initial.followUpOf, undefined);
+  fs.mkdirSync(path.join(path.dirname(b.initial.scope.payloadPath), "summary.md"));
+  await b.dispatch();
+  const end = await b.rule([dismiss("R1-1")]);
+  assert.equal(end.status, "unresolved");
+  assert.equal(end.summaryPath, undefined);
+  assert.match(end.finalReport, /Not signed off because/);
+});
+
+test("follow-up selection uses the latest end time and refuses ties", async () => {
+  const a = await start({ codex: [dissent] });
+  await a.dispatch();
+  await a.rule([dismiss("R1-1")]);
+  const b = await start({ codex: [dissent] });
+  await b.dispatch();
+  const latest = await b.rule([dismiss("R1-1")]);
+  assert.equal((await start()).initial.followUpOf.carry, latest.carry);
+  const [first, second] = b.rows().filter(r => r.status);
+  fs.appendFileSync(path.join(b.dir, "attempts.jsonl"), JSON.stringify({ ...first, endedAt: second.endedAt }) + "\n");
+  const tied = await start(undefined, { continue: true });
+  assert.equal(tied.initial.followUpOf, undefined);
+  assert.match(tied.initial.followUpNotice, /ended together/);
+  assert.deepEqual(tied.initial.ledger, []);
+});
+
+test("a clean run has no offer, but an old empty list cannot rule out earlier rulings", async () => {
+  const clean = await start();
+  await clean.ready();
+  await clean.fresh();
+  const next = await start();
+  assert.equal(next.initial.followUpOf, undefined);
+  assert.equal(next.initial.followUpNotice, undefined);
+  const old = { session: "legacy", endedAt: 1, status: "converged", open: [] };
+  fs.appendFileSync(path.join(clean.dir, "attempts.jsonl"), JSON.stringify(old) + "\n");
+  const after = await start();
+  assert.equal(after.initial.followUpOf, undefined);
+  assert.match(after.initial.followUpNotice, /original report/);
 });

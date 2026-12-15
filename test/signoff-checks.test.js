@@ -306,6 +306,13 @@ test("R1-17: a converged review signs off only with current checks and a failed 
   assert.equal(end.signedOff, false);
   assert.match(end.finalReport, /check:test: not run/);
   assert.match(end.finalReport, /Rehearse rollback: needs signed evidence/);
+  const summary = () => fs.readFileSync(end.summaryPath, "utf8");
+  assert.equal(fs.statSync(end.summaryPath).mode & 0o777, 0o600);
+  assert.match(summary(), /^Time: \d+(ms|s|m \d\ds)\. Reviewer cost/m);
+  assert.equal(path.dirname(end.summaryPath), path.dirname(s.initial.scope.payloadPath));
+  assert.deepEqual(end.notSignedOff.map(x => x.code), ["checks-evidence"]);
+  assert.match(summary(), /Deploy\?[\s\S]*CONVERGED[\s\S]*Not signed off because[\s\S]*Next: .*\n  - check:test: not run/);
+  assert.ok(summary().split("\n").length < 60);
   const partial = await authorized(s.step);
   assert.equal(partial.signedOff, false);
   assert.match(partial.finalReport, /passed \(run by the engine, \d+ ms, owner\/project@origin\/main /);
@@ -317,6 +324,10 @@ test("R1-17: a converged review signs off only with current checks and a failed 
   assert.match(complete.finalReport, /attested by owner@example.org, software key — evidence supplied by the user, not run by the engine/);
   assert.doesNotMatch(complete.finalReport, /Still required before the step/);
   assert.ok(fs.existsSync(complete.receipt.payloadPath));
+  assert.deepEqual(complete.notSignedOff, []);
+  assert.equal(complete.summaryPath, end.summaryPath);
+  assert.doesNotMatch(summary(), /Not signed off because/);
+  for (const value of ["CONVERGED (signed off)", "Time:", "Reviewer cost:", s.initial.scope.payloadPath, complete.receipt.payloadPath, path.join(sessionsDir, end.sessionId + ".json")]) assert.ok(summary().includes(value), value);
   const saved = () => readSession(end.sessionId, { dir: sessionsDir });
   assert.equal(saved().signedOff, true);
   assert.deepEqual(saved().checks, complete.checks);
@@ -635,6 +646,7 @@ test("configured fallback pins signer keys separately from commands and invalida
   assert.equal(late.error, "stale-policy");
   assert.deepEqual(late.checks.map(c => c.status), ["stale-policy", "stale-policy"]);
   assert.ok(late.missing.includes("scope-signature"));
+  assert.match(late.finalReport, /Not signed off because[\s\S]*check:test: policy changed or unavailable, restart sign-off/);
 });
 
 test("fallback requires config and the named remote HEAD", async () => {
@@ -787,4 +799,86 @@ test("R2-11: software signatures leave passphrase protection unverified", async 
   assert.match(end.finalReport, /signed with a software key,/);
   assert.doesNotMatch(end.finalReport, /\(passphrase\)/);
   assert.match(end.finalReport, /passphrase protection.*unverified/i);
+});
+
+async function doctor(consensus = {}, health = { ok: true }, home = root, env = {}) {
+  const { runDoctor } = require("../server/mcp/doctor.js");
+  const providers = [{ name: "codex", structuredReplies: true, health: async () => health }];
+  const out = await runDoctor({ providers, home, env, cwd, sessionsDir, configPath: path.join(root, "config.json"),
+    liveConfig: { consensus: { signingKey: key, ...consensus } } });
+  for (const row of out.signoff) {
+    assert.ok(["ok", "warn", "fail"].includes(row.status));
+    assert.ok(row.message);
+    if (row.status !== "ok") assert.ok(row.fix);
+  }
+  return Object.fromEntries(out.signoff.map(row => [row.check, row]));
+}
+
+test("doctor reads the pinned policy, protected key and default panel without changing the checkout", async () => {
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "fixture", "-f", key], { stdio: "ignore" });
+  write(".github/consensus/allowed_signers", principal + " " + fs.readFileSync(key + ".pub", "utf8"));
+  const commit = publish();
+  write(checksPath, "broken local edit");
+  const before = git("status", "--porcelain");
+  const rows = await doctor();
+  assert.equal(git("status", "--porcelain"), before);
+  for (const check of ["policy", "signers", "checks", "signing-key", "reviewers"]) assert.equal(rows[check].status, "ok", JSON.stringify(rows));
+  assert.ok(rows.policy.message.includes(commit));
+  assert.match(rows.policy.message, /origin\/main/);
+  assert.match(rows.signers.message, /policy .*1 key/);
+  assert.match(rows.checks.message, /test/);
+  assert.match(rows["signing-key"].message, /passphrase-protected/);
+  assert.match(rows.reviewers.message, /Main and fresh reviewer codex.*credential/);
+  const fingerprint = execFileSync("ssh-keygen", ["-lf", key], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const stub = path.join(root, "ssh-add");
+  fs.writeFileSync(stub, '#!/bin/sh\n[ "$1" = -l ] && echo "$LISTING"\n', { mode: 0o700 });
+  const agent = await doctor({}, undefined, root, { PATH: root, SSH_AUTH_SOCK: "test", LISTING: fingerprint });
+  assert.equal(agent["signing-key"].status, "warn");
+  assert.match(agent["signing-key"].message, /agent/);
+});
+
+test("doctor gives remote fixes and reports missing key and reviewer", async () => {
+  const missing = await doctor({ freshVoice: "claude" });
+  assert.equal(missing.policy.status, "fail");
+  assert.match(missing.policy.message, /policy-ref-missing/);
+  assert.match(missing.policy.fix, /git remote set-head origin -a/);
+  assert.equal(missing.signers.status, "warn");
+  assert.equal(missing.checks.status, "warn");
+  assert.equal(missing["signing-key"].status, "fail");
+  assert.equal(missing.reviewers.status, "fail");
+  publish(null);
+  git("remote", "add", "second", "git@example.org:owner/second.git");
+  const ambiguous = await doctor();
+  assert.match(ambiguous.policy.message, /policy-remote-ambiguous.*origin, second/);
+  assert.match(ambiguous.policy.fix, /"policyRemote": "origin"/);
+  assert.equal((await doctor({ policyRemote: "origin" })).policy.status, "ok");
+});
+
+test("doctor distinguishes manual checks, fallback keys, login and key location", async () => {
+  publish(null);
+  const missing = await doctor({}, { ok: true, needsLogin: true });
+  assert.equal(missing.signers.status, "warn");
+  assert.match(missing.signers.message, /none: sign-off will stay advisory/);
+  assert.equal(missing.checks.status, "ok");
+  assert.match(missing.checks.message, /manual checks/);
+  assert.equal(missing.reviewers.status, "warn");
+  assert.match(missing.reviewers.fix, /login/);
+  const { signersFallback } = signerCheckout();
+  const fallback = await doctor({ signersFallback });
+  assert.equal(fallback.signers.status, "ok");
+  assert.match(fallback.signers.message, /signersFallback.*1 key/);
+  assert.equal(fallback["signing-key"].status, "fail");
+  assert.match(fallback["signing-key"].message, /no passphrase/);
+  fs.mkdirSync(path.join(root, ".ssh"));
+  const unsafe = path.join(root, ".ssh", "key");
+  fs.copyFileSync(key, unsafe);
+  assert.equal((await doctor({ signingKey: unsafe }))["signing-key"].status, "warn");
+});
+
+test("doctor fails on invalid signers and check definitions", async () => {
+  write(".github/consensus/allowed_signers", "invalid");
+  publish("broken");
+  const rows = await doctor();
+  assert.equal(rows.signers.status, "fail");
+  assert.equal(rows.checks.status, "fail");
 });

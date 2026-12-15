@@ -31,6 +31,7 @@ const signoff = require("./signoff.js");
 const { boundary, dataBlock, DATA_RULE } = require("./review-data.js");
 const { buildRecord, verifyRecord } = require("./verify-record.js");
 const { signatureVerifier, signerList } = require("./signing.js");
+const { explain, section } = require("./signoff-explain.js");
 const { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared } = require("./qualify.js");
 const { unifiedDiff } = require("./review-diff.js");
 const { VERDICTS, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, parseStructuredFrame } = require("./review-schema.js");
@@ -236,6 +237,7 @@ const STALL_FROM_ROUND = 3;
  * @property {Record<string,{tree:string, evidence:string, signature:import("./signing.js").Signature, materialHash:string, policyCommit:string, planVersion:number, planHash:string}>} [checkAttestations]
  * @property {string[]} [signedPaths]
  * @property {string[]} [lineageIds]
+ * @property {string} [terminalCarry]
  * @property {string} [carrySessionId]
  * @property {string} [lineageId]
  * @property {boolean} [lineageReconciled]
@@ -1378,7 +1380,7 @@ function audit(state) {
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
  * not the round the loop settled in; an unresolved loop = none.
  * @param {ReportState} state
- * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify>> & Partial<ReturnType<typeof audit>> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
+ * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify> & ReturnType<typeof audit> & {notSignedOff:ReturnType<typeof explain>}> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions?:LedgerEntry[], openBlockers?:LedgerEntry[]}}
  */
 function finalize(state) {
   if (state.frame) return finalizeDecision(state);
@@ -1415,7 +1417,7 @@ function arbiterPosition(e) {
  * `carry` is what a follow-up run on the same material starts from: the earlier runs' entries,
  * then every blocker of this run with its id and its outcome (a follow-up run numbers on after them).
  * @param {ReportState} state
- * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify>> & Partial<ReturnType<typeof audit>> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry?:string}}
+ * @returns {Partial<ReturnType<typeof signoff.reportFields> & ReturnType<typeof qualify> & ReturnType<typeof audit> & {notSignedOff:ReturnType<typeof explain>}> & {mode?:"signoff"|"advisory", finalReport:string, confidence:("high"|"medium"|"low"|"none"), evidence:Evidence, conditions:LedgerEntry[], openBlockers:LedgerEntry[], unmetNeeds:{round:number, source:string, text:string}[], carry?:string}}
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
@@ -1454,13 +1456,17 @@ function finalizeDecision(state) {
     const failures = state.failures || [];
     const status = state.status.toUpperCase();
     const remaining = details.checks.filter(c => c.status !== "passed" && c.status !== "attested").map(c => c.check);
+    const notSignedOff = explain(details.missing);
     const qualification = details.signedOff ? "signed off" : "not signed off: " + details.missing.join(", ");
     const report = [
       "## Consensus result (signoff)",
       `**Outcome**: ${status} (${qualification})`,
+      section(notSignedOff, details.checks),
       `Rounds: ${state.round}. Confidence: ${confidence}.` + (state.stopReason ? " Reason: " + state.stopReason : ""),
       renderEvidence(evidence, true),
-      "**Verifier** " + (details.verifier.signedOff ? "passed" : details.verifier.violations.map(v => v.invariant + " " + v.detail).join(", ")),
+      "**Verifier**: " + (details.missing.includes("verifier-disagreement")
+        ? "disagrees with the engine. " + (details.verifier.violations.map(v => v.invariant + " " + v.detail).join(", ") || "It found no violation.")
+        : details.verifier.signedOff ? "agrees, all invariants hold" : "agrees, not signed off"),
       signoff.renderReport(details),
       signoff.renderSignatures(state, details.missing),
       diff && (details.signedOff ? "The receipt is local. See docs/dev/signing.md to certify the pull request."
@@ -1479,7 +1485,7 @@ function finalizeDecision(state) {
       "Full inspection is not provable.",
       remaining.length && "A review is not an executed check. Still required before the step: " + remaining.join(", "),
     ];
-    return { ...details, mode: state.mode, finalReport: report.filter(Boolean).join("\n\n"), confidence, evidence, conditions, openBlockers, unmetNeeds };
+    return { ...details, notSignedOff, mode: state.mode, finalReport: report.filter(Boolean).join("\n\n"), confidence, evidence, conditions, openBlockers, unmetNeeds };
   }
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
   // One line per ledger entry, with its id and its text as written: a follow-up run numbers its ids after these.

@@ -7,7 +7,7 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { exportTree } = require("./walker-snapshot.js");
 const { readReviewFile, PER_FILE_CAP } = require("./review-files.js");
-const { planBinding } = require("./signing.js");
+const { planBinding, localGitEnv } = require("./signing.js");
 const { binding, SignoffError } = require("./signoff.js");
 const { snapshot } = require("./review-material.js");
 const { scrubSecrets } = require("./sessions.js");
@@ -68,7 +68,7 @@ function load(root, source) {
   let blob;
   try {
     blob = execFileSync("git", ["--no-replace-objects", "-C", root, "cat-file", "blob", source.commit + ":" + CHECKS_PATH],
-      { stdio: ["ignore", "pipe", "ignore"], timeout: 10000, maxBuffer: 64 * 1024, windowsHide: true });
+      { env: localGitEnv(), stdio: ["ignore", "pipe", "ignore"], timeout: 10000, maxBuffer: 64 * 1024, windowsHide: true });
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOBUFS") throw new Error("exceeds 64 KiB");
     return;
@@ -264,4 +264,4 @@ async function run(state, check, prepared, payload, signature) {
     tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, materialHash, checksSource, ranAt: new Date(start).toISOString() };
 }
 
-module.exports = { evidenceTree, resolveChecks, prepareCheck, runPayload, run, snapshotHash };
+module.exports = { evidenceTree, load, resolveChecks, prepareCheck, runPayload, run, snapshotHash };

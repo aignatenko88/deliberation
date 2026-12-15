@@ -45,10 +45,13 @@ It prints one line, `SHELL_SESSIONS_DIR=<dir>`.
 ## Step 2: All checks (ONE `doctor` call)
 
 ```
-mcp__deliberation__doctor({ shellSessionsDir: "<SHELL_SESSIONS_DIR from step 1>" })
+mcp__deliberation__doctor({ cwd: "<absolute project directory>", shellSessionsDir: "<SHELL_SESSIONS_DIR from step 1>" })
 ```
 
-The result is `{ findings[], summary, paths }`. Each finding has `check`, `status`
+The result is `{ findings[], summary, paths, signoff[] }`. Print `signoff` under
+its own heading, including the policy, allowed signers, checks, signing key and
+reviewers. Show each fix without running it. The server uses its own working
+directory if you omit `cwd`. Each finding has `check`, `status`
 (`ok` | `warn` | `fail` | `info`), `message`, and `fix` when there is one. Print every
 finding in order, verbatim; do not drop, merge or reword them.
 
@@ -60,7 +63,7 @@ finding in order, verbatim; do not drop, merge or reword them.
 
 ## Step 3: Summary + optional update check
 
-- Print one summary line from `summary`: `N OK, M warnings, K failures`.
+- Add the counts from `signoff` to `summary` and print one line: `N OK, M warnings, K failures`.
 - If there are failures, lead with the single most important one.
 - Offer (do NOT run): "Want me to check for a newer Deliberation release?" If the user
   says yes, `/plugin marketplace update antonbabenko` then `/reload-plugins` - their call.

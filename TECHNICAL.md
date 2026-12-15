@@ -141,6 +141,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   `CONVERGED (signed off)` or `CONVERGED (not signed off: <comma-separated missing facts>)`.
   Stopped and unresolved runs retain their own status and cannot sign off.
   The report labels exclusions "not reviewed" and ends with the checks still required.
+  `notSignedOff[]` gives `{code, what, who, next}` for each missing fact, ordered
+  by `you`, `host`, `reviewer`, then `restart`. The **Not signed off because**
+  section includes the same actions and details from `checks`, including
+  `stale-policy` under `checks-evidence`. Signed-off replies have an empty list.
   Qualification is separate from confidence. The engine checks these facts.
 
   | Fact | Required evidence |
@@ -271,7 +275,8 @@ Sign-off requires both `core/qualify.js` and `core/verify-record.js` to approve.
 The latter replays the [13 invariants](docs/dev/signoff-invariants.md) from
 version 1 records and rechecks the SSH signatures. Terminal responses include
 `verifier: {signedOff, violations: [{invariant, detail}]}`. The **Verifier** line
-names failed invariants. A disagreement adds `verifier-disagreement` to
+says whether it agrees with the engine and names failed invariants when it
+does not. A disagreement adds `verifier-disagreement` to
 `missing`, prevents sign-off and invalidates any previous receipt.
 Replay with `node scripts/verify-record.js record.json --signers base.signers`
 using the signer list from the pinned commit. The CLI exits 1 on rejection.
@@ -431,6 +436,13 @@ The user writes each signature beside the payload with an added `.sig` suffix.
 When a request changes at the same path, the engine moves its old signature
 to `.sig.<uuid>` so the new request appears unsigned.
 
+At each terminal reply the server atomically replaces `summary.md` (0600)
+beside the scope, including after evidence changes. It contains the decision,
+outcome, next actions, votes and blocker counts by round, conditions, open
+positions, unverified claims, checks, elapsed time, reviewer cost and paths
+to the scope, the verifier record and any receipt and saved session. It is local even with sessions
+off. A write failure omits `summaryPath` and leaves the verdict intact.
+
 Sign-off updates `progress.json` atomically (0600) on each step reply and
 reviewer dispatch transition. It records `sessionId`, the first 200 characters
 of `decision`, `status`, `step`, `round`, `maxRounds`, `closing`, `reviewer`,
@@ -454,8 +466,8 @@ as `record.json` (0600). This private file includes plan versions, parsed replie
 lineage findings, signed payloads and signatures. It can contain sensitive text.
 The engine stores the current receipt digest in `qualification.sha256` (0600)
 in the loop directory independently of optional session logging. Starting a
-check rerun or losing qualification removes all three files. A new qualifying
-result replaces them. Prepare and publish check the local session digest
+check rerun or losing qualification removes all three files. The next
+result writes a new record, and a new receipt and digest once it qualifies. Prepare and publish check the local session digest
 and canonical receipt, including immediately before posting. A copy of an
 obsolete receipt or signed proposal cannot establish current qualification.
 The engine leaves publication to the maintainer.
@@ -553,13 +565,22 @@ unscoped path registries require explicit migration.
 The registry is local to this machine and its user. It uses
 `$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
 snapshot store's fallback under `~/.cache`. It operates even with sessions off.
-Init appends `{session, startedAt, materialHash}`. Revisions and dispatches
+Without an explicit `carry`, sign-off init looks for the latest terminal attempt
+with open findings or a blocker ruling in this lineage. A unique match returns
+`followUpOf: {sessionId, endedAt, outcome, openFindings, carry}` and
+`followUpNotice`. The timestamp is in milliseconds since the Unix epoch.
+Repeat init with `continue: true` to import through the usual authenticated
+token path. Omitting the choice imports nothing at init. A tie or unusable
+legacy token gives a notice. A fresh start still checks other attempts at
+convergence. Init appends `{session, startedAt, materialHash}` and records
+`continue: false` when explicitly requested. Revisions and dispatches
 register each new lineage once. Under the lineage locks the server atomically
 replaces `<session>.open.json` with outstanding findings before returning them.
 These checkpoints survive server restart and loop eviction. Terminal writes
 replace them with the corresponding log entry. The terminal reply lists all visited ids in
 `lineageIds` and the current one in `lineageId`. The first terminal transition
-appends `{session, endedAt, status, open}` to every registry. The session is
+appends `{session, endedAt, status, open, carry}` to every registry. The local
+token is `null` for attempts without findings. The session is
 the loop id. The open array keeps undecided, deferred and conditional blockers,
 unanswered needs, unruled risk notes and residual risks, and any blocker or risk
 still awaiting acknowledgement on the final plan and snapshot. A promoted risk
@@ -1551,6 +1572,16 @@ change under a path); `session-revisit` bypasses it (a revisit is a deliberate r
 MCP tool returns its findings, so a host with only the npx server gets the same report. The
 command adds one shell step: it prints the session dir the shell resolves and passes it as
 `shellSessionsDir`, the one value the server cannot see.
+
+Pass `cwd` for the project or omit it to use the server directory at runtime.
+The separate `signoff[]` findings use `ok`, `warn` or `fail` with a message and
+a fix for each warning or failure. The original `summary` counts `findings` only.
+Doctor resolves the local policy remote HEAD and commit, counts keys there
+or at `consensus.signersFallback`, and reads check ids from the policy commit.
+It probes `consensus.signingKey` with noninteractive `ssh-keygen`, checks for
+paths under `~/.ssh` and compares fingerprints with `ssh-add -l` when available.
+It reports the default sign-off panel and fresh reviewer using provider health.
+No fetch, check execution, signing or login occurs.
 
 | `check` | Source | Status |
 |---|---|---|

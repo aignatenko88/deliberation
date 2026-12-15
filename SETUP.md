@@ -550,6 +550,13 @@ concrete id if you have one:** the alias routes server-side and agy's catalog al
 GPT-OSS entries, so a routed call can seat a non-Gemini model in the Gemini slot and
 quietly cost you the cross-model independence that `/ask-all` and `/consensus` rely on.
 
+Before requesting sign-off, call `doctor` with `{"cwd":"/absolute/path/to/project"}`.
+In `signoff`, check the remote, branch and commit, allowed key count, available
+check names and main and fresh reviewers. Fix a missing remote HEAD with the
+printed command. A missing checks file is fine for manual checks. Keep the
+signing key outside `~/.ssh` and out of the SSH agent. Doctor checks software
+key protection without asking for a passphrase.
+
 The Claude command requests sign-off by default. Choose reviewers that support structured JSON.
 Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step` calls
 default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
@@ -610,7 +617,12 @@ outside the main panel. On `await_fresh`, print the progress line and call
 `await_adjudication` again. The server can reopen a review for fresh findings
 or unresolved points from this user's [local registry](TECHNICAL.md#sign-off-lineage-and-attempts).
 This includes interrupted attempts. Evidence updates can reopen adjudication.
-On follow-ups with `carry`, include the original providers and models to confirm
+Read **Not signed off because** for the next actions and open `summaryPath`
+for the private run summary. It updates as you supply evidence.
+When `init` returns `followUpOf`, repeat it with `continue: true` to use the
+earlier findings or `continue: false` for a fresh start. Use the new session id.
+Either way the final review still checks outstanding findings.
+On follow-ups with `carry` or `continue: true`, include the original providers and models to confirm
 rulings and answers. Check for conditions, risks and needs even after rewording
 the decision. Pass a token across projects only to share findings deliberately.
 After the joined panel approves, repeat `dispatch_fresh` on `await_fresh`.

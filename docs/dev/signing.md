@@ -168,10 +168,11 @@ fails qualification with `resumed-from-disk`.
 
 Look under `$XDG_CACHE_HOME/deliberation/signoff/<sessionId>/` (default
 `~/.cache/deliberation/signoff/<sessionId>/`) for payloads and signatures.
-Only a signed-off Git diff review produces `receipt.json` and a [replayable record](signoff-invariants.md#replay) in `record.json`. It binds the
+Every ended sign-off run writes a [replayable record](signoff-invariants.md#replay) to `record.json`. Only a signed-off Git diff review also produces `receipt.json`. The receipt binds the
 repository, loop id, target branch and commit, merge base, head, diff,
 frame, outcome, review record digest and lineage. A check rerun removes the
-receipt, record and local qualification digest until the session qualifies again.
+receipt, record and local qualification digest. The result after the rerun writes a new record,
+and a new receipt once the session qualifies again.
 The report names the key type for each signature. The receipt and terminal
 reply include a boolean `signerHardware`. It is true for a hardware-signed
 scope with no software signature, and false for a software or mixed set of
