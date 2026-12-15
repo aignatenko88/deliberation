@@ -242,12 +242,12 @@ test("premises persist, deduplicate and cannot be removed by host assertions", a
   const s = await start({ codex: [{ assumptions: [{ ...claim, evidence: [] }] }, {}] }, { premises, unverified: [] });
   assert.deepEqual(s.initial.frame.premises, premises);
   const d = await s.dispatch();
-  assert.deepEqual(d.unverified.map(u => u.text), [premises[0], claim.text]);
+  assert.deepEqual(d.unverified.map(u => u.text), [...premises, claim.text]);
   assert.match(s.calls.codex[0].prompt, /Backup is safe/);
   await s.rule(reviseVote);
   await s.revise();
   const next = await s.dispatch();
-  assert.deepEqual(next.unverified, [{ text: premises[0], source: "frame", reason: "premise" }]);
+  assert.deepEqual(next.unverified, premises.map(text => ({ text, source: "frame", reason: "premise" })));
   const end = await s.rule({ unverified: [] });
   assert.deepEqual(end.unverified, next.unverified);
   assert.ok(end.missing.includes("unverified-claims"));
@@ -264,7 +264,7 @@ test("evidence checks snapshot text, whitespace, exact paths and every unmatched
   const s = await start({ codex: [{ assumptions }, { assumptions: [claim] }] }, { files: files("app") });
   const d = await s.dispatch();
   assert.deepEqual(d.opinions[0].assumptions.flatMap(a => a.evidence.map(e => e.matched)), [true, false, false, false]);
-  assert.deepEqual(d.unverified.map(x => x.text), ["quote not found in app", "other claim", "quote not found in other", "quote not found in unreviewed"]);
+  assert.deepEqual(d.unverified.map(x => x.text), ["quote not found in app", "other claim", "quote not found in other", " OTHER  CLAIM", "quote not found in unreviewed"]);
   assert.ok(d.unverified.every(x => x.source === "codex" && x.reason));
   await s.rule(reviseVote);
   await s.revise();
@@ -458,4 +458,93 @@ test("diff evidence excludes removed lines and headers without joining across ga
     assert.deepEqual(d.opinions[0].assumptions.map(a => a.evidence[0].matched), [false, false, false, true, true, true]);
     assert.ok(d.unverified.some(u => u.text === quotes[0]));
   }
+});
+
+for (const transfer of ["carry", "lineage"]) {
+  test("R1-15: " + transfer + " rejects a different model on the same provider", async () => {
+    const first = await start({ codex: [{ ...dissent, identity: "alpha" }] }, {}, { maxRounds: 1 });
+    await first.dispatch();
+    const prior = await first.rule({ decisions: [dismiss("R1-1")] });
+    const beta = { identity: "beta" };
+    const ack = { ...beta, settled: [{ id: "R1-1", agree: true, reason: "verified" }] };
+    const follow = await start({ codex: transfer === "carry" ? [beta, ack] : [beta, beta, ack] },
+      transfer === "carry" ? { carry: prior.carry, decision: "Deploy again?" } : {});
+    const d = await follow.dispatch();
+    const opened = transfer === "carry" ? d : await follow.rule();
+    assert.deepEqual(opened.ledger.map(e => [e.source, e.identity]), [["codex", "alpha"]]);
+    await follow.rule({ decisions: [dismiss("R1-1")] });
+    await follow.revise({ closing: true });
+    await follow.dispatch();
+    const end = await follow.rule();
+    assert.equal(end.acknowledgements.at(-1).identity, "beta");
+    assert.deepEqual(end.unacknowledged, ["R1-1"]);
+    assert.equal(end.status, "unresolved");
+  });
+}
+
+test("R1-16: a reworded follow-up reopens conditions, needs and unacknowledged risks", async () => {
+  const first = await start({ codex: [{ identity: "alpha", blockers: [{ ...issue, condition: true }],
+    needs: ["logs"], notes: [{ kind: "risk", text: "lag" }], residualRisks: ["delay"] }] }, {}, { maxRounds: 1 });
+  const d = await first.dispatch();
+  const end = await first.rule({ decisions: [{ id: "R1-1", action: "condition" }],
+    riskDecisions: d.risks.map(r => ({ id: r.id, action: "noted", reason: "bounded" })) });
+  const record = readCarry(end.carry);
+  assert.equal(record.entries[0].acknowledged, false);
+  const follow = await start({ codex: [{ identity: "alpha" }] }, { decision: "Deploy now?", carry: end.carry });
+  const opened = await follow.dispatch();
+  assert.deepEqual(opened.ledger.map(e => [e.id, e.action]), [["R1-1", null]]);
+  assert.deepEqual(opened.needs.map(n => [n.text, n.identity]), [["logs", "alpha"]]);
+  assert.deepEqual(opened.risks.map(r => [r.text, r.identity, r.action]), [["lag", "alpha", undefined], ["delay", "alpha", undefined]]);
+  assert.equal((await follow.rule()).error, "adjudication-incomplete");
+});
+
+test("R2-5: an authenticated legacy token cannot silently drop five needs", async () => {
+  const needs = Array.from({ length: 5 }, (_, i) => "trace " + i);
+  const first = await start({ codex: [{ ...dissent, identity: "alpha", needs, residualRisks: ["lag"] }] }, {}, { maxRounds: 1 });
+  await first.dispatch();
+  const end = await first.rule({ decisions: [dismiss("R1-1")], riskDecisions: [{ id: "R1-k1", action: "noted", reason: "bounded" }] });
+  const { id, sessionId, materialHash, planVersion, decision, entries, lastRound } = readCarry(end.carry);
+  const legacy = { id, sessionId, materialHash, planVersion, decision, entries, lastRound };
+  for (const e of entries) delete e.identity;
+  const key = fs.readFileSync(path.join(process.env.XDG_CONFIG_HOME, "deliberation", "carry.key"));
+  const mac = createHmac("sha256", key).update(JSON.stringify(canonical(legacy))).digest("hex");
+  fs.writeFileSync(path.join(process.env.XDG_CACHE_HOME, "deliberation", "carry", id + ".json"), JSON.stringify({ ...legacy, mac }));
+  const follow = await start({}, { carry: end.carry, decision: "Deploy now?" });
+  assert.equal(follow.initial.error, "carry-migration-required");
+  const { migrateCarry } = require("../core/carry.js");
+  for (const item of [...end.ledger, ...end.needs, ...end.risks]) delete item.identity;
+  assert.throws(() => migrateCarry(end.carry, { ...end, needs: end.needs.slice(1) }), /carry-migration-required/);
+  assert.throws(() => migrateCarry(end.carry, { ...end, deliveries: [] }), /carry-migration-required/);
+  const carry = migrateCarry(end.carry, end);
+  const migrated = await start({ codex: [] }, { carry, decision: "Deploy now?" });
+  assert.deepEqual(migrated.initial.needs.map(n => n.text), needs);
+  assert.equal(migrated.initial.risks[0].text, "lag");
+  assert.equal(migrated.initial.ledger[0].identity, "alpha");
+});
+
+test("R1-15: the original model must confirm transferred needs and risks", async () => {
+  const first = await start({ codex: [{ identity: "alpha", needs: ["logs"], residualRisks: ["lag"] }] }, {}, { maxRounds: 1 });
+  await first.dispatch();
+  const risk = { id: "R1-k1", action: "noted", reason: "bounded" };
+  const end = await first.rule({ riskDecisions: [risk] });
+  const follow = await start({ codex: [{ identity: "beta" },
+    { identity: "beta", settled: [{ id: risk.id, agree: true, reason: "verified" }] }] },
+    { carry: end.carry, decision: "Deploy now?" }, { maxRounds: 2 });
+  await follow.dispatch();
+  await follow.rule({ riskDecisions: [risk] });
+  await follow.revise({ needsAnswered: [{ id: "R1-n1", how: "supplied", reason: "attached" }] });
+  await follow.dispatch();
+  const refused = await follow.rule();
+  assert.deepEqual(refused.unacknowledged.sort(), ["R1-k1", "R1-n1"]);
+  assert.equal(readCarry(refused.carry).needs.length, 1);
+});
+
+test("R1-10: only identical claims from the same source and reason collapse", async () => {
+  const texts = ["Deploy to TenantA", "Deploy to tenanta", "Deploy  to TenantA"];
+  const assumptions = [...texts, texts[0]].map(text => ({ text, critical: true, evidence: [] }));
+  const s = await start({ codex: [{ assumptions }], gemini: [{ assumptions: assumptions.slice(0, 1) }] });
+  const result = await s.dispatch();
+  assert.deepEqual(result.unverified.map(u => [u.source, u.text]), [
+    ...texts.map(text => ["codex", text]), ["gemini", texts[0]],
+  ]);
 });

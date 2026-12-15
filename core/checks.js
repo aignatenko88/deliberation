@@ -7,6 +7,7 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { exportTree } = require("./walker-snapshot.js");
 const { readReviewFile, PER_FILE_CAP } = require("./review-files.js");
+const { planBinding } = require("./signing.js");
 const { binding, SignoffError } = require("./signoff.js");
 const { snapshot } = require("./review-material.js");
 const { scrubSecrets } = require("./sessions.js");
@@ -173,11 +174,11 @@ function prepareCheck(state) {
   }
 }
 
-/** @param {Pick<Workspace,"material"|"planVersion"> & {loopSessionId:string, policy:Policy}} state @param {Pick<Check,"id"|"argv">} check @param {{tree:string, prefix:string, dependencies:string|null}} context @param {string} [nonce] */
+/** @param {Pick<Workspace,"material"> & Parameters<typeof planBinding>[0] & {loopSessionId:string, policy:Policy}} state @param {Pick<Check,"id"|"argv">} check @param {{tree:string, prefix:string, dependencies:string|null}} context @param {string} [nonce] */
 function runPayload(state, check, { tree, prefix, dependencies }, nonce = randomUUID()) {
   return { kind: "check-run", version: 1, sessionId: state.loopSessionId, policyCommit: state.policy.commit,
     check: check.id, argv: check.argv, tree, prefix, dependencies, head: state.material.diff?.head ?? state.material.gitHead,
-    policy: state.policy, ...binding(state), nonce };
+    policy: state.policy, materialHash: binding(state).materialHash, ...planBinding(state), nonce };
 }
 
 /** @typedef {{exitCode:number|null, signal:string|null, timedOut:boolean, output:Buffer, failure:string|null}} Execution */
@@ -224,7 +225,7 @@ function execute(cwd, home, { argv, timeoutSec }) {
 /** @param {Workspace} state @param {Check} check @param {ReturnType<typeof prepareCheck>} prepared @param {ReturnType<typeof runPayload>} payload @param {import("./signing.js").Signature} signature */
 async function run(state, check, prepared, payload, signature) {
   const { id, argv, passPatterns, failPatterns, minMatches, checksSource } = check;
-  const { materialHash, planVersion, tree, prefix, dependencies, nonce, policyCommit } = payload;
+  const { materialHash, planVersion, planHash, tree, prefix, dependencies, nonce, policyCommit } = payload;
   const start = Date.now();
   const { exitCode, signal, timedOut, failure, output } = await execute(prepared.cwd, prepared.home, check);
   const durationMs = Date.now() - start;
@@ -233,7 +234,7 @@ async function run(state, check, prepared, payload, signature) {
   let reason = changed ? "material-changed" : failure;
   if (!reason && failPatterns.some(pattern => pattern.test(text))) reason = "fail-pattern";
   if (!reason && !passPatterns.every(pattern => enoughMatches(pattern, text, minMatches))) reason = "pass-pattern-missing";
-  return { id, argv, tree, prefix, dependencies, nonce, planVersion, policyCommit, signature, exitCode, signal, timedOut, durationMs,
+  return { id, argv, tree, prefix, dependencies, nonce, planVersion, planHash, policyCommit, signature, exitCode, signal, timedOut, durationMs,
     outputDigest: createHash("sha256").update(output).digest("hex"),
     tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, materialHash, checksSource, ranAt: new Date(start).toISOString() };
 }

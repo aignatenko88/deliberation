@@ -161,7 +161,8 @@ test("fresh blockers reopen even at the cap, require rulings and join the decidi
   await s.revise();
   const d = await s.dispatch();
   assert.deepEqual(d.opinions.map(r => r.source), ["codex", "claude"]);
-  const end = await s.rule();
+  assert.equal((await s.rule()).status, "await_fresh");
+  const end = await s.fresh();
   assert.equal(end.status, "converged");
   assert.ok(!end.missing.includes("fresh-pass"));
   assert.match(end.finalReport, /Fresh pass[\s\S]*Missing rollback/);
@@ -206,7 +207,7 @@ test("lineage normalizes decision and sorted paths and separates different mater
   const files = [{ path: "b" }, { path: "app" }];
   const first = await start(undefined, { files });
   const second = await start(undefined, { decision: "  DEPLOY\n now? ", files: files.slice().reverse() });
-  assert.equal(first.initial.lineageId, hash("deploy now?\napp\nb"));
+  assert.equal(first.initial.lineageId, hash(JSON.stringify([["root", fs.realpathSync.native(cwd)], "deploy now?", ["app", "b"]])));
   assert.equal(second.initial.lineageId, first.initial.lineageId);
   assert.notEqual((await start(undefined, { files: files.slice(1) })).initial.lineageId, first.initial.lineageId);
   assert.notEqual((await start(undefined, { files, decision: "Remove?" })).initial.lineageId, first.initial.lineageId);
@@ -244,7 +245,8 @@ test("reconciliation imports once per session, checks again and lists unfinished
   const first = await leaveOpen(text);
   const imported = await s.fresh();
   assert.equal(imported.status, "await_adjudication");
-  assert.equal(imported.ledger[0].source, "lineage:" + first);
+  assert.equal(imported.ledger[0].source, "codex");
+  assert.equal(imported.ledger[0].origin, first + "/R1-1");
   assert.equal(imported.ledger[0].description, text);
   assert.equal((await s.rule()).error, "adjudication-incomplete");
   assert.equal((await s.rule([dismiss("R1-1")])).status, "await_revision");
@@ -254,7 +256,8 @@ test("reconciliation imports once per session, checks again and lists unfinished
   await s.dispatch();
   const more = await s.rule();
   assert.equal(more.status, "await_adjudication");
-  assert.deepEqual(more.ledger.map(e => [e.id, e.source]), [["R1-1", "lineage:" + first], ["R2-1", "lineage:" + second]]);
+  assert.deepEqual(more.ledger.map(e => [e.id, e.source]), [["R1-1", "codex"], ["R2-1", "codex"]]);
+  assert.deepEqual(more.ledger.map(e => e.origin), [first + "/R1-1", second + "/R1-1"]);
   await s.rule([dismiss("R2-1")]);
   await s.revise("plan");
   await s.dispatch();
@@ -342,11 +345,13 @@ test("an imported finding that changes the plan requires another fresh approval"
   const original = await first.fresh();
   assert.equal(original.status, "converged");
   assert.equal(first.rows()[1].open[0].text, condition.text);
-  const next = await start({ codex: [{}, agree("R2-1")], claude: [] }, { carry: original.carry });
+  const carried = await start(undefined, { carry: original.carry });
+  assert.deepEqual(carried.initial.ledger.map(e => [e.id, e.action]), [["R1-1", null]]);
+  const next = await start({ codex: [{}, agree("R1-1")], claude: [] });
   await next.ready();
   const imported = await next.fresh();
-  assert.equal(imported.ledger[0].id, "R2-1");
-  await next.rule([{ id: "R2-1", action: "accept" }]);
+  assert.equal(imported.ledger[0].id, "R1-1");
+  await next.rule([{ id: "R1-1", action: "accept" }]);
   await next.revise();
   await next.ready();
   const end = await next.fresh();
@@ -382,7 +387,8 @@ test("fresh assumptions, risk dispositions and needs cannot be lost on approval"
   await other.rule([], [{ id: "R1-k1", action: "noted", reason: "within SLA" }]);
   await other.revise("plan", [{ id: "R1-n1", how: "supplied", reason: "documented" }]);
   await other.dispatch();
-  assert.equal((await other.rule()).status, "converged");
+  assert.equal((await other.rule()).status, "await_fresh");
+  assert.equal((await other.fresh()).status, "converged");
 });
 
 test("fresh reviews cannot settle a main panel ruling", async () => {
@@ -437,7 +443,8 @@ test("lineage reopens a dismissal that its raiser never acknowledged", async () 
   const imported = await next.fresh();
   assert.equal(imported.status, "await_adjudication");
   assert.deepEqual(imported.ledger.map(e => [e.source, e.description, e.action]),
-    [["lineage:" + first.initial.sessionId, "Missing rollback", null]]);
+    [["gemini", "Missing rollback", null]]);
+  assert.equal(imported.ledger[0].origin, first.initial.sessionId + "/R1-1");
 });
 
 test("lineage preserves unacknowledged acceptances and noted risks on the final version", async () => {
@@ -571,16 +578,18 @@ test("fresh discovery and joined approval keep separate evidence and earlier con
   await s.rule([{ id: "R1-2", action: "accept" }]);
   await s.revise();
   await s.dispatch();
-  const end = await s.rule();
+  assert.equal((await s.rule()).status, "await_fresh");
+  const end = await s.fresh();
   assert.equal(end.status, "converged");
   assert.deepEqual(end.freshPass, opened.freshPass);
   assert.equal(end.freshPass.approved, false);
   assert.equal(end.freshPass.planVersion, 1);
+  assert.equal(end.freshApproval.source, "fresh:claude");
   assert.equal(end.freshApproval.approved, true);
   assert.equal(end.freshApproval.verdict, "APPROVE");
   assert.equal(end.freshApproval.round, 2);
   assert.equal(end.freshApproval.planVersion, 2);
-  assert.equal(end.freshApproval.challenge, answer.challenge);
+  assert.equal(end.freshApproval.challenge, approve.challenge);
   assert.deepEqual(end.freshApproval.assumptions, []);
   assert.deepEqual(end.unverified, []);
   assert.deepEqual(end.conditions.map(c => c.id), ["R1-1"]);
@@ -606,4 +615,123 @@ test("reopened rulings preserve original blocker and blind acceptance counts", a
   assert.deepEqual(end.evidence.blockersPerRound, [1, 0, 0]);
   assert.deepEqual(end.evidence.blind.map(b => b.accepted), [1, 0, 0]);
   assert.equal(end.evidence.blockers.dismissed, 1);
+});
+
+test("R1-12: interrupted peer, adjudication and fresh replies survive a restart", async () => {
+  const a = await start({ codex: [{ ...dissent, needs: ["trace"], residualRisks: ["lag"] }] }, {}, { maxRounds: 2 });
+  await a.dispatch();
+  const b = await start();
+  await b.ready();
+  const first = await b.fresh();
+  assert.equal(first.status, "await_adjudication");
+  assert.equal(first.ledger[0].description, "Missing rollback");
+  assert.equal(first.needs[0].text, "trace");
+  assert.equal(first.risks[0].text, "lag");
+  await a.rule([dismiss("R1-1")], [{ id: "R1-k1", action: "blocker", reason: "too slow" }]);
+  const c = await start({ codex: [], claude: [dissent] });
+  await c.ready();
+  assert.equal((await c.fresh()).status, "await_adjudication");
+  const d = await start();
+  await d.ready();
+  const imported = await d.fresh();
+  assert.ok(imported.ledger.some(e => e.description === "lag"));
+  assert.ok(imported.ledger.some(e => e.source === "fresh:claude"));
+  assert.equal((await d.rule()).error, "adjudication-incomplete");
+});
+
+test("R1-14: unrelated roots never exchange findings automatically", async () => {
+  const a = await start({ codex: [dissent] });
+  await a.dispatch();
+  const prior = await a.rule([dismiss("R1-1")]);
+  const root = path.join(cwd, "other");
+  fs.mkdirSync(root);
+  const b = await start(undefined, { cwd: root });
+  assert.notEqual(b.initial.lineageId, a.initial.lineageId);
+  await b.ready();
+  const end = await b.step("dispatch_fresh");
+  assert.deepEqual(end.attempts, []);
+  assert.deepEqual(end.ledger, []);
+  const explicit = await start(undefined, { cwd: root, carry: prior.carry });
+  assert.equal(explicit.initial.ledger[0].description, "Missing rollback");
+});
+
+test("R1-14: equivalent SSH and HTTPS remotes share project identity", async () => {
+  git("init", "-q", "-b", "main");
+  git("commit", "--allow-empty", "-qm", "policy");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  git("remote", "add", "origin", "git@EXAMPLE.org:owner/repo.git");
+  const a = await start();
+  const root = path.join(cwd, "clone");
+  git("clone", "-q", ".", root);
+  git("-C", root, "remote", "set-url", "origin", "https://user:secret@example.org/owner/repo/");
+  assert.equal((await start(undefined, { cwd: root })).initial.lineageId, a.initial.lineageId);
+  git("-C", root, "remote", "set-url", "origin", "https://example.org/owner/another");
+  assert.notEqual((await start(undefined, { cwd: root })).initial.lineageId, a.initial.lineageId);
+});
+
+test("R1-12: a second finding from the same unfinished attempt still reopens review", async () => {
+  const a = await start({ codex: [dissent, { ...agree("R1-1"), ...dissent, blockers: [blocker("Missing timeout")] }] }, {}, { maxRounds: 3 });
+  await a.dispatch();
+  const b = await start({ codex: [{}, agree("R1-1")], claude: [] });
+  await b.ready();
+  assert.equal((await b.fresh()).status, "await_adjudication");
+  await b.rule([dismiss("R1-1")]);
+  await a.rule([dismiss("R1-1")]);
+  await a.revise("plan");
+  await a.dispatch();
+  await b.revise("plan");
+  await b.dispatch();
+  const more = await b.rule();
+  assert.equal(more.status, "await_adjudication");
+  assert.deepEqual(more.ledger.map(e => e.description), ["Missing rollback", "Missing timeout"]);
+});
+
+test("R1-8: joined approval requires clean discovery and a second objection ends review", async () => {
+  const ack = agree("R1-1");
+  const s = await start({ codex: [{}, ack], claude: [dissent, ack, dissent] });
+  await s.ready();
+  await s.fresh();
+  await s.rule([{ id: "R1-1", action: "accept" }]);
+  await s.revise("final proposal");
+  const waiting = await s.ready();
+  assert.equal(waiting.freshApproval, undefined);
+  const end = await s.fresh();
+  assert.match(s.calls.claude[1].prompt, /Missing rollback/);
+  assert.match(s.calls.claude[2].prompt, /final proposal/);
+  assert.doesNotMatch(s.calls.claude[2].prompt, /R1-1|Missing rollback|Earlier rounds|Engine .* diff/);
+  assert.equal(end.status, "unresolved");
+  assert.equal(end.stopReason, "fresh-reopened-twice");
+  assert.equal(end.freshApproval, undefined);
+  assert.equal(end.freshFailure.planVersion, 2);
+  assert.ok(end.missing.includes("fresh-pass"));
+  assert.ok(end.openBlockers.some(e => e.id === "R2-1"));
+  assert.equal((await s.fresh()).error, "session-expired");
+});
+
+test("R1-8: a clean second fresh pass after a reopen converges without demanding a round-1 frame from the fresh reviewer", async () => {
+  const ack = agree("R1-1");
+  const s = await start({ codex: [{}, ack], claude: [dissent, ack, {}] });
+  await s.ready();
+  await s.fresh();
+  await s.rule([{ id: "R1-1", action: "accept" }]);
+  await s.revise("final proposal");
+  await s.ready();
+  const end = await s.fresh();
+  assert.equal(end.status, "converged");
+  assert.equal(end.freshApproval.planVersion, 2);
+  assert.ok(!end.missing.includes("fresh-pass"));
+  assert.ok(!end.missing.includes("independent-frame"), end.missing.join(","));
+});
+
+test("R1-11: a timeout before a known identity approves leaves no phantom dissent", async () => {
+  const s = await start({ codex: [{ isError: true, errorKind: "timeout", message: "timeout" }, {}] }, {}, { maxRounds: 2 });
+  await s.dispatch();
+  assert.equal((await s.rule()).status, "await_revision");
+  await s.revise();
+  await s.ready();
+  const end = await s.fresh();
+  assert.deepEqual(end.voiceStates.map(v => v.identity), ["codex-model"]);
+  assert.ok(end.failures.some(f => f.reason === "timeout"));
+  assert.ok(!end.missing.includes("dissent"));
 });

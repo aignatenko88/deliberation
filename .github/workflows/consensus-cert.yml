@@ -2,8 +2,10 @@ name: Consensus certification
 
 # Informational until the gate switch. Only base code runs with the status token.
 on:
+  push:
+    branches: ['**']
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, edited, synchronize, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
 
@@ -13,18 +15,44 @@ permissions:
   pull-requests: read
   issues: read
 
-concurrency:
-  group: consensus-cert-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
 
 jobs:
+  targets:
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request || (github.event_name == 'push' && !github.event.deleted)
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - id: list
+        env:
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            prs="$(gh api --paginate --method GET "repos/$REPO/pulls" -f state=open -f base="$GITHUB_REF_NAME" -f per_page=100 | jq -cs '[.[][] | .number]')"
+          else
+            prs="[$PR]"
+          fi
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+
   certify:
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    needs: targets
+    if: needs.targets.outputs.prs != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.targets.outputs.prs) }}
+    concurrency:
+      group: consensus-cert-${{ matrix.pr }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+      PR: ${{ matrix.pr }}
     steps:
       - name: Resolve current commits and set pending
         id: pull
@@ -33,7 +61,7 @@ jobs:
           pull="$(gh api "repos/$REPO/pulls/$PR")"
           head="$(jq -er '.head.sha' <<<"$pull")"
           echo "head=$head" >> "$GITHUB_OUTPUT"
-          gh api -X POST "repos/$REPO/statuses/$head" -f context=consensus-cert \
+          gh api -X POST "repos/$REPO/statuses/$head" -f context="consensus-cert-pr-$PR" \
             -f state=pending -f description="Checking certification for ${head:0:7}" --silent
           base="$(jq -er '.base.sha' <<<"$pull")"
           ref="$(jq -er '.base.ref' <<<"$pull")"
@@ -66,7 +94,7 @@ jobs:
             state="$(jq -er '.state | select(. == "failure" or . == "error")' <<<"$result")"
           fi
           description="$(jq -er '.description' <<<"$result")"
-          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=consensus-cert \
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context="consensus-cert-pr-$PR" \
             -f state="$state" -f description="$description" --silent
           echo "$result"
 
@@ -75,5 +103,5 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.pull.outputs.head }}
         run: |
-          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=consensus-cert \
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context="consensus-cert-pr-$PR" \
             -f state=error -f description="Certification check failed. Re-run the workflow." --silent

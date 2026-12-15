@@ -21,7 +21,7 @@ mkdir -m 700 -p ~/.deliberation-signing && ssh-keygen -t ed25519-sk -f ~/.delibe
 
 Use `-t ecdsa-sk` if your token requires P-256.
 
-### Software key (passphrase)
+### Software key
 
 ```sh
 mkdir -m 700 -p ~/.deliberation-signing && ssh-keygen -t ed25519 -f ~/.deliberation-signing/deliberation_sk
@@ -121,7 +121,7 @@ gate still checks maintainer comments separately.
    A changed list needs a new signature. The report keeps the claims visible.
 4. After convergence, the host calls `run_checks` for the required engine
    checks. Inspect each `check-run` payload, including the command, export tree,
-   policy commit and linked dependencies. Sign only if you trust the code,
+   policy commit, plan version, plan hash and linked dependencies. Sign only if you trust the code,
    scripts and dependencies to run with your permissions. The temporary
    export includes reviewed file overlays and links your local `node_modules`
    when present. It has a fresh home but can access your files and network.
@@ -133,8 +133,9 @@ gate still checks maintainer comments separately.
    and evidence. Inspect `check-evidence-<digest>.json` and run the printed
    command yourself in your own terminal. The host repeats `attest_check`
    with the original loop id, check, principal and signature path. The
-   signature binds your evidence to that session, material and lineage.
-   Changed material needs new evidence. An engine check cannot be signed
+   signature binds your evidence to that session, policy commit, plan version, SHA-256 of the
+   exact plan text, material and lineage. A changed plan or material needs
+   new evidence. An engine check cannot be signed
    manually.
 
 The engine checks the signature against live state and returns
@@ -145,7 +146,9 @@ fails qualification with `resumed-from-disk`.
 Look under `$XDG_CACHE_HOME/deliberation/signoff/<sessionId>/` (default
 `~/.cache/deliberation/signoff/<sessionId>/`) for payloads and signatures.
 Only a signed-off Git diff review produces `receipt.json`. It binds the
-repository, commits, diff, frame, outcome, review record digest and lineage.
+repository, loop id, target branch and commit, merge base, head, diff,
+frame, outcome, review record digest and lineage. A check rerun removes the
+receipt and its local qualification digest until the session qualifies again.
 The report names the key type for each signature. The receipt and terminal
 reply include a boolean `signerHardware`. It is true for a hardware-signed
 scope with no software signature, and false for a software or mixed set of
@@ -155,9 +158,19 @@ signatures or an unsigned scope. This includes signatures on manual checks.
 
 Start with a signed-off run on an engine-built Git diff. You need the actual
 `receipt.json` from that run, an enrolled key, and an authenticated GitHub CLI
-(`gh`) with permission to read the repository, post comments and set statuses.
+(`gh`) with permission to read the repository, post comments, submit reviews
+and set statuses.
 Use a trusted checkout for the scripts. Follow the existing
 [review gate](../../AGENTS.md#cross-model-review-gate-required) before pushing.
+
+Review against the named base branch (for example, `origin/main`). A bare
+commit ID alone cannot identify the intended branch. Retargeting requires
+a fresh review and signature, even with the same diff. A base push keeps the
+certification while the merge base and diff are unchanged.
+Use the same local sign-off cache for preparation and publication. Both
+commands compare the receipt with the current session's `qualification.sha256`
+and `receipt.json`. If a rerun invalidates the evidence, discard the earlier
+proposal and signature. Move them aside before preparing a new proposal.
 
 Push the exact reviewed commit to the pull request. Once GitHub shows it as
 the head, you or the host agent can prepare the attestation. Replace the
@@ -173,7 +186,7 @@ Preparation, publication and verification require a receipt with
 `outcome: "converged"`, `signedOff: true` and `missing: []`.
 Preparation uses the receipt's repository. Pass `--repo owner/name` to check
 it explicitly. Inspect the receipt and the new `attestation.json` beside it.
-Check the repository, PR number, full head SHA and receipt digest. The first
+Check the repository, PR number, target branch and SHA, full head SHA and receipt digest. The first
 attestation has `seq` 1 and an empty `prev`. Each later one increments `seq`
 and binds the preceding attestation's digest, even across pushes.
 
@@ -188,15 +201,20 @@ node scripts/certify.js publish --receipt "$dir/receipt.json" --pr 42 \
 ```
 
 Publication rechecks the head, chain and signature against GitHub's base
-commit. It registers the exact comment digest on the head, sets
-`consensus-cert` pending, then posts the receipt, attestation and signature
-as one comment. Leave that comment intact. If publication stops after
-registration and the comment is absent, retry with the same files.
+commit. If no submitted review references this head, publication adds a
+COMMENT review to preserve the commit ID across pushes. It registers the
+exact comment digest as `consensus-cert-pr-42-<seq>` on the head, sets
+`consensus-cert-pr-42` pending, then posts the receipt, attestation and
+signature as one comment. Use the status for your PR number on shared heads.
+Leave the comment intact. Deleting it blocks further certifications even
+after a push. If publication stops after registration, retry with the same
+files while the session still qualifies. CI checks the latest published
+certification. A local rerun cannot notify GitHub about an earlier publication.
 
 A successful check shows that a maintainer's enrolled key approved the local
 engine's receipt for this exact head and diff. It cannot establish that the
 engine ran unmodified on that machine or that the decision was correct.
-**`consensus-cert` is informational until the gate switch.** Keep following
+**The `consensus-cert` workflow is informational until the gate switch.** Keep following
 the required `consensus-review` process.
 
 To repeat CI's verification locally, fetch both commit histories into the
@@ -207,6 +225,8 @@ node scripts/verify-certs.js --repo owner/name --pr 42 --head "$head" \
   --base-sha "$base" --base-ref master --merge-base "$(git merge-base "$base" "$head")"
 ```
 
+When the original loop directory is present, local verification also rejects
+superseded evidence. Without it, verification uses published evidence alone.
 The verifier prints one JSON line with `ok`, `state` and `description` and
 exits zero only on success.
 
@@ -237,12 +257,15 @@ and nonempty strings for the other scalar fields.
 | Kind | Required fields |
 | --- | --- |
 | `scope` | `userRequest`, `decisionClass`, `paths[]`, `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
-| `check-run` | `sessionId`, `policyCommit`, `check`, `argv[]`, `tree`, `materialHash`, `planVersion` |
-| `check-evidence` | `sessionId`, `policyCommit`, `check`, `evidence`, `materialHash`, `lineageId` |
+| `check-run` | `sessionId`, `policyCommit`, `check`, `argv[]`, `tree`, `materialHash`, `planVersion`, `planHash`, `nonce` |
+| `check-evidence` | `sessionId`, `policyCommit`, `check`, `evidence`, `planVersion`, `planHash`, `materialHash`, `lineageId` |
 | `unverified-acceptance` | `sessionId`, `unverifiedDigest`, `items[]` |
 | `receipt` | `repo`, `base`, `head`, `diffHash`, `frameHash`, `outcome`, `signedOff`, `missing[]`, `conditions[]`, `recordDigest`, `lineageId` |
 | `attestation` | `repo`, `pr`, `head`, `receiptDigest` |
 | `signers-change` | `oldSignersDigest`, `newSignersDigest` |
+
+Certification also requires the engine receipt's `sessionId`, `targetRef` and
+`targetSha`. The attestation binds the receipt digest, `seq` and `prev`.
 
 The engine includes `sessionId` and any nonempty `outOfScope` in scope payloads.
 It sorts `paths` before signing, including `review.diff` for a generated Git diff.
