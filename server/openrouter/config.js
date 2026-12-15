@@ -9,7 +9,7 @@ const { PRICE_MAX } = require("../../core/run-cost.js");
 
 const EXPERT_KEYS = new Set([
   "architect", "plan-reviewer", "scope-analyst", "code-reviewer",
-  "security-analyst", "researcher", "debugger", "writing-editor",
+  "security-analyst", "researcher", "debugger", "writing-editor", "signoff-reviewer",
 ]);
 const RESERVED_ALIAS = "openrouter-default";
 const ALIAS_RE = /^[a-z0-9-]+$/;
@@ -756,8 +756,8 @@ function resolveConsensus(rawConsensus, models) {
     }
   }
 
-  // strictFromRound: from this round of a consensus-step run only correctness and security
-  // blockers block; 0 turns the rule off. Round 1 always collects every blocker.
+  // First round for advisory demotion or a signoff stop. Round 1 always collects
+  // every blocker. Zero disables both forms of the rule.
   let strictFromRound = DEFAULT_CONSENSUS_STRICT_FROM_ROUND;
   if (block.strictFromRound !== undefined) {
     if (Number.isInteger(block.strictFromRound) && (block.strictFromRound === 0 || block.strictFromRound >= 2)) {

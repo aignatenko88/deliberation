@@ -535,7 +535,8 @@ async function runGeminiApi({ prompt, developerInstructions, threadId, timeoutMs
 // Answer floor, shared with the Grok bridge (core/answer-floor.js). agy sometimes exits 0
 // having printed only a preamble ("I will begin by finding the repository directory...")
 // instead of an answer; that stub used to flow downstream as a real opinion and silently
-// block consensus. Detection keys on CONTENT (an announced-intent opening), not length: the
+// block consensus. Consensus now retains nonempty replies for verdict parsing.
+// For other calls detection uses the opening phrase because the
 // original 80-char length floor rejected a legitimate terse answer ("ok") as `empty`
 // (issue #180).
 /** Minimum trimmed stdout length for a clean exit to count as an answer. 0 disables the floor AND the intent check. */
@@ -591,7 +592,7 @@ function resolveConversationId(cwd) {
  * @param {string} [cwd]
  * @param {number} [timeoutMs]
  * @param {number} [recoveryGraceMs]
- * @param {{readOnly?:boolean, includeDirs?:string[]}} [opts] advisory-enforcement
+ * @param {{readOnly?:boolean, includeDirs?:string[], consensus?:boolean}} [opts] advisory-enforcement
  *   knobs. readOnly is the EXPLICIT caller decision (never argv-inferred): when
  *   true the run gets the OS sandbox wrapper, env scrub, and git mutation
  *   detection. includeDirs widens detection to --add-dir roots.
@@ -787,7 +788,7 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       // path. Exempting the drain would make validity timing-dependent: the same stub
       // would fail when agy is fast and pass when it is slow. A stub recovered after a
       // soft timeout is not an answer either - it falls through to the hard timeout.
-      const stub = success ? stubReason(out, minAnswerChars()) : null;
+      const stub = success ? stubReason(out, minAnswerChars(), opts.consensus) : null;
       const tooShort = stub !== null;
 
       if (draining) {
@@ -876,7 +877,7 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
  * @param {string} [cwd]
  * @param {number} [timeoutMs]
  * @param {number} [recoveryGraceMs]
- * @param {{readOnly?:boolean, includeDirs?:string[]}} [opts]
+ * @param {{readOnly?:boolean, includeDirs?:string[], consensus?:boolean}} [opts]
  */
 async function runGemini(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
   const started = Date.now();

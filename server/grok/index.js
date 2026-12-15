@@ -103,15 +103,15 @@ const NO_TOOLS_NOTE = [
 ].join(" ");
 
 // Answer floor, shared with the Gemini bridge (core/answer-floor.js): a stub that slips past
-// the note must fail as `empty` (retried once by the orchestrator) instead of flowing
-// downstream as an opinion. Detection keys on CONTENT (an announced-intent opening), not
+// the note fails as `empty` outside consensus. Consensus retains nonempty replies
+// for verdict parsing. Detection keys on CONTENT (an announced-intent opening), not
 // length - a terse answer like "ok" is an answer (issue #180).
 const answerFloor = require("../../core/answer-floor.js");
 const { groundingNote } = require("../../core/grounding.js");
 /** Minimum trimmed answer length to count as an answer. 0 disables the floor AND the intent check. */
 function minAnswerChars() { return answerFloor.readMinAnswerChars(process.env.GROK_MIN_ANSWER_CHARS); }
 /** @returns {(string|null)} why `text` is a stub, or null when it counts as an answer. */
-function stubReason(text) { return answerFloor.stubReason(text, minAnswerChars()); }
+function stubReason(text, consensus) { return answerFloor.stubReason(text, minAnswerChars(), consensus); }
 const MAX_MS = 600_000;
 const VALID_SANDBOX_VALUES = new Set(["read-only", "workspace-write"]);
 
@@ -739,7 +739,7 @@ const { readResponsesStream } = require("./stream.js");
 
 // One /v1/responses call returning the assistant text. Errors carry `.code`
 // and/or `.status`. `fetchImpl` is injectable for tests.
-async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, forceNoStream, hostBudgetRemainingMs, signal }) {
+async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, consensus, forceNoStream, hostBudgetRemainingMs, signal }) {
   const legStartedMs = Date.now();
   // A call that arrived unstamped (the standalone /ask-grok handler) still spends ONE
   // budget across its legs: seed it here so the fallback below cannot start the cap over.
@@ -842,7 +842,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // inside /consensus, silently getting it dropped by the circuit breaker).
     if (!streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
-      return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
+      return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }
     // Whitespace-only deltas are `empty` (retryable), never `parse`: the shape was fine,
     // the content was missing. Truthiness alone let "   " through to the parser, which
@@ -876,7 +876,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     }
     text = parseResponsesOutput(data, !!response_format);
   }
-  const stub = response_format ? null : stubReason(text);
+  const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {
     const e = new Error(`Grok returned a stub, not an answer (${stub}): ${truncate(text.trim(), 200)}`);
     e.code = "empty";
@@ -964,6 +964,7 @@ async function runWithFiles(args) {
       model: args.model,
       reasoningEffort: args.reasoningEffort,
       response_format: args.response_format,
+      consensus: args.consensus,
       hostBudgetRemainingMs: spendHostBudget(args.hostBudgetRemainingMs, Date.now() - startedMs),
     });
   }

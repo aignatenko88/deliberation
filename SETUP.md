@@ -522,6 +522,29 @@ Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step
 default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
 stores [reviewed file bytes](PRIVACY.md) locally even when sessions are off.
 
+For example, start a review with the following `consensus-step` arguments.
+
+```json
+{
+  "action": "init", "mode": "signoff", "prompt": "Add a read replica before switching traffic.",
+  "userRequest": "Is it safe to switch traffic to the new replica?",
+  "decision": "Can we switch traffic?", "bar": "Block if replication lag can lose writes.",
+  "outOfScope": "Cost", "requiredChecks": ["Verify replication lag", "Rehearse failback"],
+  "decisionClass": "infrastructure", "frameConfirmed": false
+}
+```
+
+Pass the user's own message unedited as `userRequest` (up to 8,000 characters).
+For infrastructure, security and data decisions, show the owner the decision, bar,
+exclusions and checks first. Set `frameConfirmed` to true only for explicit confirmation.
+The engine records this as host-reported. Agreement can converge in every class.
+Check `missing` on the result. Full sign-off still lacks required evidence, so
+`signedOff` is always false. Use `unknown: <why>` for an unknown check. This limits
+confidence to low, as does any checklist item no approving voice checked.
+Sign-off defaults to `signoff-reviewer`. Include that key if you restrict a model's
+`experts` list and want it on the default panel. Each reviewer must acknowledge
+rulings on the final plan and material.
+
 For structured consensus reviews, use a Codex CLI whose `codex exec --help` lists
 `--output-schema`. The server checks once per process. If the flag is missing, `doctor`
 reports that Codex uses text. Restart the server after updating the CLI.
@@ -747,11 +770,11 @@ still running when the budget ends is cut and reported as a timeout. The `consen
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
 reviewers take, not the time Claude spends between rounds. `consensus.strictFromRound`
 (integer, default `3`) is the stop rule of `/consensus`: from that round on, in a reviewer's
-second and later structured (JSON) replies of the run, only correctness and security blockers
-block. Other blockers become risks requiring rulings in sign-off and notes in advisory mode. A request for changes left with no blocker
-counts as an approval. A reviewer's first verdict, a closing condition, a blocker that names
-an earlier blocker id, and every blocker of a free-text reply keep blocking. `0` turns
-it off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
+second and later structured replies, advisory mode moves blockers outside correctness
+and security to notes and counts a fully demoted request as approval. In sign-off
+the same request ends the run as `stopped` with open blockers. Neither rule applies
+to a first verdict, closing condition, earlier blocker id reference or text reply.
+`0` turns the rule off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
 Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.5
 reader checks the plan or diff before round 1, in about 1–3 minutes; ask for Fable to use

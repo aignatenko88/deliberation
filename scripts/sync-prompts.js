@@ -16,7 +16,7 @@
 const fs = require("fs");
 const path = require("path");
 
-/** The 9 personas: 8 expert tools plus the arbiter (data-only for now). */
+/** Eight expert tools and the two consensus personas. */
 const PERSONA_KEYS = [
   "architect",
   "plan-reviewer",
@@ -26,6 +26,7 @@ const PERSONA_KEYS = [
   "researcher",
   "debugger",
   "writing-editor",
+  "signoff-reviewer",
   "arbiter",
 ];
 
