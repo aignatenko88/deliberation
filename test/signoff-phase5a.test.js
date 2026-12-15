@@ -341,3 +341,105 @@ test("a reviewed instruction file is delivered inline but never written into the
   assert.match(walker.calls[0].prompt, /reviewed instruction text/);
   assert.match(walker.calls[1].prompt, /reviewed instruction text/);
 });
+
+test("subdirectory sign-off dispatches and verifies the full repository diff", async () => {
+  git("init", "-q");
+  git("config", "diff.relative", "true");
+  git("config", "diff.external", "never-run");
+  git("config", "diff.custom.textconv", "never-run");
+  write(".gitattributes", "other diff=custom\n");
+  write("pkg/doc", "before\n");
+  const target = commit();
+  write("pkg/doc", "after\n");
+  write("other", "outside the package\n");
+  const head = commit();
+  const diff = git("diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", target, head, "--");
+  const peer = voice("codex", false);
+  const s = await start([peer], { cwd: path.join(cwd, "pkg"), files: [], diff: { target, head } });
+  const d = await s.dispatch();
+  assert.equal(d.material.diff.sha256, hash(diff));
+  assert.match(diff, /outside the package/);
+  const end = await s.finish();
+  assert.equal(end.status, "converged");
+  for (const call of peer.calls) assert.equal(call.files[0].text, diff);
+  assert.equal(end.material.diff.sha256, hash(diff));
+});
+
+test("walkers see committed blobs despite export-ignore and export-subst", async () => {
+  git("init", "-q");
+  write(".gitattributes", "sub/guard export-ignore\nversion export-subst\n");
+  write("sub/guard", "guarded");
+  write("version", "version=$Format:%H$");
+  commit();
+  const views = [];
+  const walker = voice("codex", true, req => {
+    views.push([fs.existsSync(path.join(req.cwd, "sub/guard")) && read(req.cwd, "sub/guard"), read(req.cwd, "version")]);
+  });
+  const s = await start([walker]);
+  await s.dispatch();
+  assert.equal((await s.finish()).status, "converged");
+  assert.deepEqual(views, Array(3).fill(["guarded", "version=$Format:%H$"]));
+});
+
+for (const name of ["other", "cache/ignored", "new/file"]) {
+  test("walker mutations persist and disqualify later approvals for " + name, async () => {
+    git("init", "-q");
+    write(".gitignore", "cache/\n");
+    commit();
+    write(name, "dirty");
+    const walker = voice("codex", true, (_, n) => {
+      if (n === 2) write(name, "worse");
+    });
+    const s = await start([walker]);
+    const first = await s.dispatch();
+    assert.deepEqual(first.workspaceMutated, ["codex"]);
+    assert.equal(first.opinions[0].sawFiles, false);
+    assert.equal(first.voiceStates[0].openObjection, true);
+    assert.match(first.progressLine, /cannot approve.*workspace/);
+    assert.equal(first.opinions[0].countsAs, null);
+    const rule = () => s.step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
+    assert.equal((await rule()).status, "await_revision");
+    await s.step("submit_revision", { revisedPlan: "next", closing: true });
+    const second = await s.dispatch();
+    assert.deepEqual(second.workspaceMutated, ["codex"]);
+    const end = await rule();
+    assert.equal(end.status, "unresolved");
+    assert.deepEqual(end.workspaceMutated, ["codex"]);
+    assert.equal(end.evidence.approvals, 0);
+    assert.ok(end.missing.includes("inline-delivery"));
+    assert.match(end.finalReport, /workspace.*codex/i);
+  });
+}
+
+test("mutation during fresh discovery cannot certify agreement", async () => {
+  git("init", "-q");
+  commit();
+  const s = await start([voice("codex", true, (_, n) => {
+    if (n === 3) write("other", "changed");
+  })]);
+  await s.dispatch();
+  const end = await s.finish();
+  assert.equal(end.status, "unresolved");
+  assert.deepEqual(end.workspaceMutated, ["codex"]);
+  assert.equal(end.freshPass.approved, false);
+  assert.ok(end.missing.includes("fresh-pass"));
+  assert.match(end.finalReport, /workspace.*codex/i);
+});
+
+test("workspace fingerprints report the path cap and use metadata above one MiB", async () => {
+  git("init", "-q");
+  write(".gitignore", "cache/\n");
+  commit();
+  write("other", Buffer.alloc(1024 * 1024 + 1));
+  for (let i = 0; i < 5001; i++) write("cache/" + i, "");
+  const walker = voice("codex", true, (_, n) => {
+    if (n !== 2) return;
+    const file = path.join(cwd, "other");
+    const stat = fs.statSync(file);
+    fs.utimesSync(file, stat.atime, new Date(stat.mtimeMs + 5000));
+  });
+  const s = await start([walker]);
+  const d = await s.dispatch();
+  assert.equal(d.workspaceScanCapped, true);
+  assert.deepEqual(d.workspaceMutated, ["codex"]);
+});

@@ -33,7 +33,7 @@ const CHECKLIST_PROMPT = [
   "Mandatory signoff checklist (applies regardless of persona). Judge every item against the bar before approving.",
   "A serious point stays a blocker in any category. Never move it to notes.",
   "For every blocker give impact with boolean security, dataLoss and irreversible flags for display.",
-  "Return assumptions (up to 20) as {text, critical: boolean, evidence: [{path, quote}]}. Use exact review paths and up to 5 quotes per assumption. Limit each text and quote to 500 characters.",
+  "Return assumptions (up to 20) as {text, critical: boolean, evidence: [{path, quote}]}. Use exact review paths and up to 5 verbatim quotes per assumption. Quote at least 12 non-whitespace characters or a whole nonblank line. In diffs cite only context or additions. Limit each text and quote to 500 characters.",
   "Return coverage with exactly these keys: " + CHECKLIST.join(", ") + ".",
   "For each give {status, detail}. Use checked with what you examined, or not-applicable or could-not-check with a specific reason.",
   "Return frame: {ok, reason}. Judge whether the decision, bar, exclusions and required checks are sufficient. A false ok always blocks.",
@@ -111,15 +111,51 @@ function initialize(input, limit, expert = DEFAULT_EXPERT) {
 /** @param {string} text */
 const collapse = text => text.replace(/\s+/g, " ").trim();
 
+/** @param {{path:string,text:string}} file */
+function evidenceSource(file) {
+  const diff = /\.(diff|patch)$/i.test(file.path);
+  if (!diff) return { diff, text: file.text };
+  // Keep line boundaries so a quote cannot bridge a deletion or a hunk header.
+  const lines = file.text.split("\n");
+  const text = lines.map((line, i) => {
+    if (!/^[ +]/.test(line) || (line.startsWith("+++ ") && lines[i - 1]?.startsWith("--- "))) return "\0";
+    return line;
+  }).join("\n");
+  return { diff, text };
+}
+
+/** @param {ReturnType<typeof evidenceSource>} source @param {string} quote */
+function matchesQuote({ text, diff }, quote) {
+  if (!quote.trim() || quote.includes("\0")) return false;
+  if ([...quote.replace(/\s/g, "")].length >= 12) return text.includes(quote);
+  const lines = quote.split("\n");
+  for (let start = text.indexOf(quote); start !== -1; start = text.indexOf(quote, start + 1)) {
+    const end = start + quote.length;
+    const atStart = !start || text[start - 1] === "\n";
+    const afterMarker = diff && (start === 1 || text[start - 2] === "\n");
+    const atEnd = end === text.length || text[end] === "\n" || text.startsWith("\r\n", end);
+    if (lines.some((line, i) => (i > 0 || atStart || afterMarker) && (i < lines.length - 1 || atEnd)
+      && (diff && (i > 0 || atStart) ? line.slice(1) : line).trim())) return true;
+  }
+  return false;
+}
+
+/** @param {Pick<import("./consensus-loop.js").RoundRecord,"plan"|"decisions">} previous @param {string} plan @param {boolean} changed */
+function checkRevision(previous, plan, changed) {
+  if (previous.plan === plan && !changed && previous.decisions.some(d => d.action === "accept")) {
+    throw new SignoffError("revision-unchanged", "An accepted blocker requires a change to the plan or reviewed material");
+  }
+}
+
 /** @param {ReviewResult[]} results @param {{path:string,text:string}[]} files */
 function checkEvidence(results, files) {
   if (!results.some(r => r.assumptions?.some(a => a.evidence.length))) return;
-  const snapshots = new Map(files.map(f => [f.path, collapse(f.text)]));
+  const snapshots = new Map(files.map(f => [f.path, evidenceSource(f)]));
   for (const r of results) {
     if (!r.assumptions) continue;
     r.assumptions = r.assumptions.map(a => ({ ...a, evidence: a.evidence.map(ref => {
-      const quote = collapse(ref.quote);
-      return { ...ref, matched: !!quote && snapshots.get(ref.path)?.includes(quote) === true };
+      const source = snapshots.get(ref.path);
+      return { ...ref, matched: !!source && matchesQuote(source, ref.quote) };
     }) }));
   }
 }
@@ -130,7 +166,14 @@ function checkEvidence(results, files) {
 function recordDelivery(state, reviews) {
   const rows = reviews.map(r => ({ source: r.source, identity: r.identity ?? null, round: state.round, walkerRoot: r.walkerRoot,
     files: (r.fileDelivery || []).map(f => ({ ...f })) }));
-  return { ...state, deliveries: [...(state.deliveries || []), ...rows] };
+  const mutated = new Set(state.workspaceMutated);
+  for (const review of reviews) {
+    const voice = review.source.replace(/^fresh:/, "");
+    if (review.workspaceMutated) mutated.add(voice);
+    if (mutated.has(voice)) review.disqualified = true;
+  }
+  return { ...state, workspaceMutated: [...mutated], deliveries: [...(state.deliveries || []), ...rows],
+    results: state.results?.map(r => mutated.has(r.source) ? { ...r, disqualified: true } : r) };
 }
 
 /** @typedef {Pick<ReviewResult,"source"|"fileDelivery"|"walkerRoot"|"errorKind"|"verdict"|"challenge"|"coverage"|"assumptions"> & ReturnType<typeof binding> & {identity:string|null, blockers:ReviewResult["criticalIssues"], error?:string, excerpt?:string, round:number, approved:boolean}} FreshPass */
@@ -169,10 +212,10 @@ function binding(state) {
   return { planVersion: state.planVersion ?? 1, materialHash: sha256(JSON.stringify(state.material ?? null)) };
 }
 
-/** @param {ReviewState & Pick<State,"freshPass">} state */
+/** @param {ReviewState & Pick<State,"freshPass"|"freshJoined"|"freshApproval">} state */
 function freshApproved(state) {
   const { planVersion, materialHash } = binding(state);
-  const pass = state.freshPass;
+  const pass = state.freshJoined ? state.freshApproval : state.freshPass;
   return pass?.approved && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
 }
 
@@ -242,13 +285,13 @@ function acknowledge(state, results, ledger, risks) {
         const risk = risks[pos];
         risks[pos] = { ...risk, blockerId: id };
         index = ledger.push({ id, source: risk.source, fromPeer: true, category: risk.category || "ambiguity",
-          description: risk.text, round: state.round, action: null }) - 1;
+          description: risk.text, round: state.round, raisedRound: state.round, action: null }) - 1;
       }
       const old = ledger[index];
       const prior = old.action ? [...(old.priorRulings || []), "R" + old.round + " " + disposition(old)] : old.priorRulings;
       const description = old.description + "\n" + r.source + " disagrees: " + reason;
       ledger[index] = { id, carried: old.carried, source: old.source, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
-        round: state.round, action: null, reopens: id, priorRulings: prior };
+        round: state.round, raisedRound: old.raisedRound ?? old.round, action: null, reopens: id, priorRulings: prior };
       r.criticalIssues.push({ id, category: old.category, impact: old.impact, description });
     }
     if (missing.size) r.missingSettlements = [...missing];
@@ -314,7 +357,7 @@ function adjudicate(state, decisions, rulings, prefix) {
     if (d.action === "blocker") {
       const id = prefix + ++n;
       const issue = { id, source: r.source, category: r.category || /** @type {const} */ ("ambiguity"), description: r.text };
-      ledger.push({ ...issue, round: state.round, fromPeer: true, action: null });
+      ledger.push({ ...issue, round: state.round, raisedRound: state.round, fromPeer: true, action: null });
       decisions.push({ ...issue, action: "accept", reason: d.reason, evidence: d.evidence });
       return { ...ruling, blockerId: id };
     }
@@ -384,7 +427,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -393,11 +436,12 @@ function reportFields(state, approved) {
   const notChecked = CHECKLIST.filter(key => !coverage.some(r => r.approving && r.coverage?.[key]?.status === "checked"));
   return {
     deliveries: state.deliveries || [],
+    workspaceMutated: state.workspaceMutated || [], workspaceScanCapped: state.workspaceScanCapped,
     securityFindings: [...(state.carriedLedger || []), ...(state.ledger || [])].filter(e => e.category === "security")
       .map(e => ({ id: e.id, source: e.source, text: e.description })),
     signerHardware: signerHardware(state),
     scopeSignature: state.scopeSignature, signedPaths: state.signedPaths, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
-    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
+    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass, freshApproval: state.freshApproval,
     lineageId: state.lineageId, lineageIds: state.lineageIds, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
@@ -456,7 +500,7 @@ function renderFraming({ frame, independentFrames }) {
 /** @param {ReturnType<typeof reportFields>} fields */
 function renderReport(fields) {
   const { frame, frameConfirmation, coverage, notChecked, acknowledgements, unacknowledged } = fields;
-  const pass = fields.freshPass;
+  const pass = fields.freshPass, approval = fields.freshApproval;
   const fresh = [
     "**Fresh pass**",
     fields.freshVoice ? fields.freshVoice + (fields.freshSameVendor ? " (same vendor)" : "") : "No voice available",
@@ -465,7 +509,8 @@ function renderReport(fields) {
     pass?.excerpt && pass.excerpt !== pass.error && pass.excerpt,
     pass && "Blockers: " + (pass.blockers.map(b => b.id + " " + b.description).join("\n") || "none"),
     pass?.challenge && "Challenge: " + pass.challenge,
-    pass?.approved && pass.verdict !== "APPROVE" && "Final verdict after review: APPROVE",
+    approval && `Joined approval in R${approval.round} (plan v${approval.planVersion}, ${approval.identity || "unknown"}): ${approval.verdict}`,
+    approval?.challenge && "Final challenge: " + approval.challenge,
   ].filter(Boolean).join("\n");
   const table = ["| Reviewer | Item | Status | Detail |", "|---|---|---|---|"];
   for (const r of coverage) {
@@ -483,6 +528,8 @@ function renderReport(fields) {
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
     renderFraming(fields),
     fresh,
+    fields.workspaceMutated.length && "**Workspace changed during review** — approvals excluded for " + fields.workspaceMutated.join(", "),
+    fields.workspaceScanCapped && "Workspace fingerprinting reached the 5,000-path limit.",
     "**Delivery**\n" + (fields.deliveries.map(d => {
       const count = d.files.filter(f => f.delivered).length;
       return `- R${d.round} ${d.source} — files delivered inline: ${count}/${d.files.length}` +
@@ -505,5 +552,5 @@ function renderReport(fields) {
   ].filter(Boolean).join("\n\n");
 }
 
-module.exports = { recordDelivery, freshApproved, selectFresh, reopen, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, renderSignatures, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
+module.exports = { recordDelivery, freshApproved, selectFresh, reopen, checkRevision, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, renderSignatures, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
   ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };

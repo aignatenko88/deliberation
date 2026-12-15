@@ -110,6 +110,7 @@ const STALL_FROM_ROUND = 3;
  * @property {import("./review-schema.js").Impact} [impact]
  * @property {string} id  `R<round>-<n>`; in a follow-up run the round part counts on from the ids in `carry`
  * @property {number} round
+ * @property {number} [raisedRound]
  * @property {string} source
  * @property {boolean} [carried]
  * @property {boolean} fromPeer  false for a point the arbiter added itself
@@ -130,6 +131,8 @@ const STALL_FROM_ROUND = 3;
  * @typedef {Object} ReviewResult
  * @property {import("./signoff.js").Delivery["files"]} [fileDelivery]
  * @property {"snapshot"} [walkerRoot]
+ * @property {boolean} [workspaceMutated]
+ * @property {boolean} [disqualified]
  * @property {string|null} [identity]
  * @property {boolean} [firstLook]
  * @property {import("./review-schema.js").Assumption[]} [assumptions]
@@ -178,6 +181,7 @@ const STALL_FROM_ROUND = 3;
 
 /**
  * @typedef {Object} RoundRecord
+ * @property {ReturnType<typeof peerCounts>} [peerCounts]
  * @property {number} round
  * @property {string} plan
  * @property {(string|null)} blindVerdict
@@ -190,11 +194,14 @@ const STALL_FROM_ROUND = 3;
 
 /**
  * @typedef {Object} LoopState
+ * @property {string[]} [workspaceMutated]
+ * @property {boolean} [workspaceScanCapped]
  * @property {string} [freshVoice]
  * @property {boolean} [freshSameVendor]
  * @property {boolean} [freshJoined]
  * @property {boolean} [extraRounds]
  * @property {import("./signoff.js").FreshPass} [freshPass]
+ * @property {import("./signoff.js").FreshPass} [freshApproval]
  * @property {FramePass[]} [independentFrames]
  * @property {string} [loopSessionId]
  * @property {string} [initialMaterialHash]
@@ -861,6 +868,7 @@ function addDecisionOpinions(state, owned) {
       const id = `R${idRound(state)}-${++n}`;
       ledger.push({
         id, round: state.round, source: r.source, fromPeer: true, category: ci.category, description, action: null,
+        ...(full ? { raisedRound: state.round } : {}),
         ...(full && ci.impact ? { impact: { ...ci.impact } } : {}),
         ...(condition ? { condition: true } : {}),
         ...(again && known.has(again[1]) ? { reopens: again[1] } : {}),
@@ -877,7 +885,7 @@ function addDecisionOpinions(state, owned) {
   if (state.status === "await_fresh") return finishFresh({ ...state, ledger, risks, notes, needs }, results[0]);
   if (full) {
     for (const issue of state.blindIssues || []) {
-      ledger.push({ ...issue, id: prefix + ++n, round: state.round, source: "host", fromPeer: false, action: null });
+      ledger.push({ ...issue, id: prefix + ++n, round: state.round, raisedRound: state.round, source: "host", fromPeer: false, action: null });
     }
   }
   const acknowledgements = full ? signoff.acknowledge(state, results, ledger, risks) : undefined;
@@ -927,18 +935,23 @@ function reviewExcerpt(raw) {
   return text.length <= 2 * edge ? text : text.slice(0, edge) + "\n...[cut]...\n" + text.slice(-edge);
 }
 
-/** @param {LoopState} state @param {ReviewResult} review @returns {LoopState} */
-function finishFresh(state, review) {
-  const error = review.isError || review.invalidReply
-    ? review.message || review.errorKind || "invalidReply" : undefined;
-  const clean = approved(review, true) && !review.criticalIssues.length && !review.needs?.length
-    && !review.riskNotes?.length && !review.residualRisks?.length;
-  const freshPass = { ...signoff.binding(state), source: review.source, round: state.round,
+/** @param {LoopState} state @param {ReviewResult} review @param {boolean} approved @param {string} [error] */
+function freshRecord(state, review, approved, error) {
+  return { ...signoff.binding(state), source: review.source, round: state.round,
     coverage: review.coverage, assumptions: review.assumptions,
     fileDelivery: review.fileDelivery, walkerRoot: review.walkerRoot, errorKind: review.errorKind,
     identity: review.identity ?? null, verdict: review.verdict,
-    blockers: review.criticalIssues, challenge: review.challenge, error, approved: clean,
+    blockers: review.criticalIssues, challenge: review.challenge, error, approved,
     ...(error ? { excerpt: reviewExcerpt(review.text) || error } : {}) };
+}
+
+/** @param {LoopState} state @param {ReviewResult} review @returns {LoopState} */
+function finishFresh(state, review) {
+  const error = review.disqualified ? "workspace-mutated" : review.isError || review.invalidReply
+    ? review.message || review.errorKind || "invalidReply" : undefined;
+  const clean = approved(review, true) && !review.criticalIssues.length && !review.needs?.length
+    && !review.riskNotes?.length && !review.residualRisks?.length;
+  const freshPass = freshRecord(state, review, clean, error);
   const next = { ...state, freshPass,
     unverified: signoff.unverifiedClaims(/** @type {Frame} */ (state.frame), [...(state.results || []), review]) };
   if (error) return { ...next, status: "unresolved", stopReason: "fresh-invalid", failures: [...(state.failures || []),
@@ -1036,8 +1049,7 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   if (state.mode === "signoff" && converged && state.freshVoice) {
     if (state.freshJoined && state.freshPass) {
       const joined = state.results?.find(r => r.source === state.freshVoice);
-      return signoff.limitLedger({ ...next, status: "converged", freshPass: { ...state.freshPass, ...signoff.binding(next),
-        fileDelivery: joined?.fileDelivery, walkerRoot: joined?.walkerRoot, round: next.round, approved: true } });
+      if (joined) return signoff.limitLedger({ ...next, status: "converged", freshApproval: freshRecord(next, joined, true) });
     }
     if (!signoff.freshApproved(state)) return signoff.limitLedger({ ...next, status: "await_fresh" });
   }
@@ -1053,6 +1065,7 @@ function submitDecisionAdjudication(state, verdict, decisions) {
  * @returns {ReviewResult["verdict"]}
  */
 function effectiveVerdict(r) {
+  if (r.disqualified && r.verdict === "APPROVE") return null;
   if (r.verdict === "APPROVE" && (r.criticalIssues || []).some((ci) => !ci.condition)) return "REQUEST_CHANGES";
   return r.verdict;
 }
@@ -1120,9 +1133,7 @@ function checkConvergence(state) {
 function submitRevision(state, revisedPlan, diffSummary, opts) {
   assertStatus(state, "await_revision", "submitRevision");
   if (state.mode === "signoff") {
-    if (state.currentPlan === revisedPlan && !opts?.materialChanged && state.decisions?.some(d => d.action === "accept")) {
-      throw new signoff.SignoffError("revision-unchanged", "An accepted blocker requires a change to the plan or reviewed material");
-    }
+    signoff.checkRevision({ plan: state.currentPlan, decisions: state.decisions || [] }, revisedPlan, !!opts?.materialChanged);
     // Git metadata alone can invalidate votes, but cannot count as fixing an accepted issue.
     const snapshotChanged = opts?.materialChanged || (state.dispatchMaterial &&
       signoff.binding({ material: state.dispatchMaterial }).materialHash !== signoff.binding(state).materialHash);
@@ -1153,6 +1164,7 @@ function submitRevision(state, revisedPlan, diffSummary, opts) {
   }
   /** @type {RoundRecord} */
   const record = {
+    ...(state.mode === "signoff" ? { peerCounts: peerCounts(state.ledger || [], state.round) } : {}),
     round: state.round,
     plan: state.currentPlan,
     blindVerdict: state.blindVerdict || null,
@@ -1217,6 +1229,19 @@ function blindVerdictOf(text) {
   return /** @type {any} */ (found[0].toUpperCase().replace(" ", "_"));
 }
 
+/** @param {LedgerEntry[]} ledger @param {number} round */
+function peerCounts(ledger, round) {
+  const peer = ledger.filter(e => e.fromPeer);
+  const raised = peer.filter(e => (e.raisedRound ?? e.round) === round);
+  return { raised: raised.length, blockers: raised.filter(e => !e.condition).length,
+    accepted: peer.filter(e => e.round === round && e.action === "accept").length };
+}
+
+/** @param {Partial<Pick<LoopState,"history"|"ledger">>} state @param {number} round */
+function roundCounts(state, round) {
+  return state.history?.find(h => h.round === round)?.peerCounts ?? peerCounts(state.ledger || [], round);
+}
+
 /**
  * @param {Pick<LoopState,"mode"|"status"|"round"|"history"|"frame"|"ledger"|"needs"|"reviewedRound"|"results"|"blindVerdict"|"strictFrom"|"demoted">} state
  * @returns {Evidence}
@@ -1236,7 +1261,7 @@ function evidenceOf(state) {
   const blind = [];
   for (let r = 1; r <= state.round; r++) {
     if (!blindText.has(r)) continue;
-    blind.push({ round: r, verdict: blindVerdictOf(blindText.get(r)), accepted: peer.filter((e) => e.round === r && e.action === "accept").length });
+    blind.push({ round: r, verdict: blindVerdictOf(blindText.get(r)), accepted: roundCounts(state, r).accepted });
   }
   return {
     rounds: state.round,
@@ -1246,7 +1271,7 @@ function evidenceOf(state) {
     }),
     withMaterial: approving.filter((r) => r.sawMaterial === true).length,
     materialUnknown: approving.filter((r) => typeof r.sawMaterial !== "boolean").length,
-    conditions: state.status === "converged" ? ledger.filter((e) => e.action === "condition").length : 0,
+    conditions: state.mode === "signoff" || state.status === "converged" ? ledger.filter((e) => e.action === "condition").length : 0,
     unmetNeeds: (state.needs || []).filter((x) => state.mode === "signoff" ? !x.how : x.round === last).length,
     blockers: {
       raised: peer.length,
@@ -1256,7 +1281,7 @@ function evidenceOf(state) {
       asCondition: peer.filter((e) => e.action === "condition").length,
       undecided: peer.filter((e) => !e.action).length,
     },
-    blockersPerRound: Array.from({ length: last }, (_, i) => peer.filter((e) => e.round === i + 1).length),
+    blockersPerRound: Array.from({ length: last }, (_, i) => roundCounts(state, i + 1).raised),
     ...(state.frame && Number.isInteger(state.strictFrom) ? { strict: { fromRound: /** @type {number} */ (state.strictFrom), demoted: (state.demoted || []).length } } : {}),
     blind,
   };
@@ -1306,7 +1331,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
@@ -1357,8 +1382,8 @@ function finalizeDecision(state) {
   const notes = state.notes || [];
   const converged = state.status === "converged";
   const last = state.reviewedRound || 0;
-  const conditions = converged ? ledger.filter((e) => e.round === last && e.action === "condition") : [];
   const full = state.mode === "signoff";
+  const conditions = ledger.filter(e => e.action === "condition" && (full || (converged && e.round === last)));
   const details = full ? { ...signoff.reportFields({ ...state, voiceStates: currentVoices(state) }, approved), ...qualify(state) } : undefined;
   const pending = new Set(details?.unacknowledged);
   const openBlockers = converged ? [] : ledger.filter(e => full
@@ -1443,7 +1468,7 @@ function finalizeDecision(state) {
 /**
  * Decision mode: peer blockers per reviewed round, and whether the loop has stalled: a late
  * round that brings no fewer new blockers than round 1 and raises none of the earlier ones again.
- * @param {Pick<LoopState,"ledger"|"reviewedRound">} state
+ * @param {Pick<LoopState,"ledger"|"reviewedRound"> & Partial<Pick<LoopState,"history">>} state
  * @returns {{blockersPerRound:number[], stalled:boolean}}
  */
 function progress(state) {
@@ -1451,7 +1476,7 @@ function progress(state) {
   const last = state.reviewedRound || 0;
   /** @type {number[]} */
   const blockersPerRound = [];
-  for (let r = 1; r <= last; r++) blockersPerRound.push(ledger.filter((e) => e.round === r && e.fromPeer && !e.condition).length);
+  for (let r = 1; r <= last; r++) blockersPerRound.push(roundCounts(state, r).blockers);
   const repeats = ledger.some((e) => e.round === last && e.reopens);
   const stalled = last >= STALL_FROM_ROUND && blockersPerRound[0] > 0 && blockersPerRound[last - 1] >= blockersPerRound[0] && !repeats;
   return { blockersPerRound, stalled };

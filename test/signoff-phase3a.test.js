@@ -29,7 +29,7 @@ const dissent = { verdict: "REQUEST_CHANGES", blockers: [issue] };
 const dismiss = id => ({ id, action: "dismiss", reason: "snapshot available", evidence: "checked app:1" });
 const reviseVote = { verdict: "REQUEST_CHANGES" };
 const frame = { decision: "Deploy?", bar: "No data loss", userRequest: "Review deployment", requiredChecks: ["restore test"] };
-const reference = { path: "app", quote: "snapshot available" };
+const reference = { path: "app", quote: "snapshot\n\t available" };
 const claim = { text: "Rollback works", critical: true, evidence: [reference] };
 const files = (...names) => names.map(path => ({ path }));
 
@@ -433,4 +433,29 @@ test("even an acknowledged deferral needs a new ruling on a follow-up", async ()
   const d = await follow.dispatch();
   assert.deepEqual(d.ledger.map(e => [e.id, e.action]), [["R1-1", null]]);
   assert.equal((await follow.rule()).error, "adjudication-incomplete");
+});
+
+test("only exact, substantial quotes or whole nonblank lines discharge claims", async () => {
+  fs.writeFileSync(path.join(cwd, "app"), "return\ntrue;\nrestore   backup now\n");
+  const quotes = ["return true;", "restore backup now", "e", "restore   back", "restore   backu", "true;", "return\ntrue;"];
+  const assumptions = quotes.map(quote => ({ ...claim, text: "claim " + quote, evidence: [{ path: "app", quote }] }));
+  const s = await start({ codex: [{ assumptions }] }, { files: files("app") });
+  const d = await s.dispatch();
+  assert.deepEqual(d.opinions[0].assumptions.map(a => a.evidence[0].matched), [false, false, false, false, true, true, true]);
+  const end = await s.rule();
+  assert.deepEqual(end.unverified.filter(u => u.text.startsWith("claim ")).map(u => u.text), assumptions.slice(0, 4).map(a => a.text));
+  assert.ok(end.missing.includes("unverified-claims"));
+});
+
+test("diff evidence excludes removed lines and headers without joining across gaps", async () => {
+  const diff = "diff --git a/app b/app\n--- a/app\n+++ b/app\n@@ -1,3 +1,3 @@\n beforeBackup()\n-backupDatabase();\n+save();\n afterBackup()\n";
+  for (const name of ["review.diff", "changes.patch"]) {
+    fs.writeFileSync(path.join(cwd, name), diff);
+    const quotes = ["backupDatabase();", "diff --git a/app b/app", "beforeBackup()\n+save();", "save();", "afterBackup()", "+save();\n afterBackup()"];
+    const assumptions = quotes.map(quote => ({ ...claim, text: quote, evidence: [{ path: name, quote }] }));
+    const s = await start({ codex: [{ assumptions }] }, { files: files(name) });
+    const d = await s.dispatch();
+    assert.deepEqual(d.opinions[0].assumptions.map(a => a.evidence[0].matched), [false, false, false, true, true, true]);
+    assert.ok(d.unverified.some(u => u.text === quotes[0]));
+  }
 });

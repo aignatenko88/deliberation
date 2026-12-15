@@ -101,7 +101,8 @@ snapshotting the dispatch, so a file edit after revision also invalidates old vo
 For sign-off, `core/review-data.js` fences review content and checks delivery
 hashes from the inline bridges and walker prompts. `core/orchestrate.js` uses
 `core/walker-snapshot.js` to prepare and remove each walker's temporary tree
-and check the original worktree for changes.
+from raw Git blobs and check the original worktree for changes. Sign-off keeps
+the affected voices in loop state and excludes their approvals for the run.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
 It reopens outstanding carried blockers under their original ids at init.
@@ -120,7 +121,8 @@ repeating the terminal transition. Reading a sign-off record through
 `core/sessions.js` marks it as restored for qualification.
 At agreement the loop can request a separate discovery review with `await_fresh`.
 The driver uses the pinned fresh provider without orientation or history. Fresh
-objections extend the panel and require renewed approvals. `core/lineage.js`
+objections extend the panel and require renewed approvals. Discovery and the
+joined reviewer's deciding reply keep separate plan and material bindings. `core/lineage.js`
 records each lineage visited by a run. It locks all those registries in sorted
 order to avoid deadlocks, merges attempts by session and writes the terminal
 result to every registry before releasing the locks. Imported findings reopen adjudication before finalization.

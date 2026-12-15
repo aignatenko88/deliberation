@@ -85,7 +85,7 @@ function reconcile(state, others) {
       imported.add(session);
       if (kind === "need") needs.push({ id: prefix + "n" + ++n, round, source, text });
       else if (kind === "risk" || kind === "residualRisk") risks.push({ id: prefix + "k" + ++k, round, source, text, kind });
-      else ledger.push({ id: prefix + ++b, round, source, description: text, fromPeer: true, category: category || "ambiguity", impact, action: null });
+      else ledger.push({ id: prefix + ++b, round, source, description: text, fromPeer: true, category: category || "ambiguity", impact, action: null, raisedRound: round });
     }
   }
   if (imported.size === (state.importedSessions?.length || 0)) {

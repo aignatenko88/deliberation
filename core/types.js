@@ -133,7 +133,7 @@
  *   changed the consulted workspace before it failed.
  */
 
-/** @typedef {(DelegationSuccess | DelegationError) & {walkerRoot?:"snapshot"}} DelegationResult */
+/** @typedef {(DelegationSuccess | DelegationError) & {walkerRoot?:"snapshot", workspaceScanCapped?:boolean}} DelegationResult */
 
 /**
  * @typedef {Object} ProviderCapabilities

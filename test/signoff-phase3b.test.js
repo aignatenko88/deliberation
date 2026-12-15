@@ -541,3 +541,69 @@ test("a revised Git head registers its new tree and imports that lineage", async
   assert.equal(prior.rows().at(-1).session, s.initial.sessionId);
   assert.equal(prior.rows().filter(r => r.session === s.initial.sessionId).length, 1);
 });
+
+test("dispatch refuses a reverted material-only fix and retries with the actual fix", async () => {
+  const s = await start({ codex: [dissent, agree("R1-1")], claude: [] }, { files: [{ path: "app" }] }, { maxRounds: 2 });
+  const first = await s.dispatch();
+  await s.rule([{ id: "R1-1", action: "accept" }]);
+  const write = text => fs.writeFileSync(path.join(cwd, "app"), text);
+  write("restore enabled");
+  assert.match((await s.revise("plan")).blindPrompt, /restore enabled/);
+  write("content");
+  assert.equal((await s.dispatch()).error, "revision-unchanged");
+  assert.equal(s.calls.codex.length, 2);
+  write("restore enabled");
+  const next = await s.step("dispatch_peers");
+  assert.notEqual(next.materialHash, first.materialHash);
+  assert.equal(s.calls.codex.at(-1).files[0].text, "restore enabled");
+  assert.equal((await s.rule()).status, "await_fresh");
+  assert.equal((await s.fresh()).status, "converged");
+});
+
+test("fresh discovery and joined approval keep separate evidence and earlier conditions", async () => {
+  const condition = { ...blocker("Back up before rollout"), condition: true };
+  const answer = { ...agree("R1-2"), challenge: "Revised plan reviewed" };
+  const discovery = { ...dissent, challenge: "No backup", assumptions: [{ text: "old claim", critical: true, evidence: [] }] };
+  const s = await start({ codex: [{ blockers: [condition] }, answer], claude: [discovery, answer] });
+  await s.dispatch();
+  assert.equal((await s.rule([{ id: "R1-1", action: "condition" }])).status, "await_fresh");
+  const opened = await s.fresh();
+  await s.rule([{ id: "R1-2", action: "accept" }]);
+  await s.revise();
+  await s.dispatch();
+  const end = await s.rule();
+  assert.equal(end.status, "converged");
+  assert.deepEqual(end.freshPass, opened.freshPass);
+  assert.equal(end.freshPass.approved, false);
+  assert.equal(end.freshPass.planVersion, 1);
+  assert.equal(end.freshApproval.approved, true);
+  assert.equal(end.freshApproval.verdict, "APPROVE");
+  assert.equal(end.freshApproval.round, 2);
+  assert.equal(end.freshApproval.planVersion, 2);
+  assert.equal(end.freshApproval.challenge, answer.challenge);
+  assert.deepEqual(end.freshApproval.assumptions, []);
+  assert.deepEqual(end.unverified, []);
+  assert.deepEqual(end.conditions.map(c => c.id), ["R1-1"]);
+  assert.equal(end.evidence.conditions, 1);
+  assert.match(end.progressLine, /with 1 condition/);
+  assert.match(end.finalReport, /No backup[\s\S]*Revised plan reviewed/);
+  assert.ok(!end.missing.includes("fresh-pass"));
+});
+
+test("reopened rulings preserve original blocker and blind acceptance counts", async () => {
+  const disagreement = { settled: [{ id: "R1-1", agree: false, reason: "still missing" }] };
+  const s = await start({ codex: [dissent, disagreement, agree("R1-1")], claude: [] }, {}, { maxRounds: 3 });
+  await s.dispatch();
+  await s.rule([{ id: "R1-1", action: "accept" }]);
+  await s.revise();
+  await s.dispatch();
+  assert.deepEqual((await s.rule([dismiss("R1-1")])).blockersPerRound, [1, 0]);
+  await s.revise();
+  await s.ready();
+  const end = await s.fresh();
+  assert.equal(end.status, "converged");
+  assert.deepEqual([end.ledger[0].raisedRound, end.ledger[0].round], [1, 2]);
+  assert.deepEqual(end.evidence.blockersPerRound, [1, 0, 0]);
+  assert.deepEqual(end.evidence.blind.map(b => b.accepted), [1, 0, 0]);
+  assert.equal(end.evidence.blockers.dismissed, 1);
+});

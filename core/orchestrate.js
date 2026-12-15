@@ -422,7 +422,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
     } finally {
       snapshot?.remove();
     }
-    if (snapshot) res = { ...res, walkerRoot: "snapshot", ...(snapshot.mutated() ? { workspaceMutated: true } : {}) };
+    if (snapshot) res = { ...res, walkerRoot: "snapshot", ...(snapshot.mutated() ? { workspaceMutated: true } : {}),
+      ...(snapshot.scanCapped ? { workspaceScanCapped: true } : {}) };
     res={...res,provenance:{...req.provenance,callId,attemptId:require('node:crypto').randomUUID()}};
     traceCallEnd(trace, callId, res);
     return res;
@@ -454,7 +455,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
         logProviderResult(logger, tool, r);
         const first = r;
         // A first attempt that changed the workspace taints the call, whatever the retry returns.
-        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) }, ...(first.workspaceMutated ? { workspaceMutated: true } : {}) };
+        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) }, ...(first.workspaceMutated ? { workspaceMutated: true } : {}),
+          ...(first.workspaceScanCapped ? { workspaceScanCapped: true } : {}) };
       }
     }
   }

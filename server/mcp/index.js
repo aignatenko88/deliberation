@@ -1356,10 +1356,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     } catch { /* no log to read: the estimate starts empty */ }
   }
 
-  /** @param {Provider[]} panel @param {number} maxRounds @param {unknown} [pricing] @param {boolean} [framePass] */
-  function estimateFor(panel, maxRounds, pricing, framePass) {
-    const voices = panel.map(p => ({ source: p.name, model: reportedModel(p), config: voiceConfig(p) }));
-    return runCost.estimateRun({ voices, samples: callSamples, pricing, maxRounds, framePass });
+  /** @param {Provider[]} panel @param {number} maxRounds @param {unknown} [pricing] @param {boolean} [framePass] @param {Provider} [fresh] */
+  function estimateFor(panel, maxRounds, pricing, framePass, fresh) {
+    const voice = (/** @type {Provider} */ p) => ({ source: p.name, model: reportedModel(p), config: voiceConfig(p) });
+    return runCost.estimateRun({ voices: panel.map(voice), fresh: fresh && voice(fresh), samples: callSamples, pricing, maxRounds, framePass });
   }
 
   /** @param {string} sid @param {any} state */
@@ -1407,7 +1407,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     if (state.mode !== "signoff") return { notice: ADVISORY_NOTICE, mode: "advisory" };
     const { finalReport, confidence, evidence, conditions, openBlockers, unmetNeeds, carry, ...details } = report;
     return {
-      ...details, material: state.material, snapshots: state.snapshots, ledger: state.ledger,
+      ...details, ...(conditions?.length ? { conditions } : {}), material: state.material, snapshots: state.snapshots, ledger: state.ledger,
       risks: state.risks || [], needs: state.needs, failures: state.failures || [], changedPaths: state.changedPaths,
     };
   }
@@ -1649,7 +1649,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           entered.state = updateScope(sid, { ...entered.state, startedAt, config: cfg });
         }
         seedSamples();
-        const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing, mode === "signoff"), budgetMs: wallBudgetMs(cfg) };
+        const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing, mode === "signoff", entered.state.freshProvider), budgetMs: wallBudgetMs(cfg) };
         const host = runCost.hostLabel(args.host);
         const estimateLines = runCost.formatEstimateLines(estimate, host);
         loopStore.put(sid, { ...entered.state, host, roundMs: estimate.roundMs, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt, journaled, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
@@ -1771,6 +1771,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             const snap = reviewMaterial.snapshot(cur.reviewRoot, cur.reviewFiles, cur.diff, discovery);
             if ("error" in snap) return snap;
             blindFiles = snap.files;
+            const previous = cur.history.at(-1);
+            if (!discovery && previous) signoff.checkRevision(previous, cur.currentPlan, reviewMaterial.changes(cur.dispatchMaterial, snap.material).length > 0);
             if (discovery && signoff.binding(cur).materialHash !== signoff.binding(snap).materialHash) {
               const changedPaths = reviewMaterial.changes(cur.dispatchMaterial, snap.material).map(c => c.path);
               return await terminateLoop(sid, { ...cur, changedPaths, material: snap.material,
@@ -1873,6 +1875,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const reviews = await askAll(selected, withPersona(peerReq, ex), { ...options, peerPrompts });
         const peerResults = reviews.map((r, i) => frameResults[i]?.workspaceMutated ? { ...r, workspaceMutated: true } : r);
         const calls = [...frameResults, ...peerResults];
+        if (full && calls.some(r => r.workspaceScanCapped)) dispatch.workspaceScanCapped = true;
         // A timer can fire a millisecond or two before its deadline: a fan-out cut by the deadline
         // has spent the rest of the budget, so the next dispatch does not start on a remainder of 1 ms.
         const endedAt = Date.now();
@@ -1904,7 +1907,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           jemit("state", { state: "fresh", round: cur.round, status: next.status, verdicts: results.map(journalVerdict) });
           const reply = await afterReview(next, { reviewFiles: next.material.files.map((/** @type {any} */ f) => f.path),
             fileBlind: !results[0].isError && !seen[0].sawFiles ? [cur.freshVoice] : [],
-            workspaceMutated: dirty ? [cur.freshVoice] : [] });
+            workspaceMutated: next.workspaceMutated, workspaceScanCapped: next.workspaceScanCapped });
           settled = true;
           return reply;
         }
@@ -1941,7 +1944,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           fileBlind: results.filter((r, i) => !r.isError && !seen[i].sawFiles).map((r) => r.source),
           // What this round reviewed, and every voice (errored or not) whose read-only run changed the workspace.
           reviewFiles: full ? next.material.files.map((/** @type {any} */ f) => f.path) : hasReview ? cur.reviewFiles : [],
-          workspaceMutated: results.filter((r) => /** @type {any} */ (r).workspaceMutated).map((r) => r.source),
+          workspaceMutated: full ? next.workspaceMutated : results.filter(r => r.workspaceMutated).map(r => r.source),
+          workspaceScanCapped: next.workspaceScanCapped,
           // Peers the breaker has removed. Reported so the panel can say so ONCE
           // instead of relisting them as ERRORED every round.
           ...(newlyDropped.length ? { droppedProviders: newlyDropped } : {}),

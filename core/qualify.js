@@ -27,7 +27,7 @@ function currentVoices(state) {
   const { planVersion, materialHash } = binding(state);
   return (state.voiceStates || []).map(v => {
     const a = v.lastApproval;
-    if (!a || a.planVersion !== planVersion || a.materialHash !== materialHash || a.round < (state.materialSince ?? 1)) {
+    if (state.workspaceMutated?.includes(v.source) || !a || a.planVersion !== planVersion || a.materialHash !== materialHash || a.round < (state.materialSince ?? 1)) {
       return { ...v, openObjection: true };
     }
     return v;
@@ -70,7 +70,7 @@ function dissentCleared(state) {
 function inlineDelivered(state) {
   const files = state.material?.files;
   const voters = currentVoices(state).filter(v => !v.openObjection);
-  if (!files || !voters.length || (state.round !== undefined && voters.some(v => v.lastApproval?.round !== state.round))) return false;
+  if (state.workspaceMutated?.length || !files || !voters.length || (state.round !== undefined && voters.some(v => v.lastApproval?.round !== state.round))) return false;
   const approvals = voters.map(v => ({ key: voiceKey(v), round: v.lastApproval?.round }));
   if (state.freshJoined && !voters.some(v => v.source === state.freshVoice)) return false;
   if ((state.freshVoice || state.freshPass) && !state.freshJoined) {
@@ -93,6 +93,7 @@ function qualify(state) {
   if (!material || material.files.some(f => !f.sha256) || state.changedPaths?.length || state.stopReason === "material-changed"
     || !dispatchMaterial || binding({ material: dispatchMaterial }).materialHash !== binding(state).materialHash) missing.push("material");
   if (state.droppedPaths?.length) missing.push("material-dropped");
+  if (state.workspaceMutated?.length) missing.push("workspace-mutated");
   if (!dissentCleared(state)) missing.push("dissent");
   if (ledger.some(e => e.condition || e.action === "condition")) missing.push("noConditions");
   if (ledger.some(e => !e.action || e.action === "defer") || risks.some(r => !r.action)) missing.push("noDeferrals");

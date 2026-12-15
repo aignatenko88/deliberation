@@ -849,6 +849,8 @@ Claude Fable 5.2 instead (5–10 minutes). It uses the host model if the request
 unavailable. A follow-up skips it if the earlier run already had one.
 
 After `init`, the command names the models and prints the estimated review time and cost.
+Sign-off includes framing and, when available, the fresh pass. The upper estimate
+allows two extra rounds if review reopens.
 Each round shows who is checking the plan, which problems need a decision and what
 Claude will fix. The time line separates review time from Claude's time and shows
 the estimated time left when available. The final report includes tokens per model.

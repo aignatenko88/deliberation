@@ -64,7 +64,7 @@ function gitDiff(cwd, diff) {
   const repoRoot = git(cwd, "rev-parse", "--show-toplevel").toString().trimEnd();
   const targetSha = commit(diff.target), head = commit(diff.head);
   const base = git(cwd, "merge-base", targetSha, head).toString().trim();
-  const bytes = git(cwd, "diff", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--");
+  const bytes = git(repoRoot, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--");
   const text = bytes.toString("utf8");
   if (bytes.includes(0) || !Buffer.from(text).equals(bytes)) throw new Error("Invalid diff text");
   return {

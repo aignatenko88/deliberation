@@ -165,7 +165,8 @@ facts, sources and as-of dates in `prompt`.
   relative to and inside `cwd`, at most 256 KiB each and 1 MiB total.
   Unreadable or invalid files fail before dispatch (`review-file-invalid`).
 - For sign-off with known Git refs, pass `diff: { target, head }` on init. The engine
-  generates a virtual `review.diff` from the merge base. Read it in the blind prompt.
+  generates a repository-wide `review.diff` from the merge base even when `cwd` is
+  a subdirectory. Read it in the blind prompt.
   The server caches reviewed bytes by SHA-256 even with session persistence off.
 - For advisory runs, split diffs or a repository gate requiring named files, write a diff
   once per head inside the repo, e.g.
@@ -173,7 +174,7 @@ facts, sources and as-of dates in `prompt`.
   Use gitignored `.review/`, never `.git/` (advisory Gemini cannot read it or run git).
   Never rewrite during dispatch. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
   and pass every part covering the whole diff. If it cannot fit, report and stop.
-- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory. In advisory runs Codex and `agy`-backed Gemini get paths to open.
+- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory built from committed blobs with reviewed files overlaid. Instruction files stay inline only. In advisory runs Codex and `agy`-backed Gemini get paths to open.
   File-blind reviewers (including API-key Gemini) depend on the prompt and attachments.
   Optional `orientation.enabled` context comes last and drops first under size limits.
 
@@ -190,7 +191,8 @@ If init ends unresolved, go straight to Final output.
 **Print every entry of `estimateLines` word for word, one per line, as your first text
 after every successful `init`. Do this before reading files or writing the blind verdict.**
 
-For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
+The sign-off estimate includes independent framing and, when available, the fresh
+pass and up to two extra rounds. For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
 the request, decision class, reviewed paths and other scope fields before running
 the command in their own terminal window. If a revision or dispatch returns a new
 `scope`, show the changed scope and repeat this signing step. Report any paths
@@ -257,6 +259,8 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 In sign-off, read each voice's `challenge`, `coverage`, `assumptions` and `frame`. A frame objection blocks.
 Blocker `impact` flags are for display only. Preserve the engine's `unverified` list
 of premises, critical assumptions without matching evidence and unmatched quotes.
+Only verbatim quotes of at least 12 non-whitespace characters or a whole nonblank
+line count. In diffs cite only context or additions.
 A nonempty list requires signed acceptance. A source with a changed `identity` cannot clear
 the previous voice's objection. Only distinct known approving identities count toward
 `consensus.qualifyQuorum` (config only, default 1). The same model counts once
@@ -281,7 +285,9 @@ when `structured: false`. Only advisory runs count text approvals and assign low
   and GPT can join next round after approval.
 - Print each nonempty list on its own line, `Did not see the files: <fileBlind[]>`
   and `Changed the workspace: <workspaceMutated[]>`. Any mutation prevents gate
-  certification. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
+  certification. In sign-off this list covers the whole run. Exclude those voices'
+  approvals even in later rounds. Report `workspaceScanCapped` when the engine reached
+  the 5,000-path fingerprint limit. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
   respondents without confirmed file coverage. See `fileNotes` for delivery gaps.
 
 **Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
@@ -392,6 +398,8 @@ Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
 `answers: [{ id, change }]`, one line per accepted blocker.
 - In sign-off, an accepted blocker requires changed plan text or material. Resolve open
   `needs[]` with `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
+  The engine checks the change again at dispatch. If `dispatch_peers` returns
+  `revision-unchanged`, restore the file fix and retry that dispatch.
   Unanswered needs block later rounds too. On a terminal reply go to Final output.
 - For new material (fix, new diff, cited file or requested attachment), write it to
   disk and send the **whole** `files` list. It replaces the list for future rounds.
@@ -415,7 +423,9 @@ first line when present. For sign-off include the Independent framing, Signature
 failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`
-by source. Synthesize findings. Keep conditions in the reviewer’s words.
+by source. Synthesize findings. Keep conditions from every round in the reviewer’s words.
+After reopening, distinguish discovery (`freshPass`) from the joined reviewer's
+`freshApproval`. Use `raisedRound` for when a blocker first appeared.
 
 For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. End with the exact required-checks

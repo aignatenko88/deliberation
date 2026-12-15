@@ -136,7 +136,8 @@ function receiptPayload(state, report) {
   if (!diff || state.status !== "converged" || report.signedOff !== true || report.missing?.length !== 0) return;
   const record = {
     ledger: [...(state.carriedLedger || []), ...(state.ledger || [])], risks: state.risks || [], needs: state.needs || [],
-    unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null, attempts: state.attempts || [],
+    unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null,
+    ...(state.freshApproval ? { freshApproval: state.freshApproval } : {}), attempts: state.attempts || [],
   };
   return { kind: "receipt", version: 1, repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
     frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, signerHardware: signerHardware(state), missing: [],
