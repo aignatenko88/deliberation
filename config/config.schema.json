@@ -836,7 +836,8 @@
               "security-analyst",
               "researcher",
               "debugger",
-              "writing-editor"
+              "writing-editor",
+              "signoff-reviewer"
             ]
           }
         },

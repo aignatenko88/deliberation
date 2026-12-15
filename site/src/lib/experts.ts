@@ -24,8 +24,8 @@ const WHEN: Record<string, string> = {
   debugger: 'When stuck',
   'writing-editor': 'Before publishing',
 }
-// The arbiter prompt drives the server-side loop; it is not an expert a user picks.
-const NOT_EXPERTS = new Set(['arbiter'])
+// Consensus personas have no standalone expert tools.
+const NOT_EXPERTS = new Set(['arbiter', 'signoff-reviewer'])
 
 /** `| **Name** | what | "a" / "b" |` rows of the README expert table, by name. */
 export function parseAsks(readme: string): Map<string, string[]> {

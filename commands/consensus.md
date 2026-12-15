@@ -27,10 +27,10 @@ $ARGUMENTS
 
 ## Setup (once)
 
-1. **Choose `expert`.** Default to `plan-reviewer`. Override only for a clear match.
+1. **Choose `expert`.** Use `signoff-reviewer` for sign-off and `plan-reviewer` for advisory by default.
    Use `architect` for architecture or design tradeoffs, `security-analyst` for threats or security,
    `code-reviewer` for a concrete diff and `writing-editor` for prose in the author's voice.
-   Pass the exact key (unknown keys silently lose the persona). The server supplies the
+   Pass the exact key (unknown sign-off keys fail init). The server supplies the
    peer persona. Skip prompt-file lookups and local fallbacks. Apply the same lens
    to your blind verdict and adjudication.
 
@@ -80,6 +80,14 @@ $ARGUMENTS
    - `bar` says in one or two sentences what blocks it and where other points get settled.
      Bound open-ended classes ("missing tests block only for new behavior") or make them notes.
    - `outOfScope` says what this run excludes. Omit when empty.
+
+   For sign-off, list `requiredChecks` as a nonempty array of checks to execute before
+   the step. Use `unknown: <why>` for gaps. Set `decisionClass` to `design`,
+   `infrastructure`, `security`, `data` or `other` (default).
+   For infrastructure, security and data, **before init** use one `AskUserQuestion`
+   showing decision, bar, out of scope and required checks. Ask the owner to confirm
+   that exact frame. Pass `frameConfirmed: true` only for explicit confirmation,
+   otherwise false. Ask again if the frame changes.
 
    Print the frame.
    ```
@@ -172,6 +180,7 @@ Call `consensus-step` with `action: "init"`, `mode` as above, `host: "Claude <yo
 `prompt` (the input with the additions above), `expert`, `cwd`, `decision`, `bar` and, as applicable,
 `outOfScope`, `voices`, `files`, `diff` and `carry`.
 
+For sign-off include `requiredChecks`, `decisionClass` and any `frameConfirmed`.
 If init ends unresolved, go straight to Final output.
 
 **Print every entry of `estimateLines` word for word, one per line, as your first text
@@ -216,7 +225,10 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
   call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
-In sign-off, any failed or invalid voice blocks agreement. A closing failure ends
+In sign-off, read each voice's `coverage` and `frame`. A frame objection blocks.
+Every voice must agree in `settled` to each accepted, dismissed or deferred blocker
+and noted risk on the final plan and material. Disagreement reopens the same id.
+Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
 `voice-failed`. A circuit breaker drop ends `voice-dropped`. An oversized ledger ends
 `ledger-too-large`. In advisory mode exclude `isError: true` from the vote. A voice with `invalidReply: true`
 responded and blocks agreement. Show its message. Add "(text)" after a voice's verdict
@@ -309,10 +321,11 @@ For open blockers give your position in `reason`, including the proposed fix for
 
 Call `submit_adjudication` with those `decisions` and `verdict` (`APPROVE`,
 `REQUEST_CHANGES` or `REJECT`). Approve only with zero accepted blockers.
-On `converged: true` or `status: "unresolved"` go to Final output.
+On `converged`, `reviewed` or `unresolved` go to Final output.
 
 ### `await_revision` → `submit_revision`
 
+When only acknowledgements are pending, resubmit the unchanged plan for review.
 Make the smallest change settling accepted blockers. Avoid unrelated additions.
 Say what you deliberately left unchanged. Print revised plans only for material changes.
 
@@ -338,6 +351,11 @@ failed or excluded voices, material hashes and Git references. Lead with the out
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`
 by source. Synthesize findings. Keep conditions in the reviewer’s words.
 
+For sign-off preserve `signedOff`, persona and hash, coverage, Not checked, acknowledgements
+and the host assertion and engine-verified labels. End with the exact required-checks
+line from `finalReport`. Unknown checks or gaps in approving coverage cap confidence at low.
+
+- **REVIEWED** means agreement without owner confirmation. Report `signedOff: false`.
 - **CONVERGED** means agreement.
 - **CONVERGED WITH CONDITIONS** holds only if every listed condition is met before
   its named step. Include every `conditions[]` entry with its ID, source and step.

@@ -8,7 +8,11 @@ const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { buildServer } = require("../server/mcp/index.js");
 
-const approve = { verdict: "APPROVE", notes: [], blockers: [], needs: [], residualRisks: [] };
+const coverage = Object.fromEntries(["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"]
+  .map(key => [key, { status: "checked", detail: "examined " + key }]));
+const approve = { verdict: "APPROVE", notes: [], blockers: [], needs: [], residualRisks: [],
+  coverage, settled: [], frame: { ok: true, reason: "checks sufficient" } };
+const settled = (...ids) => ({ ...approve, settled: ids.map(id => ({ id, agree: true, reason: "verified" })) });
 const blocker = (text, category = "correctness") => ({ text, category, condition: false });
 const dissent = (...blockers) => ({ ...approve, verdict: "REQUEST_CHANGES", blockers });
 const accept = id => ({ id, action: "accept" });
@@ -56,7 +60,8 @@ async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
       params: { name: "consensus-step", arguments: { action, sessionId, ...args } } });
     return JSON.parse(res.result.content[0].text);
   }
-  const initial = await step("init", { prompt: "original", mode: "signoff", ...init });
+  const initial = await step("init", { prompt: "original", mode: "signoff",
+    ...(!Object.hasOwn(init, "mode") ? { decision: "Proceed?", bar: "unsafe", requiredChecks: ["tests"] } : {}), ...init });
   sessionId = initial.sessionId;
   async function dispatch(blindVerdict = "VERDICT: APPROVE") {
     const b = await step("record_blind", { blindVerdict });
@@ -69,7 +74,7 @@ async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
 }
 
 test("blind shape, exact host and peer rulings, evidence and revision checks are retryable", async () => {
-  const peer = voice("codex", [dissent(blocker("first"), blocker("second"))]);
+  const peer = voice("codex", [dissent(blocker("first"), blocker("second")), settled("R1-1", "R1-2", "R1-3")]);
   const s = await start([peer]);
   for (const blindVerdict of ["", "garbage", "VERDICT: APPROVE\nVERDICT: REJECT", "VERDICT: APPROVE | REJECT",
     "VERDICT: APPROVE\n- [unknown] x", "VERDICT: APPROVE\n- missing tag", "VERDICT: APPROVE\n- [ops] "]) {
@@ -109,7 +114,7 @@ test("the entire ledger and more than forty suggestions survive later prompts an
   const reviewers = ["codex", "gemini", "grok"].map((name, i) => voice(name, [{
     ...approve, blockers: entries.slice(i * 20, i * 20 + 20).map(text => blocker(text)),
     notes: suggestions.slice(i * 20, i * 20 + 20),
-  }]));
+  }, settled(...entries.map((_, j) => "R1-" + (j + 1)))]));
   const s = await start(reviewers);
   const round = await s.dispatch();
   assert.equal(round.ledger.length, 40);
@@ -134,7 +139,7 @@ test("oversized ledger ends unresolved before a partial adjudication", async () 
 
 test("risk notes and residual risks each need a disposition and promotion forces a real change", async () => {
   const risk = "a".repeat(900), residual = "b".repeat(1000);
-  const peer = voice("codex", [{ ...approve, residualRisks: [residual], notes: [{ kind: "risk", text: risk }] }]);
+  const peer = voice("codex", [{ ...approve, residualRisks: [residual], notes: [{ kind: "risk", text: risk }] }, settled("R1-k1", "R1-1")]);
   const s = await start([peer]);
   const { risks } = await s.dispatch();
   assert.deepEqual(risks.map(r => r.text), [risk, residual]);
@@ -153,7 +158,7 @@ test("risk notes and residual risks each need a disposition and promotion forces
 
 test("stop rule demotions remain risks with ids even on a demoted approval", async () => {
   const text = "x".repeat(1000) + " last word";
-  const s = await start([voice("codex", [approve, dissent(blocker(text, "ops"))])]);
+  const s = await start([voice("codex", [approve, dissent(blocker(text, "ops")), settled("R2-k1")])]);
   await s.dispatch();
   await s.rule([], [], "REQUEST_CHANGES");
   await s.revise();
@@ -161,7 +166,10 @@ test("stop rule demotions remain risks with ids even on a demoted approval", asy
   assert.equal(d.opinions[0].demotedFrom, "REQUEST_CHANGES");
   assert.equal(d.risks[0].id, "R2-k1");
   assert.equal((await s.rule()).error, "adjudication-incomplete");
-  const end = await s.rule([], [noted("R2-k1")]);
+  assert.equal((await s.rule([], [noted("R2-k1")])).status, "await_revision");
+  await s.revise();
+  await s.dispatch();
+  const end = await s.rule();
   assert.equal(end.converged, true);
   assert.ok(end.finalReport.includes(text));
   assert.match(end.finalReport, /demoted from blocker by the stop rule/);
@@ -249,7 +257,7 @@ test("revision may change files alone and the next prompt compares successive di
   const cwd = workspace(t);
   const write = (name, value) => fs.writeFileSync(path.join(cwd, name), value);
   write("a", "before\n"); write("b", "old\n"); write("c", "new\n"); write("d", "small");
-  const peer = voice("codex", [dissent(blocker("problem"))]);
+  const peer = voice("codex", [dissent(blocker("problem")), settled("R1-1")]);
   const s = await start([peer], { cwd, files: ["a","b","d"].map(file) });
   await s.dispatch();
   await s.rule([accept("R1-1")]);

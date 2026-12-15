@@ -80,6 +80,8 @@ export interface Run {
   outcome: {
     verdict: string
     converged: boolean
+    status?: 'converged' | 'reviewed' | 'unresolved'
+    signedOff?: boolean
     rounds: number
     confidence?: string
     finalReportHeadline: string
@@ -226,8 +228,13 @@ export function tally(round: Round): string {
   return `${head}${lost ? `, ${lost} failed` : ''}`
 }
 
+export function outcomeWord(run: Run): 'converged' | 'reviewed' | 'unresolved' {
+  return run.outcome.status ?? (run.outcome.converged ? 'converged' : 'unresolved')
+}
+
 export function outcomeText(run: Run): string {
   const n = plural(run.rounds.length, 'round')
+  if (run.outcome.status === 'reviewed') return `reviewed without sign-off after ${n}`
   return run.outcome.converged ? `converged in ${n}` : `unresolved after ${n}`
 }
 
@@ -239,7 +246,7 @@ export function describe(run: Run) {
     expert: run.expert,
     panel: plural(run.panel.length, 'reviewer'),
     rounds: plural(run.rounds.length, 'round'),
-    outcome: run.outcome.converged ? 'converged' : 'unresolved',
+    outcome: outcomeWord(run),
     first: `round 1: ${tally(run.rounds[0])}`,
   }
 }
@@ -267,6 +274,7 @@ export interface Window {
   width: number
   px: number
   final: boolean
+  reviewed?: boolean
 }
 
 export interface Segment {
@@ -292,7 +300,7 @@ export function windows(run: Run): Window[] {
   return run.rounds.map((round, i) => {
     const share = total > 0 ? (round.roundMs || 0) / total : 1 / n
     const width = usable * (0.5 / n + 0.5 * share)
-    const w = { round, left, width, px: (width / 100) * NOMINAL_TRACK_PX, final: i === n - 1 }
+    const w = { round, left, width, px: (width / 100) * NOMINAL_TRACK_PX, final: i === n - 1, reviewed: run.outcome.status === 'reviewed' }
     left += width + GAP
     return w
   })
@@ -343,7 +351,7 @@ export function segments(run: Run, source: string, wins: Window[] = windows(run)
 /** Label of the trigger that closes a round window, sized to the window. */
 export function closing(w: Window): { text: string; long: string } {
   const r = w.round
-  const state = r.convergence.converged ? 'converged' : r.revision ? 'revise' : w.final ? 'unresolved' : 'next round'
+  const state = r.convergence.converged ? 'converged' : r.revision ? 'revise' : !w.final ? 'next round' : w.reviewed ? 'reviewed' : 'unresolved'
   const long = `adjudicate, ${state}`
   return { long, text: w.px >= 300 ? long : w.px >= 150 ? state : '' }
 }

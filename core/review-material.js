@@ -112,7 +112,7 @@ function changes(before, after) {
 function materialDiff(before, after) {
   const diffs = changes(before, after).map(({ path, from, to }) =>
     `${!from ? "Added" : !to ? "Removed" : "Changed"} ${path}\n${unifiedDiff(from ? readBlob(from) : null, to ? readBlob(to) : null, path)}`);
-  return "## Engine material diff\n" + (diffs.join("\n") || "(unchanged)");
+  return "## Engine material diff (engine-verified)\n" + (diffs.join("\n") || "(unchanged)");
 }
 
 module.exports = { snapshot, changes, materialDiff };

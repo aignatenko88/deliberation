@@ -9,7 +9,7 @@ const { PRICE_MAX } = require("../../core/run-cost.js");
 
 const EXPERT_KEYS = new Set([
   "architect", "plan-reviewer", "scope-analyst", "code-reviewer",
-  "security-analyst", "researcher", "debugger", "writing-editor",
+  "security-analyst", "researcher", "debugger", "writing-editor", "signoff-reviewer",
 ]);
 const RESERVED_ALIAS = "openrouter-default";
 const ALIAS_RE = /^[a-z0-9-]+$/;

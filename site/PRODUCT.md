@@ -92,9 +92,11 @@ advises and shows the dissent; the final call stays with a human.
 - Hosts: an agent plugin for Claude Code, Codex CLI, Cursor, Kiro, Gemini CLI, Antigravity
   and OpenCode; a standalone stdio MCP server for any other host. No host is the primary
   form.
-- Eight expert personas in `prompts/`. `/ask-all` returns independent answers side by side;
+- Eight standalone experts and a dedicated sign-off reviewer in `prompts/`. `/ask-all` returns independent answers side by side;
   `/consensus` runs the loop above with a round cap (default 5) and reports `unresolved` when
-  the cap is reached.
+  the cap is reached without agreement. Sign-off requires coverage and reviewer
+  acknowledgement of rulings. Infrastructure, security and data decisions end as
+  `reviewed` on agreement if the host did not report owner confirmation.
 - One OpenRouter key gives three models from three vendors. All three calls go through one
   router, so the site must not claim independent infrastructure.
 - The plugin and server send no telemetry, analytics, crash reporting or update check

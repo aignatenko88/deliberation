@@ -91,6 +91,25 @@ mismatch counts as a response and blocks agreement.
 The Claude command requests `mode: "signoff"` unless the user asks for a quick or exploratory run.
 The server-side `consensus` tool stays advisory. The following rules apply to sign-off.
 
+- Init requires nonblank `decision` and `bar`, plus `requiredChecks`, a nonempty
+  array of nonblank strings naming checks to execute before the step. Use
+  `unknown: <why>` for a gap. Missing or malformed fields return `frame-incomplete`.
+  Each field, including optional `outOfScope` and the newline-joined checks, is
+  limited to 2,000 characters. Longer inputs return `frame-too-long`.
+- `decisionClass` accepts `design`, `infrastructure`, `security`, `data` or `other`
+  (default). Show the owner the four frame fields before init for infrastructure,
+  security or data. `frameConfirmed` defaults to false. The host reports confirmation
+  and the engine records `frameConfirmation: {confirmed, frameHash}` using SHA-256
+  of UTF-8 `JSON.stringify([decision, bar, outOfScope, requiredChecks])`, with
+  absent exclusions represented by an empty string. For those three classes,
+  otherwise successful agreement without matching confirmation ends as `reviewed`,
+  `converged: false`, reason "frame not confirmed by the owner". Every sign-off
+  terminal reply has `signedOff`, true only for `converged`. The report labels
+  exclusions "not reviewed" and ends with the checks still required.
+- The default `expert` is `signoff-reviewer`. Unknown keys return `expert-unknown`.
+  The report and terminal fields give `persona`, `personaHash` (SHA-256 of the
+  exact bundled developer instructions), and the deciding reviewers' `coverage`.
+  The mandatory checklist goes in the review prompt for every persona.
 - Give `record_blind` one `VERDICT: APPROVE`, `VERDICT: REQUEST_CHANGES` or
   `VERDICT: REJECT` line followed only by `- [category] text` lines. An invalid list
   returns `blind-invalid`. Dispatch assigns host blockers ids after peer blockers.
@@ -103,7 +122,19 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   Reviewers see evidence as a host assertion. The engine checks its format only.
   An accepted blocker requires changed plan text or material on revision
   (`revision-unchanged`). Reviewers get unified plan and material diffs from the
-  engine. The prompt labels `diffSummary` as the author's claim.
+  engine. Reasons, evidence, answers and `diffSummary` carry the label
+  "host assertion". Hashes and generated diffs are "engine-verified".
+- From round two each voice receives its outstanding ids. Every accepted, dismissed
+  or deferred blocker, including host blockers, and every noted risk needs agreement
+  from every selected voice. A promoted risk uses its accepted blocker id.
+  Acknowledgements record the source, round, id, decision, reason, plan version
+  (starts at 1 and advances on text changes) and SHA-256 of the JSON-encoded material
+  snapshot at dispatch. Changes to either invalidate earlier votes. Disagreement
+  reopens the same id in the current round with the reviewer's reason. A new ruling
+  needs new votes even if the plan stays unchanged. Unknown ids are recorded as
+  ignored. Omitted ids appear in `opinions[].missingSettlements` and remain due. At closing, missing votes take precedence over
+  `voice-failed` and end the run unresolved with `stopReason: "unacknowledged"`
+  and an `unacknowledged` id list.
 - The full blocker ledger, including carry, goes to later reviewers and the report.
   More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
   The report also preserves all suggestions, risks and needs.
@@ -119,7 +150,8 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   In both modes the OpenAI-compatible bridge treats streamed and ordinary completions
   with `finish_reason: "length"` as `truncated` errors.
 - The [material snapshots](#files-under-review-consensus-step) bind the review to file
-  hashes. Plan text alone caps confidence at `low`.
+  hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
+  (no approving voice marked it checked) caps confidence at `low`.
 
 ### Shared loop and advisory defaults
 
@@ -128,7 +160,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 
 - **Frame.** `init` takes `decision`, `bar` (what blocks the decision) and `outOfScope`.
   They head every blind and peer prompt. The peer prompt says that the plan's author wrote
-  the frame and that the reviewer may block on the frame itself. Defaults: "Is this plan
+  the frame and that the reviewer may block on the frame itself. Advisory defaults: "Is this plan
   safe and complete enough to start its first step?" and a bar that blocks only on what
   makes the decision wrong or unsafe.
 - **Blockers and notes.** The free-text reply format keeps `VERDICT:` and the `- [category]` lines,
@@ -198,7 +230,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges
   only when every such line has a `condition` decision that names its id; a `condition`
   decision for anything else throws. Outcome `CONVERGED WITH CONDITIONS (n)`, confidence
-  `low`. A closing round that does not converge ends `unresolved` straight from
+  `low`. A closing round without agreement ends `unresolved` straight from
   `submit_adjudication` (`stopReason: "closing-round"`): there is no revision step, so the
   final plan is one the reviewer saw.
 - **Report.** `finalize` writes the frame, the plan, the conditions in the reviewer's
@@ -207,7 +239,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   "no reviewer saw this version".
 - **Confidence and evidence.** `finalize` returns `evidence` and derives `confidence`
   from it (`confidenceOf`); the round the loop settled in does not enter. `none`: the loop
-  did not converge. `low` applies if any approval came from free text, a condition of
+  ended unresolved. A `reviewed` result retains the review confidence. `low` applies if any approval came from free text, a condition of
   approval was kept, or a reviewer asked for
   material in the last reviewed round, or every approving voice is known not to have had
   the material. `high`: at least two approving voices had it. `medium`: everything else.
@@ -222,7 +254,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   blind}`, plus `strict: {fromRound, demoted}` in a framed run with the stop rule on. `approvals` counts the replies that count as APPROVE (in decision mode an
   APPROVE that lists a blocker the stop rule keeps does not) in the last round that got replies: a loop
   stopped after a revision takes them from the round before. `conditions` is the number of
-  conditions of approval, so it is 0 unless the loop converged. `unmetNeeds` counts the
+  conditions of approval, so it is 0 unless the loop reached agreement. `unmetNeeds` counts the
   `NEEDS:` lines of the last reviewed round, also those of a reply without a verdict.
   `blockers` counts the reviewers' blockers of this run by the arbiter's decision, without
   the arbiter's own points; the five outcomes add up to `raised`, and so do the counts per
@@ -378,6 +410,16 @@ provider setting. These requests use `type: "json_schema"` with a named schema a
 Sign-off selects version 2 on the same transports. It adds required `residualRisks`
 (up to 20 strings) and replaces each note with `{kind: "risk"|"suggestion", text}`.
 A note starting with BLOCKER, BLOCKING, CRITICAL, MUST FIX or REQUEST_CHANGES is invalid.
+Version 2 also requires these fields, with no extra keys.
+
+- `coverage` has exactly `correctness`, `security`, `dataLoss`, `rollback`, `failureModes`
+  and `operability`. Each value is `{status, detail}` with status `checked`,
+  `not-applicable` or `could-not-check`. Give what was examined or explain the gap.
+- `settled` is an array of `{id, agree: boolean, reason}` with unique ids.
+- `frame: {ok: boolean, reason}` judges the frame including check sufficiency.
+  False creates an ambiguity blocker even under the stop rule.
+
+Details, ids and reasons require nonblank text up to 2,000 characters.
 The item and text limits below apply at validation. Sign-off keeps the full valid text
 of notes, risks and needs. A text voice returns `invalidReply: true` in sign-off.
 
@@ -1576,7 +1618,7 @@ the reserved `openrouter-default`):
 |-------|------|---------|-------|
 | `provider` | string | required | Supported: `"openrouter"`, `"ollama"`, `"lmstudio"`, `"bedrock"`, `"codex"` |
 | `model` | string | required | Provider model slug (e.g. `openai/gpt-4.1`, `llama3.3:70b`; for `codex`, a model the Codex CLI lists) |
-| `experts` | array or absent | absent = all 8 | `[]` = none / explicit-only; array = subset of the 8 expert keys |
+| `experts` | array or absent | absent = all | `[]` = none / explicit-only, otherwise any of the eight expert tools or `signoff-reviewer` |
 | `askAll` | boolean | `true` | Include this record in `/ask-all` fan-out when eligible |
 | `consensus` | boolean | `false` | Include this record in `/consensus` voting |
 | `reasoningEffort` | string | from `defaults` | Per-record override for ask calls (maps to wire `reasoning_effort`). A `codex` record takes the Codex values and falls back to `providers.codex` |
@@ -2550,7 +2592,7 @@ written to disk unless `sessions.persist` is true. Implemented in `core/sessions
 Three paths write through one chokepoint (`persistRun`): the server-side `consensus`
 tool, `ask-all`, and `session-revisit` (child record). The host-driven `consensus-step`
 loop (the live `/consensus`) also persists ONE record on a terminal transition -
-converged or unresolved - via `persistConsensusStep`. It takes the loop entry with an
+converged, reviewed or unresolved - via `persistConsensusStep`. It takes the loop entry with an
 atomic `loopStore.take()` BEFORE the synchronous write, so a concurrent/retried terminal
 call finds nothing and cannot double-write (at-most-one, lock-free); the record's
 `question` is the ORIGINAL prompt stashed at `init`, not the final revision. On a write
@@ -2601,6 +2643,7 @@ surfaces.
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
+  status?, signedOff?, personaHash?, frameConfirmation?, // sign-off only
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
   reviewFiles?: { root, paths } }                       // consensus-step files under review (metadata; never re-attached)
 ```
@@ -2769,7 +2812,7 @@ debug log, whose `ALLOWED_KEYS` whitelist is unchanged and still excludes all co
 | `call_start` | `callId`, `provider`, `model`, `role` (`peer` \| `arbiter` \| `blind` \| `single`), `round`, `timeoutMs`, `reasoningEffort`, `promptChars`, `fileCount`, `orientationFiles`, `reviewFiles`, `fileBytes`, `grantedMs`, `hostCapMs`, `ceilingSource` (`own` \| `shared` \| `outer` \| `host`), `sharedBy[]`, `sharedLimitMs` | `request` |
 | `call_end` | `callId`, `provider`, `model`, `ms`, `usage`, `isError`, `errorKind`, `errorCode`, `verdict`, `criticalIssues[].category` | `response`, `message` (the error text of a failed call), `criticalIssues[].description` |
 | `arbiter` | `action` (`record_blind` \| `submit_adjudication` \| `submit_revision`), `round`, `verdict`, `decisions[]` (`{source, category, action}`, consensus-step adjudication only) | `text`, `decisions[].description`, `decisions[].reason` |
-| `run_end` | `status` (`converged` \| `unresolved` \| `done` \| `error`), `stopReason`, `rounds`, `droppedProviders[]` | `finalReport` |
+| `run_end` | `status` (`converged` \| `reviewed` \| `unresolved` \| `done` \| `error`), `stopReason`, `rounds`, `droppedProviders[]` | `finalReport` |
 
 Keys outside this whitelist are dropped at write. Content fields pass `scrubSecrets` and
 then `capText` (100 KB) before the write, the same privacy contract as `sessions`. The

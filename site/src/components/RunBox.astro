@@ -21,7 +21,7 @@ const wins = windows(run)
   <dl class="readout">
     <div><dt>Subject</dt><dd>{d.kind}</dd></div>
     <div><dt>Expert</dt><dd>{run.expert}</dd></div>
-    <div><dt>Status</dt><dd><b class={`mk${run.outcome.converged ? '' : ' open'}`}>{run.outcome.converged ? 'CONVERGED' : 'UNRESOLVED'}</b></dd></div>
+    <div><dt>Status</dt><dd><b class={`mk${run.outcome.converged ? '' : ' open'}`}>{d.outcome.toUpperCase()}</b></dd></div>
     <div><dt>Round</dt><dd>{run.rounds.length}/{run.limits.maxRounds}</dd></div>
     <div><dt>Panel</dt><dd>{d.panel}</dd></div>
     <div><dt>Recorded</dt><dd>{day(run)}</dd></div>

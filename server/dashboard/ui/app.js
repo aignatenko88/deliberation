@@ -10,7 +10,7 @@ import * as configView from "./views/config.js";
 import * as statsView from "./views/stats.js";
 import * as analyzerView from "./views/analyzer.js";
 
-const TERMINAL = new Set(["done", "converged", "unresolved", "error"]);
+const TERMINAL = new Set(["done", "converged", "reviewed", "unresolved", "error"]);
 
 /** A run nothing is known about yet. */
 export function emptyRun(runId) {

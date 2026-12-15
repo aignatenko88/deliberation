@@ -522,6 +522,26 @@ Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step
 default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
 stores [reviewed file bytes](PRIVACY.md) locally even when sessions are off.
 
+For example, start a review with the following `consensus-step` arguments.
+
+```json
+{
+  "action": "init", "mode": "signoff", "prompt": "Add a read replica before switching traffic.",
+  "decision": "Can we switch traffic?", "bar": "Block if replication lag can lose writes.",
+  "outOfScope": "Cost", "requiredChecks": ["Verify replication lag", "Rehearse failback"],
+  "decisionClass": "infrastructure", "frameConfirmed": false
+}
+```
+
+Show the owner the decision, bar, exclusions and checks first. Set `frameConfirmed` to
+true only for their explicit confirmation. Infrastructure, security and data decisions
+without it can end as `reviewed` with `signedOff: false`. Design and other decisions
+do not require confirmation. Use `unknown: <why>` for an unknown check. This limits
+confidence to low, as does any checklist item no approving voice checked.
+Sign-off defaults to `signoff-reviewer`. Include that key if you restrict a model's
+`experts` list and want it on the default panel. Each reviewer must acknowledge
+rulings on the final plan and material.
+
 For structured consensus reviews, use a Codex CLI whose `codex exec --help` lists
 `--output-schema`. The server checks once per process. If the flag is missing, `doctor`
 reports that Codex uses text. Restart the server after updating the CLI.

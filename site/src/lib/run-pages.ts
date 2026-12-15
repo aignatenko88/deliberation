@@ -1,12 +1,11 @@
 // Pure helpers for /sample-runs/ (the index) and /sample-runs/<id>/ (one page per run).
 // No Astro imports, so `npm test` checks them against every recorded run.
-import { type Run, short, subjectKind } from './run-model.ts'
+import { type Run, short, subjectKind, outcomeWord } from './run-model.ts'
 
 /** Route slug of a run's own page. Another page links to exactly this path. */
 export const runSlug = (run: Run): string => `sample-runs/${run.id}`
 
-/** One word for how the run ended. */
-export const outcomeWord = (run: Run): 'converged' | 'unresolved' => (run.outcome.converged ? 'converged' : 'unresolved')
+export { outcomeWord }
 
 /** Prompt text longer than this starts collapsed. */
 export const LONG_TEXT = 1200

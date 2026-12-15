@@ -5,7 +5,7 @@ import { h, put, fmtMs, fmtClock, fmtInt, fmtK, fmtTime, midId, verdictLabel, nu
 import { graphModel, renderGraph } from "../graph.js";
 import { deriveDebateTrajectory, deriveProviderLatency, renderDebateTrajectory, renderProviderLatency } from "../telemetry.js";
 
-const ENDED = new Set(["done", "converged", "unresolved", "error"]);
+const ENDED = new Set(["done", "converged", "reviewed", "unresolved", "error"]);
 
 const elapsedOf = (run, now) => {
   if (!run.startedAt) return null;

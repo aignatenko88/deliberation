@@ -397,7 +397,7 @@ function progressOf(state) {
   const active = pinned.filter(name => !dropped.includes(name));
   const panel = opinions.length && !stopReason ? opinions.map(o => o.name) : (active.length ? active : pinned).map(voiceLabel);
   // A blind verdict starts a round, but its fan-out still lies ahead.
-  const done = status === "converged" || status === "unresolved";
+  const done = status === "converged" || status === "reviewed" || status === "unresolved";
   const remaining = done ? 0 : (closing ? round : maxRounds) - spent.rounds;
   let leftMs = null;
   if (roundMs && remaining > 0) {
@@ -454,8 +454,10 @@ function stepText(p, reviewer) {
       const who = approved.length ? panelLabel(approved) : reviewer;
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
+    case "reviewed": return "Reviewed without sign-off. The owner has not confirmed the frame.";
     case "unresolved":
       switch (stopReason) {
+        case "unacknowledged": return "Stopped with unacknowledged rulings.";
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
         case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;
         case "no-providers": return "Stopped: no reviewer could answer.";
@@ -492,7 +494,7 @@ function formatProgressLines(progress) {
     const bar = "■".repeat(round) + "□".repeat(maxRounds - round);
     const prefix = `Round ${round} of ${maxRounds}${closing ? " (last round)" : ""} ${bar}  `;
     const lines = [prefix + sentence];
-    const done = step === "converged" || step === "unresolved";
+    const done = step === "converged" || step === "reviewed" || step === "unresolved";
     const times = [];
     if (reviewerMs || leftMs || hostMs) times.push(`${reviewer} ${duration(reviewerMs)}`);
     if (hostMs) times.push(`${host} ${duration(hostMs)}`);

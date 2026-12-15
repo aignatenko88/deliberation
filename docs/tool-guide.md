@@ -54,10 +54,20 @@ Fan-out and single-provider:
   `init` (returns a `sessionId` + blind prompt) -> `record_blind` (your pre-commit
   verdict) -> `dispatch_peers` (the server fans out to the panel) ->
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
-  needs a reason) -> `submit_revision` (your revised plan), looping until converged
-  or the round cap. State is held server-side by `sessionId` (ephemeral).
+  needs a reason) -> `submit_revision` (your revised plan), looping until a terminal status. State is held server-side by `sessionId` (ephemeral).
   Raw `init` defaults to `mode: "advisory"`. Its terminal notice reads “Advisory run: not a sign-off.”
-  For sign-off pass `mode: "signoff"` (the Claude command default). Every selected voice
+  For sign-off pass `mode: "signoff"` (the Claude command default), `decision`, `bar`
+  and `requiredChecks` (a nonempty array of checks to execute, or `unknown: <why>`).
+  Set `decisionClass` to `design`, `infrastructure`, `security`, `data` or `other` (default).
+  For infrastructure, security or data, show the owner the decision, bar, exclusions
+  and checks before init. Pass `frameConfirmed: true` only if they confirm. Otherwise
+  agreement ends as `reviewed` with `signedOff: false`. Check `signedOff` on every
+  sign-off result and preserve the final list of checks still required.
+  The default `expert` is `signoff-reviewer`. Unknown keys fail sign-off init.
+  Every persona reports `coverage` of correctness, security, data loss, rollback,
+  failure modes and operability. A negative `frame.ok` creates a blocker.
+  Unknown checks or items no approving reviewer checked cap confidence at low.
+  Every selected voice
   must return valid JSON in the deciding round. Record one `VERDICT: APPROVE`,
   `VERDICT: REQUEST_CHANGES` or `VERDICT: REJECT` line followed only by
   `- [category] text` blockers. Rule by id once on each current-round `ledger[]` entry
@@ -66,6 +76,10 @@ Fan-out and single-provider:
   Send `riskDecisions: [{id, action: "blocker"|"noted", reason, evidence?}]` for every
   `risks[]` item. Change the plan or files for accepted blockers and resolve open
   `needs[]` on revision via `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
+  Each voice must agree in `settled` to every accepted, dismissed or deferred
+  blocker and noted risk on the final plan and material. A disagreement reopens the
+  same id. When only acknowledgements are pending, resubmit the same plan.
+  Missing votes at closing end the run unresolved with `unacknowledged` ids.
   Optional `diff: {target, head}` generates a virtual `review.diff` from the merge base.
   Sign-off stores unredacted file snapshots in the local Deliberation cache and returns
   final hashes in `material`. Changes during review, a dropped voice or a ledger over
@@ -92,7 +106,7 @@ Fan-out and single-provider:
   budget and estimated review time left. The figures exclude your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question
   tied to the next action), with `bar` (what blocks it) and optionally `outOfScope`; the
-  reviewers see this frame in every round and may block on the frame itself. Without
+  reviewers see this frame in every round and may block on the frame itself. In advisory mode without
   `decision` the engine asks whether the plan is safe and complete enough to start its
   first step. Each reviewer separates blockers (`criticalIssues[]`, each with an `id` such
   as `R2-1`) from `notes[]`, which never block; an APPROVE that still lists a blocker
@@ -131,7 +145,7 @@ Fan-out and single-provider:
   The round at the cap is the CLOSING round (`closing: true` in the response that opens
   it): a reviewer may APPROVE with conditions (blockers with `condition: true`), no
   revision follows, and `submit_adjudication` ends the run as `converged` (with
-  `conditions[]` when the reviewer set any) or `unresolved` (with `openBlockers[]`). Give
+  `conditions[]` when the reviewer set any), `reviewed` or `unresolved` (with `openBlockers[]`). Give
   every condition the action `condition` with its `id`: a dismissed, deferred or undecided
   condition leaves the run unresolved. When `submit_adjudication` returns `stalled: true`,
   pass `closing: true` on `submit_revision` to make the next round the closing round.
@@ -244,7 +258,7 @@ tools to apply one persona to every delegate):
 
 Session tools (only useful when `sessions.persist` is enabled in config; they report
 "persistence disabled" otherwise). When on, `consensus`, the host-driven `consensus-step`
-loop (on a terminal converged/unresolved transition), and `ask-all` return a `sessionId`.
+loop (on a terminal converged/reviewed/unresolved transition), and `ask-all` return a `sessionId`.
 By default the record stores the question + verdict/issue summaries only; set
 `sessions.captureText: true` to also persist each provider's response body (secret-scrubbed
 plus a best-effort PII pass). The metrics-only debug log never stores body text either way:

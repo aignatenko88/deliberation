@@ -82,7 +82,7 @@ What each one holds:
   review, even with session persistence off. Later rounds send changes against the
   previous snapshot to reviewers, including removed text. Snapshots remain until you
   delete them. Clear the snapshots directory between runs. Advisory runs skip this store.
-- **Session store**: the question, the paths of attached files, sign-off hashes and Git refs, each provider's verdict,
+- **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag and sign-off outcome, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,

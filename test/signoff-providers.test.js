@@ -8,7 +8,10 @@ const { makeGeminiApiProvider } = require("../core/providers/gemini.js");
 const { makeOpenAICompatibleProvider } = require("../core/providers/openai-compatible.js");
 const { askOne } = require("../core/orchestrate.js");
 const bridge = require("../server/openrouter/index.js");
-const valid = { verdict: "APPROVE", notes: [], needs: [], residualRisks: [], blockers: [] };
+const coverage = Object.fromEntries(["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"]
+  .map(key => [key, { status: "checked", detail: "examined " + key }]));
+const valid = { verdict: "APPROVE", notes: [], needs: [], residualRisks: [], blockers: [],
+  coverage, settled: [], frame: { ok: true, reason: "checks sufficient" } };
 
 test("strict signoff schema rejects hidden blockers, malformed notes and missing fields", () => {
   const parse = patch => parseStructuredReview(JSON.stringify({ ...valid, ...patch }), "signoff");
