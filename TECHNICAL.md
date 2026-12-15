@@ -414,6 +414,19 @@ Payloads use canonical UTF-8 JSON and lowercase SHA-256 digests. The directory
 `~/.cache`) has mode 0700. The engine writes `scope.json`,
 `check-run-<digest>.json`, `check-evidence-<digest>.json`, `unverified-acceptance.json` when needed and any `receipt.json` with mode 0600.
 The user writes each signature beside the payload with an added `.sig` suffix.
+When a request changes at the same path, the engine moves its old signature
+to `.sig.<uuid>` so the new request appears unsigned.
+
+Sign-off updates `progress.json` atomically (0600) on each step reply and
+reviewer dispatch transition. It records `sessionId`, the first 200 characters
+of `decision`, `status`, `step`, `round`, `maxRounds`, `closing`, `reviewer`,
+ISO timestamps `stepStartedAt` and `updatedAt`, `progressLines` and, when
+known, `expectedMs` with `low` and `high`. Writes are best effort. Advisory
+runs skip this file. The owner-started [signing window](docs/dev/signing.md#signing-window)
+shows progress updated within two hours and warns after 1.5 times the high
+estimate. It keeps the last payload signed there per kind in
+`signoff/.watch-history.json` (0600). This includes request and evidence
+text. Any process running as the owner can change these local files.
 
 Only a signed-off run with an engine-built `diff` writes a local receipt and
 returns `receipt: {payloadPath, digest}`. It binds the pinned policy repository's `owner/name`

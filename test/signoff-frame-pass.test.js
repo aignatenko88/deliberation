@@ -2,6 +2,7 @@
 
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -218,6 +219,7 @@ test("advisory dispatch has only its ordinary review", async () => {
   assert.equal(peer.calls[0].framePass, undefined);
   assert.equal(round.independentFrames, undefined);
   assert.doesNotMatch((await s.finish()).finalReport, /Independent framing/);
+  assert.equal(fs.existsSync(path.join(cwd, "deliberation", "signoff")), false);
 });
 
 test("strict framing rejects missing, blank, oversize, repeated and extra fields", () => {
@@ -303,6 +305,75 @@ test("sign-off estimates cover fresh discovery and every round after an early re
   out = await s.step("dispatch_fresh");
   assert.equal(out.status, "converged");
   assert.equal(out.spent.costUsd, estimate.costUsd.high);
+});
+
+test("sign-off publishes private progress for each reply, framing, reviews and fresh discovery under the loop id", async () => {
+  let file;
+  const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const snapshots = [];
+  const peer = voice("codex", () => { snapshots.push(read()); });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], { cwd, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "app");
+  git("commit", "-qm", "policy");
+  git("remote", "add", "origin", "git@example.org:owner/project.git");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  const s = server([peer]);
+  const decision = "Release? ".repeat(30).trim();
+  const init = await s.init({ decision });
+  file = path.join(path.dirname(init.scope.payloadPath), "progress.json");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const start = read();
+  assert.equal(start.sessionId, init.sessionId);
+  assert.equal(start.decision, decision.slice(0, 200));
+  assert.equal(start.status, init.status);
+  assert.equal(start.maxRounds, init.maxRounds);
+  assert.equal(start.closing, init.closing);
+  assert.ok(Date.parse(start.updatedAt) >= Date.parse(start.stepStartedAt));
+  const blind = await s.step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+  assert.deepEqual(read().progressLines, blind.progressLines);
+  const round = await s.step("dispatch_peers");
+  assert.equal(read().step, round.status);
+  assert.deepEqual(read().progressLines, round.progressLines);
+  const end = await s.finish();
+  assert.deepEqual(snapshots.map(p => p.step), ["framing", "reviewing", "fresh"]);
+  assert.ok(snapshots.every(p => p.reviewer === "GPT" && p.round === 1));
+  assert.ok(snapshots[2].expectedMs.high >= snapshots[2].expectedMs.low);
+  assert.equal(read().status, "converged");
+  assert.deepEqual(read().progressLines, end.progressLines);
+  assert.equal(read().sessionId, init.sessionId);
+  assert.notEqual(end.sessionId, init.sessionId);
+  const started = read().stepStartedAt;
+  fs.unlinkSync(file);
+  await s.step("attest_check", { check: "HOST_CHECK", evidence: "completed" });
+  assert.equal(read().stepStartedAt, started);
+  assert.deepEqual(read().progressLines, end.progressLines);
+});
+
+test("progress write failures leave the review usable", async () => {
+  const s = server([voice("codex")]);
+  const init = await s.init();
+  const file = path.join(path.dirname(init.scope.payloadPath), "progress.json");
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  await s.dispatch();
+  assert.equal((await s.finish()).status, "converged");
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter(name => name.startsWith("progress.json.")), []);
+});
+
+test("progress names only the remaining reviewer as parallel calls settle", async () => {
+  let file;
+  const snapshots = [];
+  const slow = voice("gemini", async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    snapshots.push(JSON.parse(fs.readFileSync(file, "utf8")));
+  });
+  const s = server([voice("codex"), slow]);
+  const init = await s.init();
+  file = path.join(path.dirname(init.scope.payloadPath), "progress.json");
+  await s.dispatch();
+  assert.deepEqual(snapshots.map(p => [p.step, p.reviewer]), [["framing", "Gemini"], ["reviewing", "Gemini"]]);
 });
 
 test("R1-7: every final approver needs a matching round-one frame", async () => {

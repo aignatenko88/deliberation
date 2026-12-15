@@ -99,6 +99,8 @@ Fan-out and single-provider:
   inspect the payload and run the command in their own terminal. Hardware keys
   and passphrase-protected Ed25519 keys both qualify. Never sign for the user
   or ask for their passphrase.
+  Never start the signing window for the user. If they run `node scripts/attest.js watch`,
+  direct them there for scope, claim and check requests. Still print each command as a fallback.
   After they sign, call `confirm_scope` with the init `sessionId`, their enrolled
   `principal` and `signaturePath` set to `scope.payloadPath` plus `.sig`.
   After convergence, if `unverified-claims` is missing, show the list and repeat

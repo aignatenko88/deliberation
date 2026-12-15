@@ -514,7 +514,7 @@ function fanoutDeadline(providers,req,startedAt) {
  * MCP-notification sink - reports per-provider progress during the one call.
  * @param {Provider[]} providers
  * @param {DelegationRequest} req
- * @param {{peerPrompts?:string[], logger?:Logger, tool?:string, cache?:import("./result-cache.js").ResultCache, orientationFiles?:import("./types.js").FileRef[], startedAt?:number, trace?:Trace, blindFiles?:import("./review-files.js").ReviewBlock[]}} [opts]
+ * @param {{peerPrompts?:string[], onSettled?:(provider:Provider)=>void, logger?:Logger, tool?:string, cache?:import("./result-cache.js").ResultCache, orientationFiles?:import("./types.js").FileRef[], startedAt?:number, trace?:Trace, blindFiles?:import("./review-files.js").ReviewBlock[]}} [opts]
  * @returns {Promise<DelegationResult[]>}
  */
 async function askAll(providers, req, opts = {}) {
@@ -527,7 +527,8 @@ async function askAll(providers, req, opts = {}) {
     providers.map((p, i) => callProvider(p, { ...req, ...origin,
       ...(opts.peerPrompts ? { prompt: opts.peerPrompts[i], structuredPrompt: opts.peerPrompts[i] } : {}),
       deadlineAt:shared?deadline:req.deadlineAt,timeoutMs:shared?Math.max(1,deadline-Date.now()):req.timeoutMs,
-      provenance:{...req.provenance,configuredTimeoutMs:p.resolveSettings?.(req)?.timeoutMs,limitingReason:shared?'longest-peer / outer budget':'per-provider'}}, logger, tool, opts.cache, opts.orientationFiles, opts.startedAt, opts.trace, opts.blindFiles))
+      provenance:{...req.provenance,configuredTimeoutMs:p.resolveSettings?.(req)?.timeoutMs,limitingReason:shared?'longest-peer / outer budget':'per-provider'}}, logger, tool, opts.cache, opts.orientationFiles, opts.startedAt, opts.trace, opts.blindFiles)
+      .finally(() => opts.onSettled?.(p)))
   );
   return settled.map((s, i) =>
     s.status === "fulfilled"

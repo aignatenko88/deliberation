@@ -68,6 +68,29 @@ principal in the proposed file against the credential you just generated.
 **Merge this first pull request yourself** after the required reviews. The first
 key establishes trust. The tool refuses a missing, empty or comment-only base.
 
+## Signing window
+
+From a trusted checkout, start `node scripts/attest.js watch` in your own
+terminal. **Never let the host start it.** The host runs as your OS user and
+can write requests. Only trust prompts from the process you started. Check
+the request against your own inputs before answering `y`. Only `ssh-keygen`
+should ask for your passphrase.
+
+Every two seconds the window checks the sign-off cache for unsigned scopes,
+unverified claims and manual checks, newest first. It shows the fields and
+changes since your last signature of that kind. Enter declines until the
+payload changes or you restart. The window also shows recent runs, elapsed
+time, usual reviewer times when known and final progress. With `notify-send`
+you get alerts for new requests, slow steps and finished reviews.
+
+Use `--key <path>` to override `~/.deliberation-signing/deliberation_sk` and
+`--dir <path>` to override `$XDG_CACHE_HOME/deliberation/signoff` (default
+`~/.cache/deliberation/signoff`). Add `--popup` for a Zenity question. Check
+the full terminal summary if the preview is shortened. Missing Zenity falls
+back to the terminal. Without a terminal, use `--popup --askpass <path>`
+with a trusted GUI askpass helper. Give the host your enrolled principal
+after signing. Receipts and PR certification stay separate.
+
 ## Sign during a review
 
 Fetch the merged enrolment commit first. The committed
