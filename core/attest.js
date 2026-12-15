@@ -1,0 +1,194 @@
+"use strict";
+
+const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const fs = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+
+const NAMESPACE = "deliberation-signoff@v1";
+const SK_TYPES = ["sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"];
+const FIRST_KEY = "first key must be enrolled by a pull request the maintainer merges";
+
+/** @type {Record<string, string[]>} */
+const FIELDS = {
+  scope: ["decision", "bar", "requiredChecks", "premises", "materialHash", "lineageId"],
+  "unverified-acceptance": ["sessionId", "unverifiedDigest", "items"],
+  receipt: ["repo", "base", "head", "diffHash", "frameHash", "outcome", "signedOff", "missing", "conditions", "recordDigest", "lineageId"],
+  attestation: ["repo", "pr", "head", "receiptDigest"],
+  "signers-change": ["oldSignersDigest", "newSignersDigest"],
+};
+const ARRAYS = new Set(["requiredChecks", "premises", "items", "missing", "conditions"]);
+
+/** @param {string} text */
+const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+function plain(value) {
+  return typeof value === "object" && value !== null && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+/** @param {unknown} value @returns {string} */
+function encode(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + Array.from(value, encode).join(",") + "]";
+  if (!plain(value)) throw new TypeError("Expected plain JSON values");
+  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + encode(value[key])).join(",") + "}";
+}
+
+/** @param {unknown} input */
+function canonical(input) {
+  if (!plain(input)) throw new TypeError("Expected a plain payload object");
+  const payload = { ...input };
+  const { kind, version } = payload;
+  if (!Object.hasOwn(payload, "kind") || typeof kind !== "string" || !Object.hasOwn(FIELDS, kind)) throw new TypeError("Unknown payload kind");
+  if (!Object.hasOwn(payload, "version") || version !== 1) throw new TypeError("Expected payload version 1");
+  for (const field of FIELDS[kind]) {
+    const value = payload[field];
+    const valid = ARRAYS.has(field) ? Array.isArray(value)
+      : field === "signedOff" ? typeof value === "boolean"
+      : field === "pr" ? typeof value === "number" && Number.isSafeInteger(value) && value > 0
+      : typeof value === "string" && value.trim();
+    if (!valid || !Object.hasOwn(payload, field)) throw new TypeError(`Missing or invalid ${kind} field: ${field}`);
+  }
+  return encode(payload);
+}
+
+/** @param {unknown} payload */
+const digest = payload => sha256(canonical(payload));
+
+/** @param {string} text @param {boolean} software */
+function parseEntries(text, software) {
+  const entries = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    if (/^[ \t]*(?:#|$)/.test(line)) continue;
+    const prefix = `allowed_signers line ${index + 1}: `;
+    const match = /^[ \t]*([^\s]+)[ \t]+(.+)$/.exec(line);
+    if (!match || line.includes("\0")) throw new Error(prefix + "invalid entry");
+    const [, principal, rest] = match;
+    const options = [];
+    let fields = rest;
+    if (/^(?:no-touch-required|cert-authority|[\w-]+=)/i.test(rest)) {
+      const list = /^((?:[^" \t]|"[^"]*")+)[ \t]+(.+)$/.exec(rest);
+      if (!list) throw new Error(prefix + "invalid options");
+      fields = list[2];
+      for (const option of list[1].match(/(?:[^",]|"[^"]*")+/g) || []) {
+        if (/^no-touch-required(?:=|$)/i.test(option)) throw new Error(prefix + "no-touch-required is forbidden");
+        if (/^cert-authority(?:=|$)/i.test(option)) throw new Error(prefix + "cert-authority is forbidden");
+        options.push(option);
+      }
+    }
+    const [keyType, key] = fields.split(/[ \t]+/, 2);
+    if (!SK_TYPES.includes(keyType) && !(software && keyType === "ssh-ed25519")) {
+      throw new Error(prefix + "unsupported key type " + keyType);
+    }
+    if (!key || !/^[A-Za-z0-9+/]+={0,2}$/.test(key)) throw new Error(prefix + "invalid public key");
+    entries.push({ principal, keyType, key, options });
+  }
+  return entries;
+}
+
+/** @param {string} text */
+function parseAllowedSigners(text) {
+  return parseEntries(text, false);
+}
+
+/** @template T @param {(directory: string) => T} run */
+function withTempDir(run) {
+  const directory = fs.mkdtempSync(join(tmpdir(), "deliberation-attest-"));
+  try {
+    return run(directory);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** @param {{payload:unknown, keyPath:string, sshKeygen?:string}} args */
+function sign({ payload, keyPath, sshKeygen = "ssh-keygen" }) {
+  return withTempDir(directory => {
+    const file = join(directory, "payload");
+    fs.writeFileSync(file, canonical(payload));
+    const result = spawnSync(sshKeygen, ["-Y", "sign", "-f", keyPath, "-n", NAMESPACE, file], { stdio: "inherit" });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error("ssh-keygen signing failed");
+    return fs.readFileSync(file + ".sig", "utf8");
+  });
+}
+
+// OpenSSH 9.6 verifies the signed FIDO flags but does not require user presence for -Y verify.
+/** @param {string} signature @param {boolean} software */
+function checkPresence(signature, software) {
+  const armor = /^-----BEGIN SSH SIGNATURE-----\r?\n([A-Za-z0-9+/=\r\n]+)-----END SSH SIGNATURE-----\r?\n?$/.exec(signature);
+  if (!armor) throw new Error("Invalid SSH signature armor");
+  let data = Buffer.from(armor[1], "base64").subarray(10); // SSHSIG magic and uint32 version
+  function readString() {
+    const end = 4 + data.readUInt32BE();
+    if (end > data.length) throw new Error("Truncated SSH signature");
+    const field = data.subarray(4, end);
+    data = data.subarray(end);
+    return field;
+  }
+  for (let i = 0; i < 4; i++) readString(); // public key, namespace, reserved, hash algorithm
+  data = readString();
+  const type = readString().toString("utf8");
+  if (software && type === "ssh-ed25519") return;
+  readString();
+  if (!SK_TYPES.includes(type) || data.length !== 5 || !(data[0] & 1)) {
+    throw new Error("Expected a security key signature with user presence");
+  }
+}
+
+/** @typedef {{principal:string, signature:string, sshKeygen?:string, allowSoftwareKeysForTest?:boolean}} Verification */
+/** @typedef {{ok:boolean, principal:string, keyFingerprint?:string, error?:string}} Result */
+/** @param {string} principal @param {unknown} error @returns {Result} */
+function failure(principal, error) {
+  return { ok: false, principal, error: error instanceof Error ? error.message : String(error) };
+}
+
+/** @param {Verification & {payload:unknown, allowedSignersText:string}} args @returns {Result} */
+function verify({ payload, signature, allowedSignersText, principal, sshKeygen = "ssh-keygen", allowSoftwareKeysForTest = false }) {
+  try {
+    const software = allowSoftwareKeysForTest === true;
+    if (!parseEntries(allowedSignersText, software).length) return failure(principal, "No allowed signers");
+    if (!principal.trim()) return failure(principal, "Missing principal");
+    const input = canonical(payload);
+    return withTempDir(directory => {
+      const signers = join(directory, "allowed_signers");
+      const sig = join(directory, "payload.sig");
+      fs.writeFileSync(signers, allowedSignersText);
+      fs.writeFileSync(sig, signature);
+      const file = join(directory, "payload");
+      fs.writeFileSync(file, input);
+      const stdin = fs.openSync(file, "r");
+      let result;
+      try {
+        result = spawnSync(sshKeygen, ["-Y", "verify", "-f", signers, "-I", principal, "-n", NAMESPACE, "-s", sig],
+          { stdio: [stdin, "pipe", "pipe"], encoding: "utf8" });
+      } finally {
+        fs.closeSync(stdin);
+      }
+      if (result.error) throw result.error;
+      if (result.status !== 0) return failure(principal, result.stderr.trim() || result.stdout.trim() || "ssh-keygen verification failed");
+      checkPresence(signature, software);
+      const keyFingerprint = result.stdout.trim().match(/SHA256:[A-Za-z0-9+/]+$/)?.[0];
+      return { ok: true, principal, keyFingerprint };
+    });
+  } catch (error) {
+    return failure(principal, error);
+  }
+}
+
+/** @param {Verification & {baseSignersText?:string | null, newSignersText:string}} args @returns {Result} */
+function verifySignersChange({ baseSignersText, newSignersText, signature, principal, sshKeygen, allowSoftwareKeysForTest }) {
+  try {
+    const software = allowSoftwareKeysForTest === true;
+    if (!baseSignersText || !parseEntries(baseSignersText, software).length) return failure(principal, FIRST_KEY);
+    parseEntries(newSignersText, software);
+    const payload = { kind: "signers-change", version: 1, oldSignersDigest: sha256(baseSignersText), newSignersDigest: sha256(newSignersText) };
+    return verify({ payload, signature, principal, allowedSignersText: baseSignersText, sshKeygen, allowSoftwareKeysForTest });
+  } catch (error) {
+    return failure(principal, error);
+  }
+}
+
+module.exports = { NAMESPACE, canonical, digest, parseAllowedSigners, sign, verify, verifySignersChange };
