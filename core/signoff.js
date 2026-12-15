@@ -9,8 +9,8 @@ const { CHECKLIST } = require("./review-schema.js");
 /** @typedef {import("./consensus-loop.js").LedgerEntry} Entry */
 /** @typedef {import("./consensus-loop.js").Decision} Decision */
 /** @typedef {{round:number, source:string, text:string}} Point */
-/** @typedef {{id:string, action:"blocker"|"noted", reason:string, evidence?:string}} RiskDecision */
-/** @typedef {Point & {id:string, kind:"risk"|"residualRisk", category?:Entry["category"], action?:RiskDecision["action"], reason?:string, evidence?:string, blockerId?:string}} Risk */
+/** @typedef {{id:string, action:"blocker"|"noted"|"duplicate", reason:string, evidence?:string, of?:string}} RiskDecision */
+/** @typedef {Point & {id:string, kind:"risk"|"residualRisk", category?:Entry["category"], action?:RiskDecision["action"], reason?:string, evidence?:string, blockerId?:string, of?:string}} Risk */
 /** @typedef {{id:string, how:"supplied"|"unnecessary", reason:string}} NeedAnswer */
 /** @typedef {Point & Partial<NeedAnswer>} Need */
 
@@ -282,8 +282,16 @@ function adjudicate(state, decisions, rulings, prefix) {
   const updated = risks.map(r => {
     const d = riskById.get(r.id);
     if (!d) return r;
-    if (!["noted", "blocker"].includes(d.action) || typeof d.reason !== "string" || !d.reason.trim()
+    if (!["noted", "blocker", "duplicate"].includes(d.action) || typeof d.reason !== "string" || !d.reason.trim()
       || (d.evidence !== undefined && typeof d.evidence !== "string")) throw new SignoffError("adjudication-incomplete", "Invalid risk decision for " + r.id, [r.id]);
+    if (d.action === "duplicate") {
+      const target = risks.find(t => t.id === d.of && t.id !== r.id);
+      const targetAction = target && (target.action || riskById.get(target.id)?.action);
+      if (!target || targetAction !== "noted" || target.blockerId) {
+        throw new SignoffError("adjudication-incomplete", "duplicate of " + r.id + " must name a noted risk in of", [r.id]);
+      }
+      return { ...r, action: d.action, of: target.id, reason: d.reason, evidence: d.evidence };
+    }
     const ruling = { ...r, action: d.action, reason: d.reason, evidence: d.evidence };
     if (d.action === "blocker") {
       const id = prefix + ++n;
@@ -351,7 +359,7 @@ function limitLedger(state) {
 /** @param {Pick<State,"risks"|"needs">} state */
 function concerns(state) {
   const risks = (state.risks || []).map(r => {
-    return [`- ${r.id} ${r.source} (${r.kind}): ${r.text} -> ${r.action || "open"}`, r.blockerId, r.reason && "host assertion: " + r.reason,
+    return [`- ${r.id} ${r.source} (${r.kind}): ${r.text} -> ${r.action ? r.action + (r.of ? " of " + r.of : "") : "open"}`, r.blockerId, r.reason && "host assertion: " + r.reason,
       r.evidence && "host assertion: " + r.evidence].filter(Boolean).join(" | ");
   });
   const needs = (state.needs || []).map(n => `- ${n.id} ${n.source}: ${n.text} -> ${n.how ? "host assertion: " + n.how + " | " + n.reason : "open"}`);

@@ -88,11 +88,21 @@ const SIGNOFF_REVIEW_SCHEMA = {
   },
 };
 
-/** @param {import("./types.js").DelegationRequest} req */
-function reviewResponseFormat(req) {
-  return req.reviewMode === "signoff"
+const SIZE_KEYS = new Set(["$id", "title", "maxLength", "minLength", "maxItems", "minItems"]);
+/** @param {any} schema @returns {any} */
+function withoutLimits(schema) {
+  if (Array.isArray(schema)) return schema.map(withoutLimits);
+  if (!schema || typeof schema !== "object") return schema;
+  return Object.fromEntries(Object.entries(schema).filter(([k]) => !SIZE_KEYS.has(k)).map(([k, v]) => [k, withoutLimits(v)]));
+}
+
+/** @param {import("./types.js").DelegationRequest} req @param {{lean?:boolean}} [opts] */
+function reviewResponseFormat(req, opts = {}) {
+  const format = req.reviewMode === "signoff"
     ? { type: "json_schema", json_schema: { name: "review_v2", strict: true, schema: SIGNOFF_REVIEW_SCHEMA } }
     : REVIEW_RESPONSE_FORMAT;
+  // Gemini rejects schemas whose length limits expand its decoder ("too many states"); parseStructuredReview still enforces them.
+  return opts.lean && req.reviewMode === "signoff" ? { ...format, json_schema: { ...format.json_schema, schema: withoutLimits(format.json_schema.schema) } } : format;
 }
 
 /** @typedef {{transport?:string, outputSchema?:boolean, configured?:boolean}} ReviewOptions */
