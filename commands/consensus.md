@@ -228,13 +228,10 @@ print every entry of `progressLines` word for word, one per line, even on termin
 Never rebuild either set of lines.
 
 Report any `consensus-step` `error` and stop the run. Recovery after `session-expired`
-(timeout or server restart) requires a new `init` in the same mode. For sign-off restart from the
-same checkout with the same arguments. If the expired run imported earlier findings, pass that
-`carry`. Otherwise repeat its `continue` choice. Never send both. `followUpOf` never offers an
-expired run, so list every unresolved finding from it in `prompt`. When the new `lineageId` equals
-the old one, findings the engine saved also reopen the review before it can end as converged.
-The one setup retry is for
-`voices-unavailable`. Report it, reselect from `available` by step 4 and retry `init` once.
+(timeout or server restart) requires a new `init` in the same mode with the latest plan and the
+latest `files` or `diff`. List every unresolved finding from the lost run in `prompt` and follow
+step 6. The one setup retry is for `voices-unavailable`. Report it, reselect from `available` by
+step 4 and retry `init` once.
 
 ## Round loop
 
