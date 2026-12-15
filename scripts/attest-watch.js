@@ -13,12 +13,13 @@ const titles = {
   scope: "Confirm the scope of a review",
   "unverified-acceptance": "Accept unverified claims",
   "check-evidence": "Attest a check",
-  "check-run": "Attest a check",
+  "check-run": "Allow the engine to run a check",
 };
 const labels = {
   decision: "Decision", bar: "Bar", outOfScope: "Out of scope", decisionClass: "Decision class",
   userRequest: "User's request", paths: "Reviewed paths", requiredChecks: "Required checks", premises: "Premises",
   items: "Items", check: "Check", evidence: "Evidence", materialHash: "Material hash",
+  planVersion: "Plan version", planHash: "Plan hash", policyCommit: "Policy commit", argv: "Command", tree: "Reviewed tree",
   lineageId: "Lineage", unverifiedDigest: "Claims digest",
 };
 

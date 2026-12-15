@@ -16,7 +16,7 @@ const sessionId = "abcdef123456789";
 const scope = { kind: "scope", version: 1, sessionId, userRequest: "Review the rollout", decision: "Release?",
   bar: "Safe", outOfScope: "Cost", decisionClass: "other", requiredChecks: ["manual"], paths: ["a", "b"],
   premises: ["Ready"], materialHash: "hash", lineageId: "lineage" };
-const check = { kind: "check-evidence", version: 1, sessionId, check: "manual", evidence: "passed", materialHash: "h", lineageId: "l" };
+const check = { kind: "check-evidence", version: 1, sessionId, check: "manual", evidence: "passed", planVersion: 1, planHash: "a".repeat(64), materialHash: "h", lineageId: "l" };
 const claims = { kind: "unverified-acceptance", version: 1, sessionId, unverifiedDigest: "d", items: ["claim"] };
 let dir, folder, input, output, log, history, cache;
 const put = (name, value, mode = 0o600) => {
