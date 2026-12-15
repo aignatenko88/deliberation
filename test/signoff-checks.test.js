@@ -706,6 +706,24 @@ test("R1-13: late evidence reconciles a newer attempt before issuing a receipt",
   assert.equal((await a.step("submit_adjudication", { verdict: "APPROVE" })).error, "adjudication-incomplete");
 });
 
+test("the late-findings reply warns that a file change or a commit ends the run", async () => {
+  enroll();
+  publish();
+  const s = await start();
+  await s.step("confirm_scope", sign(s.initial.scope));
+  await s.converge();
+  const other = await start();
+  await other.step("record_blind", { blindVerdict: "VERDICT: REQUEST_CHANGES\n- [ops] Missing rollback" });
+  await other.step("dispatch_peers");
+  const reply = await authorized(s.step);
+  assert.equal(reply.status, "await_adjudication");
+  assert.match(reply.note, /do not change the reviewed files or commit: either ends the run/);
+  git("commit", "-q", "--allow-empty", "-m", "unrelated");
+  const end = await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES",
+    decisions: [{ id: reply.ledger[0].id, action: "accept", reason: "real" }] });
+  assert.equal(end.stopReason, "material-changed");
+});
+
 test("R2-7: session-get binds sign-off to the revised plan and version", async () => {
   enroll();
   publish();

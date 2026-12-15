@@ -224,6 +224,33 @@ test("a new identity cannot clear its predecessor's objection or inherit its sto
   }
 });
 
+test("the report counts the known panel models that approve", async () => {
+  const one = { maxRounds: 1 }, two = { ...one, qualifyQuorum: 2 };
+  for (const [name, replies, consensus, approved, needed, decisions] of [
+    ["objection", { codex: [{ ...dissent, identity: "one" }] }, one, 0, 1, [dismiss("R1-1")]],
+    ["unnamed model", { codex: [{ identity: null }] }, one, 0, 1, []],
+    ["aliases", { codex: [{ identity: "one" }], gemini: [{ identity: "openai/one" }] }, two, 1, 2, []],
+    ["one of two", { codex: [{ ...dissent, identity: "one" }], gemini: [{ identity: "two" }] }, two, 1, 2, [dismiss("R1-1")]],
+  ]) {
+    process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
+    const s = await start(replies, {}, consensus);
+    await s.dispatch();
+    const end = await s.rule({ decisions });
+    const line = `- Known panel models that approve the final version: ${approved}. Needed: ${needed}. Next: Get enough known panel models`;
+    assert.ok(end.finalReport.includes(line), name + "\n" + end.finalReport);
+    assert.ok(fs.readFileSync(end.summaryPath, "utf8").includes(line), name);
+  }
+});
+
+test("sign-off replies that ask for rulings say not to change files or commit", async () => {
+  const warning = /do not change the reviewed files or commit: either ends the run/;
+  for (const [init, maxRounds, warns] of [[{}, 3, true], [{}, 1, true], [{ mode: "advisory" }, 3, false]]) {
+    process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
+    const s = await start({ codex: [dissent] }, { ...init, files: files("app") }, { maxRounds });
+    assert.equal(warning.test((await s.dispatch()).note), warns);
+  }
+});
+
 test("only approvals on current material contribute to independence", async () => {
   const s = await start({ codex: [{ identity: "first" }] }, { files: files("app") });
   await s.dispatch();

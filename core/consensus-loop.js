@@ -32,7 +32,7 @@ const { boundary, dataBlock, DATA_RULE } = require("./review-data.js");
 const { buildRecord, verifyRecord } = require("./verify-record.js");
 const { signatureVerifier, signerList } = require("./signing.js");
 const { explain, section } = require("./signoff-explain.js");
-const { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared } = require("./qualify.js");
+const { normalizeIdentity, voiceKey, modelCounts, qualify, recordVoices, currentVoices, dissentCleared } = require("./qualify.js");
 const { unifiedDiff } = require("./review-diff.js");
 const { VERDICTS, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, parseStructuredFrame } = require("./review-schema.js");
 const CATEGORIES = REVIEW_SCHEMA.properties.blockers.items.properties.category.enum;
@@ -1456,7 +1456,7 @@ function finalizeDecision(state) {
     const failures = state.failures || [];
     const status = state.status.toUpperCase();
     const remaining = details.checks.filter(c => c.status !== "passed" && c.status !== "attested").map(c => c.check);
-    const notSignedOff = explain(details.missing);
+    const notSignedOff = explain(details.missing, modelCounts(state));
     const qualification = details.signedOff ? "signed off" : "not signed off: " + details.missing.join(", ");
     const report = [
       "## Consensus result (signoff)",

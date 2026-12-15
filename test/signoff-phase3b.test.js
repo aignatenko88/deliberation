@@ -740,6 +740,20 @@ test("R1-11: a timeout before a known identity approves leaves no phantom dissen
   assert.ok(!end.missing.includes("dissent"));
 });
 
+test("replies around the fresh review say that a file change ends the run", async () => {
+  const warning = /do not change the reviewed files or commit: either ends the run/;
+  for (const stage of ["await_fresh", "await_adjudication"]) {
+    process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
+    const s = await start({ codex: [], claude: [dissent] }, { files: [{ path: "app" }], voices: ["codex"] }, { maxRounds: 3 });
+    const out = stage === "await_fresh" ? await s.ready() : (await s.ready(), await s.fresh());
+    assert.equal(out.status, stage);
+    assert.match(out.note, warning);
+    fs.appendFileSync(path.join(cwd, "app"), " changed");
+    const end = stage === "await_fresh" ? await s.fresh() : await s.rule([dismiss(out.ledger[0].id)]);
+    assert.equal(end.stopReason, "material-changed");
+  }
+});
+
 test("sign-off explains every qualification code in action order", () => {
   const { reasons, explain } = require("../core/signoff-explain.js");
   const source = ["qualify", "consensus-loop"].map(f => fs.readFileSync(require.resolve("../core/" + f + ".js"), "utf8")).join("\n");

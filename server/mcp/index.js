@@ -32,6 +32,8 @@ const runCost = require("../../core/run-cost.js");
 const { createJournal, NULL_JOURNAL, isSafeId } = require("../../core/journal.js");
 const { resolveSurface, isToolVisible, hiddenToolMessage } = require("../../core/surface.js");
 
+const KEEP_FILES = "Until then do not change the reviewed files or commit: either ends the run.";
+
 // MCP tool annotations. readOnlyHint reflects each tool's PRIMARY CONTRACT, not
 // whether some opt-in mode can ever write: ask-all/consensus stay read-only (their
 // job is advisory) even though they persist a session record when the opt-in
@@ -231,7 +233,7 @@ function consensusStepInputSchema() {
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope, accept_unverified, run_checks or attest_check." },
       principal: { type: "string", description: "Signoff only. The user's enrolled SSH principal." },
       sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
-      mode: { type: "string", enum: ["advisory", "signoff"], default: "advisory", description: "init only. Signoff requires structured approvals, complete rulings and stable snapshots." },
+      mode: { type: "string", enum: ["advisory", "signoff"], default: "advisory", description: "init only. Signoff requires structured approvals, complete rulings and stable snapshots. In advisory mode Codex and agy-backed Gemini can read the live project folder, including files Git ignores. Signoff gives them a snapshot." },
       diff: { type: "object", additionalProperties: false, required: ["target", "head"], properties: { target: { type: "string" }, head: { type: "string" } }, description: "Signoff init only. Generate review.diff from the merge base to head in cwd." },
       riskDecisions: { type: "array", description: "Signoff adjudication requires one ruling per risk. duplicate names a noted risk in of and needs acknowledgement from its raiser.", items: { type: "object", required: ["id", "action", "reason"], properties: { id: { type: "string" }, action: { enum: ["blocker", "noted", "duplicate"], type: "string" }, of: { type: "string" }, reason: { type: "string" }, evidence: { type: "string" } } } },
       needsAnswered: { type: "array", description: "Signoff revision may resolve open needs.", items: { type: "object", required: ["id", "how", "reason"], properties: { id: { type: "string" }, how: { type: "string", enum: ["supplied", "unnecessary"] }, reason: { type: "string" } } } },
@@ -1591,7 +1593,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       loopStore.put(sid, { ...next, terminalReply: undefined, savedId: reply.persisted ? reply.sessionId : undefined });
       return { sessionId: sid, status: next.status, round: next.round, maxRounds: next.maxRounds, closing: next.closing,
         attempts: next.attempts, ledger: next.ledger, risks: next.risks, needs: next.needs, ...report,
-        note: "Adjudicate the new findings before sign-off." };
+        note: "Adjudicate the new findings before sign-off. " + KEEP_FILES };
     }
     loopStore.put(sid, { ...next, terminalReply: reply });
     return reply;
@@ -1844,7 +1846,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const cur = loopStore.get(sid);
       const signingAction = action === "confirm_scope" || action === "accept_unverified";
       const checkAction = action === "run_checks" || action === "attest_check";
-      if (!cur || (cur.terminalReply && !checkAction && !(signingAction && cur.status === "converged"))) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init" };
+      if (!cur || (cur.terminalReply && !checkAction && !(signingAction && cur.status === "converged"))) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init in the same mode (init defaults to advisory)" };
       if (busyLoops.has(sid)) return { error: "dispatch-in-flight" };
       if(cur.provenance)runContext.enterWith({...cur.provenance,config:cur.config,signal:runContext.getStore()?.signal});
       /** Journal a step event, only for a loop journaled since init. @param {import("../../core/journal.js").JournalKind} kind @param {Record<string, unknown>} fields */
@@ -1877,8 +1879,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             attempts: next.attempts, freshVoice: next.freshVoice, freshSameVendor: next.freshSameVendor, freshPass: next.freshPass,
             ledger: next.ledger, risks: next.risks.filter((/** @type {any} */ r) => !r.action),
             needs: next.needs.filter((/** @type {any} */ n) => !n.how), ...signoff.binding(next), ...stepMetrics(next, !waiting),
-            note: waiting ? "Print progressLine and call dispatch_fresh with sessionId and cwd"
-              : "Adjudicate new blockers and risks without a ruling. Answer open needs on revision." };
+            note: waiting ? "Print progressLine and call dispatch_fresh with sessionId and cwd. " + KEEP_FILES
+              : "Adjudicate new blockers and risks without a ruling. Answer open needs on revision. " + KEEP_FILES };
         }
         if (next.status === "converged" || next.status === "unresolved") {
           const converged = next.status === "converged";
@@ -2161,9 +2163,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           // Running totals of the reviewer calls: time, tokens, and price where `pricing` has the model.
           ...(stopped ? await terminateLoop(sid, next, next.stopReason) : stepMetrics(next, true)),
           note: stopped ? "Stop rule reached. Report the open blockers. No adjudication follows." : next.closing
-            ? full ? "Closing round. Adjudicate every current blocker and risk. Check signedOff on the terminal reply."
+            ? full ? "Closing round. Adjudicate every current blocker and risk. " + KEEP_FILES + " Check signedOff on the terminal reply."
               : "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker the action 'condition' with its id, or the run does not converge"
-            : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)",
+            : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)"
+              + (full ? ". " + KEEP_FILES : ""),
         };
         } finally {
           // Any exit without a recorded round (an error return, a throw) releases the reservation,

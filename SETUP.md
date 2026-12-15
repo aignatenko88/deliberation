@@ -559,7 +559,9 @@ key protection without asking for a passphrase.
 
 The Claude command runs an advisory review by default. Ask for a sign-off by name, for
 example "sign off this plan", and choose reviewers that support structured JSON. Direct
-`consensus-step` calls also default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
+`consensus-step` calls also default to advisory. In an advisory run Codex and Gemini through `agy`
+can read your live project folder, including files Git ignores such as `.env`. A sign-off runs
+them in a temporary [snapshot](PRIVACY.md), which does not block access to other files. To request sign-off, pass `mode: "signoff"` on `init`. The server
 stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when sessions are off.
 Budget one extra call per initial reviewer on each sign-off run. After round 1,
 compare their independent decision lines with the host's question. The report
