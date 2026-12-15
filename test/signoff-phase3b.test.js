@@ -206,7 +206,7 @@ test("lineage normalizes decision and sorted paths and separates different mater
   const files = [{ path: "b" }, { path: "app" }];
   const first = await start(undefined, { files });
   const second = await start(undefined, { decision: "  DEPLOY\n now? ", files: files.slice().reverse() });
-  assert.equal(first.initial.lineageId, hash("deploy now?\napp\nb"));
+  assert.equal(first.initial.lineageId, hash(JSON.stringify([["root", fs.realpathSync.native(cwd)], "deploy now?", ["app", "b"]])));
   assert.equal(second.initial.lineageId, first.initial.lineageId);
   assert.notEqual((await start(undefined, { files: files.slice(1) })).initial.lineageId, first.initial.lineageId);
   assert.notEqual((await start(undefined, { files, decision: "Remove?" })).initial.lineageId, first.initial.lineageId);
@@ -244,7 +244,8 @@ test("reconciliation imports once per session, checks again and lists unfinished
   const first = await leaveOpen(text);
   const imported = await s.fresh();
   assert.equal(imported.status, "await_adjudication");
-  assert.equal(imported.ledger[0].source, "lineage:" + first);
+  assert.equal(imported.ledger[0].source, "codex");
+  assert.equal(imported.ledger[0].origin, first + "/R1-1");
   assert.equal(imported.ledger[0].description, text);
   assert.equal((await s.rule()).error, "adjudication-incomplete");
   assert.equal((await s.rule([dismiss("R1-1")])).status, "await_revision");
@@ -254,7 +255,8 @@ test("reconciliation imports once per session, checks again and lists unfinished
   await s.dispatch();
   const more = await s.rule();
   assert.equal(more.status, "await_adjudication");
-  assert.deepEqual(more.ledger.map(e => [e.id, e.source]), [["R1-1", "lineage:" + first], ["R2-1", "lineage:" + second]]);
+  assert.deepEqual(more.ledger.map(e => [e.id, e.source]), [["R1-1", "codex"], ["R2-1", "codex"]]);
+  assert.deepEqual(more.ledger.map(e => e.origin), [first + "/R1-1", second + "/R1-1"]);
   await s.rule([dismiss("R2-1")]);
   await s.revise("plan");
   await s.dispatch();
@@ -342,11 +344,13 @@ test("an imported finding that changes the plan requires another fresh approval"
   const original = await first.fresh();
   assert.equal(original.status, "converged");
   assert.equal(first.rows()[1].open[0].text, condition.text);
-  const next = await start({ codex: [{}, agree("R2-1")], claude: [] }, { carry: original.carry });
+  const carried = await start(undefined, { carry: original.carry });
+  assert.deepEqual(carried.initial.ledger.map(e => [e.id, e.action]), [["R1-1", null]]);
+  const next = await start({ codex: [{}, agree("R1-1")], claude: [] });
   await next.ready();
   const imported = await next.fresh();
-  assert.equal(imported.ledger[0].id, "R2-1");
-  await next.rule([{ id: "R2-1", action: "accept" }]);
+  assert.equal(imported.ledger[0].id, "R1-1");
+  await next.rule([{ id: "R1-1", action: "accept" }]);
   await next.revise();
   await next.ready();
   const end = await next.fresh();
@@ -437,7 +441,8 @@ test("lineage reopens a dismissal that its raiser never acknowledged", async () 
   const imported = await next.fresh();
   assert.equal(imported.status, "await_adjudication");
   assert.deepEqual(imported.ledger.map(e => [e.source, e.description, e.action]),
-    [["lineage:" + first.initial.sessionId, "Missing rollback", null]]);
+    [["gemini", "Missing rollback", null]]);
+  assert.equal(imported.ledger[0].origin, first.initial.sessionId + "/R1-1");
 });
 
 test("lineage preserves unacknowledged acceptances and noted risks on the final version", async () => {
@@ -606,4 +611,72 @@ test("reopened rulings preserve original blocker and blind acceptance counts", a
   assert.deepEqual(end.evidence.blockersPerRound, [1, 0, 0]);
   assert.deepEqual(end.evidence.blind.map(b => b.accepted), [1, 0, 0]);
   assert.equal(end.evidence.blockers.dismissed, 1);
+});
+
+test("R1-12: interrupted peer, adjudication and fresh replies survive a restart", async () => {
+  const a = await start({ codex: [{ ...dissent, needs: ["trace"], residualRisks: ["lag"] }] }, {}, { maxRounds: 2 });
+  await a.dispatch();
+  const b = await start();
+  await b.ready();
+  const first = await b.fresh();
+  assert.equal(first.status, "await_adjudication");
+  assert.equal(first.ledger[0].description, "Missing rollback");
+  assert.equal(first.needs[0].text, "trace");
+  assert.equal(first.risks[0].text, "lag");
+  await a.rule([dismiss("R1-1")], [{ id: "R1-k1", action: "blocker", reason: "too slow" }]);
+  const c = await start({ codex: [], claude: [dissent] });
+  await c.ready();
+  assert.equal((await c.fresh()).status, "await_adjudication");
+  const d = await start();
+  await d.ready();
+  const imported = await d.fresh();
+  assert.ok(imported.ledger.some(e => e.description === "lag"));
+  assert.ok(imported.ledger.some(e => e.source === "fresh:claude"));
+  assert.equal((await d.rule()).error, "adjudication-incomplete");
+});
+
+test("R1-14: unrelated roots never exchange findings automatically", async () => {
+  const a = await start({ codex: [dissent] });
+  await a.dispatch();
+  const prior = await a.rule([dismiss("R1-1")]);
+  const root = path.join(cwd, "other");
+  fs.mkdirSync(root);
+  const b = await start(undefined, { cwd: root });
+  assert.notEqual(b.initial.lineageId, a.initial.lineageId);
+  await b.ready();
+  const end = await b.step("dispatch_fresh");
+  assert.deepEqual(end.attempts, []);
+  assert.deepEqual(end.ledger, []);
+  const explicit = await start(undefined, { cwd: root, carry: prior.carry });
+  assert.equal(explicit.initial.ledger[0].description, "Missing rollback");
+});
+
+test("R1-14: equivalent SSH and HTTPS remotes share project identity", async () => {
+  git("init", "-q");
+  git("remote", "add", "origin", "git@EXAMPLE.org:owner/repo.git");
+  const a = await start();
+  const root = path.join(cwd, "clone");
+  fs.mkdirSync(root);
+  git("-C", root, "init", "-q");
+  git("-C", root, "remote", "add", "origin", "https://user:secret@example.org/owner/repo/");
+  assert.equal((await start(undefined, { cwd: root })).initial.lineageId, a.initial.lineageId);
+  git("-C", root, "remote", "set-url", "origin", "https://example.org/owner/another");
+  assert.notEqual((await start(undefined, { cwd: root })).initial.lineageId, a.initial.lineageId);
+});
+
+test("R1-12: a second finding from the same unfinished attempt still reopens review", async () => {
+  const a = await start({ codex: [dissent, { ...agree("R1-1"), ...dissent, blockers: [blocker("Missing timeout")] }] }, {}, { maxRounds: 3 });
+  await a.dispatch();
+  const b = await start({ codex: [{}, agree("R1-1")], claude: [] });
+  await b.ready();
+  assert.equal((await b.fresh()).status, "await_adjudication");
+  await b.rule([dismiss("R1-1")]);
+  await a.rule([dismiss("R1-1")]);
+  await a.revise("plan");
+  await a.dispatch();
+  await b.revise("plan");
+  await b.dispatch();
+  const more = await b.rule();
+  assert.equal(more.status, "await_adjudication");
+  assert.deepEqual(more.ledger.map(e => e.description), ["Missing rollback", "Missing timeout"]);
 });

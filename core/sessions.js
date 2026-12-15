@@ -93,6 +93,9 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {string} createdAt  ISO timestamp
  * @property {("consensus"|"ask-all")} tool
  * @property {string} question
+ * @property {string} [finalPlan]
+ * @property {string} [finalPlanHash]
+ * @property {number} [planVersion]
  * @property {(string|null)} [expert]
  * @property {string} [personaHash]
  * @property {{confirmed:boolean,frameHash:string}} [frameConfirmation]
@@ -102,7 +105,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {import("./qualify.js").CheckStatus[]} [checks]
  * @property {Omit<import("./qualify.js").VoiceState,"challenge">[]} [voiceStates]
  * @property {import("./consensus-loop.js").FramePass[]} [independentFrames]
- * @property {"converged"|"reviewed"|"stopped"|"unresolved"} [status]
+ * @property {"converged"|"reviewed"|"stopped"|"unresolved"|"await_adjudication"} [status]
  * @property {(SessionFileRef[]|null)} [files]
  * @property {SessionOpinion[]} opinions
  * @property {(string|null)} [blindVerdict]
@@ -278,6 +281,7 @@ function sanitizeRecord(record) {
   delete out.resumedFromDisk;
   if(record.provenance)out.provenance=require("./config-history.js").safeProvenance(record.provenance);
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
+  if (typeof record.finalPlan === "string") out.finalPlan = capText(scrubSecrets(record.finalPlan));
   if (record.checks) out.checks = record.checks.map(({ check, kind, status, detail }) => ({
     check: scrubSecrets(check), kind, status, detail: scrubSecrets(detail),
   }));

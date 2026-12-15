@@ -96,7 +96,9 @@ Fan-out and single-provider:
   `impact` flags are for display only. A changed model `identity` creates a new voice.
   Only distinct known identities count toward `consensus.qualifyQuorum` (config only, default 1).
   Sign-off init returns a `lineageId`. The local registry retains open findings for
-  this user and machine even with session persistence off. On `await_fresh`, print
+  this project even with session persistence off or after a restart. Evidence
+  updates can return `await_adjudication` if another attempt raised a finding.
+  Continue with the original loop id. On `await_fresh`, print
   the progress line and call `dispatch_fresh` with `sessionId` and `cwd`. The server
   sends the final plan, frame, request and material without prior reviews to
   `consensus.freshVoice` or automatically selects Claude, Gemini or Codex, preferring
@@ -167,7 +169,11 @@ Fan-out and single-provider:
   first verdict in a later round is not held to that rule, and its opinion carries
   `firstLook: true`: do not defer its blockers as late. For a follow-up, pass the
   terminal `carry` unchanged on `init`. Advisory accepts text. Sign-off requires an
-  authenticated local `carry:<id>` token. The new ids continue after earlier ids.
+  authenticated local `carry:<id>` token. Conditions, unresolved blockers, needs
+  and risks reopen with their original ids. Include their original providers
+  and model identities. Passing a token across projects explicitly shares these
+  findings. Reconcile legacy tokens with the original report and local lineage
+  before use. The new ids continue after earlier ids.
   Follow-ups apply the late blocker rule immediately without a first look, except
   when `followUpOnChangedMaterial` is true. Then round 1 collects all blockers.
   In both consensus loops, `opinions[].structured` indicates whether the reviewer was
@@ -304,11 +310,12 @@ tools to apply one persona to every delegate):
 Session tools (only useful when `sessions.persist` is enabled in config; they report
 "persistence disabled" otherwise). When on, `consensus`, the host-driven `consensus-step`
 loop (on a terminal converged/stopped/unresolved transition), and `ask-all` return a `sessionId`.
-By default the record stores the question + verdict/issue summaries only; set
+Records include the question, verdict, issue summaries and any sign-off plan. Set
 `sessions.captureText: true` to also persist each provider's response body (secret-scrubbed
 plus a best-effort PII pass). The metrics-only debug log never stores body text either way:
 
 - `session-get { sessionId }` - fetch a recorded run (opinions, verdict, annotations).
+  Sign-off includes `finalPlan`, `planVersion` and `finalPlanHash` alongside `question`.
 - `session-revisit { sessionId }` - re-run the recorded question with the current
   providers/config and save a linked child record. A `consensus` record replays its
   mode (the loop, or a synthesize pass). A `consensus-step` record keeps its files under

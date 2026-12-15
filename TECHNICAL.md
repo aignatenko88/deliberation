@@ -203,19 +203,28 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   rounds. A promoted or reopened risk appears once under its blocker id.
 - Every terminal reply returns `carry:<id>` in `carry`. Pass it unchanged at init.
   The local record in `$XDG_CACHE_HOME/deliberation/carry/<id>.json` binds the random
-  16-byte hex id, loop session, material hash, plan version, decision, entries and
-  last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
+  16-byte hex id, loop session, material hash, plan version, decision, entries, open needs,
+  outstanding risks, reviewer identities, format version and last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
   `$XDG_CONFIG_HOME/deliberation/carry.key` (0600). Defaults use `~/.cache` and
   `~/.config`. Free text, unknown ids and invalid records return `carry-invalid`.
   The record keeps the latest ruling per blocker id. At init, `carriedLedger`
-  shows the prior outcomes. Unruled and deferred entries and rulings without
-  final acknowledgement reopen in `ledger` with their original id and source,
-  `round: 1`, `carried: true` and `action: null`. Older records without an
-  acknowledgement marker also reopen. Rule on these ids even if the decision
-  changed. Include the original reviewer in the panel. A different panel cannot
-  settle a missing reviewer's objection. New ids continue after the highest
+  shows the prior outcomes. Conditions, unruled and deferred entries and rulings
+  without final acknowledgement reopen in `ledger` with their original id, source
+  and model identity, `round: 1`, `carried: true` and `action: null`. Resolve the
+  reopened `needs` and rule again on outstanding `risks`, including residual risks.
+  Include the original provider and model in the panel even if the decision changed.
+  The original reviewer must approve answers to transferred needs and acknowledge
+  its rulings. New ids continue after the highest
   earlier round. A different snapshot sets
   `followUpOnChangedMaterial: true` and round 1 collects all blockers.
+- An authenticated legacy token alone returns `carry-migration-required`. From
+  a source checkout, run `node scripts/migrate-carry.js terminal.json` with the
+  trusted original structured terminal reply, including its token. The script
+  checks the ledger against the authenticated record, matches the open findings
+  against the original local lineage, and recovers identities from delivery rows
+  for the raising rounds. Use the new token it prints. Missing or ambiguous
+  identities, previously carried entries or mismatched findings require separate
+  reconciliation. A Markdown summary alone cannot establish the original ledger.
 - The full blocker ledger, including carry, goes to later reviewers and the report.
   More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
   The report also preserves all suggestions, risks and needs.
@@ -443,17 +452,22 @@ without agreement leaves the fresh blockers open and ends `unresolved`.
 
 Sign-off `init` returns `lineageId`, a lowercase SHA-256 hex digest. For
 `diff: {target, head}` the input is the real repository root, merge-base commit
-and head tree id separated by newlines. Otherwise it is the trimmed, lowercased
-decision with whitespace runs collapsed to one space, a newline and the sorted
-material paths joined by newlines. Edits to file contents alone preserve a
-path-based lineage. Two plan-only reviews of the same decision can therefore
-share findings across projects.
+and head tree id separated by newlines. Otherwise the input is a JSON array of the project identity,
+the trimmed, lowercased decision with whitespace collapsed and the sorted path list.
+At init the server uses the normalized Git remote host, port and repository path
+(origin or the first remote), falling back to the real review root when it cannot
+identify a remote repository. It excludes credentials. Content edits preserve
+the lineage. Only explicit carry transfers findings between projects. Older
+unscoped path registries require explicit migration.
 
 The registry is local to this machine and its user. It uses
 `$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
 snapshot store's fallback under `~/.cache`. It operates even with sessions off.
 Init appends `{session, startedAt, materialHash}`. Revisions and dispatches
-register each new lineage once. The terminal reply lists all visited ids in
+register each new lineage once. Under the lineage locks the server atomically
+replaces `<session>.open.json` with outstanding findings before returning them.
+These checkpoints survive server restart and loop eviction. Terminal writes
+replace them with the corresponding log entry. The terminal reply lists all visited ids in
 `lineageIds` and the current one in `lineageId`. The first terminal transition
 appends `{session, endedAt, status, open}` to every registry. The session is
 the loop id. The open array keeps undecided, deferred and conditional blockers,
@@ -466,13 +480,16 @@ attempt count and other sessions' statuses. A start without an end appears as
 Before convergence the server acquires an exclusive `lock` in every visited
 lineage directory in sorted order. A missing registration returns `lineage-missing`.
 It retries each lock for up to 10 seconds and can remove a lock
-older than 60 seconds. It imports findings from every other completed attempt
-once per run, assigning new ids under `lineage:<session>`. A blocker already
-reopened from the same session by carry keeps its original id. Blockers need
+older than 60 seconds. It imports findings from completed and interrupted
+attempts, assigning local ids while preserving the original source, model identity
+and `origin` (loop id and original finding id). It checks individual findings so
+later additions from the same session can still reopen review. A finding already
+reopened by carry keeps its original id. Blockers need
 rulings, needs need answers and both kinds of risk need dispositions. Any import returns
 `await_adjudication` and reopens the loop within the same extended cap. A changed
-plan or material needs fresh approval again. Each proposed convergence repeats
-the check. The server records the terminal result before releasing the locks.
+plan or material needs fresh approval again. Each proposed convergence and
+each subsequent evidence update repeats the locked check before qualification.
+When evidence reopens adjudication, continue with the original loop id. The server records the terminal result before releasing the locks.
 Deleting the registry loses this history. Anyone with write access to the cache
 can change it.
 
@@ -3040,9 +3057,11 @@ tool, `ask-all`, and `session-revisit` (child record). The host-driven `consensu
 loop (the live `/consensus`) also persists ONE record on a terminal transition -
 converged, stopped or unresolved - via `persistConsensusStep`. It takes the loop entry with an
 atomic `loopStore.take()` BEFORE the synchronous write, so a concurrent/retried terminal
-call cannot repeat finalization. Signature actions on a converged live loop update
-the qualification in the same saved record without repeating review or lineage.
-The record keeps the original `init` prompt in `question` throughout revisions. On a write
+call cannot repeat finalization. Evidence updates recheck lineage and update the same saved record.
+The record keeps the original `init` prompt in `question` throughout revisions.
+Sign-off records also expose `finalPlan`, `planVersion` and `finalPlanHash` through
+`session-get`. The hash covers the full UTF-8 plan before secret scrubbing and
+the same 100 KiB cap applied to the question. On a write
 failure it emits a CONTENT-FREE `persist_failed` event to the debug log (fs errno or
 `"write_failed"`, plus the ephemeral loop id - never `err.message`) and returns
 `persisted:false` with no `sessionId`.
@@ -3058,7 +3077,7 @@ failure it emits a CONTENT-FREE `persist_failed` event to the debug log (fs errn
 | `persist` | boolean | `false` | Save each run and return a `sessionId`. Non-boolean degrades to `false` + warning. |
 | `maxRecords` | integer | `200` | Keep at most this many newest records. `-1` = unlimited (never trim by count). `0`/invalid -> default + warning. |
 | `maxAgeDays` | integer | `30` | Delete records older than this. `-1` = unlimited (never delete by age). `0`/invalid -> default + warning. |
-| `captureText` | boolean | `false` | Also store each provider's raw RESPONSE body (`opinion.text`). OFF (default) = summaries only (question + verdict/criticalIssues); the body is dropped at `persistRun` for every path. ON (and `persist` on) stores the body, secret-scrubbed (mandatory) then best-effort PII (email) stripped, then capped. Non-boolean degrades to `false` + warning. The metrics-only debug log NEVER receives body text either way. |
+| `captureText` | boolean | `false` | Also store each provider's raw RESPONSE body (`opinion.text`). With capture off (default), `persistRun` drops response bodies and keeps the question, verdicts, issue summaries and any sign-off plan. ON (and `persist` on) stores the body, secret-scrubbed (mandatory) then best-effort PII (email) stripped, then capped. Non-boolean degrades to `false` + warning. The metrics-only debug log NEVER receives body text either way. |
 
 Validation soft-degrades: a bad value never rejects the config, it falls back to the
 default and the reason rides the same `consensusWarnings` channel the bridge already
@@ -3090,6 +3109,7 @@ surfaces.
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
+  finalPlan?, planVersion?, finalPlanHash?,
   status?, signedOff?, missing?, checks?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
   independentFrames?: [{ source, identity, round: 1, frame } | { source, error }],
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
@@ -3110,15 +3130,15 @@ Slack `xox[baprs]-`, Stripe `[sr]k_(live|test)_`, and `Bearer` tokens), multi-li
 blocks (`[REDACTED_PRIVATE_KEY]`), compact serialized JWT tokens (`[REDACTED_JWT]`), and
 syntax-aware key-value secrets in JSON, YAML, .env, and Shell assignments (`api_key`,
 `secret_key`, `client_secret`, `access_token`, `auth_token`, `refresh_token`, `private_key`,
-`password`, `passwd` mapped to `[REDACTED]`) in the question, opinion/verdict text, each
-critical-issue description, `warnings`, annotation notes, and the file `path`/`dir` strings; the question and each opinion/verdict
+`password`, `passwd` mapped to `[REDACTED]`) in the question, final plan, opinion/verdict text, each
+critical-issue description, `warnings`, annotation notes, and the file `path`/`dir` strings; the question, final plan and each opinion/verdict
 are capped at ~100 KB, and an opinion `verdict` is whitelisted to the closed enum (anything
 else is coerced to `null`) so no free text rides the unscrubbed verdict field. Scrubbing is
 best-effort - user transcript text may still carry secrets in unrecognized shapes.
 
 Opinion RESPONSE bodies (`opinion.text`) are persisted ONLY under the opt-in
 `sessions.captureText` (default off); `persistRun` drops the field for every path when it
-is off, so the default record holds only the question + verdict/issue summaries. When on,
+is off. The sign-off plan remains in the record. When on,
 the body is secret-scrubbed (the mandatory primary control, always run) and then passed
 through a best-effort `stripPII` (email addresses only; RFC-bounded so it stays linear on
 long provider text) as defense-in-depth - NOT a guarantee, never the gate. `captureText` is

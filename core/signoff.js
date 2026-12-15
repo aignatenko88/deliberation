@@ -8,7 +8,7 @@ const { CHECKLIST } = require("./review-schema.js");
 /** @typedef {import("./consensus-loop.js").LoopState} State */
 /** @typedef {import("./consensus-loop.js").LedgerEntry} Entry */
 /** @typedef {import("./consensus-loop.js").Decision} Decision */
-/** @typedef {{round:number, source:string, text:string}} Point */
+/** @typedef {{round:number, source:string, identity?:string|null, origin?:string, text:string}} Point */
 /** @typedef {{id:string, action:"blocker"|"noted"|"duplicate", reason:string, evidence?:string, of?:string}} RiskDecision */
 /** @typedef {Point & {id:string, kind:"risk"|"residualRisk", category?:Entry["category"], action?:RiskDecision["action"], reason?:string, evidence?:string, blockerId?:string, of?:string}} Risk */
 /** @typedef {{id:string, how:"supplied"|"unnecessary", reason:string}} NeedAnswer */
@@ -45,7 +45,7 @@ const CHECKLIST_PROMPT = [
 /** @typedef {{userRequest?:unknown, decision?:unknown, bar?:unknown, outOfScope?:unknown, requiredChecks?:unknown, premises?:unknown, decisionClass?:unknown, frameConfirmed?:unknown}} FrameInput */
 /** @typedef {import("./consensus-loop.js").Frame} Frame */
 /** @typedef {import("./review-schema.js").Settlement & {source:string, identity:string|null, round:number, planVersion:number, materialHash:string, ignored?:boolean}} Acknowledgement */
-/** @typedef {Pick<State,"ledger"|"risks"|"acknowledgements"|"material"|"materialSince"|"planVersion"|"initialPeerNames"|"results">} ReviewState */
+/** @typedef {Pick<State,"ledger"|"needs"|"risks"|"acknowledgements"|"material"|"materialSince"|"planVersion"|"initialPeerNames"|"results">} ReviewState */
 
 /** @param {string} text */
 const sha256 = text => createHash("sha256").update(text).digest("hex");
@@ -225,7 +225,7 @@ function rulings(state, source) {
   const risks = (state.risks || []).filter(r => {
     if (r.blockerId) return false;
     if (r.action !== "duplicate") return r.action === "noted";
-    return !source || r.source === source || r.source === "fresh:" + source || r.source.startsWith("lineage:");
+    return !source || r.source === source || r.source === "fresh:" + source;
   });
   return new Map([...blockers, ...risks].map(e => [e.id, e.round]));
 }
@@ -245,9 +245,16 @@ function pending(state, source, identity = state.results?.find(r => r.source ===
 function unacknowledged(state) {
   const voices = state.initialPeerNames ?? (state.results || []).map(r => r.source);
   const due = new Set(voices.flatMap(source => pending(state, source)));
-  for (const e of state.ledger || []) {
-    if (!e.carried || !e.action || !e.fromPeer || e.source.startsWith("lineage:")) continue;
-    if (!voices.includes(e.source.replace(/^fresh:/, ""))) due.add(e.id);
+  for (const e of [...(state.ledger || []), ...(state.risks || [])]) {
+    if (!e.action || e.action === "condition" || e.source === "host" || ("blockerId" in e && e.blockerId)) continue;
+    const source = e.source.replace(/^fresh:/, "");
+    const voter = state.results?.find(r => r.source === source);
+    if (!voices.includes(source) || (e.identity ?? null) !== (voter?.identity ?? null)) due.add(e.id);
+  }
+  for (const n of state.needs || []) {
+    if (!n.how || !n.id || !n.origin) continue;
+    const voter = state.results?.find(r => r.source === n.source.replace(/^fresh:/, ""));
+    if (voter?.verdict !== "APPROVE" || (voter.identity ?? null) !== (n.identity ?? null)) due.add(n.id);
   }
   return [...due];
 }
@@ -284,13 +291,13 @@ function acknowledge(state, results, ledger, risks) {
         const pos = risks.findIndex(k => k.id === id);
         const risk = risks[pos];
         risks[pos] = { ...risk, blockerId: id };
-        index = ledger.push({ id, source: risk.source, fromPeer: true, category: risk.category || "ambiguity",
+        index = ledger.push({ id, source: risk.source, identity: risk.identity, origin: risk.origin, fromPeer: true, category: risk.category || "ambiguity",
           description: risk.text, round: state.round, raisedRound: state.round, action: null }) - 1;
       }
       const old = ledger[index];
       const prior = old.action ? [...(old.priorRulings || []), "R" + old.round + " " + disposition(old)] : old.priorRulings;
       const description = old.description + "\n" + r.source + " disagrees: " + reason;
-      ledger[index] = { id, carried: old.carried, source: old.source, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
+      ledger[index] = { id, carried: old.carried, source: old.source, identity: old.identity, origin: old.origin, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
         round: state.round, raisedRound: old.raisedRound ?? old.round, action: null, reopens: id, priorRulings: prior };
       r.criticalIssues.push({ id, category: old.category, impact: old.impact, description });
     }
@@ -357,7 +364,7 @@ function adjudicate(state, decisions, rulings, prefix) {
     if (d.action === "blocker") {
       const id = prefix + ++n;
       const issue = { id, source: r.source, category: r.category || /** @type {const} */ ("ambiguity"), description: r.text };
-      ledger.push({ ...issue, round: state.round, raisedRound: state.round, fromPeer: true, action: null });
+      ledger.push({ ...issue, identity: r.identity, origin: r.origin, round: state.round, raisedRound: state.round, fromPeer: true, action: null });
       decisions.push({ ...issue, action: "accept", reason: d.reason, evidence: d.evidence });
       return { ...ruling, blockerId: id };
     }

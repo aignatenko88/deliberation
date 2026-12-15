@@ -105,7 +105,7 @@ from raw Git blobs and check the original worktree for changes. Sign-off keeps
 the affected voices in loop state and excludes their approvals for the run.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
-It reopens outstanding carried blockers under their original ids at init.
+It reopens outstanding blockers, conditions, risks and needs with their original ids and reviewers at init.
 `core/checks.js` reads engine commands from the reviewed remote default
 branch and compares material snapshots around each execution.
 `core/signing.js` builds scope, check evidence, claim acceptance and receipt payloads.
@@ -118,14 +118,14 @@ certification chain and base signer checks in `scripts/certification.js`.
 The separate `consensus-cert` workflow runs the verifier from the base commit
 and calls the engine's `gitDiff` in `core/review-material.js` on fetched objects.
 Signing and check actions can use a converged sign-off loop until expiry.
-They update the report and saved qualification without
-repeating the terminal transition. Reading a sign-off record through
+They repeat locked reconciliation before updating qualification or issuing a
+receipt. New findings reopen adjudication on the same loop. Reading a sign-off record through
 `core/sessions.js` marks it as restored for qualification.
 At agreement the loop can request a separate discovery review with `await_fresh`.
 The driver uses the pinned fresh provider without orientation or history. Fresh
 objections extend the panel and require renewed approvals. Discovery and the
 joined reviewer's deciding reply keep separate plan and material bindings. `core/lineage.js`
-records each lineage visited by a run. It locks all those registries in sorted
+checkpoints open findings in each project-scoped lineage before returning them. It locks all those registries in sorted
 order to avoid deadlocks, merges attempts by session and writes the terminal
 result to every registry before releasing the locks. Imported findings reopen adjudication before finalization.
 Sign-off requires every selected voice in the deciding round and stops on a circuit drop.
@@ -135,8 +135,8 @@ The cap is `consensus.maxRounds` (config, default 5, clamped to 50; a per-call `
 The `consensus` tool AND the host-driven `consensus-step` loop persist a session record on a
 terminal transition - converged, stopped or unresolved (when `sessions.persist` is on, with the mode flag).
 `consensus-step` uses an atomic `loopStore.take()` before the write so a terminal transition writes
-at most one record, lock-free; the record's `question` is the ORIGINAL prompt, not the final
-revision. `session-revisit` replays the recorded mode (loop or synthesize), not a one-shot pass.
+at most one record. Sign-off keeps `finalPlan`, `planVersion` and `finalPlanHash`
+alongside the original `question`. `session-revisit` replays the recorded mode (loop or synthesize), not a one-shot pass.
 
 ## Orchestration Flow
 

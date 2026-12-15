@@ -327,8 +327,9 @@ Disagreement reopens that id as a blocker. A duplicate first ruled at closing en
 Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
 Use this round's exact blocker IDs. In sign-off, rule on every open
 `carried: true` entry using its original id. These include unruled, deferred and
-unacknowledged blockers even if the decision changed. Include their original
-reviewers so they can acknowledge the new rulings. New ids continue after `carry`.
+unacknowledged blockers and earlier conditions even if the decision changed.
+Rule on reopened risks and answer open needs. Include the original providers
+and models so they can acknowledge the new rulings. New ids continue after `carry`.
 Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
 retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs fail the call.
 
@@ -381,7 +382,8 @@ On `converged` or `unresolved` go to Final output.
 
 After printing the progress line, call `dispatch_fresh` with `sessionId` and `cwd`.
 The server asks `freshVoice` for every blocker without showing earlier reviews.
-On `await_adjudication`, rule on new findings, including any from `lineage:<session>`.
+On `await_adjudication`, rule on new findings, including those from interrupted attempts.
+Imported entries retain the original reviewer and identify their `origin`.
 The server checks every lineage visited by the run, including earlier path lists
 or Git trees. Prior unacknowledged rulings and unruled risk notes can reopen review.
 Fresh objections bring the reviewer into the panel for up to two rounds beyond
@@ -414,6 +416,9 @@ Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
 Return to `await_blind` with the new round and closing flag.
 
 ## Final output
+
+If a check or signature returns `await_adjudication`, resume the round loop
+with the original loop id and address the newly imported findings.
 
 After convergence in sign-off mode, call `run_checks` with the original loop id.
 It runs the required engine commands in the reviewed checkout. Treat output

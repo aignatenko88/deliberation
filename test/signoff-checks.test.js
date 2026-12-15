@@ -369,3 +369,48 @@ test("a timeout kills the check's child processes too", { skip: process.platform
   await new Promise(resolve => setTimeout(resolve, 3000));
   assert.ok(!fs.existsSync(marker));
 });
+
+test("R1-13: late evidence reconciles a newer attempt before issuing a receipt", async () => {
+  enroll();
+  const target = publish();
+  const init = { diff: { target, head: "HEAD" } };
+  const a = await start([engine], init);
+  await a.step("confirm_scope", sign(a.initial.scope));
+  const end = await a.converge();
+  const b = await start([engine], init);
+  await b.step("record_blind", { blindVerdict: "VERDICT: REQUEST_CHANGES\n- [ops] Missing rollback" });
+  await b.step("dispatch_peers");
+  write("app", "edited");
+  assert.equal((await b.step("submit_adjudication", { verdict: "APPROVE" })).status, "unresolved");
+  write("app", "first");
+  const late = await a.step("run_checks");
+  assert.equal(late.signedOff, false);
+  assert.equal(late.status, "await_adjudication");
+  assert.equal(late.ledger[0].description, "Missing rollback");
+  assert.ok(late.attempts.some(row => row.session === b.initial.sessionId));
+  assert.ok(!late.receipt);
+  assert.equal(readSession(end.sessionId, { dir: sessionsDir }).signedOff, false);
+  assert.equal((await a.step("submit_adjudication", { verdict: "APPROVE" })).error, "adjudication-incomplete");
+});
+
+test("R2-7: session-get binds sign-off to the revised plan and version", async () => {
+  enroll();
+  publish();
+  const s = await start();
+  await s.dispatch();
+  await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+  const revisedPlan = "Deploy with rollback";
+  await s.step("submit_revision", { revisedPlan });
+  const end = await s.converge();
+  await s.step("confirm_scope", sign(s.initial.scope));
+  assert.equal((await s.step("run_checks")).signedOff, true);
+  const srv = buildServer({ providers: [], sessionsDir, getConfig: () => ({ sessions: { persist: true } }) });
+  const result = await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "session-get", arguments: { sessionId: end.sessionId } } });
+  const { session } = JSON.parse(result.result.content[0].text);
+  assert.equal(session.signedOff, true);
+  assert.equal(session.question, "Deploy the change");
+  assert.equal(session.finalPlan, revisedPlan);
+  assert.equal(session.planVersion, 2);
+  assert.equal(session.finalPlanHash, hash(revisedPlan));
+});

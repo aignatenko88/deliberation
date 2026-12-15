@@ -112,6 +112,8 @@ const STALL_FROM_ROUND = 3;
  * @property {number} round
  * @property {number} [raisedRound]
  * @property {string} source
+ * @property {string|null} [identity]
+ * @property {string} [origin]
  * @property {boolean} [carried]
  * @property {boolean} fromPeer  false for a point the arbiter added itself
  * @property {CriticalIssue["category"]} category
@@ -217,7 +219,6 @@ const STALL_FROM_ROUND = 3;
  * @property {string[]} [lineageIds]
  * @property {string} [carrySessionId]
  * @property {string} [lineageId]
- * @property {string[]} [importedSessions]
  * @property {boolean} [lineageReconciled]
  * @property {{session:string,status:string}[]} [attempts]
  * @property {number} [qualifyQuorum]
@@ -819,7 +820,7 @@ function addDecisionOpinions(state, owned) {
   const results = owned.map((r) => {
     if (r.isError) return r;
     if (full && (!r.structured || r.invalidReply || !r.verdict || !r.frame || !r.coverage || !r.settled || !r.assumptions || !r.challenge?.trim())) return { ...r, invalidReply: true, verdict: null, criticalIssues: [] };
-    const point = { round: state.round, source: r.source };
+    const point = { round: state.round, source: r.source, ...(full && r.identity ? { identity: r.identity } : {}) };
     if (full) {
       for (const text of r.riskNotes || []) risks.push({ ...point, id: prefix + "k" + ++riskNumber, kind: "risk", text });
       for (const text of r.residualRisks || []) risks.push({ ...point, id: prefix + "k" + ++riskNumber, kind: "residualRisk", text });
@@ -870,7 +871,7 @@ function addDecisionOpinions(state, owned) {
       const again = description.match(LEDGER_ID_RE);
       const id = `R${idRound(state)}-${++n}`;
       ledger.push({
-        id, round: state.round, source: r.source, fromPeer: true, category: ci.category, description, action: null,
+        id, ...point, fromPeer: true, category: ci.category, description, action: null,
         ...(full ? { raisedRound: state.round } : {}),
         ...(full && ci.impact ? { impact: { ...ci.impact } } : {}),
         ...(condition ? { condition: true } : {}),
