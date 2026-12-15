@@ -151,7 +151,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
   | `independent-frame` | At least one current approving voice has a valid round-1 frame from this run with the same source and known normalized identity. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
-  | `lineage` | This attempt registered and the final locked reconciliation found no new open findings to import. |
+  | `lineage` | This attempt registered in every lineage it visited and the final locked reconciliation found no new open findings to import. |
   | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
   | `scope-signature` | An enrolled key signed the current scope for this run. |
   | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
@@ -200,7 +200,14 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
   `$XDG_CONFIG_HOME/deliberation/carry.key` (0600). Defaults use `~/.cache` and
   `~/.config`. Free text, unknown ids and invalid records return `carry-invalid`.
-  New ids continue after `carriedLedger`. A different snapshot sets
+  The record keeps the latest ruling per blocker id. At init, `carriedLedger`
+  shows the prior outcomes. Unruled and deferred entries and rulings without
+  final acknowledgement reopen in `ledger` with their original id and source,
+  `round: 1`, `carried: true` and `action: null`. Older records without an
+  acknowledgement marker also reopen. Rule on these ids even if the decision
+  changed. Include the original reviewer in the panel. A different panel cannot
+  settle a missing reviewer's objection. New ids continue after the highest
+  earlier round. A different snapshot sets
   `followUpOnChangedMaterial: true` and round 1 collects all blockers.
 - The full blocker ledger, including carry, goes to later reviewers and the report.
   More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
@@ -218,8 +225,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - A voice pairs a source with `opinions[].identity`. OpenAI-compatible endpoints
   report `model`, Gemini API uses the model version or requested model, and Codex
   uses the engine's `--model` pin. Inherited Codex settings and other unreported
-  identities yield `null`. Identities are lowercase without a leading `openai/`,
-  `openai.`, `models/` or `google/` or trailing `-YYYY-MM-DD` or `-YYYYMMDD`.
+  identities yield `null`. The engine lowercases identities and strips a leading
+  vendor and slash (including `models/`), `openai.` or a Bedrock region and vendor
+  such as `us.anthropic.`. It removes a trailing `-vN:M` or `:N` version and then
+  a `-YYYY-MM-DD` or `-YYYYMMDD` date. Matching aliases count once for independence.
   A new identity cannot clear an earlier voice's objection.
 - `voiceStates[]` records each voice's `openObjection` and its last effective approval
   as `lastApproval: {round, planVersion, materialHash}`. Even without bullets, a request
@@ -258,8 +267,15 @@ script removes `SSH_AUTH_SOCK` and refuses unencrypted software keys.
 A signature alone cannot prove passphrase use or local engine integrity.
 
 - Sign-off `init` returns `scope: {payloadPath, digest, command}`. The canonical
-  scope binds the loop id, decision, bar, exclusions when present, required
-  checks, premises (default `[]`), initial material hash and lineage id.
+  scope binds the loop id, verbatim `userRequest`, `decisionClass`, decision,
+  bar, exclusions when present, required checks, premises (default `[]`),
+  initial material hash, current lineage id and sorted `paths` from the current
+  material (including `review.diff` for Git reviews). Reordering files or editing
+  their contents in place preserves the path list. A changed list or lineage
+  invalidates the old signature. The revision or dispatch returns an updated
+  `scope`. Until the user signs it, `missing` includes `scope-signature` and
+  the report names paths added to or removed from the last signed list
+  (`signedPaths`). Signing again cannot clear `material-dropped`.
   `confirm_scope` works at any live status, including after convergence.
 - Every converged reply with claims returns `unverifiedAcceptance` in the same
   shape. `accept_unverified` requires convergence. The payload binds the loop id,
@@ -363,21 +379,27 @@ share findings across projects.
 The registry is local to this machine and its user. It uses
 `$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
 snapshot store's fallback under `~/.cache`. It operates even with sessions off.
-Init appends `{session, startedAt, materialHash}` and the first terminal transition appends
-`{session, endedAt, status, open}`. The session is the loop id. The open array
-keeps full text for undecided, deferred and conditional blockers, unanswered
-needs and residual risks without a ruling. The report lists the lineage prefix,
+Init appends `{session, startedAt, materialHash}`. Revisions and dispatches
+register each new lineage once. The terminal reply lists all visited ids in
+`lineageIds` and the current one in `lineageId`. The first terminal transition
+appends `{session, endedAt, status, open}` to every registry. The session is
+the loop id. The open array keeps undecided, deferred and conditional blockers,
+unanswered needs, unruled risk notes and residual risks, and any blocker or risk
+still awaiting acknowledgement on the final plan and snapshot. A promoted risk
+travels under its blocker id. The report lists lineage prefixes, the unique
 attempt count and other sessions' statuses. A start without an end appears as
 “abandoned or running”.
 
-After fresh approval the server reconciles under an exclusive `lock` file
-in the lineage directory. It retries for up to 10 seconds and can remove a lock
+Before convergence the server acquires an exclusive `lock` in every visited
+lineage directory in sorted order. A missing registration returns `lineage-missing`.
+It retries each lock for up to 10 seconds and can remove a lock
 older than 60 seconds. It imports findings from every other completed attempt
-once per run, assigning new ids under `lineage:<session>`. Blockers need rulings,
-needs need answers and residual risks need dispositions. Any import returns
+once per run, assigning new ids under `lineage:<session>`. A blocker already
+reopened from the same session by carry keeps its original id. Blockers need
+rulings, needs need answers and both kinds of risk need dispositions. Any import returns
 `await_adjudication` and reopens the loop within the same extended cap. A changed
 plan or material needs fresh approval again. Each proposed convergence repeats
-the check. The server records the terminal result before releasing the lock.
+the check. The server records the terminal result before releasing the locks.
 Deleting the registry loses this history. Anyone with write access to the cache
 can change it.
 

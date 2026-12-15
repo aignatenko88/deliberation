@@ -346,8 +346,9 @@ test("Gemini gets the review schema without length limits, and the reply is stil
   assert.equal(parseStructuredReview(JSON.stringify({ ...approve, challenge: "x".repeat(2001) }), "signoff"), null);
 });
 
-test("only the duplicate risk's raiser can acknowledge its id", async () => {
+test("only the duplicate risk's raiser can acknowledge its id", async t => {
   for (const acknowledged of [false, true]) {
+    directory(t);
     const duplicate = { id: "R1-k2", action: "duplicate", of: risk.id, reason: "same risk" };
     const both = agree(risk.id, duplicate.id);
     const target = agree(risk.id);

@@ -11,7 +11,11 @@ const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 /** @param {unknown} model */
 function normalizeIdentity(model) {
   if (typeof model !== "string") return null;
-  return model.trim().toLowerCase().replace(/^(?:openai[/.]|models\/|google\/)/, "").replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "") || null;
+  return model.trim().toLowerCase()
+    .replace(/^[^/]+\//, "")
+    .replace(/^(?:(?:[a-z]{2}|apac|global|[a-z]{2}-[a-z-]+-\d+)\.[a-z][\w-]*\.|openai\.)/, "")
+    .replace(/(?:-v\d+)?:\d+$/, "")
+    .replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "") || null;
 }
 
 /** @param {{source:string, identity?:string|null}} voice */
@@ -104,10 +108,10 @@ function qualify(state) {
   if (state.status === "stopped") missing.push("stopped-by-stop-rule");
 
   if (state.resumedFromDisk) missing.push("resumed-from-disk");
-  if (!state.scopeSignature || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
+  if (!state.scopeSignature || !material || !frame?.decisionClass || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
     || state.scopeSignature.digest !== digest(scopePayload(state))) missing.push("scope-signature");
   const voters = currentVoices(state).filter(v => !v.openObjection && v.identity);
-  const identities = new Set(voters.map(v => v.identity));
+  const identities = new Set(voters.map(v => normalizeIdentity(v.identity)).filter(Boolean));
   if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
   const approvals = voters.filter(v => state.round === undefined || v.lastApproval?.round === state.round);
   if (!state.independentFrames?.some(pass => !("error" in pass) && pass.round === 1 && validFrame(pass.frame)

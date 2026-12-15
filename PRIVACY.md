@@ -98,8 +98,9 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 
 What each one holds:
 
-- **Sign-off payloads** keep the unredacted decision, bar, exclusions, checks,
-  premises, hashes and any claims offered for acceptance. User-created signatures
+- **Sign-off payloads** keep the unredacted request, decision class, reviewed
+  paths, decision, bar, exclusions, checks, premises, hashes and any claims
+  offered for acceptance. User-created signatures
   and any local receipt share the directory. Files remain until you delete them,
   even with session persistence off. The report can show the signing principal,
   public key fingerprint, key type, signer repository and ref, and local paths.
@@ -109,16 +110,18 @@ What each one holds:
   comment and the comment digest in a commit status. Anyone who can read
   the comment can decode both payloads and see the public signing key.
 - **Sign-off attempts** keep loop ids, timestamps, material hashes, status and
-  unredacted open findings until you delete the registry. Later reviews of the
-  same lineage can send those findings to reviewers, even across projects that
-  share a decision and path list. This history is local to this machine and user.
+  unredacted open findings in every lineage the run visited until you delete
+  the registry. Later reviews of the same lineage can send those findings to
+  reviewers, even across projects that share a decision and path list. This
+  history is local to this machine and user.
 - **Sign-off snapshots** keep unredacted copies of the files and generated diffs under
   review, even with session persistence off. Later rounds send changes against the
   previous snapshot to reviewers, including removed text. Snapshots remain until you
   delete them. Clear the snapshots directory between runs. Advisory runs skip this store.
 - **Sign-off follow-ups** store the decision, full blocker descriptions, impact,
-  rulings, reasons and run metadata even with sessions off. The local key authenticates
-  these plaintext records. Anyone with the key can forge them. Deleting a record
+  rulings, reasons, acknowledgement status and run metadata even with sessions
+  off. The local key authenticates these plaintext records. Anyone with the
+  key can forge them. Deleting a record
   invalidates its token. Deleting the key invalidates all prior tokens.
 - **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. Sign-off

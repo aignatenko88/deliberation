@@ -304,13 +304,13 @@ test("authenticated carry preserves ids, full entries and outcomes through multi
   assert.equal(mac, createHmac("sha256", fs.readFileSync(key)).update(JSON.stringify(canonical(stored))).digest("hex"));
   const follow = await start({ codex: [dissent] }, { carry: end.carry }, { maxRounds: 1 });
   assert.deepEqual(follow.initial.carriedLedger, record.entries);
-  assert.equal((await follow.dispatch()).ledger[0].id, "R2-1");
+  assert.deepEqual((await follow.dispatch()).ledger.map(e => e.id), ["R1-1", "R2-1"]);
   assert.match(follow.calls.codex[0].prompt, /R1-1.*dismissed.*snapshot available/);
   assert.match(follow.calls.codex[0].prompt, /For new blockers identify what changed/);
-  const next = await follow.rule({ decisions: [dismiss("R2-1")] });
+  const next = await follow.rule({ decisions: [dismiss("R1-1"), dismiss("R2-1")] });
   assert.deepEqual(readCarry(next.carry).entries.map(e => e.id), ["R1-1", "R2-1"]);
   const third = await start({ codex: [dissent] }, { carry: next.carry });
-  assert.equal((await third.dispatch()).ledger[0].id, "R3-1");
+  assert.deepEqual((await third.dispatch()).ledger.map(e => e.id), ["R1-1", "R2-1", "R3-1"]);
 });
 
 test("sign-off rejects free text, unknown, malformed and tampered carry while advisory keeps text", async () => {
@@ -365,4 +365,72 @@ test("removing files is allowed and stays visible even after they return", async
   assert.deepEqual(end.droppedPaths, ["app", "other"]);
   assert.ok(end.missing.includes("material-dropped"));
   for (const name of end.droppedPaths) assert.ok(end.finalReport.includes("Removed from review: " + name));
+});
+
+test("vendor, Bedrock, version and date aliases cannot satisfy independence", async () => {
+  for (const [model, alias] of [
+    ["claude-opus-4-1-20250805", "Anthropic/Claude-Opus-4-1"],
+    ["claude-opus-4-1", "us.anthropic.claude-opus-4-1-20250805-v1:0"],
+    ["claude-opus-4-1", "eu.anthropic.claude-opus-4-1-2025-08-05:2"],
+    ["grok-4", "x-ai/GROK-4:1"],
+  ]) {
+    const s = await start({ codex: [{ identity: model }], gemini: [{ identity: alias }] }, {}, { qualifyQuorum: 2 });
+    const d = await s.dispatch();
+    const end = await s.rule();
+    assert.equal(end.status, "converged");
+    assert.ok(end.missing.includes("independence"), alias);
+    assert.equal(d.opinions[0].identity, d.opinions[1].identity);
+    assert.deepEqual(d.independentFrames.map(p => p.identity), d.opinions.map(p => p.identity));
+  }
+});
+
+test("a reworded follow-up requires a ruling and the carried blocker's raiser", async () => {
+  const first = await start({ gemini: [dissent] }, {}, { maxRounds: 1 });
+  await first.dispatch();
+  const prior = await first.rule({ decisions: [{ id: "R1-1", action: "defer", reason: "later", evidence: "unchecked: unavailable" }] });
+  const follow = await start({ codex: [{}, { settled: [{ id: "R1-1", agree: true, reason: "checked" }] }] },
+    { decision: "Deploy now?", carry: prior.carry }, { maxRounds: 2 });
+  assert.notEqual(follow.initial.lineageId, prior.lineageId);
+  const d = await follow.dispatch();
+  assert.deepEqual(d.ledger.map(e => [e.id, e.source, e.action, e.carried]), [["R1-1", "gemini", null, true]]);
+  assert.equal((await follow.rule()).error, "adjudication-incomplete");
+  assert.equal((await follow.rule({ decisions: [dismiss("R1-1")] })).status, "await_revision");
+  await follow.revise();
+  await follow.dispatch();
+  const end = await follow.rule();
+  assert.equal(end.stopReason, "unacknowledged");
+  assert.deepEqual(end.unacknowledged, ["R1-1"]);
+  assert.ok(end.missing.includes("dissent"));
+});
+
+test("a carried dismissal reopens once and stays settled after acknowledgement", async () => {
+  const first = await start({ codex: [dissent] }, {}, { maxRounds: 1 });
+  await first.dispatch();
+  const prior = await first.rule({ decisions: [dismiss("R1-1")] });
+  const follow = await start({ codex: [{}, { settled: [{ id: "R1-1", agree: true, reason: "checked" }] }] }, { carry: prior.carry });
+  const d = await follow.dispatch();
+  assert.deepEqual(d.ledger.map(e => [e.id, e.action]), [["R1-1", null]]);
+  await follow.rule({ decisions: [dismiss("R1-1")] });
+  await follow.revise();
+  await follow.dispatch();
+  const end = await follow.rule();
+  assert.equal(end.status, "converged");
+  assert.deepEqual(readCarry(end.carry).entries.map(e => [e.id, e.action]), [["R1-1", "dismiss"]]);
+  const third = await start({ codex: [] }, { carry: end.carry, decision: "Deploy tomorrow?" });
+  assert.deepEqual((await third.dispatch()).ledger, []);
+});
+
+test("even an acknowledged deferral needs a new ruling on a follow-up", async () => {
+  const first = await start({ codex: [dissent, { settled: [{ id: "R1-1", agree: true, reason: "later" }] }] });
+  await first.dispatch();
+  await first.rule({ decisions: [{ id: "R1-1", action: "defer", reason: "next release", evidence: "unchecked: pending" }] });
+  await first.revise();
+  await first.dispatch();
+  const end = await first.rule();
+  assert.equal(end.status, "converged");
+  assert.deepEqual(end.unacknowledged, []);
+  const follow = await start({ codex: [] }, { carry: end.carry, decision: "Deploy next release?" });
+  const d = await follow.dispatch();
+  assert.deepEqual(d.ledger.map(e => [e.id, e.action]), [["R1-1", null]]);
+  assert.equal((await follow.rule()).error, "adjudication-incomplete");
 });

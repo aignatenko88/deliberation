@@ -111,6 +111,7 @@ const STALL_FROM_ROUND = 3;
  * @property {string} id  `R<round>-<n>`; in a follow-up run the round part counts on from the ids in `carry`
  * @property {number} round
  * @property {string} source
+ * @property {boolean} [carried]
  * @property {boolean} fromPeer  false for a point the arbiter added itself
  * @property {CriticalIssue["category"]} category
  * @property {string} description
@@ -202,6 +203,9 @@ const STALL_FROM_ROUND = 3;
  * @property {ReturnType<typeof import("./signing.js").request>} [unverifiedAcceptance]
  * @property {import("./signing.js").Signature} [scopeSignature]
  * @property {import("./signing.js").Signature} [unverifiedAccepted]
+ * @property {string[]} [signedPaths]
+ * @property {string[]} [lineageIds]
+ * @property {string} [carrySessionId]
  * @property {string} [lineageId]
  * @property {string[]} [importedSessions]
  * @property {boolean} [lineageReconciled]
@@ -801,7 +805,7 @@ function addDecisionOpinions(state, owned) {
   /** @type {Map<string, number>} */
   const stopCandidates = new Map();
   const needs = (state.needs || []).slice();
-  let n = ledger.filter((e) => e.round === state.round).length;
+  let n = ledger.filter((e) => e.round === state.round && !e.carried).length;
   const results = owned.map((r) => {
     if (r.isError) return r;
     if (full && (!r.structured || r.invalidReply || !r.verdict || !r.frame || !r.coverage || !r.settled || !r.assumptions || !r.challenge?.trim())) return { ...r, invalidReply: true, verdict: null, criticalIssues: [] };
@@ -1302,7 +1306,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),

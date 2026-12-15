@@ -191,7 +191,10 @@ If init ends unresolved, go straight to Final output.
 after every successful `init`. Do this before reading files or writing the blind verdict.**
 
 For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
-the payload and run the command in their own terminal window.
+the request, decision class, reviewed paths and other scope fields before running
+the command in their own terminal window. If a revision or dispatch returns a new
+`scope`, show the changed scope and repeat this signing step. Report any paths
+outside or removed from the signed scope.
 Users can sign with a hardware key or a passphrase-protected Ed25519 software key, and **you must never run the signing command or see the passphrase**.
 After they sign, call `confirm_scope`
 with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig`
@@ -256,7 +259,8 @@ Blocker `impact` flags are for display only. Preserve the engine's `unverified` 
 of premises, critical assumptions without matching evidence and unmatched quotes.
 A nonempty list requires signed acceptance. A source with a changed `identity` cannot clear
 the previous voice's objection. Only distinct known approving identities count toward
-`consensus.qualifyQuorum` (config only, default 1).
+`consensus.qualifyQuorum` (config only, default 1). The same model counts once
+across case, vendor, Bedrock routing, version suffix and date aliases.
 Every voice must agree in `settled` to each accepted, dismissed or deferred blocker
 and noted risk on the final plan and material. Disagreement reopens the same id.
 Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
@@ -313,8 +317,11 @@ When a risk restates one already noted, rule it `duplicate` with `of` set to the
 The reviewer who raised the duplicate must acknowledge its own id in a later round.
 Disagreement reopens that id as a blocker. A duplicate first ruled at closing ends the run unresolved.
 Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
-Use this round's exact blocker IDs (numbering continues
-after `carry`). Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
+Use this round's exact blocker IDs. In sign-off, rule on every open
+`carried: true` entry using its original id. These include unruled, deferred and
+unacknowledged blockers even if the decision changed. Include their original
+reviewers so they can acknowledge the new rulings. New ids continue after `carry`.
+Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
 retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs fail the call.
 
 - `accept` only when the bar is met and proceeding without a fix would be wrong or unsafe.
@@ -367,6 +374,8 @@ On `converged` or `unresolved` go to Final output.
 After printing the progress line, call `dispatch_fresh` with `sessionId` and `cwd`.
 The server asks `freshVoice` for every blocker without showing earlier reviews.
 On `await_adjudication`, rule on new findings, including any from `lineage:<session>`.
+The server checks every lineage visited by the run, including earlier path lists
+or Git trees. Prior unacknowledged rulings and unruled risk notes can reopen review.
 Fresh objections bring the reviewer into the panel for up to two rounds beyond
 the original cap. Follow the returned status until terminal, even if the last
 reviewer approved. A fresh reply must have `settled: []`. An invalid reply or call
@@ -386,7 +395,8 @@ Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
   Unanswered needs block later rounds too. On a terminal reply go to Final output.
 - For new material (fix, new diff, cited file or requested attachment), write it to
   disk and send the **whole** `files` list. It replaces the list for future rounds.
-  Removing a reviewed path adds it to `droppedPaths` and prevents sign-off.
+  Adding or removing a path invalidates the existing scope signature. Removing
+  a path also adds it to `droppedPaths` and prevents sign-off even after signing again.
   Include `cwd` when introducing files for the first time. Edits in place need no new list.
 - If `stalled: true`, tell the user in one line that the plan is too broad to sign off
   as text. Add `closing: true` to this call so the next round closes early.

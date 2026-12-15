@@ -558,7 +558,7 @@ Budget one extra call per initial reviewer on each sign-off run. After round 1,
 compare their independent decision lines with the host's question. The report
 shows the full comparison and any failed passes under **Independent framing**.
 Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
-(default and minimum 1). Only the config file sets this threshold.
+(default and minimum 1). Only the config file sets this threshold. Model aliases count once.
 
 [Enrol a hardware key or a passphrase-protected Ed25519 key](docs/dev/signing.md)
 to sign the scope and, after convergence, accept any unverified claims.
@@ -569,6 +569,8 @@ Set `consensus.signingKey` if your key is elsewhere than
 and out of SSH agents. Inspect each payload and run the printed command in
 your own terminal. Never share the passphrase with the host. The host submits
 your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
+Check the original request, decision class and sorted paths when signing scope.
+Sign again if you agree to a changed path list or lineage.
 For [pull request certification](docs/dev/signing.md#certify-a-pull-request),
 authenticate `gh` as a maintainer and enrol the key on the PR's base branch.
 Only the maintainer signs and publishes a certification.
@@ -580,6 +582,8 @@ outside the main panel. On `await_fresh`, print the progress line and call
 `dispatch_fresh` with the same session id and working directory. Check for
 `await_adjudication` again. The server can reopen a review for fresh findings
 or unresolved points from this user's [local registry](TECHNICAL.md#sign-off-lineage-and-attempts).
+On follow-ups with `carry`, include the reviewers who raised outstanding blockers
+so they can acknowledge the new rulings.
 If the call fails or the reply is invalid, the run ends unresolved. Read
 `freshPass.excerpt` for the reply or error diagnostic.
 

@@ -90,14 +90,18 @@ gate still checks maintainer comments separately.
 
 ### Confirm scope and accept claims
 
-1. Inspect the `scope.json` returned by sign-off `init`. Check the decision,
-   bar, exclusions, required checks, premises, initial material hash, lineage
-   and loop id. If you agree, run `scope.command` in your own terminal.
+1. Inspect the `scope.json` returned by sign-off `init`. Check your original
+   request, decision class, decision, bar, exclusions, required checks, premises,
+   sorted review paths, initial material hash, current lineage and loop id.
+   If you agree, run `scope.command` in your own terminal.
    Touch your key or enter its passphrase at the prompt. Give the host
    your enrolled principal.
 2. The host calls `confirm_scope` with the original `sessionId`, your `principal`
    and the output `signaturePath` ending in `.json.sig`. This works throughout
-   the live run, including after convergence.
+   the live run, including after convergence. If the reviewed paths or lineage
+   change, inspect the updated `scope.json` and sign again if you agree. The
+   report lists added and removed paths against your last signature. A removed
+   path still prevents full sign-off.
 3. If the converged report lists unverified claims, inspect each one. To accept
    them, run `unverifiedAcceptance.command` yourself. The host then calls
    `accept_unverified` with the same loop id, principal and the new signature
@@ -204,11 +208,15 @@ and nonempty strings for the other scalar fields.
 
 | Kind | Required fields |
 | --- | --- |
-| `scope` | `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
+| `scope` | `userRequest`, `decisionClass`, `paths[]`, `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
 | `unverified-acceptance` | `sessionId`, `unverifiedDigest`, `items[]` |
 | `receipt` | `repo`, `base`, `head`, `diffHash`, `frameHash`, `outcome`, `signedOff`, `missing[]`, `conditions[]`, `recordDigest`, `lineageId` |
 | `attestation` | `repo`, `pr`, `head`, `receiptDigest` |
 | `signers-change` | `oldSignersDigest`, `newSignersDigest` |
+
+The engine includes `sessionId` and any nonempty `outOfScope` in scope payloads.
+It sorts `paths` before signing, including `review.diff` for a generated Git diff.
+An empty path list represents a plan-only review.
 
 The signature covers the exact canonical UTF-8 JSON, including extra fields, in
 the namespace `deliberation-signoff@v1`. Object keys are sorted recursively,

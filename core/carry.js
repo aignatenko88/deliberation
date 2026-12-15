@@ -5,10 +5,10 @@ const path = require("node:path");
 const { createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 const { canonical } = require("./config-history.js");
 const { resolveCarryPaths } = require("./paths.js");
-const { SignoffError, binding } = require("./signoff.js");
+const { SignoffError, binding, unacknowledged } = require("./signoff.js");
 
 /** @typedef {import("./consensus-loop.js").LedgerEntry} Entry */
-/** @typedef {Pick<Entry,"id"|"source"|"category"|"description"|"action"> & {impact:import("./review-schema.js").Impact|null, reason:string|null}} CarryEntry */
+/** @typedef {Pick<Entry,"id"|"source"|"category"|"description"|"action"> & {impact:import("./review-schema.js").Impact|null, reason:string|null, acknowledged?:boolean}} CarryEntry */
 /** @typedef {{id:string,sessionId:string,materialHash:string,planVersion:number,decision:string,entries:CarryEntry[],lastRound:number}} CarryRecord */
 
 const newId = () => randomBytes(16).toString("hex");
@@ -45,8 +45,13 @@ function authenticate(record, key) {
 function writeCarry(sessionId, state) {
   const { dir, key } = resolveCarryPaths();
   const id = newId();
-  const entries = [...(state.carriedLedger || []), ...(state.ledger || [])].map(
-    ({ id, source, category, description, impact, action, reason }) => ({ id, source, category, description, impact: impact ?? null, action, reason: reason ?? null }));
+  const pending = new Set(unacknowledged(state));
+  const byId = new Map(state.carriedLedger?.map(e => [e.id, e]));
+  for (const { id, source, category, description, impact, action, reason } of state.ledger || []) {
+    byId.set(id, { id, source, category, description, impact: impact ?? null, action, reason: reason ?? null,
+      ...(action && !pending.has(id) ? { acknowledged: true } : {}) });
+  }
+  const entries = [...byId.values()];
   let lastRound = Number(state.idBase || 0);
   for (const { id } of [...entries, ...(state.needs || []), ...(state.risks || [])]) {
     if (id) lastRound = Math.max(lastRound, Number(/^R(\d+)-/.exec(id)?.[1] || 0));
@@ -77,4 +82,12 @@ function readCarry(token) {
   throw new SignoffError("carry-invalid", "Carry record failed authentication");
 }
 
-module.exports = { readCarry, writeCarry };
+/** @param {CarryRecord} record @returns {Entry[]} */
+function openCarried(record) {
+  return record.entries.filter(e => !e.action || e.action === "defer" || !e.acknowledged)
+    .map(({ id, source, category, description, impact }) => ({
+      id, source, category, description, impact: impact ?? undefined, action: null, round: 1, carried: true, fromPeer: source !== "host",
+    }));
+}
+
+module.exports = { readCarry, writeCarry, openCarried };

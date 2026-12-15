@@ -21,8 +21,10 @@ const hash = value => createHash("sha256").update(JSON.stringify(canonical(value
 
 /** @param {State} state */
 function scopePayload(state) {
-  const { decision, bar, requiredChecks, premises = [], outOfScope } = /** @type {import("./consensus-loop.js").Frame} */ (state.frame);
-  return { kind: "scope", version: 1, sessionId: state.loopSessionId, decision, bar, requiredChecks, premises,
+  const { decision, decisionClass, bar, requiredChecks, premises = [], outOfScope } = /** @type {import("./consensus-loop.js").Frame} */ (state.frame);
+  const paths = (state.material?.files || []).map(f => f.path).sort();
+  return { kind: "scope", version: 1, sessionId: state.loopSessionId, userRequest: state.userRequest, decision, decisionClass,
+    paths, bar, requiredChecks, premises,
     ...(outOfScope ? { outOfScope } : {}), materialHash: state.initialMaterialHash, lineageId: state.lineageId };
 }
 

@@ -104,6 +104,7 @@ hashes from the inline bridges and walker prompts. `core/orchestrate.js` uses
 and check the original worktree for changes.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
+It reopens outstanding carried blockers under their original ids at init.
 `core/signing.js` builds the scope, claim acceptance and receipt payloads.
 It resolves the committed signer list from the reviewed remote default branch
 or, if absent, the plugin's remote upstream. The driver prints commands for
@@ -120,8 +121,9 @@ repeating the terminal transition. Reading a sign-off record through
 At agreement the loop can request a separate discovery review with `await_fresh`.
 The driver uses the pinned fresh provider without orientation or history. Fresh
 objections extend the panel and require renewed approvals. `core/lineage.js`
-records attempts and serializes reconciliation and terminal writes under a local
-per-lineage lock. Imported findings reopen adjudication before finalization.
+records each lineage visited by a run. It locks all those registries in sorted
+order to avoid deadlocks, merges attempts by session and writes the terminal
+result to every registry before releasing the locks. Imported findings reopen adjudication before finalization.
 Sign-off requires every selected voice in the deciding round and stops on a circuit drop.
 The quorum and circuit behavior below describes advisory runs.
 

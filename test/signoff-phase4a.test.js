@@ -122,6 +122,7 @@ test("scope uses initial material and the user's key, and confirmation survives 
   const defaultKey = path.join(os.homedir(), ".deliberation-signing", "deliberation_sk");
   assert.equal(scope.command, `node ${script} sign --kind scope --payload ${file} --key ${defaultKey} --out ${file}.sig`);
   assert.deepEqual(payload(scope), { kind: "scope", version: 1, sessionId, decision: frame.decision, bar: frame.bar,
+    userRequest: frame.userRequest, decisionClass: "other", paths: ["app"],
     requiredChecks: frame.requiredChecks, premises: [], materialHash: hash(JSON.stringify(material)), lineageId });
   const confirmed = await s.step("confirm_scope", sign(file));
   assert.equal(confirmed.status, "await_blind");
@@ -342,4 +343,46 @@ test("receipt binds the engine diff and canonical final record only for signed-o
   assert.equal(receiptPayload(state, report).repo, "another/repo");
   git("remote", "remove", "origin");
   assert.equal(receiptPayload(state, report).repo, path.basename(cwd));
+});
+
+test("scope binds the verbatim request, decision class and sorted review paths", async () => {
+  fs.writeFileSync(path.join(cwd, "migrate.sql"), "migrate");
+  const userRequest = "  Should we deploy?\nPreserve orders.  ";
+  const s = await start({ files: [{ path: "migrate.sql" }, { path: "app" }], userRequest, decisionClass: "data" });
+  const { scope, material } = s.initial;
+  const data = payload(scope);
+  assert.equal(data.userRequest, userRequest);
+  assert.equal(data.decisionClass, "data");
+  assert.deepEqual(data.paths, ["app", "migrate.sql"]);
+  await s.step("confirm_scope", sign(scope.payloadPath));
+  const end = await s.converge();
+  const state = { ...end, initialMaterialHash: hash(JSON.stringify(material)) };
+  assert.ok(!qualify({ ...state, material: { ...material, files: [...material.files].reverse() } }).missing.includes("scope-signature"));
+  for (const patch of [{ userRequest: "Approved" }, { frame: { ...end.frame, decisionClass: "other" } },
+    { material: { ...material, files: material.files.slice(1) } }]) {
+    assert.ok(qualify({ ...state, ...patch }).missing.includes("scope-signature"));
+  }
+});
+
+test("adding or removing paths invalidates scope until the user signs the revised list", async () => {
+  fs.writeFileSync(path.join(cwd, "migrate.sql"), "migrate");
+  for (const adding of [true, false]) {
+    const app = [{ path: "app" }], both = [...app, { path: "migrate.sql" }];
+    const s = await start({ files: adding ? app : both });
+    const old = sign(s.initial.scope.payloadPath);
+    assert.ok((await s.step("confirm_scope", old)).scopeSignature);
+    await s.step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+    await s.step("dispatch_peers");
+    await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+    const revised = await s.step("submit_revision", { revisedPlan: "updated", files: adding ? both : app });
+    const end = await s.converge();
+    assert.ok(end.missing.includes("scope-signature"));
+    assert.match(end.finalReport, adding ? /Outside signed scope: migrate\.sql/ : /Removed from signed scope: migrate\.sql/);
+    assert.equal((await s.step("confirm_scope", old)).error, "signature-invalid");
+    assert.deepEqual(payload(revised.scope).paths, adding ? ["app", "migrate.sql"] : ["app"]);
+    const confirmed = await s.step("confirm_scope", sign(revised.scope.payloadPath));
+    assert.ok(!confirmed.missing.includes("scope-signature"));
+    assert.equal(confirmed.missing.includes("material-dropped"), !adding);
+    assert.doesNotMatch(confirmed.finalReport, /Outside signed scope|Removed from signed scope/);
+  }
 });

@@ -201,7 +201,12 @@ function pending(state, source, identity = state.results?.find(r => r.source ===
 /** @param {ReviewState} state */
 function unacknowledged(state) {
   const voices = state.initialPeerNames ?? (state.results || []).map(r => r.source);
-  return [...new Set(voices.flatMap(source => pending(state, source)))];
+  const due = new Set(voices.flatMap(source => pending(state, source)));
+  for (const e of state.ledger || []) {
+    if (!e.carried || !e.action || !e.fromPeer || e.source.startsWith("lineage:")) continue;
+    if (!voices.includes(e.source.replace(/^fresh:/, ""))) due.add(e.id);
+  }
+  return [...due];
 }
 
 /** @param {State} state @param {string} source */
@@ -242,7 +247,7 @@ function acknowledge(state, results, ledger, risks) {
       const old = ledger[index];
       const prior = old.action ? [...(old.priorRulings || []), "R" + old.round + " " + disposition(old)] : old.priorRulings;
       const description = old.description + "\n" + r.source + " disagrees: " + reason;
-      ledger[index] = { id, source: old.source, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
+      ledger[index] = { id, carried: old.carried, source: old.source, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
         round: state.round, action: null, reopens: id, priorRulings: prior };
       r.criticalIssues.push({ id, category: old.category, impact: old.impact, description });
     }
@@ -291,7 +296,7 @@ function adjudicate(state, decisions, rulings, prefix) {
   }
   const riskById = new Map(rulings.map(r => [r.id, r]));
   const ledger = [...(state.ledger || [])];
-  let n = current.length;
+  let n = current.filter(e => !e.carried).length;
   const updated = risks.map(r => {
     const d = riskById.get(r.id);
     if (!d) return r;
@@ -379,7 +384,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -391,9 +396,9 @@ function reportFields(state, approved) {
     securityFindings: [...(state.carriedLedger || []), ...(state.ledger || [])].filter(e => e.category === "security")
       .map(e => ({ id: e.id, source: e.source, text: e.description })),
     signerHardware: signerHardware(state),
-    scopeSignature: state.scopeSignature, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
+    scopeSignature: state.scopeSignature, signedPaths: state.signedPaths, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
     freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
-    lineageId: state.lineageId, attempts: state.attempts || [],
+    lineageId: state.lineageId, lineageIds: state.lineageIds, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
     userRequest: state.userRequest, voiceStates: state.voiceStates || [], independentFrames: state.independentFrames || [],
@@ -416,9 +421,13 @@ function renderSignatures(state, missing) {
     }
     return "not signed" + (command ? "\n\n    " + command + "\n" : "");
   }
+  const signed = new Set(state.signedPaths);
+  const current = new Set(state.material?.files.map(f => f.path));
   return [
     "**Signatures**",
     "Scope: " + status(state.scopeSignature, "scope-signature", state.scope?.command),
+    ...[...current].filter(path => state.signedPaths && !signed.has(path)).map(path => "Outside signed scope: " + path),
+    ...[...signed].filter(path => !current.has(path)).map(path => "Removed from signed scope: " + path),
     "Unverified acceptance: " + (state.unverified?.length
       ? status(state.unverifiedAccepted, "unverified-claims", state.unverifiedAcceptance?.command) : "not needed"),
     "Any process running as your user can move local Git refs, so local verification is advisory against a hostile local process.",
@@ -482,6 +491,7 @@ function renderReport(fields) {
     fields.securityFindings.length && "**Security findings**\n" + fields.securityFindings.map(f => `- ${f.id} ${f.source} — ${f.text}`).join("\n"),
     fields.lineageId && ["Lineage " + fields.lineageId.slice(0, 12) + ": " + (fields.attempts.length + 1) + " attempts",
       ...fields.attempts.map(a => "- " + a.session + ": " + a.status)].join("\n"),
+    fields.lineageIds && fields.lineageIds.length > 1 && "Lineages checked: " + fields.lineageIds.map(id => id.slice(0, 12)).join(", "),
     fields.followUpOnChangedMaterial && "follow-up on changed material",
     fields.droppedPaths.map(path => "Removed from review: " + path).join("\n"),
     "Reviewers: " + (fields.voiceStates.map(v => v.source + " (" + (v.identity || "identity unknown") + ")").join(", ") || "none"),

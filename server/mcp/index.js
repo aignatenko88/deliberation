@@ -14,8 +14,9 @@ const { dataBlock, deliveryOf } = require("../../core/review-data.js");
 const signoff = require("../../core/signoff.js");
 const lineage = require("../../core/lineage.js");
 const signing = require("../../core/signing.js");
+const { digest } = require("../../core/attest.js");
 const { qualify } = require("../../core/qualify.js");
-const { readCarry, writeCarry } = require("../../core/carry.js");
+const { readCarry, writeCarry, openCarried } = require("../../core/carry.js");
 const { SignoffError, ADVISORY_NOTICE } = signoff;
 const reviewFiles = require("../../core/review-files.js");
 const { resolveProject } = require("../../core/project.js");
@@ -219,13 +220,13 @@ function consensusStepInputSchema() {
     type: "object",
     required: ["action"],
     properties: {
-      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After the user signs, call confirm_scope or accept_unverified with the original loop id." },
+      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After the user signs, call confirm_scope or accept_unverified with the original loop id." },
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope or accept_unverified." },
       principal: { type: "string", description: "Signoff only. The user's enrolled SSH principal." },
       sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
       mode: { type: "string", enum: ["advisory", "signoff"], default: "advisory", description: "init only. Signoff requires structured approvals, complete rulings and stable snapshots." },
       diff: { type: "object", additionalProperties: false, required: ["target", "head"], properties: { target: { type: "string" }, head: { type: "string" } }, description: "Signoff init only. Generate review.diff from the merge base to head in cwd." },
-      riskDecisions: { type: "array", description: "Signoff adjudication requires one ruling per risk. duplicate names an earlier noted risk in of; it needs no new acknowledgement.", items: { type: "object", required: ["id", "action", "reason"], properties: { id: { type: "string" }, action: { enum: ["blocker", "noted", "duplicate"], type: "string" }, of: { type: "string" }, reason: { type: "string" }, evidence: { type: "string" } } } },
+      riskDecisions: { type: "array", description: "Signoff adjudication requires one ruling per risk. duplicate names a noted risk in of and needs acknowledgement from its raiser.", items: { type: "object", required: ["id", "action", "reason"], properties: { id: { type: "string" }, action: { enum: ["blocker", "noted", "duplicate"], type: "string" }, of: { type: "string" }, reason: { type: "string" }, evidence: { type: "string" } } } },
       needsAnswered: { type: "array", description: "Signoff revision may resolve open needs.", items: { type: "object", required: ["id", "how", "reason"], properties: { id: { type: "string" }, how: { type: "string", enum: ["supplied", "unnecessary"] }, reason: { type: "string" } } } },
       prompt: { type: "string", description: "init only: the plan/proposal under review." },
       host: { type: "string", maxLength: 40, pattern: "^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]*$", description: "init only: Claude model running this session, e.g. Claude Opus 5.5 (defaults to Claude)." },
@@ -241,7 +242,7 @@ function consensusStepInputSchema() {
       frameConfirmed: { type: "boolean", description: "Signoff init only. True only when the owner confirmed the exact decision, bar, exclusions and checks." },
       outOfScope: { type: "string", description: "init only: what this run does not decide." },
       premises: { type: "array", maxItems: 10, items: { type: "string", maxLength: 300 }, description: "Signoff init only. Premises always appear in unverified." },
-      carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and starts discovery again on changed material. Advisory accepts text up to 6,000 characters, keeping the newest lines. Both preserve earlier ids and outcomes." },
+      carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and reopens unruled, deferred and unacknowledged blockers under their original ids. Changed material restarts discovery. Advisory accepts text up to 6,000 characters, keeping the newest lines. Both preserve earlier ids and outcomes." },
       decisions: { type: "array", description: "submit_adjudication only: per-blocker rulings, each { id, source, category, description, action: accept|dismiss|defer|condition, reason, evidence }. Signoff requires the id of every ledger blocker including host blockers, and dismiss/defer need evidence (checked path:line, ran command -> result, or for defer only unchecked: why). Only advisory allows points without an id. dismiss/defer require a reason. `condition` is only for a blocker the reviewer marked as a condition in the closing round: every one of those needs it, or the run does not converge." },
       revisedPlan: { type: "string", description: "submit_revision only: the full revised plan addressing accepted issues." },
       diffSummary: { type: "string", description: "submit_revision only: one line summarizing what changed." },
@@ -1361,6 +1362,14 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     return runCost.estimateRun({ voices, samples: callSamples, pricing, maxRounds, framePass });
   }
 
+  /** @param {string} sid @param {any} state */
+  function updateScope(sid, state) {
+    const ids = lineage.register(sid, state.startedAt, state.material, state.frame.decision, state.lineageIds);
+    const payload = signing.scopePayload({ ...state, ...ids });
+    const scope = state.scope?.digest === digest(payload) ? state.scope : signing.request(sid, payload, state.config.consensus || {});
+    return { ...state, ...ids, scope };
+  }
+
   /** @param {any} state @param {boolean} [includeSpent] */
   function stepMetrics(state, includeSpent = false) {
     const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
@@ -1413,7 +1422,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const payload = scope ? signing.scopePayload(state) : signing.acceptancePayload(state);
     const result = signing.verify(state, payload, args);
     if (result.error) return result;
-    const recorded = scope ? { scopeSignature: result.signature } : { unverifiedAccepted: result.signature };
+    const recorded = "paths" in payload ? { scopeSignature: result.signature, signedPaths: payload.paths } : { unverifiedAccepted: result.signature };
     const next = { ...state, ...recorded };
     if (!state.terminalReply) {
       loopStore.put(sid, next);
@@ -1616,7 +1625,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           if (!reviewMaterial.fitsInline(snap.files, inlineVoices)) return reviewMaterial.tooLarge;
           state = signoff.limitLedger({ ...state, ...fresh, inlineVoices, freshProvider: eligible.find(p => p.name === fresh.freshVoice),
             qualifyQuorum: Number.isInteger(cc.qualifyQuorum) ? Math.max(1, cc.qualifyQuorum) : 1,
-            ...(carried ? { carriedLedger: carried.entries, idBase: String(carried.lastRound),
+            ...(carried ? { carriedLedger: carried.entries, carrySessionId: carried.sessionId, ledger: openCarried(carried), idBase: String(carried.lastRound),
               followUpOnChangedMaterial: carried.materialHash !== signoff.binding(snap).materialHash } : {}),
             diff: args.diff, material: snap.material,
             excludedAtInit: voices ? [] : excludedAtInit,
@@ -1635,10 +1644,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const journaled = journal.enabled();
         const startedAt = Date.now();
         if (mode === "signoff") {
-          entered.state.lineageId = lineage.register(sid, startedAt, state.material, state.frame.decision);
           entered.state.loopSessionId = sid;
           entered.state.initialMaterialHash = signoff.binding(state).materialHash;
-          entered.state.scope = signing.request(sid, signing.scopePayload(entered.state), cc);
+          entered.state = updateScope(sid, { ...entered.state, startedAt, config: cfg });
         }
         seedSamples();
         const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing, mode === "signoff"), budgetMs: wallBudgetMs(cfg) };
@@ -1653,7 +1661,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           journal.emit(sid, "state", { state: "init", round: entered.state.round, status: entered.state.status });
         }
         if (state.stopReason) return { ...await terminateLoop(sid, loopStore.get(sid), state.stopReason), scope: entered.state.scope };
-        return { ...(mode === "signoff" ? { mode, scope: entered.state.scope, lineageId: entered.state.lineageId, material: state.material, carriedLedger: state.carriedLedger, followUpOnChangedMaterial: state.followUpOnChangedMaterial, frameConfirmation: state.frameConfirmation, persona: state.expert, personaHash: state.personaHash } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, estimateLines, estimateLine: estimateLines.join(" "), note: "write your blind verdict, then call record_blind" };
+        return { ...(mode === "signoff" ? { mode, scope: entered.state.scope, lineageId: entered.state.lineageId, material: state.material, ledger: state.ledger, carriedLedger: state.carriedLedger, followUpOnChangedMaterial: state.followUpOnChangedMaterial, frameConfirmation: state.frameConfirmation, persona: state.expert, personaHash: state.personaHash } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, estimateLines, estimateLine: estimateLines.join(" "), note: "write your blind verdict, then call record_blind" };
       }
 
       const sid = String(args.sessionId == null ? "" : args.sessionId);
@@ -1777,6 +1785,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             dispatch = { ...dispatch, dataToken, material: snap.material,
               materialSince: signoff.binding(cur).materialHash === signoff.binding(snap).materialHash ? cur.materialSince : cur.round,
               snapshots: [...cur.snapshots, { action, round: cur.round, ...snap.material }] };
+            if (!discovery && cur.diff && signoff.binding(cur).materialHash !== signoff.binding(dispatch).materialHash) {
+              dispatch = updateScope(sid, dispatch);
+            }
             peerPrompt = discovery ? loop.prepareFresh(dispatch) : framing ? loop.prepareFramePass(dispatch, dataToken)
               : loop.prepareRound({ ...dispatch, status: "await_blind" }).peerPrompt;
             if (delta) peerPrompt += "\n\n" + dataBlock(dataToken, "material-diff", delta).block;
@@ -1917,7 +1928,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           // returns every round. Such a voice carries a bounded excerpt of its text instead.
           // sawFiles is a flag for the arbiter only; quorum and convergence ignore it.
           closing: !!next.closing,
-          ...(full && !stopped ? { ledger: next.ledger, risks: next.risks.filter((/** @type {any} */ r) => r.round === next.round),
+          ...(full && !stopped ? { ...(cur.scope !== next.scope ? { scope: next.scope } : {}), ledger: next.ledger, risks: next.risks.filter((/** @type {any} */ r) => r.round === next.round),
             needs: next.needs.filter((/** @type {any} */ n) => !n.how), material: next.material,
             unverified: next.unverified, droppedPaths: next.droppedPaths, followUpOnChangedMaterial: next.followUpOnChangedMaterial,
             voiceStates: next.voiceStates, independentFrames: next.independentFrames, ...signoff.binding(next), unacknowledged: signoff.unacknowledged(next) } : {}),
@@ -2007,7 +2018,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           revision = { ...cur, material: snap.material,
             reviewFiles: review.paths, reviewRoot: review.root };
         }
-        const advanced = loop.submitRevision(revision, typeof args.revisedPlan === "string" ? args.revisedPlan : cur.currentPlan, args.diffSummary, { materialChanged, needsAnswered: args.needsAnswered, closing: args.closing === true, answers: Array.isArray(args.answers) ? args.answers : undefined });
+        let advanced = loop.submitRevision(revision, typeof args.revisedPlan === "string" ? args.revisedPlan : cur.currentPlan, args.diffSummary, { materialChanged, needsAnswered: args.needsAnswered, closing: args.closing === true, answers: Array.isArray(args.answers) ? args.answers : undefined });
+        if (full) advanced = updateScope(sid, advanced);
         jemit("arbiter", { action: "submit_revision", round: cur.round, text: typeof args.revisedPlan === "string" ? args.revisedPlan : undefined });
         if (advanced.stopReason) return await terminateLoop(sid, advanced, advanced.stopReason);
         if (advanced.status === "unresolved") {
@@ -2024,7 +2036,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // mirrors the peerPrompt pin in record_blind) so a future pure-machine refactor
         // can't silently drop it and persist a revised plan as `question`.
         loopStore.put(sid, { ...entered.state, originalPrompt: cur.originalPrompt, reviewFiles: review ? review.paths : cur.reviewFiles, reviewRoot: review ? review.root : cur.reviewRoot, startedAt: cur.startedAt, journaled: cur.journaled });
-        return { ...(full ? { voiceStates: advanced.voiceStates, droppedPaths: advanced.droppedPaths } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, closing: !!entered.state.closing, ...(filesGiven && review ? { reviewFiles: review.paths } : {}), blindPrompt: entered.blindPrompt, note: entered.state.closing ? "closing round - write your blind verdict, then call record_blind" : "next round - write your blind verdict, then call record_blind" };
+        return { ...(full ? { lineageId: advanced.lineageId, ...(cur.scope !== advanced.scope ? { scope: advanced.scope } : {}), voiceStates: advanced.voiceStates, droppedPaths: advanced.droppedPaths } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, closing: !!entered.state.closing, ...(filesGiven && review ? { reviewFiles: review.paths } : {}), blindPrompt: entered.blindPrompt, note: entered.state.closing ? "closing round - write your blind verdict, then call record_blind" : "next round - write your blind verdict, then call record_blind" };
       }
 
       return { error: `unknown action: ${action}` };
