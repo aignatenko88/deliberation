@@ -257,7 +257,14 @@ function resolveCarryPaths(opts) {
   };
 }
 
+/** @param {ResolveOptions} [opts] */
+function resolveLineageDir(opts) {
+  const { home, env, platform } = resolveInjection(opts);
+  return path.join(canonicalCacheDir(home, env, platform), "lineage");
+}
+
 module.exports = {
+  resolveLineageDir,
   resolveCarryPaths,
   resolveSnapshotsDir,
   resolveConfigPath,

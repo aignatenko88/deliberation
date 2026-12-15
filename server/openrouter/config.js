@@ -762,6 +762,10 @@ function resolveConsensus(rawConsensus, models) {
   }
 
   const qualification = {};
+  if (block.freshVoice != null) {
+    if (typeof block.freshVoice === "string" && block.freshVoice.trim()) qualification.freshVoice = block.freshVoice.trim();
+    else warnings.push("consensus.freshVoice must be a voice name, using automatic selection");
+  }
   if (block.qualifyQuorum !== undefined) {
     if (Number.isInteger(block.qualifyQuorum)) qualification.qualifyQuorum = Math.max(1, block.qualifyQuorum);
     else warnings.push("consensus.qualifyQuorum must be an integer, using 1");

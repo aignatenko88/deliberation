@@ -85,6 +85,16 @@ Fan-out and single-provider:
   `unverified`. A nonempty list or any `droppedPaths` prevents sign-off. Blocker
   `impact` flags are for display only. A changed model `identity` creates a new voice.
   Only distinct known identities count toward `consensus.qualifyQuorum` (config only, default 1).
+  Sign-off init returns a `lineageId`. The local registry retains open findings for
+  this user and machine even with session persistence off. On `await_fresh`, print
+  the progress line and call `dispatch_fresh` with `sessionId` and `cwd`. The server
+  sends the final plan, frame, request and material without prior reviews to
+  `consensus.freshVoice` or automatically selects Claude, Gemini or Codex, preferring
+  a different vendor. An unavailable or failed fresh review leaves `fresh-pass` missing.
+  Fresh findings and findings from other attempts can return `await_adjudication`
+  even after a closing round. Rule only on entries without an action. Accept or
+  dismiss `fresh:<voice>` blockers. The fresh reviewer joins the panel after an
+  objection, with up to two extra rounds. Report the Fresh pass and Lineage sections.
   The default `expert` is `signoff-reviewer`. Unknown keys fail sign-off init.
   Every persona reports `coverage` of correctness, security, data loss, rollback,
   failure modes and operability. A negative `frame.ok` creates a blocker.
@@ -92,7 +102,7 @@ Fan-out and single-provider:
   Every selected voice
   must return valid JSON in the deciding round. Record one `VERDICT: APPROVE`,
   `VERDICT: REQUEST_CHANGES` or `VERDICT: REJECT` line followed only by
-  `- [category] text` blockers. Rule by id once on each current-round `ledger[]` entry
+  `- [category] text` blockers. Rule by id once on each unrated current-round `ledger[]` entry
   including `host`. Give dismissals and deferrals a reason and `evidence` such as
   `checked src/a.js:12` or `ran npm test -> passed`. Only deferrals allow `unchecked: why`.
   Send `riskDecisions: [{id, action: "blocker"|"noted", reason, evidence?}]` for every
@@ -126,7 +136,7 @@ Fan-out and single-provider:
   tokens. Otherwise the entry has no price, and `unpriced` gives the reason.
   Pass your model name as `host` on `init` (up to 40 characters, no control characters,
   default `Claude`). Print `estimateLines` first, word for word, one entry per line.
-  After each `record_blind`, `dispatch_peers` and `submit_adjudication`, print
+  After each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`, print
   `progressLines` the same way. Repeat the last set with the final totals.
   The lines name who is doing what and show time when available. `progress` includes
   the step, round, current opinions and decisions, cumulative counts, time spent,
@@ -168,14 +178,14 @@ Fan-out and single-provider:
   When it lacks material, its opinion carries `needs[]`: attach it by passing the whole
   file list again as `files` on `submit_revision`, or answer it in the revised plan.
   The round at the cap is the CLOSING round (`closing: true` in the response that opens
-  it): a reviewer may APPROVE with conditions (blockers with `condition: true`), no
-  revision follows, and `submit_adjudication` ends the run as `converged` (with
-  `conditions[]` when the reviewer set any) or `unresolved` (with `openBlockers[]`). Give
+  it). A reviewer may APPROVE with conditions (blockers with `condition: true`).
+  Follow the returned status for the fresh pass and any reopened review.
+  Terminal replies list `conditions[]` or `openBlockers[]` as applicable. Give
   every condition the action `condition` with its `id`: a dismissed, deferred or undecided
   condition leaves the run unresolved. When `submit_adjudication` returns `stalled: true`,
   pass `closing: true` on `submit_revision` to make the next round the closing round.
   `init` takes an optional `voices` (names from `panel` with `for: "consensus"`): the loop
-  then dispatches only those, and the quorum floor is capped at their count. A name that
+  uses those for the main panel and caps the quorum floor at their count. A name that
   is not in the panel fails `init` with `voices-unavailable` (it lists `available`).
   `/consensus` uses it to run Claude plus one voice: a GPT model picked by task difficulty,
   otherwise Gemini.

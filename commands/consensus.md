@@ -12,7 +12,7 @@ Allow several minutes. Avoid time-sensitive work and answer one-off lookups your
 unless the user asks for another model.
 
 You are the arbiter. This command is a thin driver for `mcp__deliberation__consensus-step`.
-Send one `action` per call. Only `dispatch_peers` calls external reviewers.
+Send one `action` per call. Only `dispatch_peers` and `dispatch_fresh` call external reviewers.
 Pass the `sessionId` from `init` on every subsequent call. Follow the returned `status`,
 `round` and `closing`. The engine owns the prompts, rounds, cap (`consensus.maxRounds`,
 default 5), history, blocker ledger, convergence, confidence and final report.
@@ -35,7 +35,7 @@ $ARGUMENTS
    to your blind verdict and adjudication.
 
 2. **Set `cwd` to `process.cwd()`** for both `init` (review root) and every
-   `dispatch_peers` (peer working directory). Use the same directory throughout.
+   `dispatch_peers` and `dispatch_fresh` (reviewer working directory). Use the same directory throughout.
 
 3. **Check GPT login before `init`.** Call `mcp__deliberation__panel({ for: "consensus", expert, cwd })`.
    If `needsLogin` includes `codex`, call `mcp__deliberation__codex-login({})`. Print its
@@ -119,6 +119,7 @@ $ARGUMENTS
    not a vote and replaces no round. Only if the host cannot start that model, start it on
    your own model and name that model above. Never use another vendor's model for it: the external reviewers
    are the only other models in a run, and they are called only by `dispatch_peers`.
+   This applies to the main loop. Sign-off adds a separate final review through `dispatch_fresh`.
 
    Give the subagent:
    - the repo root and plan or paths to all diff parts, with instructions to leave
@@ -189,7 +190,7 @@ If init ends unresolved, go straight to Final output.
 **Print every entry of `estimateLines` word for word, one per line, as your first text
 after every successful `init`. Do this before reading files or writing the blind verdict.**
 
-**Immediately after each `record_blind`, `dispatch_peers` and `submit_adjudication`,
+**Immediately after each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`,
 print every entry of `progressLines` word for word, one per line, even on terminal replies.**
 Never rebuild either set of lines.
 
@@ -198,6 +199,15 @@ Report any `consensus-step` `error` and stop the run. Recovery after `session-ex
 `voices-unavailable`. Report it, reselect from `available` by step 4 and retry `init` once.
 
 ## Round loop
+
+| Status | Next action |
+|---|---|
+| `await_blind` | Publish your verdict and call `record_blind`. |
+| `await_peers` | Call `dispatch_peers`. |
+| `await_adjudication` | Rule on outstanding findings with `submit_adjudication`. |
+| `await_fresh` | Print the progress line and call `dispatch_fresh` with `sessionId` and `cwd`. |
+| `await_revision` | Call `submit_revision` with the full plan. |
+| `converged`, `unresolved`, `stopped` | Go to Final output. |
 
 ### `await_blind` → `record_blind`
 
@@ -281,11 +291,11 @@ for useful suggestions and leave them out of adjudication.
   description of an undelivered file.
 
 Send `decisions: [{ id, source, category, description, action, reason, evidence? }]` with a one-line
-reason for **each** ruling. In sign-off, take every current-round entry from
+reason for **each** ruling. In sign-off, take every current-round entry without an action from
 `ledger[]`, including source `host`. Supply exactly one ruling per id. For `dismiss`
 and `defer` also give `evidence` in the form `checked <path>:<line>` or
 `ran <command> -> <result>`. Only `defer` allows `unchecked: <why>`.
-For every entry in `risks[]`, include a `riskDecisions` entry
+For every unrated entry in `risks[]`, include a `riskDecisions` entry
 `{id, action: "blocker"|"noted", reason, evidence?}`. A blocker is accepted for revision.
 Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
 Use this round's exact blocker IDs (numbering continues
@@ -304,6 +314,11 @@ When it rests on something you cannot check from the material (a cloud API, a ch
 not have, runtime behaviour), say so in `reason`: `accept` it unchecked only when the failure
 it names would be costly, and otherwise `defer` it to the step where it can be checked.
 
+**Fresh blockers.** The fresh reviewer gets a discovery pass. Never defer a
+`fresh:<voice>` blocker or turn it into a condition (`fresh-not-deferrable`).
+Accept it for revision or dismiss it with checked evidence. These rules take
+precedence over the deferral guidance above and below.
+
 **Late blockers.** Round 1 collects every blocker on fresh runs and when
 `followUpOnChangedMaterial` is true. From round 2, or round 1 with unchanged carry material, judge new blockers by the bar only if they concern changes
 since the prior round or run, or show a concrete failure. Otherwise `defer` with "raised late on unchanged
@@ -320,8 +335,8 @@ eligible blockers to notes and counts a fully demoted request as approval.
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
 is insufficient.
 
-**Closing round (`closing: true` at the cap or on early close).** Adjudication ends
-the run. Never revise afterward.
+**Closing round (`closing: true` at the cap or on early close).** Follow the
+returned status even here. Sign-off can reopen after a fresh pass or lineage check.
 Only a reviewer's `CONDITION:` line (`condition: true`) can take `condition`. Give every
 condition you agree to that action with its ID. Dismiss disagreements with reasons.
 Dropping, deferring or otherwise failing to keep even one leaves the run unresolved.
@@ -331,6 +346,15 @@ For open blockers give your position in `reason`, including the proposed fix for
 Call `submit_adjudication` with those `decisions` and `verdict` (`APPROVE`,
 `REQUEST_CHANGES` or `REJECT`). Approve only with zero accepted blockers.
 On `converged` or `unresolved` go to Final output.
+
+### `await_fresh` → `dispatch_fresh`
+
+After printing the progress line, call `dispatch_fresh` with `sessionId` and `cwd`.
+The server asks `freshVoice` for every blocker without showing earlier reviews.
+On `await_adjudication`, rule on new findings, including any from `lineage:<session>`.
+Fresh objections bring the reviewer into the panel for up to two rounds beyond
+the original cap. Follow the returned status until terminal, even if the last
+reviewer approved. Report any fresh error and the missing facts.
 
 ### `await_revision` → `submit_revision`
 
@@ -355,7 +379,7 @@ Return to `await_blind` with the new round and closing flag.
 ## Final output
 
 Keep terminal `carry` unchanged for follow-ups. Preserve the advisory notice as the
-first line when present. For sign-off include reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
+first line when present. For sign-off include the Fresh pass and Lineage sections, reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
 failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`

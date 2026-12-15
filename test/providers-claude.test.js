@@ -238,7 +238,10 @@ test("the configured Claude voice reviews inline files with the signoff schema i
   assert.match(stdin, /You cannot open files/);
   assert.match(stdin, /Review deployment/);
   assert.ok(stdin.includes(require("../core/prompts/index.js").PROMPTS["signoff-reviewer"]));
-  const end = await step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
+  const ruled = await step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
+  assert.equal(ruled.status, "await_fresh");
+  assert.equal(ruled.freshVoice, "claude");
+  const end = await step("dispatch_fresh", { cwd: root });
   assert.equal(end.converged, true);
   assert.equal(end.signedOff, false);
 });

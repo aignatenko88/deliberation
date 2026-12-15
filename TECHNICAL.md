@@ -125,10 +125,12 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `coverage` | A complete checklist with no approving voice reporting `could-not-check`, even if another checked that item. |
   | `frame` | The request, decision, bar and required checks are complete. |
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
+  | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
+  | `lineage` | This attempt registered and the final locked reconciliation found no new open findings to import. |
   | `unverified-claims` | The engine's `unverified` list is empty. |
   | `material-dropped` (reported on removal) | No revision omitted a reviewed path. The engine accepts removal and retains `droppedPaths` even after restoration. |
 
-  Four facts always remain missing for now. They are `scope-signature`, `lineage`,
+  Three facts always remain missing for now. They are `scope-signature`,
   `inline-delivery` and `checks-evidence`. Every run still reports `signedOff: false`.
 - The default `expert` is `signoff-reviewer`. Unknown keys return `expert-unknown`.
   The report and terminal fields give `persona`, `personaHash` (SHA-256 of the
@@ -138,7 +140,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   `VERDICT: REJECT` line followed only by `- [category] text` lines. An invalid list
   returns `blind-invalid`. The engine prepares peer prompts before the blind verdict
   and assigns host blocker ids after peer replies. Peers see those issues only in later rounds.
-  Send exactly one decision by id for each current-round `ledger[]` entry, including
+  Send exactly one decision by id for each current-round `ledger[]` entry without a ruling, including
   source `host`. Missing, duplicate and unknown ids return `adjudication-incomplete`
   with `ids` and leave the round open.
 - Each dismissal or deferral requires a reason and `evidence` matching
@@ -195,6 +197,68 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - The [material snapshots](#files-under-review-consensus-step) bind the review to file
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
+
+### Fresh pass
+
+When the main sign-off panel and host agree, `submit_adjudication` returns
+`await_fresh`, `freshVoice` and progress lines. Print them and call
+`dispatch_fresh` with `sessionId` and the same `cwd`. The main panel's `voices`
+restriction does not limit this call. Set `consensus.freshVoice` to a configured
+voice name to pin it. With the default `null`, Deliberation considers available
+structured reviewers in order of `claude`, `gemini`, `codex`, preferring a vendor
+absent from the whole panel. Claude maps to Anthropic, Gemini to Google and
+Codex and OpenAI to OpenAI. Other names use the provider before any alias.
+A repeat vendor sets `freshSameVendor: true`, even for a separate call to the
+same voice. With no eligible choice, including an unavailable pin, the run
+converges with `fresh-pass` missing. Errors and malformed fresh replies also
+leave this fact missing. The Fresh pass section reports the voice, identity,
+verdict, blockers, vendor overlap and any error.
+
+The discovery prompt asks for every blocker using the same v2 schema. It
+contains the frame, original request, final plan and current review material.
+It omits orientation files, prior rounds, diffs between rounds, ledger, rulings
+and carry. The call consumes reviewer time and tokens. The engine checks the
+snapshot again before convergence.
+
+A clean approval proceeds to reconciliation. A blocker, negative verdict,
+open need or risk requiring a disposition returns `await_adjudication`.
+New blockers continue the ledger sequence under `fresh:<voice>`. Accept
+or dismiss them with the usual evidence rules. Deferral and conditions return
+`fresh-not-deferrable`. The fresh reviewer joins subsequent rounds. All voices
+must approve the same plan version and material and acknowledge the rulings.
+The run can use up to two rounds beyond `consensus.maxRounds`. Exhaustion
+without agreement leaves the fresh blockers open and ends `unresolved`.
+
+### Sign-off lineage and attempts
+
+Sign-off `init` returns `lineageId`, a lowercase SHA-256 hex digest. For
+`diff: {target, head}` the input is the real repository root, merge-base commit
+and head tree id separated by newlines. Otherwise it is the trimmed, lowercased
+decision with whitespace runs collapsed to one space, a newline and the sorted
+material paths joined by newlines. Edits to file contents alone preserve a
+path-based lineage. Two plan-only reviews of the same decision can therefore
+share findings across projects.
+
+The registry is local to this machine and its user. It uses
+`$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
+snapshot store's fallback under `~/.cache`. It operates even with sessions off.
+Init appends `{session, startedAt, materialHash}` and each terminal reply appends
+`{session, endedAt, status, open}`. The session is the loop id. The open array
+keeps full text for undecided, deferred and conditional blockers, unanswered
+needs and residual risks without a ruling. The report lists the lineage prefix,
+attempt count and other sessions' statuses. A start without an end appears as
+“abandoned or running”.
+
+After fresh approval the server reconciles under an exclusive `lock` file
+in the lineage directory. It retries for up to 10 seconds and can remove a lock
+older than 60 seconds. It imports findings from every other completed attempt
+once per run, assigning new ids under `lineage:<session>`. Blockers need rulings,
+needs need answers and residual risks need dispositions. Any import returns
+`await_adjudication` and reopens the loop within the same extended cap. A changed
+plan or material needs fresh approval again. Each proposed convergence repeats
+the check. The server records the terminal result before releasing the lock.
+Deleting the registry loses this history. Anyone with write access to the cache
+can change it.
 
 ### Shared loop and advisory defaults
 
@@ -270,7 +334,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   text under "Raised in earlier runs". The server keeps nothing from one run for the
   next: the host carries the text.
 - **Closing round.** The round at `consensus.maxRounds`, or the round after a
-  `submit_revision` with `closing: true`, is the last. Its prompt lets the reviewer write a
+  `submit_revision` with `closing: true`, closes the main loop. Sign-off can reopen as described above. Its prompt lets the reviewer write a
   blocker as `- [category] CONDITION: ...` and keep `VERDICT: APPROVE`. The loop converges
   only when every such line has a `condition` decision that names its id; a `condition`
   decision for anything else throws. Conditions cap confidence at `low`. Advisory
@@ -309,7 +373,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   accepted in that round. The report prints the evidence, and in decision mode the number
   of rounds in which the blind verdict was APPROVE and a reviewer blocker was then
   accepted. `consensus-step` returns `evidence` with the reply that ends a run, from
-  `submit_adjudication` or from a `dispatch_peers` that ends it.
+  `submit_adjudication`, `dispatch_fresh` or a `dispatch_peers` that ends it.
 - **Estimate and totals.** `init` accepts an optional `host` display name for the model
   running the session. The server trims it and uses `Claude` for missing, blank,
   non-string, multiline or control-character values and names over 40 characters.
@@ -343,7 +407,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   Prices come from [`pricing`](#pricing) at `init`, except when Claude reports its cost
   directly for `spent`. Neither object covers
   the host model's own tokens, which the server never sees.
-- **Progress.** `record_blind`, `dispatch_peers` and `submit_adjudication` return `progress`
+- **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`
   and `progressLines`, including on terminal replies. The first line describes the
   current step. An indented second line gives timing when available. For older hosts,
   `estimateLine` and `progressLine` join each array with a single space.
@@ -356,7 +420,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   (no ruling). The run uses the per-round range from `init` or, if unavailable, the
   first complete range from its fan-outs. `leftMs` spans one round to all remaining
   rounds, including the current one until dispatch,
-  capped at the remaining reviewer budget. An early closing round is the last one.
+  capped at the remaining reviewer budget. An early closing round ends the main review unless sign-off reopens.
   With no time samples for a voice or no rounds left, `leftMs` is `null`.
 - **Stop rule.** From round `consensus.strictFromRound` on (default 3; `0` turns it off,
   `1` is refused), sign-off ends at `dispatch_peers` with `status: "stopped"` when
@@ -423,8 +487,8 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 **One voice by default.** `/consensus` runs Claude plus one external voice. After `panel`
 it picks a GPT voice when one can answer (the most capable model for complex work, the fast
 one for routine work), otherwise `gemini`, and passes the name as `voices` on `init`. The
-server then selects, dispatches and reports only that subset for the whole loop: the quorum
-floor is capped at its size, the rest of the panel is not called, and a name outside the
+server limits the main review to that subset and caps the quorum floor at its size.
+Sign-off can select a fresh reviewer outside that subset. A name outside the
 current panel fails `init` with `voices-unavailable`. `voices` on any later action is
 `voices-init-only`. Without `voices` (the user asked for the whole panel, or another host
 drives `consensus-step`) the loop runs on every eligible voice. The `consensus` tool, with

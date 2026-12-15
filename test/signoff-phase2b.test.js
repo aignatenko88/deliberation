@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -13,7 +13,8 @@ const { askOne, peerOpinion } = require("../core/orchestrate.js");
 const { makeGrokProvider } = require("../core/providers/grok.js");
 const grok = require("../server/grok/index.js");
 
-const future = ["scope-signature", "independence", "lineage", "inline-delivery", "checks-evidence"];
+const future = ["scope-signature", "independence", "fresh-pass", "lineage", "inline-delivery", "checks-evidence"];
+const afterFresh = ["scope-signature", "independence", "inline-delivery", "checks-evidence"];
 const question = "What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.";
 const coverage = Object.fromEntries(CHECKLIST.map(k => [k, { status: "checked", detail: "checked " + k }]));
 const approval = { assumptions: [], verdict: "APPROVE", blockers: [], notes: [], needs: [], residualRisks: [], settled: [],
@@ -34,6 +35,8 @@ function temp(t) {
   });
   return cwd;
 }
+
+beforeEach(t => { temp(t); });
 
 async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
   const calls = {};
@@ -66,7 +69,10 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
     assert.equal((await step("record_blind", { blindVerdict })).status, "await_peers");
     return step("dispatch_peers");
   }
-  const rule = args => step("submit_adjudication", { verdict: "APPROVE", decisions: [], ...args });
+  const rule = async args => {
+    const out = await step("submit_adjudication", { verdict: "APPROVE", decisions: [], ...args });
+    return out.status === "await_fresh" ? step("dispatch_fresh") : out;
+  };
   const revise = args => step("submit_revision", { revisedPlan: "v1", ...args });
   return { calls, initial, dispatch, rule, revise };
 }
@@ -244,10 +250,10 @@ test("qualification is shared by the reply, outcome line and saved session regar
   const s = await start({ codex: [] }, { decisionClass: "data", frameConfirmed: true }, 1, dir);
   await s.dispatch();
   const end = await s.rule();
-  assert.deepEqual(end.missing, future);
+  assert.deepEqual(end.missing, afterFresh);
   assert.equal(end.signedOff, false);
   assert.equal(end.status, "converged");
-  assert.ok(end.finalReport.includes("CONVERGED (not signed off: " + future.join(", ") + ")"));
+  assert.ok(end.finalReport.includes("CONVERGED (not signed off: " + afterFresh.join(", ") + ")"));
   const saved = readSession(end.sessionId, { dir });
   assert.equal(saved.signedOff, false);
   assert.deepEqual(saved.missing, end.missing);
@@ -267,7 +273,7 @@ test("a condition, a deferral and a coverage gap each prevent sign-off even with
   const end = await s.rule({ decisions: [{ id: "R2-1", action: "condition" }] });
   assert.equal(end.status, "converged");
   assert.deepEqual(end.notChecked, []);
-  assert.deepEqual(end.missing, ["noConditions", "noDeferrals", "coverage", ...future]);
+  assert.deepEqual(end.missing, ["noConditions", "noDeferrals", "coverage", ...afterFresh]);
   assert.equal(end.confidence, "low");
 });
 

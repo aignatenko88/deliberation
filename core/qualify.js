@@ -1,7 +1,7 @@
 "use strict";
 
 const { CHECKLIST } = require("./review-schema.js");
-const { binding, unacknowledged } = require("./signoff.js");
+const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 
 /** @typedef {import("./consensus-loop.js").ReportState} State */
 /** @typedef {{source:string, identity:string|null, openObjection:boolean, lastApproval?:{round:number, planVersion:number, materialHash:string}, challenge?:string}} VoiceState */
@@ -73,7 +73,9 @@ function qualify(state) {
   if (!dissentCleared(state)) missing.push("dissent");
   if (ledger.some(e => e.condition || e.action === "condition")) missing.push("noConditions");
   if (ledger.some(e => !e.action || e.action === "defer") || risks.some(r => !r.action)) missing.push("noDeferrals");
-  const complete = results.length && results.every(r => CHECKLIST.every(key => {
+  const fresh = freshApproved(state) && !state.freshJoined ? state.freshPass : undefined;
+  const reviews = fresh ? [...results, fresh] : results;
+  const complete = results.length && reviews.every(r => CHECKLIST.every(key => {
     const item = r.coverage?.[key];
     return item && (r.verdict !== "APPROVE" || item.status !== "could-not-check");
   }));
@@ -86,7 +88,9 @@ function qualify(state) {
   missing.push("scope-signature");
   const identities = new Set(currentVoices(state).filter(v => !v.openObjection && v.identity).map(v => v.identity));
   if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
-  missing.push("lineage", "inline-delivery", "checks-evidence");
+  if (!freshApproved(state)) missing.push("fresh-pass");
+  if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
+  missing.push("inline-delivery", "checks-evidence");
   if (state.unverified?.length) missing.push("unverified-claims");
   return { signedOff: state.status === "converged" && !missing.length, missing };
 }

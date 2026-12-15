@@ -1,0 +1,382 @@
+"use strict";
+const { test, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { buildServer } = require("../server/mcp/index.js");
+const { validateConfig } = require("../server/openrouter/config.js");
+const { CHECKLIST } = require("../core/review-schema.js");
+const { selectFresh } = require("../core/signoff.js");
+
+const hash = text => createHash("sha256").update(text).digest("hex");
+const approve = { verdict: "APPROVE", blockers: [], notes: [], needs: [], assumptions: [], residualRisks: [], settled: [],
+  challenge: "None after checking retries.", frame: { ok: true, reason: "complete" },
+  coverage: Object.fromEntries(CHECKLIST.map(key => [key, { status: "checked", detail: "checked " + key }])) };
+const blocker = text => ({ category: "correctness", text, condition: false, impact: { security: false, dataLoss: true, irreversible: false } });
+const dissent = { verdict: "REQUEST_CHANGES", blockers: [blocker("Missing rollback")] };
+const agree = (...ids) => ({ settled: ids.map(id => ({ id, agree: true, reason: "verified" })) });
+const dismiss = id => ({ id, action: "dismiss", reason: "verified", evidence: "checked app:1" });
+const frame = { mode: "signoff", prompt: "plan", userRequest: "Check the rollout", decision: "Deploy now?",
+  bar: "No data loss", requiredChecks: ["restore test"], voices: ["codex"] };
+let cwd;
+beforeEach(t => {
+  cwd = fs.mkdtempSync(path.join(os.tmpdir(), "phase3b-"));
+  for (const key of ["XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) {
+    const old = process.env[key];
+    process.env[key] = path.join(cwd, key);
+    t.after(() => {
+      if (old === undefined) delete process.env[key];
+      else process.env[key] = old;
+    });
+  }
+  fs.writeFileSync(path.join(cwd, "app"), "content");
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+});
+
+async function start(scripts = { codex: [], claude: [] }, init = {}, config = {}) {
+  const calls = {};
+  const providers = Object.entries(scripts).map(([name, replies]) => {
+    calls[name] = [];
+    return { name, structuredReplies: true, health: async () => ({ ok: true }), capabilities: { walksFilesystem: false },
+      async ask(req) {
+        const reply = replies[calls[name].length] || {};
+        calls[name].push(req);
+        const patch = typeof reply === "function" ? await reply() : reply;
+        const base = { provider: name, model: "stub", ms: 1, identity: name + "-model" };
+        if (patch.isError) return { ...base, ...patch };
+        return { ...base, isError: false, text: JSON.stringify({ ...approve, ...patch }),
+          fileDelivery: req.files?.map(f => ({ id: f.id, channel: f.channel, delivered: true })) };
+      } };
+  });
+  const srv = buildServer({ providers, getConfig: () => ({ providers: { claude: { enabled: true } }, sessions: { persist: false },
+    consensus: { quorumFloor: 1, maxRounds: 1, ...config }, orientation: { enabled: true } }) });
+  let sessionId;
+  async function step(action, args) {
+    const res = await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "consensus-step", arguments: { action, sessionId, ...args } } });
+    return JSON.parse(res.result.content[0].text);
+  }
+  const initial = await step("init", { cwd, ...frame, ...init });
+  sessionId = initial.sessionId;
+  assert.equal(initial.status, "await_blind", JSON.stringify(initial));
+  const dir = path.join(process.env.XDG_CACHE_HOME, "deliberation", "lineage", initial.lineageId);
+  const rows = () => fs.readFileSync(path.join(dir, "attempts.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  async function dispatch() {
+    assert.equal((await step("record_blind", { blindVerdict: "VERDICT: APPROVE" })).status, "await_peers");
+    return step("dispatch_peers");
+  }
+  const rule = (decisions = [], riskDecisions = []) => step("submit_adjudication", { verdict: "APPROVE", decisions, riskDecisions });
+  const revise = (revisedPlan = "fixed", answers = []) => step("submit_revision", { revisedPlan, needsAnswered: answers });
+  const fresh = () => step("dispatch_fresh", { cwd });
+  async function ready() {
+    await dispatch();
+    const out = await rule();
+    assert.equal(out.status, "await_fresh", JSON.stringify(out));
+    return out;
+  }
+  return { calls, initial, step, dir, rows, dispatch, rule, revise, fresh, ready };
+}
+
+test("vendor order considers every main voice, supports aliases and respects an explicit voice", async () => {
+  const list = ["codex", "gemini", "claude"];
+  assert.equal(selectFresh(["codex", "gemini"], list).freshVoice, "claude");
+  assert.equal(selectFresh(["claude:a", "openai"], list).freshVoice, "gemini");
+  assert.equal(selectFresh(["claude", "gemini:pro"], list).freshVoice, "codex");
+  assert.deepEqual(selectFresh(["openai:x"], ["codex"]), { freshVoice: "codex", freshSameVendor: true });
+  assert.equal(selectFresh(["codex"], []).freshVoice, undefined);
+  const { resolved } = validateConfig({ version: 1, consensus: { freshVoice: "gemini" } });
+  assert.equal(resolved.consensus.freshVoice, "gemini");
+  const s = await start({ codex: [], claude: [], gemini: [] }, {}, resolved.consensus);
+  assert.equal((await s.ready()).freshVoice, "gemini");
+  assert.equal(s.calls.claude.length, 0);
+});
+
+test("fresh approval is independent, bound to final material and recorded once", async () => {
+  fs.writeFileSync(path.join(cwd, "README.md"), "orientation secret");
+  const s = await start({ codex: [dissent, agree("R1-1")], claude: [] }, { files: [{ path: "app" }] }, { maxRounds: 2 });
+  const { sessionId, lineageId, material } = s.initial;
+  const [registration] = s.rows();
+  assert.deepEqual(registration, { session: sessionId, startedAt: registration.startedAt, materialHash: hash(JSON.stringify(material)) });
+  assert.ok(registration.startedAt);
+  assert.equal((await s.fresh()).error, "unexpected-action-for-status");
+  await s.dispatch();
+  await s.rule([dismiss("R1-1")]);
+  await s.revise("new version");
+  const ready = await s.ready();
+  assert.equal(ready.freshVoice, "claude");
+  assert.match(ready.progressLine, /fresh pass/i);
+  assert.equal(s.calls.claude.length, 0);
+  assert.equal(s.rows().length, 1);
+  assert.equal((await s.step("dispatch_fresh", { cwd: os.tmpdir() })).error, "cwd-mismatch");
+  const end = await s.fresh();
+  const [req] = s.calls.claude;
+  assert.equal(req.structuredReview, true);
+  assert.equal(req.retain, false);
+  assert.deepEqual(req.files.map(f => f.text), ["content"]);
+  for (const part of [frame.userRequest, frame.decision, frame.bar, "restore test", "new version", "List every blocker"]) assert.ok(req.prompt.includes(part));
+  assert.doesNotMatch(req.prompt, /Missing rollback|R1-1|Earlier rounds|host assertion|Engine .* diff|acknowledgement in settled|Raised in earlier/);
+  assert.equal(end.status, "converged");
+  assert.ok(!end.missing.includes("fresh-pass") && !end.missing.includes("lineage"));
+  assert.match(end.finalReport, /Fresh pass[\s\S]*claude-model[\s\S]*APPROVE/);
+  assert.ok(end.finalReport.includes("Lineage " + lineageId.slice(0, 12) + ": 1 attempts"));
+  assert.equal((await s.fresh()).error, "session-expired");
+  const rows = s.rows();
+  assert.equal(rows.length, 2);
+  assert.ok(rows[1].endedAt >= registration.startedAt);
+  assert.deepEqual(rows[1], { session: sessionId, endedAt: rows[1].endedAt, status: "converged", open: [] });
+});
+
+test("same vendor uses a new call, an unavailable configured voice leaves fresh-pass missing", async () => {
+  const s = await start({ codex: [] });
+  assert.equal((await s.ready()).freshSameVendor, true);
+  const end = await s.fresh();
+  assert.equal(s.calls.codex.length, 2);
+  assert.equal(end.freshSameVendor, true);
+  assert.match(end.finalReport, /same vendor/);
+  const other = await start({ codex: [] }, {}, { freshVoice: "claude" });
+  await other.dispatch();
+  const skipped = await other.rule();
+  assert.equal(skipped.status, "converged");
+  assert.ok(skipped.missing.includes("fresh-pass"));
+});
+
+test("fresh blockers reopen even at the cap, require rulings and join the deciding panel", async () => {
+  const ack = agree("R1-1");
+  const s = await start({ codex: [{}, ack], claude: [dissent, ack] });
+  await s.ready();
+  const out = await s.fresh();
+  assert.equal(out.status, "await_adjudication");
+  assert.equal(out.maxRounds, 3);
+  assert.deepEqual(out.ledger.map(e => [e.id, e.source]), [["R1-1", "fresh:claude"]]);
+  for (const action of ["condition", "defer"]) assert.equal((await s.rule([{ id: "R1-1", action }])).error, "fresh-not-deferrable");
+  assert.equal((await s.rule([{ id: "R1-1", action: "accept" }])).status, "await_revision");
+  assert.equal((await s.revise("plan")).error, "revision-unchanged");
+  await s.revise();
+  const d = await s.dispatch();
+  assert.deepEqual(d.opinions.map(r => r.source), ["codex", "claude"]);
+  const end = await s.rule();
+  assert.equal(end.status, "converged");
+  assert.ok(!end.missing.includes("fresh-pass"));
+  assert.match(end.finalReport, /Fresh pass[\s\S]*Missing rollback/);
+  for (const v of end.voiceStates) assert.deepEqual(v.lastApproval, { planVersion: 2, materialHash: end.materialHash, round: 2 });
+});
+
+test("alternating approvals cannot close a fresh objection across two extra rounds", async () => {
+  const ack = agree("R1-1"), reject = { ...ack, verdict: "REJECT" };
+  const s = await start({ codex: [{}, ack, reject], claude: [dissent, reject, ack] });
+  await s.ready();
+  await s.fresh();
+  await s.rule([dismiss("R1-1")]);
+  for (const closing of [false, true]) {
+    assert.equal((await s.revise()).closing, closing);
+    await s.dispatch();
+    const out = await s.rule();
+    if (!closing) assert.equal(out.status, "await_revision");
+    else {
+      assert.equal(out.status, "unresolved");
+      assert.equal(out.openBlockers[0].source, "fresh:claude");
+      assert.equal(out.ledger[0].action, null);
+      assert.ok(out.missing.includes("fresh-pass"));
+      assert.equal(s.rows()[1].open[0].text, "Missing rollback");
+    }
+  }
+});
+
+test("a fresh error is visible and cannot qualify", async () => {
+  const s = await start({ codex: [], claude: [{ isError: true, errorKind: "timeout", message: "review timed out" }] });
+  await s.ready();
+  const end = await s.fresh();
+  assert.equal(end.status, "converged");
+  assert.ok(end.missing.includes("fresh-pass"));
+  assert.match(end.finalReport, /review timed out/);
+  assert.equal(end.failures[0].reason, "timeout");
+});
+
+test("lineage normalizes decision and sorted paths and separates different material", async () => {
+  fs.writeFileSync(path.join(cwd, "b"), "b");
+  const files = [{ path: "b" }, { path: "app" }];
+  const first = await start(undefined, { files });
+  const second = await start(undefined, { decision: "  DEPLOY\n now? ", files: files.slice().reverse() });
+  assert.equal(first.initial.lineageId, hash("deploy now?\napp\nb"));
+  assert.equal(second.initial.lineageId, first.initial.lineageId);
+  assert.notEqual((await start(undefined, { files: files.slice(1) })).initial.lineageId, first.initial.lineageId);
+  assert.notEqual((await start(undefined, { files, decision: "Remove?" })).initial.lineageId, first.initial.lineageId);
+});
+
+test("Git lineage binds the real root, merge base and head tree independently of commit message", async () => {
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+    "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q", "-b", "main");
+  git("add", "app");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-qc", "topic");
+  fs.writeFileSync(path.join(cwd, "app"), "changed");
+  git("commit", "-qam", "changed");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  const init = { diff: { target: "main", head: "HEAD" } };
+  const expected = hash([fs.realpathSync(cwd), base, tree].join("\n"));
+  assert.equal((await start(undefined, init)).initial.lineageId, expected);
+  git("commit", "--amend", "-qm", "renamed");
+  assert.equal((await start(undefined, { ...init, decision: "Different?" })).initial.lineageId, expected);
+});
+
+test("reconciliation imports once per session, checks again and lists unfinished attempts", async () => {
+  const stillRunning = await start();
+  const s = await start({ codex: [{}, agree("R1-1"), agree("R1-1", "R2-1")], claude: [] });
+  await s.ready();
+  async function leaveOpen(text) {
+    const other = await start({ codex: [{ blockers: [blocker(text)] }] });
+    await other.dispatch();
+    const out = await other.rule([{ id: "R1-1", action: "defer", reason: "later", evidence: "unchecked: unavailable" }]);
+    assert.equal(out.status, "unresolved");
+    assert.equal(other.rows().at(-1).open[0].text, text);
+    return other.initial.sessionId;
+  }
+  const text = "x".repeat(1800) + " last word";
+  const first = await leaveOpen(text);
+  const imported = await s.fresh();
+  assert.equal(imported.status, "await_adjudication");
+  assert.equal(imported.ledger[0].source, "lineage:" + first);
+  assert.equal(imported.ledger[0].description, text);
+  assert.equal((await s.rule()).error, "adjudication-incomplete");
+  assert.equal((await s.rule([dismiss("R1-1")])).status, "await_revision");
+  assert.equal(s.rows().filter(r => r.session === s.initial.sessionId).length, 1);
+  const second = await leaveOpen("new risk");
+  await s.revise("plan");
+  await s.dispatch();
+  const more = await s.rule();
+  assert.equal(more.status, "await_adjudication");
+  assert.deepEqual(more.ledger.map(e => [e.id, e.source]), [["R1-1", "lineage:" + first], ["R2-1", "lineage:" + second]]);
+  await s.rule([dismiss("R2-1")]);
+  await s.revise("plan");
+  await s.dispatch();
+  const end = await s.rule();
+  assert.equal(end.status, "converged");
+  assert.ok(!end.missing.includes("lineage"));
+  assert.ok(end.finalReport.includes(first + ": unresolved"));
+  assert.ok(end.finalReport.includes(stillRunning.initial.sessionId + ": abandoned or running"));
+  assert.match(end.finalReport, /Lineage [a-f0-9]{12}: 4 attempts/);
+});
+
+test("open needs and undisposed residual risks survive a stop and require answers", async () => {
+  const other = await start({ codex: [{ needs: ["trace"], residualRisks: ["rollback unavailable"] }] }, { files: [{ path: "app" }] });
+  await other.dispatch();
+  fs.writeFileSync(path.join(cwd, "app"), "edited");
+  assert.equal((await other.rule()).stopReason, "material-changed");
+  assert.deepEqual(other.rows()[1].open.map(f => f.text), ["trace", "rollback unavailable"]);
+  const s = await start({ codex: [{}, agree("R1-k1")], claude: [] }, { files: [{ path: "app" }] });
+  await s.ready();
+  const out = await s.fresh();
+  assert.equal(out.status, "await_adjudication");
+  assert.equal(out.needs[0].text, "trace");
+  assert.equal(out.risks[0].text, "rollback unavailable");
+  await s.rule([], [{ id: "R1-k1", action: "noted", reason: "bounded" }]);
+  await s.revise("plan", [{ id: "R1-n1", how: "supplied", reason: "attached" }]);
+  await s.dispatch();
+  assert.equal((await s.rule()).status, "converged");
+});
+
+test("a held lineage lock delays convergence and an expired lock is broken", async () => {
+  for (const stale of [false, true]) {
+    const s = await start();
+    await s.ready();
+    const lock = path.join(s.dir, "lock");
+    fs.writeFileSync(lock, "held", { flag: "wx" });
+    const old = new Date(Date.now() - 61000);
+    if (stale) fs.utimesSync(lock, old, old);
+    const before = Date.now();
+    const pending = s.fresh();
+    if (!stale) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(fs.readFileSync(lock, "utf8"), "held");
+      assert.equal(s.rows().length, 1);
+      assert.equal((await s.fresh()).error, "dispatch-in-flight");
+      fs.unlinkSync(lock);
+    }
+    assert.equal((await pending).status, "converged");
+    if (!stale) assert.ok(Date.now() - before >= 140);
+    assert.equal(fs.existsSync(lock), false);
+  }
+});
+
+test("material must remain stable before and during fresh dispatch", async () => {
+  const file = path.join(cwd, "app");
+  for (const when of ["before", "during"]) {
+    fs.writeFileSync(file, "initial");
+    const s = await start({ codex: [], claude: [() => { fs.writeFileSync(file, "changed"); return {}; }] },
+      { files: [{ path: "app" }] });
+    await s.ready();
+    if (when === "before") fs.writeFileSync(file, "changed");
+    const out = await s.fresh();
+    assert.equal(out.status, "unresolved");
+    assert.equal(out.stopReason, "material-changed");
+    assert.equal(s.calls.claude.length, when === "before" ? 0 : 1);
+    assert.deepEqual(out.changedPaths, ["app"]);
+  }
+});
+
+test("fresh and inherited findings continue the current sequence without ruling twice", async () => {
+  const condition = { ...blocker("Verify the target"), condition: true };
+  const s = await start({ codex: [{ blockers: [condition] }], claude: [dissent] });
+  await s.dispatch();
+  assert.equal((await s.rule([{ id: "R1-1", action: "condition" }])).status, "await_fresh");
+  const out = await s.fresh();
+  assert.deepEqual(out.ledger.map(e => [e.id, e.action]), [["R1-1", "condition"], ["R1-2", null]]);
+  assert.equal((await s.rule([dismiss("R1-1"), dismiss("R1-2")])).error, "adjudication-incomplete");
+  assert.equal((await s.rule([dismiss("R1-2")])).status, "await_revision");
+});
+
+test("an imported finding that changes the plan requires another fresh approval", async () => {
+  const condition = { ...blocker("Retain backups"), condition: true };
+  const first = await start({ codex: [{ blockers: [condition] }], claude: [] });
+  await first.dispatch();
+  await first.rule([{ id: "R1-1", action: "condition" }]);
+  const original = await first.fresh();
+  assert.equal(original.status, "converged");
+  assert.equal(first.rows()[1].open[0].text, condition.text);
+  const next = await start({ codex: [{}, agree("R2-1")], claude: [] }, { carry: original.carry });
+  await next.ready();
+  const imported = await next.fresh();
+  assert.equal(imported.ledger[0].id, "R2-1");
+  await next.rule([{ id: "R2-1", action: "accept" }]);
+  await next.revise();
+  await next.ready();
+  const end = await next.fresh();
+  assert.equal(end.status, "converged");
+  assert.deepEqual(end.missing, ["scope-signature", "inline-delivery", "checks-evidence"]);
+  assert.equal(next.calls.claude.length, 2);
+  for (const req of next.calls.claude) assert.doesNotMatch(req.prompt, /Retain backups|Raised in earlier runs|R1-1|R2-1/);
+});
+
+test("without a default candidate the run reports the missing pass and records the attempt", async () => {
+  const s = await start({ grok: [] }, { voices: ["grok"] });
+  await s.dispatch();
+  const end = await s.rule();
+  assert.equal(end.status, "converged");
+  assert.ok(end.missing.includes("fresh-pass"));
+  assert.ok(end.missing.includes("lineage"));
+  assert.equal(s.rows().length, 2);
+});
+
+test("fresh assumptions, risk dispositions and needs cannot be lost on approval", async () => {
+  const assumption = { text: "Tested", critical: true, evidence: [] };
+  const s = await start({ codex: [], claude: [{ assumptions: [assumption] }] });
+  await s.ready();
+  const end = await s.fresh();
+  assert.ok(end.missing.includes("unverified-claims"));
+  assert.equal(end.unverified[0].source, "fresh:claude");
+  const other = await start({ codex: [{}, agree("R1-k1")], claude: [{ residualRisks: ["delay"], needs: ["limits"] }, agree("R1-k1")] });
+  await other.ready();
+  const pending = await other.fresh();
+  assert.equal(pending.status, "await_adjudication");
+  assert.equal(pending.needs[0].source, "fresh:claude");
+  assert.equal((await other.rule()).error, "adjudication-incomplete");
+  await other.rule([], [{ id: "R1-k1", action: "noted", reason: "within SLA" }]);
+  await other.revise("plan", [{ id: "R1-n1", how: "supplied", reason: "documented" }]);
+  await other.dispatch();
+  assert.equal((await other.rule()).status, "converged");
+});

@@ -79,7 +79,7 @@ shared by two drivers so there is ONE rules layer, not a Claude copy and a non-C
   on an all-approve round only adjudication runs. Same external-call count as a serial loop
   in every outcome, one serial arbiter leg saved per dissent round.
 - **`consensus-step`** (MCP tool) - the host model (Claude) is the arbiter and drives ONE action per
-  call (`init / record_blind / dispatch_peers / submit_adjudication / submit_revision`); `LoopState`
+  call (`init / record_blind / dispatch_peers / submit_adjudication / dispatch_fresh / submit_revision`); `LoopState`
   is held server-side in the ephemeral `loop-store` by `sessionId`. The live `/consensus` slash command
   (`commands/consensus.md`) is a THIN DRIVER over this tool - the loop mechanics are in the engine, not
   the prose. This is the transcript-visible host-arbiter path; the `consensus` tool is the
@@ -97,6 +97,11 @@ snapshotting the dispatch, so a file edit after revision also invalidates old vo
 `core/review-diff.js` produces bounded unified diffs for both files and plans.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
+At agreement the loop can request a separate discovery review with `await_fresh`.
+The driver uses the pinned fresh provider without orientation or history. Fresh
+objections extend the panel and require renewed approvals. `core/lineage.js`
+records attempts and serializes reconciliation and terminal writes under a local
+per-lineage lock. Imported findings reopen adjudication before finalization.
 Sign-off requires every selected voice in the deciding round and stops on a circuit drop.
 The quorum and circuit behavior below describes advisory runs.
 

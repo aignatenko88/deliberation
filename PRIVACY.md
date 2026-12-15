@@ -38,6 +38,8 @@ config:
 
 In sign-off mode, every reviewer receives the user’s original request in each round.
 The final report includes it and the reviewers’ last challenge answers.
+A fresh reviewer can be outside the selected panel and receive the request,
+frame, final plan and reviewed material. Set `consensus.freshVoice` to choose it.
 
 Orientation bundle: by default, Deliberation adds repo files from the current directory to
 requests for file-blind providers including Claude, Grok, OpenRouter and Bedrock: one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
@@ -74,6 +76,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | What | Default | Where | Turned on by |
 |------|---------|-------|--------------|
 | Config file | Created by setup | `~/.config/deliberation/config.json`, or `DELIBERATION_CONFIG` | `/deliberation:setup`, or you create it |
+| Sign-off attempts | On for sign-off | `<cache>/lineage/<lineageId>/attempts.jsonl` | Sign-off mode |
 | Sign-off follow-ups | On for every terminal sign-off reply | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
@@ -85,6 +88,10 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 
 What each one holds:
 
+- **Sign-off attempts** keep loop ids, timestamps, material hashes, status and
+  unredacted open findings until you delete the registry. Later reviews of the
+  same lineage can send those findings to reviewers, even across projects that
+  share a decision and path list. This history is local to this machine and user.
 - **Sign-off snapshots** keep unredacted copies of the files and generated diffs under
   review, even with session persistence off. Later rounds send changes against the
   previous snapshot to reviewers, including removed text. Snapshots remain until you
