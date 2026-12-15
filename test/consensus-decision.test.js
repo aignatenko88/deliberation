@@ -827,8 +827,8 @@ test("SR1: from strictFrom on, a blocker outside correctness and security is a n
   assert.equal(r2.results[0].criticalIssues.length, 1, "round 2 is before the rule");
   s = loop.submitRevision(loop.submitAdjudication(r2, { verdict: "REQUEST_CHANGES", decisions: [{ id: r2.results[0].criticalIssues[0].id, source: "codex", category: "scope", description: "too wide", action: "accept" }] }), "PLAN v3", "narrower");
   const p3 = loop.prepareRound(s);
-  assert.match(p3.peerPrompt, /From round 3 on, only a correctness or security blocker blocks/);
-  assert.match(p3.structuredPrompt, /From round 3 on, only a correctness or security blocker blocks/);
+  assert.match(p3.peerPrompt, /From round 3 on, in your second and later verdicts of this run, only a correctness or security blocker blocks/);
+  assert.match(p3.structuredPrompt, /From round 3 on, in your second and later verdicts of this run, only a correctness or security blocker blocks/);
   assert.doesNotMatch(p3.blindPrompt, /only a correctness or security blocker blocks/);
   const r3 = reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "log level"], ["performance", "slow loop"]]), review("gemini", "REQUEST_CHANGES", [["correctness", "off by one"], ["ambiguity", "unclear name"]])]);
   assert.deepEqual([r3.results[0].verdict, r3.results[0].demotedFrom, r3.results[0].criticalIssues.length], ["APPROVE", "REQUEST_CHANGES", 0]);
@@ -902,4 +902,34 @@ test("SR6: dispatch_peers shows the voice's original verdict word when the stop 
   const done = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
   assert.equal(done.converged, true, JSON.stringify(done).slice(0, 400));
   assert.deepEqual(done.evidence.strict, { fromRound: 2, demoted: 1 });
+});
+
+test("SR7: a returning reviewer's correctness blocker keeps blocking, and so does a blocker that names any blocker id, however it is written", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5, carry: "- R7-3 [ops] rollback script missing -> open when the run ended" });
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const r2 = reviewed(s, [review("codex", "REQUEST_CHANGES", [["correctness", "off by one"], ["ops", "log level"], ["ops", "`R8-1`: still open, rollback missing"], ["ops", "**R7-3** still open"], ["scope", "see (R8-1) above"]])]);
+  assert.deepEqual(r2.results[0].criticalIssues.map((/** @type {any} */ c) => c.description), ["off by one", "`R8-1`: still open, rollback missing", "**R7-3** still open", "see (R8-1) above"]);
+  assert.equal(r2.results[0].verdict, "REQUEST_CHANGES");
+  assert.equal(r2.demoted.length, 1);
+});
+
+test("SR8: an ambiguity blocker moves only from a structured reply; from free text it can be a qualified approval the parser filed there", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const prose = reviewed(s, [review("codex", "APPROVE", [["ambiguity", "only if [security] the authorization check is restored"]])]);
+  assert.deepEqual([prose.results[0].criticalIssues.length, loop.effectiveVerdict(prose.results[0])], [1, "REQUEST_CHANGES"]);
+  const structured = reviewed(s, [{ ...review("codex", "REQUEST_CHANGES", [["ambiguity", "unclear name"]]), structured: true }]);
+  assert.deepEqual([structured.results[0].criticalIssues.length, structured.results[0].verdict], [0, "APPROVE"]);
+});
+
+test("SR9: the stop-rule sentence goes out only once a reviewer has given a verdict in the run", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [{ source: "codex", isError: true, verdict: null, criticalIssues: [] }]);
+  assert.equal(s.round, 2);
+  assert.doesNotMatch(loop.prepareRound(s).peerPrompt, /only a correctness or security blocker blocks/);
+  let t = start({ strictFrom: 2, maxRounds: 5 });
+  t = revisedRound(t, [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const p = loop.prepareRound(t).peerPrompt;
+  assert.match(p, /only a correctness or security blocker blocks/);
+  assert.match(p, /Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id/);
 });

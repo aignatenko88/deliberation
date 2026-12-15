@@ -247,12 +247,16 @@ mismatch counts as a response and blocks agreement.
   note marked with its category, gives it no ledger id, and counts it in `demoted`. A
   `REQUEST_CHANGES` whose every blocker was moved counts as `APPROVE` and carries
   `demotedFrom`; a `REJECT` stays a rejection. A closing-round `CONDITION:` line and a
-  blocker that names an earlier id (`R1-2: still open ...`) keep blocking whatever their
-  category, and so does every blocker of a voice giving its first verdict in the run. A
+  blocker that names any blocker id anywhere in its text (`R1-2: still open ...`, an id from
+  this run or a carried one) keep blocking whatever their category, and so does every blocker
+  of a voice giving its first verdict in the run. An `ambiguity` blocker from a free-text
+  reply keeps blocking too, since the parser files untagged and qualified points under it;
+  only a structured reply's `ambiguity` is moved. The prompt sentence is sent only once a
+  voice has answered, and names these exceptions. A
   moved blocker is added to that opinion's `notes`, and `dispatch_peers` shows
   `demotedFrom` on an opinion whose verdict was turned into an approval.
-  `evidence.strict` (`{ fromRound, demoted }`) and a line of the final report say
-  how many blockers were moved. The `consensus` tool does not apply the rule.
+  `evidence.strict` (`{ fromRound, demoted }`) says how many blockers were moved, and the
+  final report has a line for it when at least one was. The `consensus` tool does not apply the rule.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.

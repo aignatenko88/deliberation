@@ -459,6 +459,9 @@ test("CB1g: consensus.strictFromRound takes 0 or 2 and up; 1 and other values fa
     assert.equal(resolved.consensus.strictFromRound, want, JSON.stringify(given));
     assert.equal(resolved.consensusWarnings.some((/** @type {string} */ w) => /strictFromRound must be 0 \(off\) or an integer >= 2/.test(w)), warned, JSON.stringify(given));
   }
+  const schema = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "config.schema.json"), "utf8"));
+  const prop = schema.properties.consensus.properties.strictFromRound;
+  assert.deepEqual([prop.type, prop.minimum, prop.not], ["integer", 0, { const: 1 }], "the schema refuses 1 as the loader does");
 });
 
 test("CB2: arbiter 'host' is accepted verbatim", () => {

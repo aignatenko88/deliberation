@@ -275,8 +275,8 @@ even in closing or if nobody answered round 1. Follow-ups have no `firstLook`.
 **Stop rule.** From round `consensus.strictFromRound` (default 3) only `correctness` and
 `security` blockers block. The engine moves any other blocker to the notes, so you never
 rule on it; a request for changes that held only such blockers counts as an approval.
-A closing condition, an earlier blocker the reviewer raises again by its id, and every
-blocker of a voice giving its first verdict still block. A moved blocker shows in that
+A closing condition, a blocker that names an earlier blocker id, an untagged or qualified
+point from a free-text reply, and every blocker of a voice giving its first verdict still block. A moved blocker shows in that
 voice's `notes`, and `demotedFrom` marks a request for changes counted as an approval. Use the notes the way you use any other note.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default

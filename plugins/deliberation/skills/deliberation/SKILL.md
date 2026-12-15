@@ -62,6 +62,9 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  From round `consensus.strictFromRound` (default 3; `0` off) only correctness and security
+  blockers of a reviewer's second and later verdicts block; the rest become notes, and an
+  opinion turned into an approval that way carries `demotedFrom`.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the

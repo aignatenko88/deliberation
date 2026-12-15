@@ -171,8 +171,9 @@
         "strictFromRound": {
           "type": "integer",
           "minimum": 0,
+          "not": { "const": 1 },
           "default": 3,
-          "description": "Stop rule for /consensus (consensus-step): from this round on only correctness and security blockers block, and a blocker in any other category is recorded as a note. A condition of the closing round, or an earlier blocker raised again as not settled, still blocks. 0 turns the rule off; 1 is not allowed (round 1 collects every blocker). Default 3."
+          "description": "Stop rule for /consensus (consensus-step): from this round on, in a reviewer's second and later verdicts of the run, only correctness and security blockers block, and a blocker in another category is recorded as a note; a request for changes left with no blocker counts as an approval. A reviewer's first verdict, a condition of the closing round, a blocker that names an earlier blocker id, and an untagged or qualified point read from free text still block. 0 turns the rule off; 1 is not allowed (round 1 collects every blocker). Default 3."
         },
         "maxWallMs": {
           "type": "integer",

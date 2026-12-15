@@ -64,10 +64,12 @@ const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What b
 // The categories that still block once the stop rule applies.
 const STRICT_CATEGORIES = ["correctness", "security"];
 /** @param {number} from */
-const strictRule = (from) => `From round ${from} on, only a correctness or security blocker blocks: one that makes the result wrong or unsafe. Put every other point (scope, ambiguity, performance, ops, wording, a missing test that shows no failure) under NOTES; the server records any other blocker as a note.`;
+const strictRule = (from) => `From round ${from} on, in your second and later verdicts of this run, only a correctness or security blocker blocks: one that makes the result wrong or unsafe. Put every other point (scope, ambiguity, performance, ops, wording, a missing test that shows no failure) under NOTES; the server records any other blocker as a note. Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id (R1-2).`;
 const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
+// Any blocker id, wherever it stands: a blocker that names one keeps blocking under the stop rule.
+const ANY_ID_RE = /R\d+-\d+/;
 // From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
 const STALL_FROM_ROUND = 3;
 
@@ -490,7 +492,7 @@ function prepareDecisionRound(state) {
   // round of a follow-up run, checks answers and takes a new blocker only on what changed or on a shown failure.
   const reviewed = (state.answered || []).length > 0;
   const newBlockers = state.round > 1 && reviewed ? lateBlockerRule("the previous round") : state.carry ? lateBlockerRule("the earlier run") : state.closing ? "" : DISCOVERY_NOTE;
-  const strict = strictApplies(state) ? strictRule(/** @type {number} */ (state.strictFrom)) : "";
+  const strict = strictApplies(state) && reviewed ? strictRule(/** @type {number} */ (state.strictFrom)) : "";
   const plan = `## Plan under review\n${state.currentPlan}`;
   const format = state.closing ? CLOSING_FORMAT_INSTRUCTION : DECISION_FORMAT_INSTRUCTION;
   const ask = "Review the plan against the decision above. Judge whether that decision can be signed off, not whether the plan is complete in every detail.";
@@ -638,9 +640,10 @@ function addDecisionOpinions(state, owned) {
     for (const ci of r.criticalIssues) {
       const raw = typeof ci.description === "string" ? ci.description : "";
       const condition = !!state.closing && CONDITION_RE.test(raw);
-      const again = raw.match(LEDGER_ID_RE);
-      // A condition, or an earlier blocker raised again as not settled, keeps blocking whatever its category.
-      if (strictHere && !condition && !(again && known.has(again[1])) && !STRICT_CATEGORIES.includes(ci.category)) {
+      // The parser files a qualified approval or an untagged point as ambiguity; only a structured reply's category is the reviewer's own.
+      const ownCategory = ci.category !== "ambiguity" || r.structured === true;
+      // A condition, or a blocker that names an earlier one (in this run or a carried one), keeps blocking whatever its category.
+      if (strictHere && ownCategory && !condition && !ANY_ID_RE.test(raw) && !STRICT_CATEGORIES.includes(ci.category)) {
         const text = `[${ci.category}] ${raw.trim()} (a blocker in another category; from round ${state.strictFrom} only correctness and security block)`;
         demoted.push({ round: state.round, source: r.source, category: ci.category, text: raw.trim() });
         notes.push({ round: state.round, source: r.source, text });
