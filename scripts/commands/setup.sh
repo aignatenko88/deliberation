@@ -212,9 +212,9 @@ echo "Surface:         $SURFACE$([ "$SURFACE" = "all" ] && echo " (every tool)" 
 echo "Rules:           $RULE_COUNT files in ~/.claude/rules/deliberation/"
 [ -n "$RULES_REPLACED" ] && echo "                 older or edited copies kept in $RULES_BACKUP:$RULES_REPLACED"
 if [ -n "$RULES_FAILED" ]; then
-  echo "                 CRITICAL - could not install or remove:$RULES_FAILED (left as they were)"
-  echo "                 If a Bash sandbox blocked the write, re-run /deliberation:setup with the"
-  echo "                 sandbox DISABLED (see /sandbox)."
+  echo "                 CRITICAL - could not install or remove:$RULES_FAILED"
+  echo "                 Remove a broken link of that name first. If a Bash sandbox blocked the write,"
+  echo "                 re-run /deliberation:setup with the sandbox DISABLED (see /sandbox)."
 fi
 [ -n "$ALIASES_OFF" ] && echo "Short names:     removed$ALIASES_OFF (their tools are turned off)"
 [ -n "$ALIASES_MOVED" ] && echo "Short names:     moved$ALIASES_MOVED to $ALIAS_BACKUP (older or edited copies)"
@@ -233,4 +233,4 @@ fi
 echo
 echo "Update flow: '/plugin update' then '/reload-plugins' (or restart Claude Code)."
 echo "If the deliberation-* tools are not visible yet, run /reload-plugins or restart Claude Code."
-[ -z "$RULES_FAILED$ALIASES_FAILED" ]
+[ -z "$RULES_FAILED$ALIASES_FAILED$USERSCOPE_LEFT" ]

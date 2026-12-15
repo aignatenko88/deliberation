@@ -39,7 +39,7 @@ for c in "$@"; do
   if install_file "$src" "$dest" "$BACKUP"; then
     echo "overwrote /$c$kept"
   else
-    echo "Error: could not overwrite /$c; the existing file was left as it was" >&2
+    echo "Error: could not overwrite $dest. If it is a broken link, remove it and try again." >&2
     failed=1
   fi
 done

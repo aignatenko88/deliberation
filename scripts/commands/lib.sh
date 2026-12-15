@@ -44,19 +44,23 @@ bundled_command() {
 }
 
 # Copy the .md file $1 into folder $2 under a name that is free, so no earlier copy is lost.
+# noclobber claims the name atomically: another run may be picking one at the same time, and
+# only a file this run created may be removed.
 keep_copy() {
   local name to n=0
   name="$(basename "$1" .md)"
-  to="$2/$name.md"
   mkdir -p "$2" || return 1
-  while [ -e "$to" ] || [ -L "$to" ]; do
-    cmp -s "$1" "$to" && return 0
+  while :; do
+    if [ "$n" -eq 0 ]; then to="$2/$name.md"; else to="$2/$name.$n.md"; fi
+    if (umask 077; set -C; : >"$to") 2>/dev/null; then
+      cat "$1" >"$to" && return 0
+      rm -f "$to"
+      return 1
+    fi
+    [ -e "$to" ] || [ -L "$to" ] || return 1
+    if [ ! -L "$to" ] && [ ! "$1" -ef "$to" ] && cmp -s "$1" "$to"; then return 0; fi
     n=$((n + 1))
-    to="$2/$name.$n.md"
   done
-  if cp "$1" "$to" && cmp -s "$1" "$to"; then return 0; fi
-  rm -f "$to"
-  return 1
 }
 
 # Install $1 as $2. A different file already there is first kept in folder $3. The rename
@@ -64,8 +68,8 @@ keep_copy() {
 install_file() {
   local tmp="$2.tmp.$$"
   if [ -e "$2" ] || [ -L "$2" ]; then
-    cmp -s "$1" "$2" && return 0
     [ -f "$2" ] || return 1
+    cmp -s "$1" "$2" && return 0
     keep_copy "$2" "$3" || return 1
   fi
   if cp "$1" "$tmp" && mv -f "$tmp" "$2"; then return 0; fi

@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -36,8 +36,14 @@ function home(t, surface = "consensus") {
     const r = spawnSync("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, encoding: "utf8" });
     return { status: r.status, out: r.stdout + r.stderr };
   };
-  return { dir, at, run };
+  const start = (/** @type {string} */ script, /** @type {string[]} */ ...args) => new Promise((resolve) => {
+    spawn("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, stdio: "ignore" }).on("close", resolve);
+  });
+  return { dir, at, run, start };
 }
+
+/** @param {string} dir @returns {string[]} */
+const texts = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).map((name) => read(path.join(dir, name))) : [];
 
 test("overwrite keeps every different earlier file and installs the bundled command", posix, (t) => {
   const { at, run } = home(t);
@@ -80,7 +86,7 @@ test("overwrite leaves the file alone and fails when no copy can be kept", locke
   fs.mkdirSync(at("deliberation-off"), { mode: 0o500 });
   const r = run("setup-overwrite-commands.sh", "consensus");
   assert.equal(r.status, 1);
-  assert.match(r.out, /could not overwrite \/consensus/);
+  assert.match(r.out, /could not overwrite .*consensus\.md/);
   assert.equal(read(at("commands/consensus.md")), "mine");
 });
 
@@ -171,4 +177,47 @@ test("setup moves an edited short name without replacing an earlier copy", posix
   assert.equal(read(path.join(off, "ask-gpt.1.md")), edited);
   assert.deepEqual(fs.readdirSync(at("commands")), ["ask-all.md"]);
   assert.match(r.out, /moved \/ask-gpt to /);
+});
+
+test("runs at the same time never lose the earlier file", posix, async (t) => {
+  const { at, start } = home(t);
+  const off = at("deliberation-off/commands");
+  for (let i = 0; i < 60; i++) {
+    fs.rmSync(off, { recursive: true, force: true });
+    fs.writeFileSync(at("commands/consensus.md"), "mine " + i);
+    const codes = await Promise.all(Array.from({ length: 4 }, () => start("setup-overwrite-commands.sh", "consensus")));
+    assert.ok(texts(off).includes("mine " + i), `attempt ${i} lost the file`);
+    assert.deepEqual(codes, [0, 0, 0, 0]);
+    assert.equal(read(at("commands/consensus.md")), bundled);
+  }
+});
+
+test("a kept copy that is really the file itself does not count", posix, (t) => {
+  const { at, run } = home(t);
+  const dest = at("commands/consensus.md");
+  fs.mkdirSync(at("deliberation-off/commands"), { recursive: true });
+  fs.symlinkSync(dest, at("deliberation-off/commands/consensus.md"));
+  fs.writeFileSync(dest, "mine");
+  assert.equal(run("setup-overwrite-commands.sh", "consensus").status, 0);
+  assert.equal(read(at("deliberation-off/commands/consensus.1.md")), "mine");
+
+  fs.writeFileSync(at("rules/deliberation/triggers.md"), "my triggers");
+  fs.symlinkSync("../rules/deliberation", at("deliberation-off/rules"));
+  assert.equal(run("setup.sh").status, 0);
+  assert.ok(texts(at("rules/deliberation")).includes("my triggers"));
+});
+
+test("kept copies are readable by the owner only", posix, (t) => {
+  const { at, run } = home(t);
+  fs.writeFileSync(at("commands/consensus.md"), "mine", { mode: 0o600 });
+  run("setup-overwrite-commands.sh", "consensus");
+  assert.equal(fs.statSync(at("deliberation-off/commands/consensus.md")).mode & 0o777, 0o600);
+});
+
+test("setup exits 1 when an old MCP registration stays", posix, (t) => {
+  const { dir, run } = home(t);
+  fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ mcpServers: { "deliberation-gemini": {} } }));
+  const r = run("setup.sh");
+  assert.match(r.out, /CRITICAL - user-scope entries shadow the manifest:deliberation-gemini/);
+  assert.equal(r.status, 1);
 });
