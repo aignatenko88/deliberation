@@ -1,6 +1,6 @@
 name: Consensus certification
 
-# Informational until the gate switch. Only base code runs with the status token.
+# Informational. Only base code runs with the status token.
 on:
   push:
     branches: ['**']

@@ -3107,8 +3107,8 @@ non-errored voices with `sawFiles: false`, that is, responding voices that canno
 have the files (undelivered, or tainted by a workspace mutation). It also has `reviewFiles`,
 the relative paths this round reviewed (`[]` without files), and `workspaceMutated`, every
 voice, errored or not, whose read-only run changed the workspace; those opinions carry
-`workspaceMutated` and a `warning`. A round with a non-empty `workspaceMutated` cannot certify
-the pre-merge gate (AGENTS.md), which also names each diff by head: `.review/pr-<sha>.diff`.
+`workspaceMutated` and a `warning`. A round with a non-empty `workspaceMutated` cannot be
+recorded as a consensus review (AGENTS.md), which also names each diff by head: `.review/pr-<sha>.diff`.
 
 **Persistence.** A terminal record stores `reviewFiles: { root, paths }` as metadata only.
 `session-revisit` never attaches them again.

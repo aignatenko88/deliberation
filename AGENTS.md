@@ -134,23 +134,26 @@ hand, not generated copies. If two levels fit, take the higher one.
    goal, not your opinion, and have it run the code to try to break it. Reproduce each finding
    before you act on it.
 3. **Security, release or data change:** level 2, then offer the maintainer one advisory
-   consensus review and say why in one line. Run it only if they say yes. This level covers
-   signing and sign-off rules, credentials, reviewer isolation, GitHub workflows, this section,
-   and anything that can delete or overwrite a user's files.
-4. **Signed sign-off:** only when the maintainer asks for it by name. Follow
-   [docs/dev/signing.md](docs/dev/signing.md).
+   consensus review and say why in one line. Run it only if they say yes. Do not merge before
+   they answer: no answer is not a no. This level covers signing and sign-off rules,
+   credentials, reviewer isolation, GitHub workflows, this section, and anything that can delete
+   or overwrite a user's files.
+4. **Signed sign-off:** on top of the level above, only when the maintainer asks for it by name.
+   Follow [docs/dev/signing.md](docs/dev/signing.md).
 
 Write the result in the pull request body: the level and why, the reviewed head commit, each
-finding with its outcome, and the check results. After a fix, run `npm run check` again. New
-logic added after the review needs a new review.
+finding with its outcome, and the check results. After a fix, run `npm run check` again. A fix
+that adds logic beyond the finding needs a new review. The release pull request that
+`automated-release.yml` opens from master needs no level.
 
 Cost, time pressure, an already open pull request, green CI or a request such as "merge it" do
 not lower the level. Merge only when the maintainer asked for it, `Validate` passed on the exact
 head commit, and the level's steps are done. If a reviewer cannot run or a confirmed problem
 stays open, stop and tell the maintainer.
 
-Agents never post a commit status by hand, never push to `release/next`, never bypass or disable
-a ruleset, and change this section only when the maintainer asks.
+Agents never post a commit status by hand or a `consensus-exempt:` comment, never push to
+`release/next`, never bypass or disable a ruleset, and change this section only when the
+maintainer asks.
 
 ### Record a consensus review
 
