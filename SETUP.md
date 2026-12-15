@@ -580,6 +580,8 @@ outside the main panel. On `await_fresh`, print the progress line and call
 `dispatch_fresh` with the same session id and working directory. Check for
 `await_adjudication` again. The server can reopen a review for fresh findings
 or unresolved points from this user's [local registry](TECHNICAL.md#sign-off-lineage-and-attempts).
+If the call fails or the reply is invalid, the run ends unresolved. Read
+`freshPass.excerpt` for the reply or error diagnostic.
 
 For example, start a review with the following `consensus-step` arguments.
 
@@ -602,7 +604,8 @@ Check `missing` on the result. Full sign-off still lacks required evidence, so
 confidence to low, as does any checklist item no approving voice checked.
 Sign-off defaults to `signoff-reviewer`. Include that key if you restrict a model's
 `experts` list and want it on the default panel. Each reviewer must acknowledge
-rulings on the final plan and material.
+rulings on the final plan and material. A duplicate risk needs a separate
+acknowledgement from the reviewer who raised it.
 
 For structured consensus reviews, use a Codex CLI whose `codex exec --help` lists
 `--output-schema`. The server checks once per process. If the flag is missing, `doctor`

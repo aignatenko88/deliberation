@@ -1234,7 +1234,6 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     }
   }
 
-  const EXCERPT_EDGE_CHARS = 600;
   /**
    * The text a non-APPROVE voice with no parsed issues sent, bounded to its first and last
    * 600 characters (the verdict and bottom line sit at the end). Undefined otherwise.
@@ -1243,10 +1242,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    */
   function dissentExcerpt(r) {
     if (!r || r.isError || r.invalidReply || r.verdict === "APPROVE" || (Array.isArray(r.criticalIssues) && r.criticalIssues.length)) return undefined;
-    const text = typeof r.text === "string" ? r.text.trim() : "";
-    if (!text) return undefined;
-    if (text.length <= 2 * EXCERPT_EDGE_CHARS) return text;
-    return `${text.slice(0, EXCERPT_EDGE_CHARS)}\n...[cut]...\n${text.slice(-EXCERPT_EDGE_CHARS)}`;
+    return loop.reviewExcerpt(r.text);
   }
 
   /**
@@ -1483,11 +1479,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       sessionId: id || undefined, loopSessionId: sid, persisted,
       ...(errorCode ? { persistError: errorCode } : {}),
       status, converged: false, confidence, evidence, finalReport, stopReason,
-      ...(status === "stopped" || state.freshJoined ? { openBlockers: report.openBlockers } : {}),
+      ...(state.mode === "signoff" ? { openBlockers: report.openBlockers } : {}),
       ...(dropped.length ? { droppedProviders: dropped } : {}),
       ...(unmetNeeds.length ? { unmetNeeds: unmetNeeds.map((/** @type {any} */ x) => ({ source: x.source, text: x.text })) } : {}),
       ...(carry ? { carry } : {}),
-      ...stepMetrics({ ...terminal, stopReason }, true),
+      ...stepMetrics({ ...terminal, openProblems: state.mode === "signoff" ? report.openBlockers.length : undefined, stopReason }, true),
     };
   }
 
@@ -1883,7 +1879,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             opinion.fileDelivery = delivery[i].fileDelivery;
             opinion.walkerRoot = r.walkerRoot;
           }
-          if (r.isError) return opinion;
+          if (r.isError) return discovery && "text" in r && typeof r.text === "string" ? { ...opinion, text: r.text } : opinion;
           return { ...opinion, text: r.text, sawMaterial: hasReview ? !dirty && seen[i].sawFiles : !r.workspaceMutated };
         });
         // Keep the run's estimate stable. On a cold start the first complete sample supplies it.

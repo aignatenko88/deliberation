@@ -257,6 +257,7 @@ test("plan and dispatch-time material changes separately invalidate acknowledgem
     assert.deepEqual([end.status, end.signedOff, end.stopReason], ["unresolved", false, "unacknowledged"]);
     assert.deepEqual(end.unacknowledged, ["R1-1"]);
     assert.match(end.finalReport, /Unacknowledged.*R1-1/);
+    assert.deepEqual(end.openBlockers.map(e => e.id), end.unacknowledged);
     const [ack] = end.acknowledgements;
     assert.equal(ack.planVersion, 1);
     assert.equal(ack.materialHash, d.materialHash);
@@ -292,7 +293,7 @@ test("advisory still permits unknown experts, optional frames and v1 approvals",
   for (const key of ["frameConfirmation", "coverage", "signedOff", "personaHash", "unacknowledged"]) assert.ok(!(key in end));
 });
 
-test("a restated risk ruled duplicate needs no new acknowledgement, so a closing round of restatements converges", async () => {
+test("a restated risk ruled duplicate at closing still needs its own acknowledgement", async () => {
   const s = await start({ codex: [{ residualRisks: ["slow restart"] }, { residualRisks: ["slow restart, again"], ...agree(risk.id) }] }, {}, 2);
   await s.dispatch();
   assert.deepEqual((await s.rule([], [risk])).unacknowledged, [risk.id]);
@@ -302,8 +303,9 @@ test("a restated risk ruled duplicate needs no new acknowledgement, so a closing
   assert.deepEqual(d.risks.filter(r => !r.action).map(r => r.id), ["R2-k1"]);
   assert.match(s.calls.codex[1].prompt, /Do not repeat a risk that already has a ruling/);
   const end = await s.rule([], [{ id: "R2-k1", action: "duplicate", of: risk.id, reason: "same as the noted restart risk" }]);
-  assert.equal(end.converged, true);
-  assert.deepEqual(end.unacknowledged, []);
+  assert.equal(end.converged, false);
+  assert.equal(end.stopReason, "unacknowledged");
+  assert.deepEqual(end.unacknowledged, ["R2-k1"]);
   assert.match(end.finalReport, /R2-k1 codex \(residualRisk\): slow restart, again -> duplicate of R1-k1/);
 });
 
@@ -312,7 +314,7 @@ test("a duplicate ruling must name another noted risk, possibly ruled in the sam
     const s = await start({ codex: [{ residualRisks: ["a", "b"] }] });
     await s.dispatch();
     const out = await s.rule([], [risk, { id: "R1-k2", action: "duplicate", of, reason: "same as a" }]);
-    if (ok) assert.deepEqual(out.unacknowledged, [risk.id]);
+    if (ok) assert.deepEqual(out.unacknowledged, [risk.id, "R1-k2"]);
     else assert.equal(out.error, "adjudication-incomplete", String(of));
   }
   const promoted = await start({ codex: [{ residualRisks: ["a", "b"] }] });
@@ -342,4 +344,84 @@ test("Gemini gets the review schema without length limits, and the reply is stil
   }
   assert.equal(JSON.stringify(sent[0]), lean);
   assert.equal(parseStructuredReview(JSON.stringify({ ...approve, challenge: "x".repeat(2001) }), "signoff"), null);
+});
+
+test("only the duplicate risk's raiser can acknowledge its id", async () => {
+  for (const acknowledged of [false, true]) {
+    const duplicate = { id: "R1-k2", action: "duplicate", of: risk.id, reason: "same risk" };
+    const both = agree(risk.id, duplicate.id);
+    const target = agree(risk.id);
+    const s = await start({
+      codex: [{ residualRisks: ["noisy logs"] }, acknowledged ? target : both],
+      gemini: [{ residualRisks: ["rollback deletes data"] }, acknowledged ? both : target],
+    }, {}, 2);
+    await s.dispatch();
+    await s.rule([], [risk, duplicate]);
+    await s.revise();
+    const d = await s.dispatch();
+    assert.match(s.calls.gemini[1].prompt, /acknowledgement in settled: R1-k1, R1-k2/);
+    const end = await s.rule();
+    assert.equal(end.converged, acknowledged);
+    if (!acknowledged) {
+      assert.deepEqual(d.opinions[1].missingSettlements, [duplicate.id]);
+      assert.equal(end.stopReason, "unacknowledged");
+      assert.deepEqual(end.unacknowledged, [duplicate.id]);
+      assert.deepEqual(end.openBlockers.map(e => e.id), [duplicate.id]);
+    }
+  }
+});
+
+test("a disputed duplicate reopens under its own id at closing", async () => {
+  const id = "R1-k2";
+  const s = await start({
+    codex: [{ residualRisks: ["noisy logs"] }, agree(risk.id)],
+    gemini: [{ residualRisks: ["rollback deletes data"] }, { settled: [answer(risk.id), answer(id, false)] }],
+  }, {}, 2);
+  await s.dispatch();
+  await s.rule([], [risk, { id, action: "duplicate", of: risk.id, reason: "same risk" }]);
+  await s.revise();
+  const d = await s.dispatch();
+  assert.deepEqual(d.ledger.map(e => [e.id, e.reopens, e.action]), [[id, id, null]]);
+  assert.equal(d.opinions[1].countsAs, "REQUEST_CHANGES");
+  assert.deepEqual((await s.rule()).ids, [id]);
+  const end = await s.rule([dismiss(id)]);
+  const vote = end.acknowledgements.find(a => a.id === id);
+  assert.equal(vote.agree, false);
+  assert.ok(!vote.ignored);
+  assert.deepEqual([end.status, end.stopReason], ["unresolved", "unacknowledged"]);
+  assert.deepEqual(end.unacknowledged, [id]);
+  assert.deepEqual(end.openBlockers.map(e => e.id), [id]);
+});
+
+test("closing lists earlier unacknowledged rulings and excludes settled ones", async () => {
+  const s = await start({ codex: [{ blockers: [issue, issue, issue, issue], residualRisks: ["slow rollback"] }, agree("R1-4")] }, {}, 2);
+  await s.dispatch();
+  await s.rule([{ id: "R1-1", action: "accept" }, dismiss("R1-2"),
+    { ...dismiss("R1-3"), action: "defer" }, dismiss("R1-4")], [risk]);
+  await s.revise("v2", { answers: [{ id: "R1-1", change: "fixed restart" }] });
+  await s.dispatch();
+  const end = await s.rule();
+  assert.equal(end.stopReason, "unacknowledged");
+  const ids = ["R1-1", "R1-2", "R1-3", risk.id];
+  assert.deepEqual(end.unacknowledged, ids);
+  assert.deepEqual(end.openBlockers.map(e => e.id), ids);
+  assert.equal(end.openBlockers.at(-1).description, "slow rollback");
+  assert.ok(end.finalReport.includes("**Unacknowledged**: " + ids.join(", ")));
+});
+
+test("material-changed returns unruled blockers before adjudication", async t => {
+  const files = directory(t);
+  const s = await start({ codex: [{ blockers: [issue] }] }, files);
+  const d = await s.dispatch();
+  fs.appendFileSync(path.join(files.cwd, "app"), "changed");
+  const end = await s.rule();
+  assert.equal(end.stopReason, "material-changed");
+  assert.deepEqual(end.openBlockers, d.ledger);
+});
+
+test("repeatsKey stops at an unterminated string instead of looping", () => {
+  const { repeatsKey } = require("../core/review-schema.js");
+  assert.equal(repeatsKey('{"a":"x'), false);
+  assert.equal(repeatsKey('{"a":1,"a":2}'), true);
+  assert.equal(repeatsKey('{"a":{"b":1},"c":{"b":2}}'), false);
 });

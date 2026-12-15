@@ -327,28 +327,26 @@ function turnsToInput(turns) {
 // Extract the assistant text from a /v1/responses body. Throws `.code="parse"`
 // on a malformed shape. Tolerates the convenience `output_text` field and the
 // nested output[].content[].text shape.
-function parseResponsesOutput(data, structured = false) {
+function parseResponsesOutput(data, review = false) {
   const fail = (why) => {
     const e = new Error(`Parse error: ${why}`);
     e.code = "parse";
     return e;
   };
   if (!isObject(data)) throw fail("response was not a JSON object");
-  if (isNonEmptyString(data.output_text) || (structured && typeof data.output_text === "string")) return data.output_text;
-  const output = data.output;
-  if (!Array.isArray(output) || output.length === 0) throw fail("no output in response");
-  // Prefer the last message item that carries text content; concatenate all of its
-  // text parts (a message may interleave multiple text segments).
+  if (!review && isNonEmptyString(data.output_text)) return data.output_text;
+  const output = Array.isArray(data.output) ? data.output : [];
+  if (!review && !output.length) throw fail("no output in response");
   for (let i = output.length - 1; i >= 0; i--) {
     const item = output[i];
-    const parts = item && item.content;
-    if (!Array.isArray(parts)) continue;
-    const texts = parts
-      .filter((p) => p && typeof p.text === "string" && (p.type === "output_text" || p.type === "text" || p.type === undefined))
-      .map((p) => p.text);
-    if (texts.length) return texts.join("");
-    if (structured && item.type === "message") return "";
+    if (item?.type === "reasoning") continue;
+    if (review && (item?.type !== "message" || item.role !== "assistant")) continue;
+    const parts = Array.isArray(item?.content) ? item.content : [];
+    const texts = parts.filter(p => typeof p?.text === "string" &&
+      (p.type === "output_text" || (!review && (p.type === "text" || p.type === undefined))));
+    if (review || texts.length) return texts.map(p => p.text).join("");
   }
+  if (review) return "";
   throw fail("no text part found in output");
 }
 
@@ -829,6 +827,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     throw e;
   }
 
+  const review = !!response_format || consensus;
   const framePass = response_format?.json_schema?.name === "frame_v1";
   let data, text;
   if (streamed) {
@@ -857,20 +856,11 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       e.code = "empty";
       throw e;
     }
-    // The terminal object carries the same shape a non-streaming call returns, so the
-    // parser/usage/output path below is untouched. But it is only PREFERRED, not
-    // trusted: a completion event whose output we cannot read must not discard the
-    // answer already accumulated in the deltas.
-    if (streamed.final) {
-      data = streamed.final;
-      try { text = parseResponsesOutput(data, !!response_format); } catch (e2) {
-        if (framePass || !trimmedDeltas) throw e2;
-        data = { output_text: streamed.deltas, model: data.model };
-        text = parseResponsesOutput(data, !!response_format);
-      }
-    } else {
-      data = { output_text: streamed.deltas };
-      text = parseResponsesOutput(data, !!response_format);
+    data = streamed.final ?? { output_text: streamed.deltas };
+    try { text = parseResponsesOutput(data, review); } catch (e2) {
+      if (review || !trimmedDeltas) throw e2;
+      data = { output_text: streamed.deltas, model: data.model };
+      text = parseResponsesOutput(data);
     }
   } else {
     try { data = JSON.parse(bodyText); }
@@ -879,7 +869,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       e.code = "parse";
       throw e;
     }
-    text = parseResponsesOutput(data, !!response_format);
+    text = parseResponsesOutput(data, review);
   }
   if (framePass && ((streamed && (streamed.incomplete || !streamed.final)) || (data.status && data.status !== "completed")
     || data.incomplete_details || data.output?.some(item => item?.status === "incomplete" || item?.content?.some(p => p?.type === "refusal")))) text = "";

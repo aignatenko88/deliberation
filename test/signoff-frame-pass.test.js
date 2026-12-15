@@ -257,7 +257,7 @@ test("Codex uses the frame schema, Gemini gets its lean variant and provider ref
       const result = await bridge.callOpenRouter({ ...opts, stream, fetchImpl });
       assert.equal(parseStructuredFrame(result.text), null);
     }
-    const data = { output_text: JSON.stringify(frame), status: "incomplete" };
+    const data = { output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(frame) }] }], status: "incomplete" };
     const fetchImpl = async () => new Response(stream ? "data: " + JSON.stringify({ type: "response.incomplete", response: data }) + "\n\n" : JSON.stringify(data),
       { headers: { "Content-Type": stream ? "text/event-stream" : "application/json" } });
     assert.equal(parseStructuredFrame((await grok.runGrok({ ...opts, fetchImpl })).text), null);

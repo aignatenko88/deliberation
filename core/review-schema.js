@@ -172,7 +172,8 @@ function repeatsKey(text) {
     const c = text[i];
     if (c === '"') {
       let j = i + 1;
-      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      if (j >= text.length) return false;
       const top = open[open.length - 1];
       if (top && top.key) {
         const key = JSON.parse(text.slice(i, j + 1));
@@ -285,4 +286,4 @@ function parseStructuredReview(text, mode) {
   return notes && needs ? { verdict: review.verdict, criticalIssues, notes, needs } : null;
 }
 
-module.exports = { CHECKLIST, FRAME_SCHEMA, validFrame, parseStructuredFrame, SIGNOFF_REVIEW_SCHEMA, reviewResponseFormat, schemaVersion, REVIEW_SCHEMA, REVIEW_RESPONSE_FORMAT, VERDICTS, structuredReplies, isStructuredReview, parseStructuredReview };
+module.exports = { repeatsKey, CHECKLIST, FRAME_SCHEMA, validFrame, parseStructuredFrame, SIGNOFF_REVIEW_SCHEMA, reviewResponseFormat, schemaVersion, REVIEW_SCHEMA, REVIEW_RESPONSE_FORMAT, VERDICTS, structuredReplies, isStructuredReview, parseStructuredReview };

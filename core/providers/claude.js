@@ -7,7 +7,7 @@ const path = require("node:path");
 const { resolveCommand, commandOnPath, shimMessage, killTree } = require("../resolve-bin.js");
 const { clampToHostBudget, annotateTimeout } = require("../host-budget.js");
 const { groundingNote } = require("../grounding.js");
-const { reviewResponseFormat, structuredReplies } = require("../review-schema.js");
+const { repeatsKey, reviewResponseFormat, structuredReplies } = require("../review-schema.js");
 const { toErrorResult } = require("../provider.js");
 
 /** @typedef {import("../types.js").DelegationRequest} Request */
@@ -129,7 +129,7 @@ function makeClaudeProvider(opts = {}) {
         const fileNotes = fileDelivery.filter(row => !row.delivered);
         return { provider: name, model: served ?? model, servedModel: served,
           ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
-          isError: false, text: req.framePass && (reply.refusal || ["refusal", "max_tokens", "model_context_window_exceeded"].includes(reply.stop_reason))
+          isError: false, text: repeatsKey(stdout) || req.framePass && (reply.refusal || ["refusal", "max_tokens", "model_context_window_exceeded"].includes(reply.stop_reason))
             ? "" : JSON.stringify(reply.structured_output), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),
