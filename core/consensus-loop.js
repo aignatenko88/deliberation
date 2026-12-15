@@ -210,6 +210,9 @@ const STALL_FROM_ROUND = 3;
  * @property {ReturnType<typeof import("./signing.js").request>} [unverifiedAcceptance]
  * @property {import("./signing.js").Signature} [scopeSignature]
  * @property {import("./signing.js").Signature} [unverifiedAccepted]
+ * @property {import("./checks.js").CheckRun[]} [checkRuns]
+ * @property {Record<string,string>} [pendingCheckEvidence]
+ * @property {Record<string,{evidence:string, signature:import("./signing.js").Signature, materialHash:string}>} [checkAttestations]
  * @property {string[]} [signedPaths]
  * @property {string[]} [lineageIds]
  * @property {string} [carrySessionId]
@@ -1331,7 +1334,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
@@ -1412,6 +1415,7 @@ function finalizeDecision(state) {
     const diff = material?.diff;
     const failures = state.failures || [];
     const status = state.status.toUpperCase();
+    const remaining = details.checks.filter(c => c.status !== "passed" && c.status !== "attested").map(c => c.check);
     const qualification = details.signedOff ? "signed off" : "not signed off: " + details.missing.join(", ");
     const report = [
       "## Consensus result (signoff)",
@@ -1434,7 +1438,7 @@ function finalizeDecision(state) {
       notes.length && "**Suggestions**\n" + notes.map(n => `- ${n.source} (R${n.round}): ${n.text}`).join("\n"),
       failures.length && "**Failed or excluded voices**\n" + failures.map(f => `- R${f.round} ${f.source}: ${f.reason}`).join("\n"),
       "Full inspection is not provable.",
-      "A review is not an executed check. Still required before the step: " + frame.requiredChecks?.join(", "),
+      remaining.length && "A review is not an executed check. Still required before the step: " + remaining.join(", "),
     ];
     return { ...details, mode: state.mode, finalReport: report.filter(Boolean).join("\n\n"), confidence, evidence, conditions, openBlockers, unmetNeeds };
   }

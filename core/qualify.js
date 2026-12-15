@@ -1,7 +1,7 @@
 "use strict";
 
 const { digest } = require("./attest.js");
-const { scopePayload, acceptancePayload } = require("./signing.js");
+const { scopePayload, acceptancePayload, checkPayload } = require("./signing.js");
 const { CHECKLIST, validFrame } = require("./review-schema.js");
 const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 
@@ -83,9 +83,40 @@ function inlineDelivered(state) {
   });
 }
 
+/** @typedef {{check:string, kind:"engine"|"manual", status:"passed"|"failed"|"not-run"|"stale"|"attested"|"needs-attestation", detail:string}} CheckStatus */
+
+/** @param {State} state @returns {CheckStatus[]} */
+function checkStatuses(state) {
+  const { materialHash } = binding(state);
+  const latest = new Map(state.checkRuns?.map(run => [run.id, run]));
+  return (state.frame?.requiredChecks || []).map(check => {
+    if (check.startsWith("check:")) {
+      const kind = "engine";
+      const run = latest.get(check.slice(6));
+      if (!run) return { check, kind, status: "not-run", detail: "not run" };
+      if (!state.material || run.materialHash !== materialHash) {
+        return { check, kind, status: "stale", detail: "out of date: the material changed after it ran" };
+      }
+      if (run.passed !== true) return { check, kind, status: "failed", detail: "failed: " + run.reason };
+      return { check, kind, status: "passed", detail: "passed (run by the engine, " + run.durationMs + " ms, " + run.checksSource + ")" };
+    }
+    const kind = "manual";
+    const entry = state.checkAttestations?.[check];
+    if (entry?.signature && state.material && state.loopSessionId && state.lineageId) {
+      if (entry.materialHash !== materialHash) return { check, kind, status: "stale", detail: "out of date: the material changed after it was attested" };
+      const { signature, evidence } = entry;
+      if (evidence?.trim() && signature.digest === digest(checkPayload(state, check, evidence, materialHash))) {
+        const key = signature.hardware ? "hardware" : "software";
+        return { check, kind, status: "attested", detail: "attested by " + signature.principal + ", " + key + " key — evidence supplied by the user, not run by the engine" };
+      }
+    }
+    return { check, kind, status: "needs-attestation", detail: "needs signed evidence" };
+  });
+}
+
 /** Single qualification decision for terminal replies, reports and saved sessions.
  * @param {State} state
- * @returns {{signedOff:boolean, missing:string[]}}
+ * @returns {{signedOff:boolean, missing:string[], checks:CheckStatus[]}}
  */
 function qualify(state) {
   const missing = [];
@@ -120,11 +151,12 @@ function qualify(state) {
   if (!freshApproved(state)) missing.push("fresh-pass");
   if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
   if (!inlineDelivered(state)) missing.push("inline-delivery");
-  missing.push("checks-evidence");
+  const checks = checkStatuses(state);
+  if (!checks.length || checks.some(c => c.status !== "passed" && c.status !== "attested")) missing.push("checks-evidence");
   if (state.unverified?.length && (!state.loopSessionId || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
     missing.push("unverified-claims");
   }
-  return { signedOff: state.status === "converged" && !missing.length, missing };
+  return { signedOff: state.status === "converged" && !missing.length, missing, checks };
 }
 
 module.exports = { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared };

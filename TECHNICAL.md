@@ -133,7 +133,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   A refusal, cutoff, invalid reply, workspace mutation or provider error leaves
   that voice without a frame. The engine still requests its review and does
   not retry the frame pass. A failed pass alone does not block convergence.
-- Every terminal reply includes `signedOff` and `missing`. The report and saved session
+- Every sign-off terminal reply includes `signedOff`, `missing` and `checks`. The report and saved session
   use the same result from `core/qualify.js`. The outcome line reads
   `CONVERGED (signed off)` or `CONVERGED (not signed off: <comma-separated missing facts>)`.
   Stopped and unresolved runs retain their own status and cannot sign off.
@@ -153,14 +153,13 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
   | `lineage` | This attempt registered in every lineage it visited and the final locked reconciliation found no new open findings to import. |
   | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
+  | `checks-evidence` | Every required check has a passing latest engine run or verified manual evidence for the current material hash. |
   | `scope-signature` | An enrolled key signed the current scope for this run. |
   | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
   | `resumed-from-disk` (reported on restore) | The loop has stayed in memory since init. |
   | `workspace-mutated` (reported on mutation) | No reviewer changed the workspace during this run. |
   | `material-dropped` (reported on removal) | No revision omitted a reviewed path. The engine accepts removal and retains `droppedPaths` even after restoration. |
 
-  `checks-evidence` always remains missing for now.
-  Every run still reports `signedOff: false`, even with both signatures.
 - The default `expert` is `signoff-reviewer`. Unknown keys return `expert-unknown`.
   The report and terminal fields give `persona`, `personaHash` (SHA-256 of the
   exact bundled developer instructions), and the deciding reviewers' `coverage`.
@@ -251,6 +250,65 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
 
+### Required checks and completion evidence
+
+Use `check:<id>` in `requiredChecks` for an engine check, for example
+`check:npm-check` in this repository. All other strings name manual checks.
+At sign-off init and on `run_checks`, the engine resolves the reviewed repository's
+local `origin/HEAD`, then `origin/master`, then `origin/main`. It reads
+`.github/consensus/checks.json` with `git cat-file blob` at that commit.
+Neither the worktree nor the plugin repository supplies a fallback. A missing
+or invalid file disables all engine checks. An unavailable id returns
+`unknown-check` with the missing ids and available choices or file problem.
+Manual-only runs need no checks file.
+
+The UTF-8 JSON object (64 KiB maximum) has `version: 1` and a `checks` object
+keyed by ids matching `^[a-z0-9][a-z0-9-]{0,63}$`. Unknown keys are rejected.
+Each definition accepts a string `description`, `argv` (1–32 nonempty strings,
+up to 512 characters each), integer `timeoutSec` (1–3600, default 600),
+nonempty `passPatterns`, optional `failPatterns` (default `[]`) and a positive
+integer `minMatches` (default 1). Both pattern lists use JavaScript regular
+expression sources with the multiline flag.
+
+Use the original loop id for both actions at any live sign-off status with
+material, including after convergence. A concurrent dispatch returns
+`dispatch-in-flight`.
+
+- `run_checks` runs the engine entries in order in the init review root,
+  without a shell or stdin, with 16 MiB of combined output at most. Each run
+  gets fresh temporary `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and
+  `XDG_STATE_HOME` directories, removed afterwards. Outside Windows the command
+  runs in its own process group, and a timeout kills the whole group.
+  It removes environment names matching `/(_KEY|_TOKEN|_SECRET|PASSWORD|CREDENTIAL)S?$/i`
+  or beginning with `AWS_`, `GH_`, `GITHUB_`, `OPENAI`, `ANTHROPIC`, `GEMINI`,
+  `GOOGLE`, `XAI` or `OPENROUTER`. Commands can still read files, use the
+  network and execute worktree code such as npm scripts with your permissions.
+  Run them only in a trusted checkout.
+- A pass requires exit zero within the timeout, at least `minMatches` matches
+  per pass pattern in stdout followed by stderr, and zero fail matches.
+  The engine snapshots material before and after each command. A changed
+  hash fails that run with `material-changed`. The reply includes `results`
+  and `needsAttestation`. The live loop appends each result to `checkRuns` as
+  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, materialHash, checksSource, ranAt}`.
+  The digest is SHA-256 of the combined output before redaction. The tail
+  retains up to 4,000 characters after best-effort secret scrubbing.
+  `checksSource` records `<repo>@<ref> <commit>`. The latest run per id wins.
+- `attest_check` takes an exact manual `check` and 1–8,000 characters of
+  `evidence`. The engine saves `pendingCheckEvidence[check]` and returns
+  `{payloadPath, digest, command}`. The user inspects and signs the payload
+  in their own terminal. Call again with `check`, `signaturePath` and
+  `principal`. The engine reconstructs the payload from the pending text,
+  session id, check, current material hash and lineage id. Verification uses
+  the same signers as scope. Success records `checkAttestations[check]` as
+  `{evidence, signature, materialHash}`. An engine entry returns `engine-check`.
+
+Qualification returns `checks` in frame order with `check`, `kind` (`engine`
+or `manual`), `status` and a plain-language `detail`. Engine statuses are
+`not-run`, `passed` and `failed`. Manual statuses are `needs-attestation` and
+`attested`. Either kind becomes `stale` when the material hash changes.
+Rerun checks and obtain new signatures for the revised material. A failed
+rerun can remove sign-off. The report lists only outstanding checks at the end.
+
 ### Sign-off signatures and receipts
 
 Users can [enrol a hardware key or a passphrase-protected Ed25519 software key](docs/dev/signing.md), and the host must never run the signing command or see the passphrase.
@@ -295,7 +353,7 @@ A signature alone cannot prove passphrase use or local engine integrity.
   Success records `scopeSignature` or `unverifiedAccepted` as
   `{principal, keyFingerprint, digest, keyType, hardware, signersSource}`. Only matching digests qualify.
   The reply includes updated qualification and, after convergence, the full
-  terminal report. Only these actions remain available after convergence until
+  terminal report. These actions and the two check actions remain available after convergence until
   the normal 30-minute idle timeout, eviction or restart. Restoring a record
   from disk permanently adds `resumed-from-disk` to qualification. Saved audit
   records cannot restart an expired loop.
@@ -303,7 +361,7 @@ A signature alone cannot prove passphrase use or local engine integrity.
 Payloads use canonical UTF-8 JSON and lowercase SHA-256 digests. The directory
 `$XDG_CACHE_HOME/deliberation/signoff/<loopSessionId>/` (fallback under
 `~/.cache`) has mode 0700. The engine writes `scope.json`,
-`unverified-acceptance.json` when needed and any `receipt.json` with mode 0600.
+`check-evidence-<digest>.json`, `unverified-acceptance.json` when needed and any `receipt.json` with mode 0600.
 The user writes each signature beside the payload with an added `.sig` suffix.
 
 Only a signed-off run with an engine-built `diff` writes a local receipt and
@@ -314,7 +372,8 @@ lineage id. The receipt and terminal reply include `signerHardware`, true
 only for a hardware-signed scope with no software signatures.
 `recordDigest` hashes the canonical object with `ledger` (including
 carried entries), `risks`, `needs`, `unverified`, `voiceStates` including identities,
-`freshPass` and `attempts`. The engine leaves publication to the maintainer.
+`freshPass`, `attempts` and any `freshApproval`, `checkRuns` and `checkAttestations`.
+The engine leaves publication to the maintainer.
 
 ### Pull request certifications
 
@@ -3031,7 +3090,7 @@ surfaces.
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
-  status?, signedOff?, missing?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
+  status?, signedOff?, missing?, checks?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
   independentFrames?: [{ source, identity, round: 1, frame } | { source, error }],
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
   deliveries?: [{ source, identity, round, walkerRoot?, files }],

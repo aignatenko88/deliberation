@@ -427,7 +427,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"checkAttestations"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -497,7 +497,7 @@ function renderFraming({ frame, independentFrames }) {
   return ["**Independent framing**", rows.join("\n"), failures.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReturnType<typeof reportFields>} fields */
+/** @param {ReturnType<typeof reportFields> & {checks:import("./qualify.js").CheckStatus[]}} fields */
 function renderReport(fields) {
   const { frame, frameConfirmation, coverage, notChecked, acknowledgements, unacknowledged } = fields;
   const pass = fields.freshPass, approval = fields.freshApproval;
@@ -522,7 +522,7 @@ function renderReport(fields) {
   return [
     `**User request**\n${fields.userRequest}`,
     `**Decision**: ${frame.decision}\n**Bar**: ${frame.bar}\n**Out of scope (not reviewed)**: ${frame.outOfScope || "nothing"}`,
-    `**Required checks**\n- ${frame.requiredChecks?.join("\n- ")}`,
+    "**Required checks**\n" + fields.checks.map(c => "- " + c.check + ": " + c.detail).join("\n"),
     `Decision class: ${frame.decisionClass}\nFrame confirmation (host-reported): ${frameConfirmation?.confirmed}\nFrame SHA-256 (engine-verified): ${frameConfirmation?.frameHash}`,
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,

@@ -99,6 +99,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {boolean} [signedOff]
  * @property {boolean} [resumedFromDisk]
  * @property {string[]} [missing]
+ * @property {import("./qualify.js").CheckStatus[]} [checks]
  * @property {Omit<import("./qualify.js").VoiceState,"challenge">[]} [voiceStates]
  * @property {import("./consensus-loop.js").FramePass[]} [independentFrames]
  * @property {"converged"|"reviewed"|"stopped"|"unresolved"} [status]
@@ -277,6 +278,9 @@ function sanitizeRecord(record) {
   delete out.resumedFromDisk;
   if(record.provenance)out.provenance=require("./config-history.js").safeProvenance(record.provenance);
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
+  if (record.checks) out.checks = record.checks.map(({ check, kind, status, detail }) => ({
+    check: scrubSecrets(check), kind, status, detail: scrubSecrets(detail),
+  }));
   if (record.voiceStates) out.voiceStates = record.voiceStates.map(v => ({ ...v, identity: v.identity && capText(scrubSecrets(v.identity)) }));
   if (record.independentFrames) out.independentFrames = record.independentFrames.map(pass => {
     if ("error" in pass) return { source: pass.source, error: scrubSecrets(pass.error) };

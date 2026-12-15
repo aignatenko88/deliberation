@@ -28,6 +28,11 @@ function scopePayload(state) {
     ...(outOfScope ? { outOfScope } : {}), materialHash: state.initialMaterialHash, lineageId: state.lineageId };
 }
 
+/** @param {State} state @param {string} check @param {string} evidence @param {string} materialHash */
+function checkPayload(state, check, evidence, materialHash) {
+  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, check, evidence, materialHash, lineageId: state.lineageId };
+}
+
 /** @param {State} state */
 function acceptancePayload(state) {
   const list = state.unverified || [];
@@ -64,10 +69,15 @@ function remoteCommit(root, ref) {
 }
 
 /** @param {string} cwd */
-function signers(cwd) {
-  const reviewed = remoteCommit(cwd, "refs/remotes/origin/HEAD")
+function defaultBranch(cwd) {
+  return remoteCommit(cwd, "refs/remotes/origin/HEAD")
     || remoteCommit(cwd, "refs/remotes/origin/master")
     || remoteCommit(cwd, "refs/remotes/origin/main");
+}
+
+/** @param {string} cwd */
+function signers(cwd) {
+  const reviewed = defaultBranch(cwd);
   if (reviewed) {
     const entry = git(cwd, "ls-tree", "--full-tree", reviewed.commit, "--", SIGNERS_PATH);
     if (entry === null) return;
@@ -95,12 +105,14 @@ function verify(state, payload, { signaturePath, principal }) {
 function writePayload(sessionId, payload) {
   const dir = path.join(resolveSignoffDir(), sessionId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const payloadPath = path.join(dir, payload.kind + ".json");
+  const digest = attest.digest(payload);
+  const suffix = payload.kind === "check-evidence" ? "-" + digest : "";
+  const payloadPath = path.join(dir, payload.kind + suffix + ".json");
   const tmp = payloadPath + "." + randomUUID();
   fs.writeFileSync(tmp, attest.canonical(payload), { flag: "wx", mode: 0o600 });
   try { fs.renameSync(tmp, payloadPath); }
   catch (error) { fs.unlinkSync(tmp); throw error; }
-  return { payloadPath, digest: attest.digest(payload) };
+  return { payloadPath, digest };
 }
 
 /** @param {string} value */
@@ -125,9 +137,10 @@ function repository(root, remote = "origin") {
   return match ? match[1].replace(/\.git$/, "") : path.basename(root);
 }
 
-/** @param {Pick<State,"scopeSignature"|"unverifiedAccepted">} state */
+/** @param {Pick<State,"scopeSignature"|"unverifiedAccepted"|"checkAttestations">} state */
 function signerHardware(state) {
-  return state.scopeSignature?.hardware === true && (!state.unverifiedAccepted || state.unverifiedAccepted.hardware === true);
+  return state.scopeSignature?.hardware === true && (!state.unverifiedAccepted || state.unverifiedAccepted.hardware === true)
+    && Object.values(state.checkAttestations || {}).every(a => a.signature.hardware === true);
 }
 
 /** @param {State} state @param {ReturnType<typeof import("./consensus-loop.js").finalize>} report */
@@ -137,6 +150,8 @@ function receiptPayload(state, report) {
   const record = {
     ledger: [...(state.carriedLedger || []), ...(state.ledger || [])], risks: state.risks || [], needs: state.needs || [],
     unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null,
+    ...(state.checkRuns?.length ? { checkRuns: state.checkRuns } : {}),
+    ...(state.checkAttestations ? { checkAttestations: state.checkAttestations } : {}),
     ...(state.freshApproval ? { freshApproval: state.freshApproval } : {}), attempts: state.attempts || [],
   };
   return { kind: "receipt", version: 1, repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
@@ -150,4 +165,4 @@ function writeReceipt(state, report) {
   if (payload && state.loopSessionId) return writePayload(state.loopSessionId, payload);
 }
 
-module.exports = { SIGNERS_PATH, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };
+module.exports = { SIGNERS_PATH, defaultBranch, repository, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };

@@ -79,7 +79,14 @@ Fan-out and single-provider:
   and checks before init. Pass `frameConfirmed: true` only if they confirm.
   Confirmation is host-reported. Agreement can converge in any class. Preserve
   `signedOff`, `missing`, the request, last challenge answers and checks still required.
-  The engine currently lacks evidence for full sign-off, so `signedOff` stays false.
+  Use `check:<id>` for commands in the reviewed repository's remote default
+  branch at `.github/consensus/checks.json`. After convergence call `run_checks`
+  in a trusted checkout. For each manual entry in `needsAttestation`, call
+  `attest_check` with the exact `check` and the user's `evidence`. Print `command`
+  for the user to inspect and run in their own terminal. Never run it yourself.
+  Repeat `attest_check` with `check`, `signaturePath` and `principal`. Use the
+  original loop id throughout. Report the latest `checks` and qualification.
+  Changed material requires fresh evidence.
   Print `scope.command` once after the sign-off init estimate. Ask the user to
   inspect the payload and run the command in their own terminal. Hardware keys
   and passphrase-protected Ed25519 keys both qualify. Never sign for the user
