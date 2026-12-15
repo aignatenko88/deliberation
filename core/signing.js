@@ -21,8 +21,10 @@ const hash = value => createHash("sha256").update(JSON.stringify(canonical(value
 
 /** @param {State} state */
 function scopePayload(state) {
-  const { decision, bar, requiredChecks, premises = [], outOfScope } = /** @type {import("./consensus-loop.js").Frame} */ (state.frame);
-  return { kind: "scope", version: 1, sessionId: state.loopSessionId, decision, bar, requiredChecks, premises,
+  const { decision, decisionClass, bar, requiredChecks, premises = [], outOfScope } = /** @type {import("./consensus-loop.js").Frame} */ (state.frame);
+  const paths = (state.material?.files || []).map(f => f.path).sort();
+  return { kind: "scope", version: 1, sessionId: state.loopSessionId, userRequest: state.userRequest, decision, decisionClass,
+    paths, bar, requiredChecks, premises,
     ...(outOfScope ? { outOfScope } : {}), materialHash: state.initialMaterialHash, lineageId: state.lineageId };
 }
 
@@ -134,7 +136,8 @@ function receiptPayload(state, report) {
   if (!diff || state.status !== "converged" || report.signedOff !== true || report.missing?.length !== 0) return;
   const record = {
     ledger: [...(state.carriedLedger || []), ...(state.ledger || [])], risks: state.risks || [], needs: state.needs || [],
-    unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null, attempts: state.attempts || [],
+    unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null,
+    ...(state.freshApproval ? { freshApproval: state.freshApproval } : {}), attempts: state.attempts || [],
   };
   return { kind: "receipt", version: 1, repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
     frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, signerHardware: signerHardware(state), missing: [],

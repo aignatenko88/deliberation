@@ -129,8 +129,8 @@ test("parallel frame passes see only request, class, plan and inline material, t
   assert.doesNotMatch(fresh.prompt, /independent-frame|question\?|Compare your frame/);
   assert.equal(end.spent.rounds, 1);
   const next = await s.init();
-  assert.deepEqual(next.estimate.runMs, { low: 14, high: 22 });
-  assert.deepEqual(next.estimate.costUsd, { low: 0.008, high: 0.008 });
+  assert.deepEqual(next.estimate.runMs, { low: 21, high: 55 });
+  assert.deepEqual(next.estimate.costUsd, { low: 0.01, high: 0.018 });
 });
 
 test("frame disagreement follows the ambiguity ledger and carry starts framing again without the prior ledger", async () => {
@@ -262,4 +262,43 @@ test("Codex uses the frame schema, Gemini gets its lean variant and provider ref
       { headers: { "Content-Type": stream ? "text/event-stream" : "application/json" } });
     assert.equal(parseStructuredFrame((await grok.runGrok({ ...opts, fetchImpl })).text), null);
   }
+});
+
+test("sign-off estimates cover fresh discovery and every round after an early reopen", async () => {
+  const call = (ms, tokens) => ({ ms, usage: { promptTokens: tokens, completionTokens: 0 } });
+  const blocker = { category: "correctness", condition: false, text: "missing restore test",
+    impact: { security: false, dataLoss: true, irreversible: false } };
+  const reject = { ...approve, verdict: "REQUEST_CHANGES", blockers: [blocker] };
+  const ack = { ...approve, settled: [{ id: "R1-1", agree: true, reason: "verified" }] };
+  const main = voice("codex", (_, n) => ({ ...call(10000, 10000), ...(n > 4 ? { text: JSON.stringify(ack) } : {}) }));
+  const fresh = voice("gemini", (_, n) => ({ ...call(40000, 40000), text: JSON.stringify(n === 1 ? approve : n === 2 ? reject : ack) }));
+  const s = server([main, fresh], 2);
+  const init = decision => s.init({ voices: ["codex"], decision });
+  const cold = await init("Seed?");
+  assert.match(cold.estimateLine, /fresh pass/i);
+  assert.equal(cold.estimate.runMs, null);
+  await s.dispatch();
+  const end = await s.finish();
+  assert.equal(end.spent.costUsd, 6);
+  const { estimate, estimateLine } = await init("Deploy?");
+  assert.deepEqual(estimate.voices.map(v => [v.source, v.calls]), [["codex", 2], ["gemini", 1]]);
+  assert.equal(estimate.rounds, 4);
+  assert.deepEqual(estimate.roundMs, { low: 10000, high: 10000 });
+  assert.deepEqual(estimate.runMs, { low: 60000, high: 180000 });
+  assert.deepEqual(estimate.costUsd, { low: 6, high: 21 });
+  assert.deepEqual(estimate.costCents, { low: 600, high: 2100 });
+  assert.match(estimateLine, /fresh pass/i);
+  assert.match(estimateLine, /Gemini/);
+  await s.dispatch();
+  const reopened = await s.finish();
+  assert.equal(reopened.maxRounds, estimate.rounds);
+  let out = await s.finish([{ id: "R1-1", action: "accept" }]);
+  for (let round = 2; round <= estimate.rounds; round++) {
+    assert.equal(out.status, "await_revision");
+    await s.step("submit_revision", { revisedPlan: "restore drill v" + round });
+    await s.dispatch();
+    out = await s.step("submit_adjudication", { verdict: round === estimate.rounds ? "APPROVE" : "REQUEST_CHANGES", decisions: [] });
+  }
+  assert.equal(out.status, "converged");
+  assert.equal(out.spent.costUsd, estimate.costUsd.high);
 });

@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
@@ -14,22 +15,58 @@ function isInstruction(rel) {
   return parts.some(p => instructions.has(p)) || parts.join("/").endsWith(".github/copilot-instructions.md");
 }
 
-/** @param {string} dir */
-function strip(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const file = path.join(dir, entry.name);
-    const name = entry.name.toLowerCase();
-    // An archived link could redirect the overlay or a reviewer outside the snapshot.
-    if (entry.isSymbolicLink() || instructions.has(name) ||
-        (name === "copilot-instructions.md" && path.basename(dir).toLowerCase() === ".github")) {
-      fs.rmSync(file, { recursive: true, force: true });
-    } else if (entry.isDirectory()) strip(file);
+/** @param {string} cwd @param {string} head @param {string} root */
+function exportTree(cwd, head, root) {
+  const entries = git(cwd, "ls-tree", "-rz", "--full-tree", head).split("\0");
+  const files = [];
+  for (const entry of entries) {
+    const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
+    if (!match || isInstruction(match[3])) continue;
+    const target = path.resolve(root, match[3]);
+    if (!target.startsWith(root + path.sep)) throw new Error("Invalid tree path");
+    files.push({ target, hash: match[2], mode: match[1] === "100755" ? 0o700 : 0o600 });
   }
+  if (!files.length) return;
+  const batch = path.join(path.dirname(root), "blobs");
+  const ids = path.join(path.dirname(root), "ids");
+  fs.writeFileSync(ids, files.map(f => f.hash + "\n").join(""), { mode: 0o600 });
+  const fd = fs.openSync(batch, "wx+", 0o600);
+  try {
+    const input = fs.openSync(ids, "r");
+    try {
+      execFileSync("git", ["cat-file", "--batch=%(objectsize)"], {
+        cwd, stdio: [input, fd, "ignore"], timeout: 30000, windowsHide: true,
+      });
+    } finally { fs.closeSync(input); }
+    fs.unlinkSync(ids);
+    const buffer = Buffer.allocUnsafe(65536);
+    let offset = 0;
+    for (const { target, mode } of files) {
+      const header = buffer.subarray(0, fs.readSync(fd, buffer, 0, 32, offset));
+      const end = header.indexOf(10);
+      const size = Number(header.toString("ascii", 0, end));
+      if (end < 1 || !Number.isSafeInteger(size) || size < 0) throw new Error("Invalid Git blob");
+      offset += end + 1;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const out = fs.openSync(target, "wx", mode);
+      try {
+        for (let left = size; left > 0;) {
+          const n = fs.readSync(fd, buffer, 0, Math.min(left, buffer.length), offset);
+          if (!n) throw new Error("Incomplete Git blob");
+          fs.writeFileSync(out, buffer.subarray(0, n));
+          left -= n;
+          offset += n;
+        }
+      } finally { fs.closeSync(out); }
+      offset++;
+    }
+  } finally { fs.closeSync(fd); }
+  fs.unlinkSync(batch);
 }
 
 /** @param {string} cwd @param {string[]} args */
 function git(cwd, ...args) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30000, windowsHide: true });
+  return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], timeout: 30000, windowsHide: true });
 }
 
 /** @param {string} cwd */
@@ -44,8 +81,23 @@ function inRepository(cwd) {
 
 /** @param {string} cwd */
 function workspaceState(cwd) {
-  try { return git(cwd, "rev-parse", "HEAD") + git(cwd, "status", "--porcelain"); }
-  catch { return null; }
+  const root = git(cwd, "rev-parse", "--show-toplevel").trimEnd();
+  const status = git(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored");
+  const hash = createHash("sha256").update(git(root, "rev-parse", "HEAD")).update(status);
+  let count = 0;
+  for (const row of status.split("\0", 5001)) {
+    if (!row) break;
+    if (++count > 5000) break;
+    const name = row.slice(3);
+    const file = path.join(root, name);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) continue;
+    hash.update(name + "\0");
+    if (stat.isSymbolicLink()) hash.update(fs.readlinkSync(file));
+    else if (stat.isFile() && stat.size <= 1024 * 1024) hash.update(createHash("sha256").update(fs.readFileSync(file)).digest());
+    else hash.update(stat.size + ":" + stat.mtimeMs);
+  }
+  return { digest: hash.digest("hex"), capped: count > 5000 };
 }
 
 /** @param {string} cwd @param {string|null|undefined} head @param {import("./review-files.js").ReviewBlock[]} files */
@@ -58,13 +110,7 @@ function walkerSnapshot(cwd, head, files) {
   try {
     fs.mkdirSync(root, { mode: 0o700 });
     const repo = !!head || inRepository(cwd);
-    if (repo) {
-      const archive = path.join(dir, "tree.tar");
-      git(cwd, "archive", "--format=tar", "--output=" + archive, head || "HEAD");
-      execFileSync("tar", ["-xf", archive, "-C", root], { stdio: "ignore", timeout: 30000, windowsHide: true });
-      fs.unlinkSync(archive);
-      strip(root);
-    }
+    if (repo) exportTree(cwd, head || "HEAD", root);
     // Reviewed instruction files reach the reviewer inline only; on disk they would be loaded as instructions.
     for (const file of files.filter(f => !isInstruction(f.path))) {
       const target = path.resolve(root, file.path);
@@ -73,7 +119,12 @@ function walkerSnapshot(cwd, head, files) {
       fs.writeFileSync(target, file.text, { mode: 0o600 });
     }
     const before = repo ? workspaceState(cwd) : null;
-    return { root, remove, mutated: () => before !== null && workspaceState(cwd) !== before };
+    return { root, remove, scanCapped: !!before?.capped, mutated() {
+      if (!before) return false;
+      const after = workspaceState(cwd);
+      this.scanCapped ||= after.capped;
+      return before.digest !== after.digest;
+    } };
   } catch (error) {
     remove();
     throw error;

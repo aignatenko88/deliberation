@@ -165,7 +165,8 @@ facts, sources and as-of dates in `prompt`.
   relative to and inside `cwd`, at most 256 KiB each and 1 MiB total.
   Unreadable or invalid files fail before dispatch (`review-file-invalid`).
 - For sign-off with known Git refs, pass `diff: { target, head }` on init. The engine
-  generates a virtual `review.diff` from the merge base. Read it in the blind prompt.
+  generates a repository-wide `review.diff` from the merge base even when `cwd` is
+  a subdirectory. Read it in the blind prompt.
   The server caches reviewed bytes by SHA-256 even with session persistence off.
 - For advisory runs, split diffs or a repository gate requiring named files, write a diff
   once per head inside the repo, e.g.
@@ -173,7 +174,7 @@ facts, sources and as-of dates in `prompt`.
   Use gitignored `.review/`, never `.git/` (advisory Gemini cannot read it or run git).
   Never rewrite during dispatch. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
   and pass every part covering the whole diff. If it cannot fit, report and stop.
-- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory. In advisory runs Codex and `agy`-backed Gemini get paths to open.
+- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory built from committed blobs with reviewed files overlaid. Instruction files stay inline only. In advisory runs Codex and `agy`-backed Gemini get paths to open.
   File-blind reviewers (including API-key Gemini) depend on the prompt and attachments.
   Optional `orientation.enabled` context comes last and drops first under size limits.
 
@@ -190,8 +191,12 @@ If init ends unresolved, go straight to Final output.
 **Print every entry of `estimateLines` word for word, one per line, as your first text
 after every successful `init`. Do this before reading files or writing the blind verdict.**
 
-For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
-the payload and run the command in their own terminal window.
+The sign-off estimate includes independent framing and, when available, the fresh
+pass and up to two extra rounds. For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
+the request, decision class, reviewed paths and other scope fields before running
+the command in their own terminal window. If a revision or dispatch returns a new
+`scope`, show the changed scope and repeat this signing step. Report any paths
+outside or removed from the signed scope.
 Users can sign with a hardware key or a passphrase-protected Ed25519 software key, and **you must never run the signing command or see the passphrase**.
 After they sign, call `confirm_scope`
 with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig`
@@ -254,9 +259,12 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 In sign-off, read each voice's `challenge`, `coverage`, `assumptions` and `frame`. A frame objection blocks.
 Blocker `impact` flags are for display only. Preserve the engine's `unverified` list
 of premises, critical assumptions without matching evidence and unmatched quotes.
+Only verbatim quotes of at least 12 non-whitespace characters or a whole nonblank
+line count. In diffs cite only context or additions.
 A nonempty list requires signed acceptance. A source with a changed `identity` cannot clear
 the previous voice's objection. Only distinct known approving identities count toward
-`consensus.qualifyQuorum` (config only, default 1).
+`consensus.qualifyQuorum` (config only, default 1). The same model counts once
+across case, vendor, Bedrock routing, version suffix and date aliases.
 Every voice must agree in `settled` to each accepted, dismissed or deferred blocker
 and noted risk on the final plan and material. Disagreement reopens the same id.
 Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
@@ -277,7 +285,9 @@ when `structured: false`. Only advisory runs count text approvals and assign low
   and GPT can join next round after approval.
 - Print each nonempty list on its own line, `Did not see the files: <fileBlind[]>`
   and `Changed the workspace: <workspaceMutated[]>`. Any mutation prevents gate
-  certification. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
+  certification. In sign-off this list covers the whole run. Exclude those voices'
+  approvals even in later rounds. Report `workspaceScanCapped` when the engine reached
+  the 5,000-path fingerprint limit. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
   respondents without confirmed file coverage. See `fileNotes` for delivery gaps.
 
 **Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
@@ -313,8 +323,11 @@ When a risk restates one already noted, rule it `duplicate` with `of` set to the
 The reviewer who raised the duplicate must acknowledge its own id in a later round.
 Disagreement reopens that id as a blocker. A duplicate first ruled at closing ends the run unresolved.
 Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
-Use this round's exact blocker IDs (numbering continues
-after `carry`). Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
+Use this round's exact blocker IDs. In sign-off, rule on every open
+`carried: true` entry using its original id. These include unruled, deferred and
+unacknowledged blockers even if the decision changed. Include their original
+reviewers so they can acknowledge the new rulings. New ids continue after `carry`.
+Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
 retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs fail the call.
 
 - `accept` only when the bar is met and proceeding without a fix would be wrong or unsafe.
@@ -367,6 +380,8 @@ On `converged` or `unresolved` go to Final output.
 After printing the progress line, call `dispatch_fresh` with `sessionId` and `cwd`.
 The server asks `freshVoice` for every blocker without showing earlier reviews.
 On `await_adjudication`, rule on new findings, including any from `lineage:<session>`.
+The server checks every lineage visited by the run, including earlier path lists
+or Git trees. Prior unacknowledged rulings and unruled risk notes can reopen review.
 Fresh objections bring the reviewer into the panel for up to two rounds beyond
 the original cap. Follow the returned status until terminal, even if the last
 reviewer approved. A fresh reply must have `settled: []`. An invalid reply or call
@@ -383,10 +398,13 @@ Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
 `answers: [{ id, change }]`, one line per accepted blocker.
 - In sign-off, an accepted blocker requires changed plan text or material. Resolve open
   `needs[]` with `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
+  The engine checks the change again at dispatch. If `dispatch_peers` returns
+  `revision-unchanged`, restore the file fix and retry that dispatch.
   Unanswered needs block later rounds too. On a terminal reply go to Final output.
 - For new material (fix, new diff, cited file or requested attachment), write it to
   disk and send the **whole** `files` list. It replaces the list for future rounds.
-  Removing a reviewed path adds it to `droppedPaths` and prevents sign-off.
+  Adding or removing a path invalidates the existing scope signature. Removing
+  a path also adds it to `droppedPaths` and prevents sign-off even after signing again.
   Include `cwd` when introducing files for the first time. Edits in place need no new list.
 - If `stalled: true`, tell the user in one line that the plan is too broad to sign off
   as text. Add `closing: true` to this call so the next round closes early.
@@ -405,7 +423,9 @@ first line when present. For sign-off include the Independent framing, Signature
 failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`
-by source. Synthesize findings. Keep conditions in the reviewer’s words.
+by source. Synthesize findings. Keep conditions from every round in the reviewer’s words.
+After reopening, distinguish discovery (`freshPass`) from the joined reviewer's
+`freshApproval`. Use `raisedRound` for when a blocker first appeared.
 
 For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. End with the exact required-checks

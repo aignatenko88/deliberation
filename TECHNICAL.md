@@ -151,11 +151,12 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
   | `independent-frame` | At least one current approving voice has a valid round-1 frame from this run with the same source and known normalized identity. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
-  | `lineage` | This attempt registered and the final locked reconciliation found no new open findings to import. |
+  | `lineage` | This attempt registered in every lineage it visited and the final locked reconciliation found no new open findings to import. |
   | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
   | `scope-signature` | An enrolled key signed the current scope for this run. |
   | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
   | `resumed-from-disk` (reported on restore) | The loop has stayed in memory since init. |
+  | `workspace-mutated` (reported on mutation) | No reviewer changed the workspace during this run. |
   | `material-dropped` (reported on removal) | No revision omitted a reviewed path. The engine accepts removal and retains `droppedPaths` even after restoration. |
 
   `checks-evidence` always remains missing for now.
@@ -175,9 +176,11 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   `checked <path>:<line>` or `ran <command> -> <result>`. Deferrals also allow
   `unchecked: <why>`. Unchecked dismissals return `dismiss-unchecked`.
   Reviewers see evidence as a host assertion. The engine checks its format only.
-  An accepted blocker requires changed plan text or material on revision
-  (`revision-unchanged`). Reviewers get unified plan and material diffs from the
-  engine. Reasons, evidence, answers and `diffSummary` carry the label
+  An accepted blocker requires a change to the plan or reviewed file contents or paths.
+  The engine checks at `submit_revision` and again against the actual `dispatch_peers`
+  snapshot. If a file-only fix was reverted, `revision-unchanged` leaves the dispatch
+  pending without calling reviewers. Restore the fix and retry the dispatch.
+  Reviewers get unified plan and material diffs from the engine. Reasons, evidence, answers and `diffSummary` carry the label
   "host assertion". Hashes and generated diffs are "engine-verified".
 - From round two each voice receives its outstanding ids. Every accepted, dismissed
   or deferred blocker, including host blockers, and every noted risk needs agreement
@@ -185,7 +188,12 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   Acknowledgements record the source, identity, round, id, decision, reason, plan version
   (starts at 1 and advances on text changes) and SHA-256 of the JSON-encoded material
   snapshot at dispatch. Changes to either invalidate earlier votes. Disagreement
-  reopens the same id in the current round with the reviewer's reason. A new ruling
+  reopens the same id in the current round with the reviewer's reason. The ledger's
+  `round` moves to that round while `raisedRound` keeps the original round.
+  `evidence.blockersPerRound` counts each new peer blocker once, including conditions.
+  Progress excludes conditions from new blocker counts. Each round preserves how many
+  peer blockers the host accepted after its blind verdict, even after a later dismissal.
+  A new ruling
   needs new votes even if the plan stays unchanged. Unknown ids are recorded as
   ignored. Omitted ids appear in `opinions[].missingSettlements` and remain due. At closing, missing votes take precedence over
   `voice-failed` and end the run unresolved with `stopReason: "unacknowledged"`
@@ -200,7 +208,14 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
   `$XDG_CONFIG_HOME/deliberation/carry.key` (0600). Defaults use `~/.cache` and
   `~/.config`. Free text, unknown ids and invalid records return `carry-invalid`.
-  New ids continue after `carriedLedger`. A different snapshot sets
+  The record keeps the latest ruling per blocker id. At init, `carriedLedger`
+  shows the prior outcomes. Unruled and deferred entries and rulings without
+  final acknowledgement reopen in `ledger` with their original id and source,
+  `round: 1`, `carried: true` and `action: null`. Older records without an
+  acknowledgement marker also reopen. Rule on these ids even if the decision
+  changed. Include the original reviewer in the panel. A different panel cannot
+  settle a missing reviewer's objection. New ids continue after the highest
+  earlier round. A different snapshot sets
   `followUpOnChangedMaterial: true` and round 1 collects all blockers.
 - The full blocker ledger, including carry, goes to later reviewers and the report.
   More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
@@ -218,8 +233,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - A voice pairs a source with `opinions[].identity`. OpenAI-compatible endpoints
   report `model`, Gemini API uses the model version or requested model, and Codex
   uses the engine's `--model` pin. Inherited Codex settings and other unreported
-  identities yield `null`. Identities are lowercase without a leading `openai/`,
-  `openai.`, `models/` or `google/` or trailing `-YYYY-MM-DD` or `-YYYYMMDD`.
+  identities yield `null`. The engine lowercases identities and strips a leading
+  vendor and slash (including `models/`), `openai.` or a Bedrock region and vendor
+  such as `us.anthropic.`. It removes a trailing `-vN:M` or `:N` version and then
+  a `-YYYY-MM-DD` or `-YYYYMMDD` date. Matching aliases count once for independence.
   A new identity cannot clear an earlier voice's objection.
 - `voiceStates[]` records each voice's `openObjection` and its last effective approval
   as `lastApproval: {round, planVersion, materialHash}`. Even without bullets, a request
@@ -258,8 +275,15 @@ script removes `SSH_AUTH_SOCK` and refuses unencrypted software keys.
 A signature alone cannot prove passphrase use or local engine integrity.
 
 - Sign-off `init` returns `scope: {payloadPath, digest, command}`. The canonical
-  scope binds the loop id, decision, bar, exclusions when present, required
-  checks, premises (default `[]`), initial material hash and lineage id.
+  scope binds the loop id, verbatim `userRequest`, `decisionClass`, decision,
+  bar, exclusions when present, required checks, premises (default `[]`),
+  initial material hash, current lineage id and sorted `paths` from the current
+  material (including `review.diff` for Git reviews). Reordering files or editing
+  their contents in place preserves the path list. A changed list or lineage
+  invalidates the old signature. The revision or dispatch returns an updated
+  `scope`. Until the user signs it, `missing` includes `scope-signature` and
+  the report names paths added to or removed from the last signed list
+  (`signedPaths`). Signing again cannot clear `material-dropped`.
   `confirm_scope` works at any live status, including after convergence.
 - Every converged reply with claims returns `unverifiedAcceptance` in the same
   shape. `accept_unverified` requires convergence. The payload binds the loop id,
@@ -335,6 +359,12 @@ The Fresh pass section reports the failure and includes `freshPass.excerpt`,
 the first and last 600 characters of the reply (the whole text if shorter)
 or the error diagnostic when there is no reply text.
 
+The discovery reply stays in `freshPass` with its original round, plan version,
+material hash, verdict and evidence. If that reviewer joins the panel, the deciding
+approval appears separately in `freshApproval` and supplies the final binding.
+Terminal `conditions` and progress lines include conditions from the entire active
+ledger, including closing rounds before a reopen.
+
 The discovery prompt asks for every blocker using the same v2 schema. It
 contains the frame, original request, final plan and current review material.
 It omits orientation files, prior rounds, diffs between rounds, ledger, rulings
@@ -363,21 +393,27 @@ share findings across projects.
 The registry is local to this machine and its user. It uses
 `$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
 snapshot store's fallback under `~/.cache`. It operates even with sessions off.
-Init appends `{session, startedAt, materialHash}` and the first terminal transition appends
-`{session, endedAt, status, open}`. The session is the loop id. The open array
-keeps full text for undecided, deferred and conditional blockers, unanswered
-needs and residual risks without a ruling. The report lists the lineage prefix,
+Init appends `{session, startedAt, materialHash}`. Revisions and dispatches
+register each new lineage once. The terminal reply lists all visited ids in
+`lineageIds` and the current one in `lineageId`. The first terminal transition
+appends `{session, endedAt, status, open}` to every registry. The session is
+the loop id. The open array keeps undecided, deferred and conditional blockers,
+unanswered needs, unruled risk notes and residual risks, and any blocker or risk
+still awaiting acknowledgement on the final plan and snapshot. A promoted risk
+travels under its blocker id. The report lists lineage prefixes, the unique
 attempt count and other sessions' statuses. A start without an end appears as
 “abandoned or running”.
 
-After fresh approval the server reconciles under an exclusive `lock` file
-in the lineage directory. It retries for up to 10 seconds and can remove a lock
+Before convergence the server acquires an exclusive `lock` in every visited
+lineage directory in sorted order. A missing registration returns `lineage-missing`.
+It retries each lock for up to 10 seconds and can remove a lock
 older than 60 seconds. It imports findings from every other completed attempt
-once per run, assigning new ids under `lineage:<session>`. Blockers need rulings,
-needs need answers and residual risks need dispositions. Any import returns
+once per run, assigning new ids under `lineage:<session>`. A blocker already
+reopened from the same session by carry keeps its original id. Blockers need
+rulings, needs need answers and both kinds of risk need dispositions. Any import returns
 `await_adjudication` and reopens the loop within the same extended cap. A changed
 plan or material needs fresh approval again. Each proposed convergence repeats
-the check. The server records the terminal result before releasing the lock.
+the check. The server records the terminal result before releasing the locks.
 Deleting the registry loses this history. Anyone with write access to the cache
 can change it.
 
@@ -519,8 +555,13 @@ can change it.
   `tokens` the smallest and the largest token total among them;
   `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
   to `rounds` (the round limit) rounds. In sign-off, `estimate.framePass` is true.
-  The time and cost ranges for the run include one extra parallel call per initial
-  voice. These calls share the dispatch deadline and contribute to samples,
+  The time and cost ranges include one extra parallel framing call per initial
+  voice. When a fresh reviewer is available, `estimate.freshVoice` names it and
+  `estimate.voices` includes its samples once, even if it also sits on the panel.
+  The low estimate includes framing, one main round and the separate fresh pass.
+  The high estimate allows discovery after round one and includes the joined panel
+  for all remaining rounds, up to `maxRounds + 2` in `estimate.rounds`. The initial
+  `maxRounds` stays unchanged. Framing and fresh discovery contribute to samples,
   reviewer time, tokens and price without incrementing `spent.rounds`.
   `roundMs` and `runMs` are `null` until every
   voice of the loop has a matching call on record. `costUsd` needs less: it sums the voices that
@@ -659,8 +700,11 @@ Version 2 also requires these fields, with no extra keys.
   flags. These appear in the report for display only.
 - `assumptions` holds up to 20 `{text, critical: boolean, evidence}` items, each with
   up to five `{path, quote}` references. Text and quotes allow 500 characters each.
-  The engine marks each reference `matched` against that path's dispatch snapshot
-  after collapsing whitespace. Dispatch and terminal replies list `unverified`
+  A reference is `matched` only when the quote occurs verbatim in that path's
+  dispatch snapshot and contains at least 12 non-whitespace characters or covers
+  a whole nonblank line. Whitespace changes can alter meaning. In `.diff` and
+  `.patch` files only context and added lines qualify. A short whole line can omit
+  its diff marker. A match establishes presence only. Dispatch and terminal replies list `unverified`
   items as `{text, source, reason}`, deduplicated by case and whitespace. These include
   every premise, current critical assumptions without a match and each failed quote.
 - `challenge` is a nonblank string up to 2,000 characters. Every round asks
@@ -2717,6 +2761,8 @@ the snapshots directory between runs to clear it. Keep sensitive material out of
 Pass `diff: {target: "main", head: "HEAD"}` on sign-off init to include virtual
 `review.diff` alongside `files`. The server resolves the refs in `cwd` at each snapshot,
 computes their merge base and runs Git diff from that base to the resolved head.
+Both generation and certificate verification run from the repository root with
+`--no-relative --no-ext-diff --no-textconv --no-color`, even for a subdirectory `cwd`.
 The same per-file and total byte limits apply. Every reviewer receives the generated
 diff inline, including the host in its blind prompt.
 
@@ -2737,17 +2783,28 @@ them under `security`. The report lists security findings and inline file counts
 
 Each sign-off attempt by a provider with `walksFilesystem: true` runs in a new
 temporary directory. In Git the engine exports the captured HEAD or resolved
-`diff.head` using `git archive` and extracts it with `tar`. At every depth it removes
+`diff.head` with `git ls-tree` and `git cat-file --batch`. It reads committed blobs
+directly so `export-ignore` and `export-subst` have no effect. At every depth it excludes
 symlinks, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`,
 `GEMINI.md`, `.codex/`, `.claude/`, `.gemini/`, `.cursor/`,
 `.github/copilot-instructions.md`, `.windsurfrules` and `.cursorrules`.
 It then writes every explicitly reviewed snapshot at its path, including
-`review.diff`. This last step also restores an instruction file if explicitly
-selected for review. Outside Git only the material is present. Setup failures
+`review.diff`, except that explicitly reviewed instruction files arrive inline only.
+Outside Git only the material is present. Setup failures
 return `errorKind: "isolation"` without running the reviewer. The directory is
-removed after the attempt. The engine compares HEAD and porcelain status in
-the real worktree when available. A separate working directory limits automatic
-instruction loading but does not restrict all filesystem access by the CLI.
+removed after the attempt. A separate working directory limits automatic instruction
+loading but does not restrict all filesystem access by the CLI.
+
+For Git walkers the engine compares HEAD, porcelain status and per-path fingerprints
+in the real worktree before and after each attempt. It hashes the contents of dirty
+tracked, untracked and ignored files locally with SHA-256. The fingerprints stay local
+and ephemeral. Above 1 MiB it compares size and modification time instead. It fingerprints
+up to 5,000 paths and reports `workspaceScanCapped: true` if more remain. Edits beyond
+the cap, large-file changes preserving both metadata fields and changes restored
+before comparison can escape detection. Concurrent writers can trigger the same signal.
+Sign-off `workspaceMutated[]` accumulates affected voices across framing, review,
+retries and discovery. Their approvals count as null throughout the run. The terminal
+reply and report retain the names. A mutation during discovery ends as `fresh-invalid`.
 
 Sign-off opinions and the fresh pass carry `fileDelivery: [{path, sha256, delivered}]`
 and isolated walkers report `walkerRoot: "snapshot"`. A missing delivery hash is

@@ -216,17 +216,20 @@ const decSpan = (xs) => (xs.length ? { low: xs.reduce((a, b) => (cmp(b, a) < 0 ?
 /** @type {Dec} */
 const NOTHING = { d: BigInt(0), p: 6 };
 
+/** @typedef {{source:string, model:(string|null), config?:string}} EstimateVoice */
 /**
  * What a run of these voices is likely to take and cost, from their earlier calls: one
  * round takes as long as its slowest voice, from that voice's fastest to its slowest call on record, a run spans one round and
  * `maxRounds` rounds. Reviewer time only: the host's own turns are not predictable.
- * @param {{voices:{source:string, model:(string|null), config?:string}[], samples:Samples, pricing?:unknown, maxRounds:number, framePass?:boolean}} o
- * @returns {{rounds:number, framePass?:boolean, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), costCents?:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
+ * @param {{voices:EstimateVoice[], fresh?:EstimateVoice, samples:Samples, pricing?:unknown, maxRounds:number, framePass?:boolean}} o
+ * @returns {{rounds:number, framePass?:boolean, freshVoice?:string, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), costCents?:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
  */
 function estimateRun(o) {
-  const rounds = Math.max(1, Math.floor(o.maxRounds) || 1);
+  const rounds = Math.max(1, Math.floor(o.maxRounds) || 1) + (o.fresh ? 2 : 0);
   const extra = o.framePass ? 1 : 0;
-  const voices = o.voices.map((v) => {
+  const panel = [...o.voices];
+  if (o.fresh && !panel.some(v => v.source === o.fresh?.source)) panel.push(o.fresh);
+  const voices = panel.map((v) => {
     const last = o.samples.lastModel.get(v.source) ?? null, lastConfig = o.samples.lastConfig.get(v.source);
     // Same config as at its last call: go by the model that call reported, whatever the config names.
     // Otherwise by the model its calls should report ("" for none). null leaves the model to the
@@ -247,16 +250,29 @@ function estimateRun(o) {
     };
   });
   // The voices of a round run in parallel: the round takes as long as its slowest voice.
-  const timed = voices.every((v) => v.ms) && voices.length > 0;
-  const roundMs = timed ? { low: Math.max(...voices.map((v) => /** @type {Range} */ (v.ms).low)), high: Math.max(...voices.map((v) => /** @type {Range} */ (v.ms).high)) } : null;
-  const priced = voices.filter((v) => v.exact);
-  const sum = (/** @type {("low"|"high")} */ side) => priced.reduce((a, v) => add(a, /** @type {{low:Dec, high:Dec}} */ (v.exact)[side]), NOTHING);
+  const main = voices.slice(0, o.voices.length);
+  const fresh = voices.find(v => v.source === o.fresh?.source);
+  const timed = voices.every(v => v.ms) && main.length > 0;
+  const roundMs = timed ? { low: Math.max(...main.map(v => /** @type {Range} */ (v.ms).low)), high: Math.max(...main.map(v => /** @type {Range} */ (v.ms).high)) } : null;
+  const joinedMs = Math.max(roundMs?.high ?? 0, fresh?.ms?.high ?? 0);
+  // Discovery can reopen after round one, so every remaining round can include the fresh voice.
+  const runMs = roundMs && {
+    low: roundMs.low * (1 + extra) + (fresh?.ms?.low ?? 0),
+    high: roundMs.high * (1 + extra) + (fresh?.ms?.high ?? 0) + joinedMs * (rounds - 1),
+  };
+  const priced = voices.some(v => v.exact);
+  const total = (/** @type {"low"|"high"} */ side) => {
+    const first = main.reduce((sum, v) => add(sum, v.exact?.[side] ?? NOTHING), NOTHING);
+    const joined = voices.reduce((sum, v) => add(sum, v.exact?.[side] ?? NOTHING), NOTHING);
+    const initial = add(mul(first, dec(1 + extra)), fresh?.exact?.[side] ?? NOTHING);
+    return side === "low" ? initial : add(initial, mul(joined, dec(rounds - 1)));
+  };
+  const low = total("low"), high = total("high");
   return {
-    rounds, ...(o.framePass ? { framePass: true } : {}),
-    roundMs,
-    runMs: roundMs ? { low: roundMs.low * (1 + extra), high: roundMs.high * (rounds + extra) } : null,
-    costUsd: priced.length ? { low: roundUsd(mul(sum("low"), dec(1 + extra))), high: roundUsd(mul(sum("high"), dec(rounds + extra))) } : null,
-    costCents: priced.length ? { low: roundCents(mul(sum("low"), dec(1 + extra))), high: roundCents(mul(sum("high"), dec(rounds + extra))) } : null,
+    rounds, ...(o.framePass ? { framePass: true } : {}), ...(fresh ? { freshVoice: fresh.source } : {}),
+    roundMs, runMs,
+    costUsd: priced ? { low: roundUsd(low), high: roundUsd(high) } : null,
+    costCents: priced ? { low: roundCents(low), high: roundCents(high) } : null,
     voices: voices.map(({ exact, unpriced, ...v }) => ({ ...v, costUsd: exact && { low: roundUsd(exact.low), high: roundUsd(exact.high) }, ...(unpriced ? { unpriced } : {}) })),
   };
 }
@@ -348,13 +364,17 @@ function formatEstimateLines(estimate, host) {
       const capped = budgetMs !== null && budgetMs < runMs.high;
       const total = capped ? timeSpan(budgetMs) + " (the time limit)" : timeSpan(runMs.high);
       const span = rounds === 1 ? "1 round" : `1 to ${rounds} rounds`;
-      timing = `Expect ${span} of ${roundTime(roundMs, budgetMs)}${rounds === 1 ? "" : " each"}, at most ${total}.`;
+      timing = estimate.freshVoice ? `Expect ${span}, at most ${total} in total.`
+        : `Expect ${span} of ${roundTime(roundMs, budgetMs)}${rounds === 1 ? "" : " each"}, at most ${total}.`;
       if (budgetMs !== null && !capped) timing += ` Hard stop at ${timeSpan(budgetMs)}.`;
     } else {
       const limit = budgetMs === null ? "" : `; hard stop at ${timeSpan(budgetMs)}`;
       timing = `No timing data for ${panelLabel(missing)} yet. Up to ${quantity(rounds, "round")}${limit}.`;
     }
-    if (estimate.framePass) timing = "Allow one extra call per reviewer for independent framing. " + timing;
+    if (estimate.freshVoice) {
+      timing = `Includes a fresh pass by ${voiceLabel(estimate.freshVoice)} and up to two extra rounds if review reopens. ` + timing;
+    }
+    if (estimate.framePass) timing = "Allow one extra call per initial reviewer for independent framing. " + timing;
     const price = priceText(estimate);
     return [intro, timing + (price ? ` Cost: ${price}.` : "")];
   } catch {
@@ -392,6 +412,7 @@ function progressOf(state) {
   const blockers = countRulings(ledger);
   const rulings = countRulings(ledger.filter(e => e.round === undefined || e.round === round));
   const opinions = (state.results || []).map(r => ({
+    ...(r.disqualified ? { disqualified: true } : {}),
     ...(r.structured !== undefined ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
     name: voiceLabel(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
@@ -411,6 +432,7 @@ function progressOf(state) {
     leftMs = { low: Math.min(roundMs.low * (framing ? 2 : 1), high), high };
   }
   return { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs,
+    ...(state.mode === "signoff" ? { activeConditions: blockers.conditions } : {}),
     ...(status === "await_adjudication" && state.extraRounds && state.hostVerdict ? { reopened: true } : {}),
     ...(status === "await_fresh" ? { freshVoice: state.freshVoice } : {}), ...(state.extraRounds ? { extraRounds: true } : {}),
     step: status, reviewer: panelLabel(panel, "reviewers"), panel, host: hostLabel(state.host),
@@ -421,10 +443,11 @@ function progressOf(state) {
 /** @param {Progress} p @param {string} reviewer */
 function opinionText({ opinions, host }, reviewer) {
   if (!opinions.length) return "";
-  if (opinions.every(o => o.verdict === null && !o.invalidReply)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified)) return `${reviewer} did not answer this round.`;
   if (opinions.every(o => o.verdict === "APPROVE" && !o.count && o.structured !== false)) return `${reviewer} approved.`;
   const mixed = opinions.length > 1;
-  const reports = opinions.map(({ name, verdict, count, structured, invalidReply }) => {
+  const reports = opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => {
+    if (disqualified) return `${name} cannot approve because the workspace changed during its run.`;
     if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
     const suffix = structured === false ? " (text)" : "";
     if (!verdict) return `${name} did not answer this round.`;
@@ -457,7 +480,8 @@ function stepText(p, reviewer) {
       return `${host} ${result}is ${accepted ? "fixing" : "revising"} the plan. Next: ${reviewer} ${panel.length > 1 ? "check" : "checks"} the fix.`;
     }
     case "converged": {
-      const conditions = rulings.conditions ? " with " + quantity(rulings.conditions, "condition") : "";
+      const count = p.activeConditions ?? rulings.conditions;
+      const conditions = count ? " with " + quantity(count, "condition") : "";
       const approved = p.opinions.filter(o => o.verdict === "APPROVE").map(o => o.structured === false ? `${o.name} (text)` : o.name);
       const who = approved.length ? panelLabel(approved) : reviewer;
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
@@ -502,7 +526,8 @@ function formatProgressLines(progress) {
     if (!sentence) return unavailable;
     const bar = "■".repeat(round) + "□".repeat(maxRounds - round);
     const prefix = `Round ${round} of ${maxRounds}${closing ? " (last round)" : ""} ${bar}  `;
-    const lines = [prefix + sentence];
+    const conditions = step !== "converged" && progress.activeConditions ? " " + quantity(blockers.conditions, "condition") + " recorded." : "";
+    const lines = [prefix + sentence + conditions];
     const done = step === "converged" || step === "stopped" || step === "unresolved";
     const times = [];
     if (reviewerMs || leftMs || hostMs) times.push(`${reviewer} ${duration(reviewerMs)}`);

@@ -12,13 +12,13 @@ const FIRST_KEY = "first key must be enrolled by a pull request the maintainer m
 
 /** @type {Record<string, string[]>} */
 const FIELDS = {
-  scope: ["decision", "bar", "requiredChecks", "premises", "materialHash", "lineageId"],
+  scope: ["userRequest", "decisionClass", "paths", "decision", "bar", "requiredChecks", "premises", "materialHash", "lineageId"],
   "unverified-acceptance": ["sessionId", "unverifiedDigest", "items"],
   receipt: ["repo", "base", "head", "diffHash", "frameHash", "outcome", "signedOff", "missing", "conditions", "recordDigest", "lineageId"],
   attestation: ["repo", "pr", "head", "receiptDigest"],
   "signers-change": ["oldSignersDigest", "newSignersDigest"],
 };
-const ARRAYS = new Set(["requiredChecks", "premises", "items", "missing", "conditions"]);
+const ARRAYS = new Set(["paths", "requiredChecks", "premises", "items", "missing", "conditions"]);
 
 /** @param {string} text */
 const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");

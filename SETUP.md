@@ -558,7 +558,7 @@ Budget one extra call per initial reviewer on each sign-off run. After round 1,
 compare their independent decision lines with the host's question. The report
 shows the full comparison and any failed passes under **Independent framing**.
 Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
-(default and minimum 1). Only the config file sets this threshold.
+(default and minimum 1). Only the config file sets this threshold. Model aliases count once.
 
 [Enrol a hardware key or a passphrase-protected Ed25519 key](docs/dev/signing.md)
 to sign the scope and, after convergence, accept any unverified claims.
@@ -569,6 +569,8 @@ Set `consensus.signingKey` if your key is elsewhere than
 and out of SSH agents. Inspect each payload and run the printed command in
 your own terminal. Never share the passphrase with the host. The host submits
 your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
+Check the original request, decision class and sorted paths when signing scope.
+Sign again if you agree to a changed path list or lineage.
 For [pull request certification](docs/dev/signing.md#certify-a-pull-request),
 authenticate `gh` as a maintainer and enrol the key on the PR's base branch.
 Only the maintainer signs and publishes a certification.
@@ -580,6 +582,8 @@ outside the main panel. On `await_fresh`, print the progress line and call
 `dispatch_fresh` with the same session id and working directory. Check for
 `await_adjudication` again. The server can reopen a review for fresh findings
 or unresolved points from this user's [local registry](TECHNICAL.md#sign-off-lineage-and-attempts).
+On follow-ups with `carry`, include the reviewers who raised outstanding blockers
+so they can acknowledge the new rulings.
 If the call fails or the reply is invalid, the run ends unresolved. Read
 `freshPass.excerpt` for the reply or error diagnostic.
 
@@ -845,6 +849,8 @@ Claude Fable 5.2 instead (5–10 minutes). It uses the host model if the request
 unavailable. A follow-up skips it if the earlier run already had one.
 
 After `init`, the command names the models and prints the estimated review time and cost.
+Sign-off includes framing and, when available, the fresh pass. The upper estimate
+allows two extra rounds if review reopens.
 Each round shows who is checking the plan, which problems need a decision and what
 Claude will fix. The time line separates review time from Claude's time and shows
 the estimated time left when available. The final report includes tokens per model.

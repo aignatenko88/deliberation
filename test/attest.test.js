@@ -15,7 +15,7 @@ const ec = "sk-ecdsa-sha2-nistp256@openssh.com";
 const firstKey = "first key must be enrolled by a pull request the maintainer merges";
 const ssh = { skip: spawnSync("ssh-keygen", ["-?"], { stdio: "ignore" }).error?.code === "ENOENT" && "ssh-keygen is missing" };
 const scope = {
-  kind: "scope", version: 1, decision: "café", bar: "safe", requiredChecks: ["z", "a"],
+  kind: "scope", version: 1, userRequest: "Deploy?", decisionClass: "other", paths: ["app"], decision: "café", bar: "safe", requiredChecks: ["z", "a"],
   premises: [{ nested: { b: null, a: true }, 2: 2, 10: 1 }], materialHash: "abc", lineageId: "L",
 };
 const payloads = [
@@ -29,10 +29,10 @@ const payloads = [
 
 test("canonical sorts keys recursively, keeps array order and hashes exact UTF-8 bytes", () => {
   assert.equal(NAMESPACE, "deliberation-signoff@v1");
-  const expected = '{"bar":"safe","decision":"café","kind":"scope","lineageId":"L","materialHash":"abc","premises":[{"10":1,"2":2,"nested":{"a":true,"b":null}}],"requiredChecks":["z","a"],"version":1}';
+  const expected = '{"bar":"safe","decision":"café","decisionClass":"other","kind":"scope","lineageId":"L","materialHash":"abc","paths":["app"],"premises":[{"10":1,"2":2,"nested":{"a":true,"b":null}}],"requiredChecks":["z","a"],"userRequest":"Deploy?","version":1}';
   assert.equal(canonical(scope), expected);
   assert.equal(canonical(JSON.parse(expected)), expected);
-  assert.equal(digest(scope), "9f04b80baf327873a20717a80e7ad466ac48daa0c5fd7e627b177c429e60199f");
+  assert.equal(digest(scope), "efa500e01e7b0c0c7ff54194e46ed0989a60fae337e44bacb05005ed606f480e");
   assert.notEqual(digest({ ...scope, requiredChecks: ["a", "z"] }), digest(scope));
   assert.notEqual(digest({ ...scope, extra: true }), digest(scope));
 });
