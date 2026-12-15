@@ -51,7 +51,7 @@ async function start(scripts = { codex: [], claude: [] }, init = {}, config = {}
           fileDelivery: req.files?.map(f => ({ id: f.id, channel: f.channel, delivered: true })) };
       } };
   });
-  const srv = buildServer({ providers, getConfig: () => ({ providers: {}, sessions: { persist: false },
+  const srv = buildServer({ providers, getConfig: () => ({ providers: { claude: { enabled: true } }, sessions: { persist: false },
     consensus: { quorumFloor: 1, maxRounds: 1, ...config }, orientation: { enabled: true } }) });
   let sessionId;
   async function step(action, args) {
