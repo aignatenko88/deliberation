@@ -1,7 +1,7 @@
 "use strict";
 
 const { digest } = require("./attest.js");
-const { scopePayload, acceptancePayload, checkPayload } = require("./signing.js");
+const { scopePayload, acceptancePayload, checkPayload, planBinding } = require("./signing.js");
 const { CHECKLIST, validFrame } = require("./review-schema.js");
 const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 
@@ -43,6 +43,7 @@ function recordVoices(state, approved) {
   const voices = new Map(currentVoices(state).map(v => [voiceKey(v), v]));
   const version = binding(state);
   for (const r of state.results || []) {
+    if (r.isError) continue;
     const key = voiceKey(r);
     const previous = voices.get(key);
     const approval = approved(r, true);
@@ -73,9 +74,10 @@ function inlineDelivered(state) {
   if (state.workspaceMutated?.length || !files || !voters.length || (state.round !== undefined && voters.some(v => v.lastApproval?.round !== state.round))) return false;
   const approvals = voters.map(v => ({ key: voiceKey(v), round: v.lastApproval?.round }));
   if (state.freshJoined && !voters.some(v => v.source === state.freshVoice)) return false;
-  if ((state.freshVoice || state.freshPass) && !state.freshJoined) {
-    if (!state.freshPass || !freshApproved(state)) return false;
-    approvals.push({ key: voiceKey(state.freshPass), round: state.freshPass.round });
+  if (state.freshVoice || state.freshPass) {
+    const pass = state.freshJoined ? state.freshApproval : state.freshPass;
+    if (!pass || !freshApproved(state)) return false;
+    approvals.push({ key: voiceKey(pass), round: pass.round });
   }
   return approvals.every(({ key, round }) => {
     const row = state.deliveries?.find(d => d.round === round && voiceKey(d) === key);
@@ -83,11 +85,14 @@ function inlineDelivered(state) {
   });
 }
 
-/** @typedef {{check:string, kind:"engine"|"manual", status:"passed"|"failed"|"not-run"|"stale"|"attested"|"needs-attestation", detail:string}} CheckStatus */
+/** @typedef {{check:string, kind:"engine"|"manual", status:"passed"|"failed"|"not-run"|"stale"|"stale-plan"|"attested"|"needs-attestation", detail:string}} CheckStatus */
 
 /** @param {State} state @returns {CheckStatus[]} */
 function checkStatuses(state) {
   const { materialHash } = binding(state);
+  const plan = typeof state.currentPlan === "string" ? planBinding(state) : undefined;
+  /** @param {ReturnType<typeof planBinding>} entry */
+  const stalePlan = entry => !plan || entry.planVersion !== plan.planVersion || entry.planHash !== plan.planHash;
   const latest = new Map(state.checkRuns?.map(run => [run.id, run]));
   return (state.frame?.requiredChecks || []).map(check => {
     if (check.startsWith("check:")) {
@@ -97,6 +102,7 @@ function checkStatuses(state) {
       if (!state.material || run.materialHash !== materialHash) {
         return { check, kind, status: "stale", detail: "out of date: the material changed after it ran" };
       }
+      if (stalePlan(run)) return { check, kind, status: "stale-plan", detail: "out of date: the plan changed after it ran" };
       if (run.passed !== true) return { check, kind, status: "failed", detail: "failed: " + run.reason };
       return { check, kind, status: "passed", detail: "passed (run by the engine, " + run.durationMs + " ms, " + run.checksSource + ")" };
     }
@@ -104,6 +110,7 @@ function checkStatuses(state) {
     const entry = state.checkAttestations?.[check];
     if (entry?.signature && state.material && state.loopSessionId && state.lineageId) {
       if (entry.materialHash !== materialHash) return { check, kind, status: "stale", detail: "out of date: the material changed after it was attested" };
+      if (stalePlan(entry)) return { check, kind, status: "stale-plan", detail: "out of date: the plan changed after it was attested" };
       const { signature, evidence } = entry;
       if (evidence?.trim() && signature.digest === digest(checkPayload(state, check, evidence, materialHash))) {
         const key = signature.hardware ? "hardware" : "software";
@@ -116,7 +123,6 @@ function checkStatuses(state) {
 
 /** Single qualification decision for terminal replies, reports and saved sessions.
  * @param {State} state
- * @returns {{signedOff:boolean, missing:string[], checks:CheckStatus[]}}
  */
 function qualify(state) {
   const missing = [];
@@ -128,7 +134,7 @@ function qualify(state) {
   if (!dissentCleared(state)) missing.push("dissent");
   if (ledger.some(e => e.condition || e.action === "condition")) missing.push("noConditions");
   if (ledger.some(e => !e.action || e.action === "defer") || risks.some(r => !r.action)) missing.push("noDeferrals");
-  const fresh = freshApproved(state) && !state.freshJoined ? state.freshPass : undefined;
+  const fresh = freshApproved(state) ? (state.freshJoined ? state.freshApproval : state.freshPass) : undefined;
   const reviews = fresh ? [...results, fresh] : results;
   const complete = results.length && reviews.every(r => CHECKLIST.every(key => {
     const item = r.coverage?.[key];
@@ -142,12 +148,15 @@ function qualify(state) {
   if (state.resumedFromDisk) missing.push("resumed-from-disk");
   if (!state.scopeSignature || !material || !frame?.decisionClass || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
     || state.scopeSignature.digest !== digest(scopePayload(state))) missing.push("scope-signature");
-  const voters = currentVoices(state).filter(v => !v.openObjection && v.identity);
+  const voters = currentVoices(state).filter(v => !v.openObjection);
   const identities = new Set(voters.map(v => normalizeIdentity(v.identity)).filter(Boolean));
   if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
   const approvals = voters.filter(v => state.round === undefined || v.lastApproval?.round === state.round);
-  if (!state.independentFrames?.some(pass => !("error" in pass) && pass.round === 1 && validFrame(pass.frame)
-    && approvals.some(v => voiceKey(v) === voiceKey(pass)))) missing.push("independent-frame");
+  const historyFree = /** @param {{source:string}} v */ v => state.freshJoined && v.source === state.freshVoice && freshApproved(state);
+  const missingIndependentFrames = approvals.filter(v => !historyFree(v) && (!v.identity || !state.independentFrames?.some(pass =>
+    !("error" in pass) && pass.round === 1 && validFrame(pass.frame) && voiceKey(v) === voiceKey(pass))))
+    .map(({ source, identity }) => ({ source, identity }));
+  if (!approvals.length || missingIndependentFrames.length) missing.push("independent-frame");
   if (!freshApproved(state)) missing.push("fresh-pass");
   if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
   if (!inlineDelivered(state)) missing.push("inline-delivery");
@@ -156,7 +165,7 @@ function qualify(state) {
   if (state.unverified?.length && (!state.loopSessionId || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
     missing.push("unverified-claims");
   }
-  return { signedOff: state.status === "converged" && !missing.length, missing, checks };
+  return { signedOff: state.status === "converged" && !missing.length, missing, checks, missingIndependentFrames };
 }
 
 module.exports = { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared };
