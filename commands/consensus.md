@@ -94,15 +94,17 @@ $ARGUMENTS
 7. **Pre-review with a fresh reader, only when the user asks.** Run this step only when
    the user asked for it ("fresh reader", "pre-review", "fresh Fable read") on a plan
    or diff and the host can start a subagent without this conversation. Otherwise skip
-   it without a line: it adds 15–25 minutes. Also skip on a follow-up whose earlier run had one.
+   it without a line: it adds 1–3 minutes on Opus, 5–10 on Fable. Also skip on a follow-up
+   whose earlier run had one.
 
    Before starting, print this line (substitute "diff" for "plan" on a diff).
    ```
-   Before round 1: a fresh Claude Fable 5.2 reader checks the plan first (usually 15–25 minutes)…
+   Before round 1: a fresh Claude Opus 5.5 reader checks the plan first (usually 1–3 minutes)…
    ```
-   Start ONE fresh reader with the Agent tool's `model: "fable"`. It is not a vote and
-   replaces no round. Only if the host cannot start Fable, start it on your own model
-   and name that model above. Never use another vendor's model for it: the external reviewers
+   Start ONE fresh reader with the Agent tool's `model: "opus"`, or `model: "fable"` when
+   the user asked for Fable (then the line names Claude Fable 5.2 and 5–10 minutes). It is
+   not a vote and replaces no round. Only if the host cannot start that model, start it on
+   your own model and name that model above. Never use another vendor's model for it: the external reviewers
    are the only other models in a run, and they are called only by `dispatch_peers`.
 
    Give the subagent:
@@ -256,6 +258,13 @@ retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs 
 - `dismiss` false, already handled, theoretical or out-of-frame points. Explain why.
 - `defer` real points that belong later. Name the step in the reason.
 - `condition` keeps a reviewer's closing condition as part of the outcome (below).
+
+**Check a blocker before you rule on it.** A reviewer's blocker is a claim. Before you
+`accept` or `dismiss` it, open the file and line it cites, or run the smallest command that
+shows the failure (a parser, a test, a template render), and say in `reason` what you checked.
+When it rests on something you cannot check from the material (a cloud API, a chart you do
+not have, runtime behaviour), say so in `reason`: `accept` it unchecked only when the failure
+it names would be costly, and otherwise `defer` it to the step where it can be checked.
 
 **Late blockers.** Round 1 of a fresh run collects every blocker. From round 2, and in
 **every** round with `carry`, judge new blockers by the bar only if they concern changes
