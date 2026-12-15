@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const { parseStructuredReview, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA } = require("../core/review-schema.js");
+const { parseStructuredReview, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, reviewResponseFormat } = require("../core/review-schema.js");
 const { makeCodexProvider, codexExecArgs } = require("../core/providers/codex.js");
 const { makeGeminiApiProvider } = require("../core/providers/gemini.js");
 const { makeOpenAICompatibleProvider } = require("../core/providers/openai-compatible.js");
@@ -51,7 +51,9 @@ test("Codex and Gemini select the schema for each request without changing execu
     for (const reviewMode of ["signoff", "advisory"]) {
       const reply = await askOne(p, { context: "consensus", apiKey: "test", prompt: "p", structuredPrompt: "json", reviewMode });
       assert.equal(reply.isError, false, reply.message);
-      assert.deepEqual(schemas.at(-1), reviewMode === "signoff" ? SIGNOFF_REVIEW_SCHEMA : REVIEW_SCHEMA);
+      const expected = reviewMode === "signoff" ? SIGNOFF_REVIEW_SCHEMA : REVIEW_SCHEMA;
+      const sent = p === gemini ? reviewResponseFormat({ reviewMode }, { lean: true }).json_schema.schema : expected;
+      assert.deepEqual(schemas.at(-1), sent);
     }
   }
 });

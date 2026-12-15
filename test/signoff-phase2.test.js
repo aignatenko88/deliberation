@@ -289,3 +289,55 @@ test("advisory still permits unknown experts, optional frames and v1 approvals",
   assert.equal(end.converged, true);
   for (const key of ["frameConfirmation", "coverage", "signedOff", "personaHash", "unacknowledged"]) assert.ok(!(key in end));
 });
+
+test("a restated risk ruled duplicate needs no new acknowledgement, so a closing round of restatements converges", async () => {
+  const s = await start({ codex: [{ residualRisks: ["slow restart"] }, { residualRisks: ["slow restart, again"], ...agree(risk.id) }] }, {}, 2);
+  await s.dispatch();
+  assert.deepEqual((await s.rule([], [risk])).unacknowledged, [risk.id]);
+  await s.revise();
+  const d = await s.dispatch();
+  assert.equal(d.closing, true);
+  assert.deepEqual(d.risks.filter(r => !r.action).map(r => r.id), ["R2-k1"]);
+  assert.match(s.calls.codex[1].prompt, /Do not repeat a risk that already has a ruling/);
+  const end = await s.rule([], [{ id: "R2-k1", action: "duplicate", of: risk.id, reason: "same as the noted restart risk" }]);
+  assert.equal(end.converged, true);
+  assert.deepEqual(end.unacknowledged, []);
+  assert.match(end.finalReport, /R2-k1 codex \(residualRisk\): slow restart, again -> duplicate of R1-k1/);
+});
+
+test("a duplicate ruling must name another noted risk, possibly ruled in the same adjudication", async () => {
+  for (const [of, ok] of [["R9-k9", false], ["R1-k2", false], [undefined, false], ["R1-k1", true]]) {
+    const s = await start({ codex: [{ residualRisks: ["a", "b"] }] });
+    await s.dispatch();
+    const out = await s.rule([], [risk, { id: "R1-k2", action: "duplicate", of, reason: "same as a" }]);
+    if (ok) assert.deepEqual(out.unacknowledged, [risk.id]);
+    else assert.equal(out.error, "adjudication-incomplete", String(of));
+  }
+  const promoted = await start({ codex: [{ residualRisks: ["a", "b"] }] });
+  await promoted.dispatch();
+  const out = await promoted.rule([], [{ id: risk.id, action: "blocker", reason: "must fix" }, { id: "R1-k2", action: "duplicate", of: risk.id, reason: "same" }], "REQUEST_CHANGES");
+  assert.equal(out.error, "adjudication-incomplete");
+});
+
+test("Gemini gets the review schema without length limits, and the reply is still held to them", async () => {
+  const { reviewResponseFormat } = require("../core/review-schema.js");
+  const { makeGeminiApiProvider } = require("../core/providers/gemini.js");
+  const req = { reviewMode: "signoff" };
+  assert.match(JSON.stringify(reviewResponseFormat(req)), /maxLength|maxItems/);
+  assert.deepEqual(reviewResponseFormat({ reviewMode: "advisory" }, { lean: true }), reviewResponseFormat({ reviewMode: "advisory" }));
+  const lean = JSON.stringify(reviewResponseFormat(req, { lean: true }));
+  assert.doesNotMatch(lean, /maxLength|minLength|maxItems|minItems|"\$id"|"title"/);
+  assert.match(lean, /"additionalProperties":false/);
+  const sent = [];
+  const real = require("../server/openrouter/index.js");
+  const bridge = { ...real, callOpenRouter: async a => { sent.push(a.response_format); return { text: JSON.stringify(approve), usage: null, model: "g" }; } };
+  const prev = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test";
+  try {
+    await makeGeminiApiProvider({ bridge }).ask({ prompt: "x", context: "consensus", structuredReview: true, reviewMode: "signoff", retain: false });
+  } finally {
+    if (prev === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = prev;
+  }
+  assert.equal(JSON.stringify(sent[0]), lean);
+  assert.equal(parseStructuredReview(JSON.stringify({ ...approve, challenge: "x".repeat(2001) }), "signoff"), null);
+});

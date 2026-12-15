@@ -178,8 +178,9 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - Only validated [structured replies](#structured-replies) count. Dispatch returns
   `risks[]` with ids like `R2-k1` for risk notes and residual risks.
   Include one `riskDecisions` entry per id on adjudication,
-  `{id, action: "blocker"|"noted", reason, evidence?}`. Promotion creates an accepted
-  blocker. Every open `needs[]` entry blocks convergence until a revision answers it in
+  `{id, action: "blocker"|"noted"|"duplicate", reason, evidence?, of?}`. Promotion creates an accepted
+  blocker. `duplicate` maps a restated risk to the noted risk named in `of`; only noted
+  rulings need the reviewer's acknowledgement in a later round. Every open `needs[]` entry blocks convergence until a revision answers it in
   `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
 - A voice pairs a source with `opinions[].identity`. OpenAI-compatible endpoints
   report `model`, Gemini API uses the model version or requested model, and Codex
