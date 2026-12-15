@@ -17,7 +17,9 @@ Start a consensus run only when the user asks for it in the current session:
 | "ask all models", "with all models", "full panel" | Run `/consensus` with the whole panel |
 | "sign off", "signed sign-off", "certify" | Run `/consensus` in sign-off mode, which needs the user's signatures |
 
-Every other run is advisory: the same review without signatures.
+Every other run is advisory, except a follow-up of an earlier sign-off. An advisory run needs
+no signatures or required checks and skips the extra steps of a sign-off, such as the final
+fresh review.
 
 A task that another model could help with is not an ask. Plans, code and security reviews,
 architecture decisions, repeated failed fixes and prose drafts stay with you until the user
