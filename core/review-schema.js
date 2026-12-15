@@ -33,6 +33,27 @@ const REVIEW_RESPONSE_FORMAT = {
   json_schema: { name: `review_v${schemaVersion}`, strict: true, schema: REVIEW_SCHEMA },
 };
 
+const note = {
+  type: "object", additionalProperties: false, required: ["kind", "text"],
+  properties: { kind: { type: "string", enum: ["risk", "suggestion"] }, text: { ...textItem, minLength: 1 } },
+};
+const SIGNOFF_REVIEW_SCHEMA = {
+  ...REVIEW_SCHEMA, $id: "urn:deliberation:review:v2", title: "Deliberation review v2",
+  required: [...REVIEW_SCHEMA.required, "residualRisks"],
+  properties: {
+    ...REVIEW_SCHEMA.properties,
+    notes: { ...REVIEW_SCHEMA.properties.notes, items: note },
+    residualRisks: { type: "array", maxItems: 20, items: { ...textItem, minLength: 1 } },
+  },
+};
+
+/** @param {import("./types.js").DelegationRequest} req */
+function reviewResponseFormat(req) {
+  return req.reviewMode === "signoff"
+    ? { type: "json_schema", json_schema: { name: "review_v2", strict: true, schema: SIGNOFF_REVIEW_SCHEMA } }
+    : REVIEW_RESPONSE_FORMAT;
+}
+
 /** @typedef {{transport?:string, outputSchema?:boolean, configured?:boolean}} ReviewOptions */
 /** @param {ReviewOptions} opts */
 const optIn = (opts) => opts.configured === true;
@@ -106,14 +127,19 @@ function repeatsKey(text) {
   return false;
 }
 
-/** @param {string} text @returns {Required<import("./provider.js").ParsedReview> | null} */
-function parseStructuredReview(text) {
+/**
+ * @param {string} text
+ * @param {"advisory"|"signoff"} [mode]
+ * @returns {(Required<import("./provider.js").ParsedReview> & {riskNotes?:string[], residualRisks?:string[]}) | null}
+ */
+function parseStructuredReview(text, mode) {
   if (typeof text !== "string") return null;
   let review;
   try { review = JSON.parse(text.trim()); } catch { return null; }
   if (repeatsKey(text)) return null;
-  const fields = REVIEW_SCHEMA.properties;
-  if (!exactKeys(review, REVIEW_SCHEMA.required) || !VERDICTS.includes(review.verdict)
+  const schema = mode === "signoff" ? SIGNOFF_REVIEW_SCHEMA : REVIEW_SCHEMA;
+  const fields = schema.properties;
+  if (!exactKeys(review, schema.required) || !VERDICTS.includes(review.verdict)
     || !Array.isArray(review.blockers) || review.blockers.length > fields.blockers.maxItems) return null;
   const criticalIssues = [];
   for (const b of review.blockers) {
@@ -124,9 +150,23 @@ function parseStructuredReview(text) {
     if (!text) return null;
     criticalIssues.push({ category: b.category, description: (b.condition ? "CONDITION: " : "") + text });
   }
+  if (mode === "signoff") {
+    if (!Array.isArray(review.notes) || review.notes.length > fields.notes.maxItems) return null;
+    /** @type {string[]} */ const notes = [];
+    /** @type {string[]} */ const riskNotes = [];
+    for (const n of review.notes) {
+      if (!exactKeys(n, note.required) || !note.properties.kind.enum.includes(n.kind)
+        || !validText(n.text) || !n.text.trim() || /^\s*(?:BLOCKER|BLOCKING|CRITICAL|MUST\s+FIX|REQUEST_CHANGES)\b/i.test(n.text)) return null;
+      (n.kind === "risk" ? riskNotes : notes).push(n.text);
+    }
+    const residualRisks = items(review.residualRisks, SIGNOFF_REVIEW_SCHEMA.properties.residualRisks.maxItems, Infinity);
+    const needs = items(review.needs, fields.needs.maxItems, Infinity);
+    if (!needs || !residualRisks || residualRisks.length !== review.residualRisks.length) return null;
+    return { verdict: review.verdict, criticalIssues, notes, needs, riskNotes, residualRisks };
+  }
   const notes = items(review.notes, fields.notes.maxItems, 500);
   const needs = items(review.needs, fields.needs.maxItems, 300);
   return notes && needs ? { verdict: review.verdict, criticalIssues, notes, needs } : null;
 }
 
-module.exports = { schemaVersion, REVIEW_SCHEMA, REVIEW_RESPONSE_FORMAT, VERDICTS, structuredReplies, isStructuredReview, parseStructuredReview };
+module.exports = { SIGNOFF_REVIEW_SCHEMA, reviewResponseFormat, schemaVersion, REVIEW_SCHEMA, REVIEW_RESPONSE_FORMAT, VERDICTS, structuredReplies, isStructuredReview, parseStructuredReview };

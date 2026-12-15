@@ -1,7 +1,7 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
 /** @typedef {import("../types.js").DelegationRequest} DelegationRequest */
-const { isStructuredReview, structuredReplies, REVIEW_RESPONSE_FORMAT } = require("../review-schema.js");
+const { isStructuredReview, structuredReplies, reviewResponseFormat } = require("../review-schema.js");
 const crypto = require("node:crypto");
 const { toErrorResult, PROVIDER_LABELS } = require("../provider.js");
 
@@ -83,7 +83,7 @@ function makeOpenAICompatibleProvider(opts) {
           apiBase, apiKey: auth ? undefined : (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), sign: auth ? auth.sign : undefined, model, preset,
           messages: bridge.buildMessages(turns),
           stream: req.stream ?? opts.stream ?? STREAM_DEFAULTS[name] ?? false,
-          ...(isStructuredReview(req) ? { response_format: REVIEW_RESPONSE_FORMAT } : {}),
+          ...(isStructuredReview(req) ? { response_format: reviewResponseFormat(req) } : {}),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,
           hostBudgetRemainingMs: req.hostBudgetRemainingMs,signal:req.signal,

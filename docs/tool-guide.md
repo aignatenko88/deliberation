@@ -56,8 +56,22 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  Raw `init` defaults to `mode: "advisory"`. Its terminal notice reads “Advisory run: not a sign-off.”
+  For sign-off pass `mode: "signoff"` (the Claude command default). Every selected voice
+  must return valid JSON in the deciding round. Record one `VERDICT: APPROVE`,
+  `VERDICT: REQUEST_CHANGES` or `VERDICT: REJECT` line followed only by
+  `- [category] text` blockers. Rule by id once on each current-round `ledger[]` entry
+  including `host`. Give dismissals and deferrals a reason and `evidence` such as
+  `checked src/a.js:12` or `ran npm test -> passed`. Only deferrals allow `unchecked: why`.
+  Send `riskDecisions: [{id, action: "blocker"|"noted", reason, evidence?}]` for every
+  `risks[]` item. Change the plan or files for accepted blockers and resolve open
+  `needs[]` on revision via `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
+  Optional `diff: {target, head}` generates a virtual `review.diff` from the merge base.
+  Sign-off stores unredacted file snapshots in the local Deliberation cache and returns
+  final hashes in `material`. Changes during review, a dropped voice or a ledger over
+  200,000 characters end the run unresolved. Plan-only confidence is at most low.
   From round `consensus.strictFromRound` (default 3; `0` off), in a reviewer's second and
-  later structured replies, a blocker outside correctness and security becomes a note unless
+  later structured replies, a blocker outside correctness and security becomes a risk in sign-off or a note in advisory mode unless
   it is a closing condition or names an earlier blocker id; a request for changes left with
   no blocker counts as an approval and carries `demotedFrom`. Free-text replies keep every blocker.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
@@ -100,7 +114,7 @@ Fan-out and single-provider:
   In both consensus loops, `opinions[].structured` indicates whether the reviewer was
   asked for schema-validated JSON. A reply with `invalidReply: true` counts as a response
   and blocks agreement. Show its message. It does not trip the circuit breaker. Mark
-  verdicts with `structured: false` as "(text)". A text approval can converge, but makes
+  verdicts with `structured: false` as "(text)". Only advisory runs count text approvals, which make
   confidence low. The final `evidence.unstructured` counts these approvals.
   The reply that ends a run carries `confidence` and `evidence`. The label follows the
   evidence (which approving voices had the material under review, conditions, material not

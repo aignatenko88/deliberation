@@ -81,8 +81,47 @@ the plan. The loop converges only when at least `quorumFloor` peers respond, eve
 peer APPROVES, none REJECT, zero accepted critical issues remain, and Claude's adjudicated
 verdict is APPROVE - so Claude cannot self-approve. `quorumFloor` is `consensus.quorumFloor`
 (default 2) capped at the size of the selected panel and never below 1, so a one-peer panel
-needs that one peer. An errored call or an unreadable text verdict is excluded. A schema
+needs that one peer. In advisory mode an errored call or an unreadable text verdict is excluded. A schema
 mismatch counts as a response and blocks agreement.
+
+### Sign-off and advisory runs
+
+`consensus-step` defaults to `mode: "advisory"` on `init`. The terminal JSON includes
+`mode` and an advisory `notice`, also the first line of `finalReport` — “Advisory run: not a sign-off.”
+The Claude command requests `mode: "signoff"` unless the user asks for a quick or exploratory run.
+The server-side `consensus` tool stays advisory. The following rules apply to sign-off.
+
+- Give `record_blind` one `VERDICT: APPROVE`, `VERDICT: REQUEST_CHANGES` or
+  `VERDICT: REJECT` line followed only by `- [category] text` lines. An invalid list
+  returns `blind-invalid`. Dispatch assigns host blockers ids after peer blockers.
+  Send exactly one decision by id for each current-round `ledger[]` entry, including
+  source `host`. Missing, duplicate and unknown ids return `adjudication-incomplete`
+  with `ids` and leave the round open.
+- Each dismissal or deferral requires a reason and `evidence` matching
+  `checked <path>:<line>` or `ran <command> -> <result>`. Deferrals also allow
+  `unchecked: <why>`. Unchecked dismissals return `dismiss-unchecked`.
+  Reviewers see evidence as a host assertion. The engine checks its format only.
+  An accepted blocker requires changed plan text or material on revision
+  (`revision-unchanged`). Reviewers get unified plan and material diffs from the
+  engine. The prompt labels `diffSummary` as the author's claim.
+- The full blocker ledger, including carry, goes to later reviewers and the report.
+  More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
+  The report also preserves all suggestions, risks and needs.
+- Only validated [structured replies](#structured-replies) count. Dispatch returns
+  `risks[]` with ids like `R2-k1` for risk notes, residual risks and stop-rule demotions.
+  Include one `riskDecisions` entry per id on adjudication,
+  `{id, action: "blocker"|"noted", reason, evidence?}`. Promotion creates an accepted
+  blocker. Every open `needs[]` entry blocks convergence until a revision answers it in
+  `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
+- Every selected voice must give a valid answer in the deciding round. Errors and
+  invalid replies at closing end with `voice-failed`. A circuit breaker drop ends
+  with `voice-dropped`. The report lists failures and exclusions even after recovery.
+  In both modes the OpenAI-compatible bridge treats streamed and ordinary completions
+  with `finish_reason: "length"` as `truncated` errors.
+- The [material snapshots](#files-under-review-consensus-step) bind the review to file
+  hashes. Plan text alone caps confidence at `low`.
+
+### Shared loop and advisory defaults
 
 **One decision, a ledger, a closing round.** A `consensus-step` loop runs in decision mode
 (the `consensus` tool, with its provider arbiter, does not):
@@ -100,7 +139,7 @@ mismatch counts as a response and blocks agreement.
 - **Ledger.** `addOpinions` gives every blocker of a responding peer that is still a blocker
   after the stop rule an id (`R<round>-<n>`;
   in a follow-up run the round part counts on, see Follow-up runs).
-  `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
+  In advisory mode `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
   that is not a blocker of the round. `submitRevision` records the change that answers each
   accepted blocker (`answers`, else the diff summary). From round 2 the prompts carry the
@@ -245,7 +284,7 @@ mismatch counts as a response and blocks agreement.
 - **Stop rule.** From round `consensus.strictFromRound` on (default 3; `0` turns it off,
   `1` is refused so round 1 always collects), only `correctness` and `security` blockers
   block in a structured reply of a `consensus-step` run. Unlike the late-blocker
-  sentence this is a filter: `addOpinions` records a blocker in any other category as a
+  sentence this is a filter. In advisory mode `addOpinions` records a blocker in any other category as a
   note marked with its category, gives it no ledger id, and counts it in `demoted`. A
   `REQUEST_CHANGES` whose every blocker was moved counts as `APPROVE` and carries
   `demotedFrom`; a `REJECT` stays a rejection. A closing-round `CONDITION:` line and a
@@ -256,7 +295,7 @@ mismatch counts as a response and blocks agreement.
   `CONDITION:` marker) and files untagged and qualified points as `ambiguity`, so a free-text
   reply keeps every blocker. The sentence goes only into the structured prompt, once a voice
   has answered, and names these exceptions. A
-  moved blocker is added to that opinion's `notes`, and `dispatch_peers` shows
+  moved blocker in advisory mode is added to that opinion's `notes`, and `dispatch_peers` shows
   `demotedFrom` on an opinion whose verdict was turned into an approval.
   `evidence.strict` (`{ fromRound, demoted }`) says how many blockers were moved, and the
   final report has a line for it when at least one was. The `consensus` tool does not apply the rule.
@@ -336,7 +375,13 @@ that support strict schemas. Grok is a singleton and uses this provider setting.
 provider setting. These requests use `type: "json_schema"` with a named schema and
 `strict: true`. A provider refusing the request is a call error. There is no text retry.
 
-Version 1 requires exactly one JSON object with every field present, no extra keys and no key given twice.
+Sign-off selects version 2 on the same transports. It adds required `residualRisks`
+(up to 20 strings) and replaces each note with `{kind: "risk"|"suggestion", text}`.
+A note starting with BLOCKER, BLOCKING, CRITICAL, MUST FIX or REQUEST_CHANGES is invalid.
+The item and text limits below apply at validation. Sign-off keeps the full valid text
+of notes, risks and needs. A text voice returns `invalidReply: true` in sign-off.
+
+Advisory version 1 requires exactly one JSON object with every field present, no extra keys and no key given twice.
 The module's `schemaVersion` supplies the schema's `$id`, title and prompt version.
 
 ```json
@@ -354,7 +399,7 @@ overrides APPROVE.
 Every peer opinion carries `structured`. On a schema mismatch it has `structured: true`,
 `invalidReply: true`, `isError: false`, `verdict: null`, no issues and a short message.
 The engine never searches that reply for a verdict. It blocks agreement and resets the
-failure streak. A text approval counts toward agreement and makes confidence low.
+failure streak. In advisory mode a text approval counts toward agreement and makes confidence low.
 `evidence.unstructured` counts effective text approvals in the last reviewed round.
 Journal adjudication entries and saved opinions retain the reading path.
 
@@ -2327,6 +2372,30 @@ own `files`.
 
 ## Files under review (consensus-step)
 
+In sign-off the server stores the exact UTF-8 bytes at
+`$XDG_CACHE_HOME/deliberation/snapshots/<sha256>` (default `~/.cache/deliberation`
+or `%LOCALAPPDATA%\deliberation` for the cache root). This includes generated diffs.
+Files are private by default and unredacted, independent of session settings. Remove
+the snapshots directory between runs to clear it. Keep sensitive material out of reviews.
+
+Pass `diff: {target: "main", head: "HEAD"}` on sign-off init to include virtual
+`review.diff` alongside `files`. The server resolves the refs in `cwd` at each snapshot,
+computes their merge base and runs Git diff from that base to the resolved head.
+The same per-file and total byte limits apply. The blind prompt and filesystem
+reviewers receive this virtual file inline. Other voices receive it as an attachment.
+
+The terminal `material` contains `files: [{path, sha256}]`, `gitHead` and, when used,
+`diff: {repoRoot, target, targetSha, base, headRef, head, sha256}`. The `snapshots`
+array records that metadata at init, each dispatch and adjudication. A hash change
+between dispatch and adjudication ends the run with `material-changed` and
+`changedPaths`, with a null hash for unreadable material. From round two the engine
+compares successive dispatches, including added and removed paths. Pass a replacement
+`files` list on revision, including `[]` to remove all ordinary files in sign-off.
+Each unified diff (plan or single file) shows one replacement hunk with up to three
+lines of context and marks truncation after 16,000 characters. Hashes describe the
+full input. They cannot establish whether a reviewer read it.
+
+
 `consensus-step` `init` takes `files: [{ path }]`: the artifact under review and its
 sources. Without it, a file-blind voice (Grok, OpenRouter, Bedrock, Ollama, LM Studio,
 Gemini on the API key) sees only the plan text and the orientation bundle, and can approve a
@@ -2532,6 +2601,7 @@ surfaces.
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
+  snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
   reviewFiles?: { root, paths } }                       // consensus-step files under review (metadata; never re-attached)
 ```
 

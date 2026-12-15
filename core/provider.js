@@ -29,13 +29,13 @@ function plainMessage(raw) {
  * @param {string} name
  * @param {string} model
  * @param {number} started   // Date.now() at call start
- * @param {{status?:number, code?:string, message?:string, retryAfterMs?:number, transportCode?:string}} err
+ * @param {{status?:number, code?:string, kind?:string, message?:string, retryAfterMs?:number, transportCode?:string}} err
  * @param {(status?:number, code?:string) => {errorKind:string, retryable:boolean}} classify
  * @param {Partial<DelegationError>} [extra]  merged onto the result (e.g. reasoningEffort)
  * @returns {DelegationError}
  */
 function toErrorResult(name, model, started, err, classify, extra) {
-  const { errorKind, retryable } = classify(err && err.status, err && err.code);
+  const { errorKind, retryable } = classify(err?.status, err?.kind ?? err?.code);
   // A 429 carries the upstream's own Retry-After hint (bridges parse the header onto
   // the thrown error). Forward it so callProvider can honor it instead of guessing.
   const retryAfterMs = err && typeof err.retryAfterMs === "number" && err.retryAfterMs >= 0 ? err.retryAfterMs : undefined;
