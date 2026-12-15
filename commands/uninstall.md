@@ -34,6 +34,7 @@ It removes the namespaced `deliberation-*` servers, the unified `deliberation` s
 files that setup installs, the Grok file cache (`grok-files.json`), and only the aliases that are
 byte-identical to the bundled commands (a user-authored same-named command is left untouched).
 A rule file that differs from the bundled one is first copied to `~/.claude/deliberation-off/rules`.
+A Grok cache that `DELIBERATION_CACHE` moved elsewhere stays, and the script names it.
 Other files in the rules folder stay. If that folder is a link, only the link is removed.
 
 ```bash

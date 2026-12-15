@@ -25,8 +25,8 @@ echo "Removed MCP registrations (user scope)."
 FAILED=""; saved=""
 OFF="$HOME/.claude/deliberation-off"
 RULES_DIR="$HOME/.claude/rules/deliberation"
-for d in "$HOME/.claude/rules" "$RULES_DIR" "$HOME/.claude/commands"; do
-  if [ -d "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then FAILED="$FAILED $d"; fi
+for d in "$HOME/.claude" "$HOME/.claude/rules" "$RULES_DIR" "$HOME/.claude/commands"; do
+  if [ -d "$d" ] && [ ! -L "$d" ] && { [ ! -r "$d" ] || [ ! -x "$d" ]; }; then FAILED="$FAILED $d"; fi
 done
 
 # Keep a copy of $1 in folder $2, then remove it. A file that is gone by now was handled by
@@ -49,10 +49,9 @@ else
     elif [ -e "$dest" ] || [ -L "$dest" ]; then rm -f "$dest" || FAILED="$FAILED $dest"; fi
   done
   rmdir "$RULES_DIR" 2>/dev/null
-  left=""
-  for f in "$RULES_DIR"/*.md; do [ -e "$f" ] && left="$left $f"; done
-  if [ -n "$left" ]; then echo "Rules still in place, and Claude Code still loads them:$left"
-  else echo "Removed the installed rules."; fi
+  left="$(find "$RULES_DIR" -name '*.md' 2>/dev/null)"
+  if [ -n "$left" ]; then printf 'Rules still in place, and Claude Code may still load them:\n%s\n' "$left"
+  elif [ -z "$FAILED" ]; then echo "Removed the installed rules."; fi
 fi
 
 # --- Grok dedup cache; metadata only, safe to drop. Canonical XDG. ---
@@ -65,21 +64,25 @@ else
 fi
 CACHE_DIR="$CACHE_BASE/deliberation"
 GROK_CACHE="$CACHE_DIR/grok-files.json"
-if [ -n "${DELIBERATION_CACHE:-}" ]; then echo "Left the Grok file cache set by DELIBERATION_CACHE: $DELIBERATION_CACHE"
-elif rm -f "$GROK_CACHE"; then echo "Removed Grok file cache."
+if rm -f "$GROK_CACHE"; then echo "Removed the Grok file cache in $CACHE_DIR."
 else FAILED="$FAILED $GROK_CACHE"; fi
+if [ -n "${DELIBERATION_CACHE:-}" ] && [ -e "$DELIBERATION_CACHE" ] && [ ! "$DELIBERATION_CACHE" -ef "$GROK_CACHE" ]; then
+  echo "Left the Grok file cache set by DELIBERATION_CACHE: $DELIBERATION_CACHE"
+fi
 rmdir "$CACHE_DIR" 2>/dev/null
 [ -d "$CACHE_DIR" ] && echo "Kept the rest of $CACHE_DIR: by default it holds sign-off records, sessions and run history."
 
 # --- short command aliases: remove ONLY if byte-identical to the bundled command ---
-removed=""; kept=""
+removed=""; kept=""; linked=""
 # Superset of every name any setup version ever installed: `grok-files` and `analyze` are no
 # longer installed, but older installs still have them and should still be cleaned up.
 for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files analyze; do
   dest="$HOME/.claude/commands/$c.md"
   src="$(bundled_command "$PLUGIN_ROOT" "$c")"
   [ ! -e "$dest" ] && continue
-  if [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest" && { [ -L "$dest" ] || [ ! "$src" -ef "$dest" ]; }; then
+  if [ ! -L "$dest" ] && [ "$src" -ef "$dest" ]; then
+    linked="$linked $dest"
+  elif [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest"; then
     if rm -f "$dest"; then removed="$removed /$c"; else FAILED="$FAILED $dest"; fi
   else
     kept="$kept /$c"
@@ -96,6 +99,7 @@ elif [ -e "$ob" ]; then
 fi
 echo "Aliases removed:${removed:- none}"
 [ -n "$saved" ] && echo "Copies of files that may hold your edits:$saved"
+[ -n "$linked" ] && echo "Left in place because they are the plugin's own files (a linked folder or a hard link):$linked"
 [ -n "$kept" ] && echo "Aliases left untouched (differ from bundled / user-authored):$kept"
 
 echo

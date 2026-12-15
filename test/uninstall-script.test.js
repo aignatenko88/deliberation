@@ -18,7 +18,7 @@ function home(t, extra = {}) {
   const at = (/** @type {string[]} */ ...parts) => path.join(dir, ...parts);
   const rules = at(".claude/rules/deliberation"), cache = at(".cache/deliberation"), off = at(".claude/deliberation-off");
   t.after(() => {
-    for (const folder of [at(".claude/rules"), rules, at(".claude/commands"), off, cache]) if (fs.existsSync(folder)) fs.chmodSync(folder, 0o700);
+    for (const folder of [at(".claude"), at(".claude/rules"), rules, at(".claude/commands"), off, cache]) if (fs.existsSync(folder)) fs.chmodSync(folder, 0o700);
     fs.rmSync(dir, { recursive: true, force: true });
   });
   fs.mkdirSync(at("bin"));
@@ -70,7 +70,7 @@ test("uninstall keeps a copy of edited rules and leaves other files", posix, (t)
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(fs.readdirSync(rules), ["own.md"]);
   assert.equal(read(path.join(off, "rules/consensus.md")), "my rule");
-  assert.match(r.out, /still loads them:.*own\.md/);
+  assert.match(r.out, /may still load them:\n.*own\.md/);
   assert.match(r.out, /Copies of files that may hold your edits:.*deliberation-off\/rules\/consensus\.md/);
 });
 
@@ -157,16 +157,17 @@ test("uninstall does not claim rules are loaded when only other files are left",
   fs.writeFileSync(path.join(rules, ".DS_Store"), "");
   const r = run();
   assert.equal(r.status, 0);
-  assert.doesNotMatch(r.out, /still loads them/);
+  assert.doesNotMatch(r.out, /still load them/);
 });
 
 test("uninstall fails when it cannot look into a folder", locked, (t) => {
-  for (const folder of [".claude/rules", ".claude/rules/deliberation", ".claude/commands"]) {
+  for (const folder of [".claude", ".claude/rules", ".claude/rules/deliberation", ".claude/commands"]) {
     const { at, run } = home(t);
     fs.chmodSync(at(folder), 0o600);
     const r = run();
     assert.equal(r.status, 1, folder);
     assert.ok(r.out.includes(`CRITICAL: could not remove: ${at(folder)}`), r.out);
+    assert.doesNotMatch(r.out, /Removed the installed rules|Uninstall complete/);
   }
 });
 
@@ -191,10 +192,14 @@ test("uninstall leaves a Grok cache that DELIBERATION_CACHE moved and says so", 
   const own = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "dlb-own-")), "g.json");
   t.after(() => fs.rmSync(path.dirname(own), { recursive: true }));
   fs.writeFileSync(own, "{}");
-  const r = home(t, { DELIBERATION_CACHE: own }).run();
+  const { cache, run } = home(t, { DELIBERATION_CACHE: own });
+  fs.writeFileSync(path.join(cache, "grok-files.json"), "{}");
+  const r = run();
+  assert.equal(fs.existsSync(cache), false);
   assert.ok(r.out.includes("Left the Grok file cache set by DELIBERATION_CACHE: " + own));
-  assert.doesNotMatch(r.out, /Removed Grok/);
   assert.equal(fs.existsSync(own), true);
+  fs.rmSync(own);
+  assert.doesNotMatch(run().out, /Left the Grok file cache/);
 });
 
 test("uninstall reports a short name it cannot delete", locked, (t) => {
@@ -217,4 +222,55 @@ test("overlapping uninstalls keep every edited file and report no failure", posi
     const kept = fs.readdirSync(path.join(off, "rules")).map((name) => read(path.join(off, "rules", name)));
     assert.ok(kept.includes("consensus" + i) && kept.includes("triggers" + i));
   }
+});
+
+test("uninstall never deletes the plugin's own commands through a link", posix, (t) => {
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-plugin-"));
+  t.after(() => fs.rmSync(plugin, { recursive: true }));
+  for (const dir of ["server/mcp", "commands"]) fs.mkdirSync(path.join(plugin, dir), { recursive: true });
+  fs.writeFileSync(path.join(plugin, "server/mcp/index.js"), "");
+  fs.writeFileSync(path.join(plugin, "commands/consensus.md"), "bundled");
+  const { at, run } = home(t, { CLAUDE_PLUGIN_ROOT: plugin });
+  fs.rmdirSync(at(".claude/commands"));
+  fs.symlinkSync(path.join(plugin, "commands"), at(".claude/commands"));
+  let r = run();
+  assert.equal(r.status, 0, r.out);
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled");
+  assert.match(r.out, /plugin's own files .*commands\/consensus\.md/);
+  assert.doesNotMatch(r.out, /user-authored/);
+  fs.rmSync(at(".claude/commands"));
+  fs.mkdirSync(at(".claude/commands"));
+  fs.symlinkSync(path.join(plugin, "commands/consensus.md"), at(".claude/commands/consensus.md"));
+  r = run();
+  assert.match(r.out, /Aliases removed: \/consensus/);
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled");
+});
+
+test("uninstall names rules in subfolders, and removes a link to a folder it cannot read", locked, (t) => {
+  const { at, rules, run } = home(t);
+  fs.mkdirSync(path.join(rules, "sub"));
+  fs.writeFileSync(path.join(rules, "sub/own.md"), "own");
+  assert.match(run().out, /may still load them:\n.*sub\/own\.md/);
+  fs.rmSync(rules, { recursive: true });
+  fs.mkdirSync(at("closed"), { mode: 0 });
+  fs.symlinkSync(at("closed"), rules);
+  const r = run();
+  fs.chmodSync(at("closed"), 0o700);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(fs.lstatSync(rules, { throwIfNoEntry: false }), undefined);
+});
+
+test("uninstall reports an unedited rule and a link that it cannot delete", locked, (t) => {
+  const { at, rules, run } = home(t);
+  fs.copyFileSync(path.join(root, "rules/consensus.md"), path.join(rules, "consensus.md"));
+  fs.chmodSync(rules, 0o500);
+  assert.equal(run().status, 1);
+  fs.chmodSync(rules, 0o700);
+  fs.rmSync(rules, { recursive: true });
+  fs.mkdirSync(at("target"));
+  fs.symlinkSync(at("target"), rules);
+  fs.chmodSync(at(".claude/rules"), 0o500);
+  const r = run();
+  assert.equal(r.status, 1);
+  assert.match(r.out, /CRITICAL: could not remove: .*rules\/deliberation/);
 });
