@@ -21,7 +21,7 @@ function snapshot(cfg, active) {
   return canonical({version:1, providers:Object.fromEntries(['codex','gemini','grok','openrouter'].map(k=>[k,{enabled:cfg.providers?.[k]?.enabled!==false}])),
     activeProviders:Object.fromEntries(Object.entries(active||{}).filter(([k])=>['codex','gemini','grok','openrouter'].includes(k)).map(([k,v])=>[k,pick(v,KEYS)])), openrouter:pick(cfg.openrouter,['enabled','maxFanout','defaultModel','allowRawModel']),
     defaults:pick(cfg.openrouter?.defaults,KEYS), models:(cfg.openrouter?.models||[]).map((/** @type {any} */ m)=>pick(m,KEYS)),
-    consensus:pick(cfg.consensus,['arbiter','blindVote','maxRounds','maxWallMs','quorumFloor','reasoningEffort','strictFromRound']),
+    consensus:pick(cfg.consensus,['arbiter','blindVote','maxRounds','maxWallMs','quorumFloor','qualifyQuorum','reasoningEffort','strictFromRound']),
     timeoutPolicy:cfg.timeoutPolicy||'longest-peer',orientation:pick(cfg.orientation,['enabled','maxFiles','maxBytes'])});
 }
 /** @param {any} s */

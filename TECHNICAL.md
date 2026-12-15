@@ -99,13 +99,14 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   array of nonblank strings naming checks to execute before the step. Use
   `unknown: <why>` for a gap. Missing or malformed fields return `frame-incomplete`.
   Each field, including optional `outOfScope` and the newline-joined checks, is
-  limited to 2,000 characters. Longer inputs return `frame-too-long`.
+  limited to 2,000 characters. Optional `premises` accepts up to 10 strings of 300
+  characters each. Longer inputs return `frame-too-long`.
 - `decisionClass` accepts `design`, `infrastructure`, `security`, `data` or `other`
-  (default). Show the owner the four frame fields before init for infrastructure,
+  (default). Show the owner the frame before init for infrastructure,
   security or data. `frameConfirmed` defaults to false. The host reports confirmation
   and the engine records `frameConfirmation: {confirmed, frameHash}` using SHA-256
   of UTF-8 `JSON.stringify([decision, bar, outOfScope, requiredChecks])`, with
-  absent exclusions represented by an empty string. This records a host assertion.
+  absent exclusions represented by an empty string. Nonempty `premises` append a fifth element. This records a host assertion.
   Agreement ends as `converged` for all classes, even without confirmation.
 - Every terminal reply includes `signedOff` and `missing`. The report and saved session
   use the same result from `core/qualify.js`. The outcome line reads
@@ -122,12 +123,12 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `noDeferrals` | Every blocker and risk has a ruling and none is deferred. |
   | `coverage` | A complete checklist with no approving voice reporting `could-not-check`, even if another checked that item. |
   | `frame` | The request, decision, bar and required checks are complete. |
+  | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
+  | `unverified-claims` | The engine's `unverified` list is empty. |
+  | `material-dropped` (reported on removal) | No revision omitted a reviewed path. The engine accepts removal and retains `droppedPaths` even after restoration. |
 
-  Six facts always remain missing for now. The engine cannot yet verify a signed scope
-  (`scope-signature`), independent model quorum (`independence`), attempt history
-  (`lineage`), delivery of all material in the prompt (`inline-delivery`), completed
-  checks (`checks-evidence`) or the disposition of unsupported claims (`unverified-claims`).
-  Consequently every run currently reports `signedOff: false`.
+  Four facts always remain missing for now. They are `scope-signature`, `lineage`,
+  `inline-delivery` and `checks-evidence`. Every run still reports `signedOff: false`.
 - The default `expert` is `signoff-reviewer`. Unknown keys return `expert-unknown`.
   The report and terminal fields give `persona`, `personaHash` (SHA-256 of the
   exact bundled developer instructions), and the deciding reviewers' `coverage`.
@@ -150,7 +151,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - From round two each voice receives its outstanding ids. Every accepted, dismissed
   or deferred blocker, including host blockers, and every noted risk needs agreement
   from every selected voice. A promoted risk uses its accepted blocker id.
-  Acknowledgements record the source, round, id, decision, reason, plan version
+  Acknowledgements record the source, identity, round, id, decision, reason, plan version
   (starts at 1 and advances on text changes) and SHA-256 of the JSON-encoded material
   snapshot at dispatch. Changes to either invalidate earlier votes. Disagreement
   reopens the same id in the current round with the reviewer's reason. A new ruling
@@ -158,6 +159,14 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   ignored. Omitted ids appear in `opinions[].missingSettlements` and remain due. At closing, missing votes take precedence over
   `voice-failed` and end the run unresolved with `stopReason: "unacknowledged"`
   and an `unacknowledged` id list.
+- Every terminal reply returns `carry:<id>` in `carry`. Pass it unchanged at init.
+  The local record in `$XDG_CACHE_HOME/deliberation/carry/<id>.json` binds the random
+  16-byte hex id, loop session, material hash, plan version, decision, entries and
+  last id round with HMAC-SHA256 over canonical JSON. The 32-byte key lives in
+  `$XDG_CONFIG_HOME/deliberation/carry.key` (0600). Defaults use `~/.cache` and
+  `~/.config`. Free text, unknown ids and invalid records return `carry-invalid`.
+  New ids continue after `carriedLedger`. A different snapshot sets
+  `followUpOnChangedMaterial: true` and round 1 collects all blockers.
 - The full blocker ledger, including carry, goes to later reviewers and the report.
   More than 200,000 rendered characters ends the run unresolved with `ledger-too-large`.
   The report also preserves all suggestions, risks and needs.
@@ -167,7 +176,13 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   `{id, action: "blocker"|"noted", reason, evidence?}`. Promotion creates an accepted
   blocker. Every open `needs[]` entry blocks convergence until a revision answers it in
   `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
-- `voiceStates[]` records each source's `openObjection` and its last effective approval
+- A voice pairs a source with `opinions[].identity`. OpenAI-compatible endpoints
+  report `model`, Gemini API uses the model version or requested model, and Codex
+  uses the engine's `--model` pin. Inherited Codex settings and other unreported
+  identities yield `null`. Identities are lowercase without a leading `openai/`,
+  `openai.`, `models/` or `google/` or trailing `-YYYY-MM-DD` or `-YYYYMMDD`.
+  A new identity cannot clear an earlier voice's objection.
+- `voiceStates[]` records each voice's `openObjection` and its last effective approval
   as `lastApproval: {round, planVersion, materialHash}`. Even without bullets, a request
   for changes, rejection, invalid reply or unmet need blocks agreement until that voice
   approves again. A plan or snapshot change requires fresh approval from each voice.
@@ -216,15 +231,15 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   rules on them. A fresh run of one round gets
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
-  that is not the closing round still asks for every blocker. A closing round never
+  that is not the closing round still asks for every blocker. An ordinary closing round never
   has that sentence, which speaks of the rounds after it; while no voice has returned
   a verdict it has no rule for new blockers either, like a fresh run of one round.
   From round 2 on, the opinion of a voice that returns
   its first verdict carries `firstLook: true`; when others answered before it (a GPT
   login approved after round 1), its prompt also has a note saying so, before the
-  round's shared text; this holds in a closing round too. A follow-up run has neither
+  round's shared text; this holds in a closing round too. A follow-up on unchanged material has neither
   the mark nor the note.
-- **Follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
+- **Advisory follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
   line per blocker of this run, `- id [category] description -> outcome`. The
   description is the blocker's text as the ledger holds it, with line breaks as
   spaces and cut at 600 characters (code points, so no cut splits a character), and the text the run was given comes first, as
@@ -443,6 +458,14 @@ Sign-off selects version 2 on the same transports. It adds required `residualRis
 A note starting with BLOCKER, BLOCKING, CRITICAL, MUST FIX or REQUEST_CHANGES is invalid.
 Version 2 also requires these fields, with no extra keys.
 
+- Each blocker requires `impact` with boolean `security`, `dataLoss` and `irreversible`
+  flags. These appear in the report for display only.
+- `assumptions` holds up to 20 `{text, critical: boolean, evidence}` items, each with
+  up to five `{path, quote}` references. Text and quotes allow 500 characters each.
+  The engine marks each reference `matched` against that path's dispatch snapshot
+  after collapsing whitespace. Dispatch and terminal replies list `unverified`
+  items as `{text, source, reason}`, deduplicated by case and whitespace. These include
+  every premise, current critical assumptions without a match and each failed quote.
 - `challenge` is a nonblank string up to 2,000 characters. Every round asks
   “What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.”
   The report prints each voice's last answer.
@@ -2672,7 +2695,7 @@ surfaces.
 { id, parentId|null, schemaVersion: 1, createdAt: <ISO>,
   tool: "consensus"|"ask-all", question, expert|null,
   files: [{ path|dir|file_id|file_url, mode? }]|null,   // attachment REFS, never bodies
-  opinions: [{ provider, model, text?,                  // text = RESPONSE body, present ONLY when sessions.captureText is on
+  opinions: [{ provider, model, identity?, text?,                  // text = RESPONSE body, present ONLY when sessions.captureText is on
                verdict?, structured?, invalidReply?, demotedFrom?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
   blindVerdict|null, verdict|null,                      // verdict = loop enum (null in synthesize mode)
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)

@@ -248,7 +248,17 @@ function resolveSnapshotsDir(opts) {
   return path.join(canonicalCacheDir(home, env, platform), "snapshots");
 }
 
+/** @param {ResolveOptions} [opts] */
+function resolveCarryPaths(opts) {
+  const { home, env, platform } = resolveInjection(opts);
+  return {
+    dir: path.join(canonicalCacheDir(home, env, platform), "carry"),
+    key: path.join(canonicalConfigDir(home, env, platform), "carry.key"),
+  };
+}
+
 module.exports = {
+  resolveCarryPaths,
   resolveSnapshotsDir,
   resolveConfigPath,
   resolveGrokCachePath,

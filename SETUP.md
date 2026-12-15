@@ -520,7 +520,9 @@ quietly cost you the cross-model independence that `/ask-all` and `/consensus` r
 The Claude command requests sign-off by default. Choose reviewers that support structured JSON.
 Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step` calls
 default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
-stores [reviewed file bytes](PRIVACY.md) locally even when sessions are off.
+stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when sessions are off.
+Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
+(default and minimum 1). Only the config file sets this threshold.
 
 For example, start a review with the following `consensus-step` arguments.
 

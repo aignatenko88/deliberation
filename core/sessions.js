@@ -47,6 +47,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
 
 /**
  * @typedef {Object} SessionOpinion
+ * @property {string|null} [identity]
  * @property {boolean} [structured]
  * @property {boolean} [invalidReply]
  * @property {string} [demotedFrom]
@@ -272,6 +273,7 @@ function sanitizeRecord(record) {
   const out = { ...record };
   if(record.provenance)out.provenance=require("./config-history.js").safeProvenance(record.provenance);
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
+  if (record.voiceStates) out.voiceStates = record.voiceStates.map(v => ({ ...v, identity: v.identity && capText(scrubSecrets(v.identity)) }));
   if (Array.isArray(record.opinions)) {
     out.opinions = record.opinions.map((o) => {
       /** @type {SessionOpinion} */
@@ -291,6 +293,7 @@ function sanitizeRecord(record) {
       // field. Issue descriptions are free provider text -> scrub + cap; the
       // category tag is bounded but capped defensively against a bloated value.
       if(/** @type {any} */(so).provenance)/** @type {any} */(so).provenance=require("./config-history.js").safeCallProvenance(/** @type {any} */(so).provenance);
+      if (o.identity === null || typeof o.identity === "string") so.identity = o.identity && capText(scrubSecrets(o.identity));
       if (typeof o.structured === "boolean") so.structured = o.structured;
       if (o.invalidReply === true) so.invalidReply = true;
       if (o.verdict !== undefined) so.verdict = isVerdict(o.verdict) ? o.verdict : null;

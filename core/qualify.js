@@ -4,7 +4,16 @@ const { CHECKLIST } = require("./review-schema.js");
 const { binding, unacknowledged } = require("./signoff.js");
 
 /** @typedef {import("./consensus-loop.js").ReportState} State */
-/** @typedef {{source:string, openObjection:boolean, lastApproval?:{round:number, planVersion:number, materialHash:string}, challenge?:string}} VoiceState */
+/** @typedef {{source:string, identity:string|null, openObjection:boolean, lastApproval?:{round:number, planVersion:number, materialHash:string}, challenge?:string}} VoiceState */
+
+/** @param {unknown} model */
+function normalizeIdentity(model) {
+  if (typeof model !== "string") return null;
+  return model.trim().toLowerCase().replace(/^(?:openai[/.]|models\/|google\/)/, "").replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "") || null;
+}
+
+/** @param {{source:string, identity?:string|null}} voice */
+const voiceKey = voice => JSON.stringify([voice.source, voice.identity ?? null]);
 
 // Keep the previous approval for the audit trail even when it no longer clears dissent.
 /** @param {State} state @returns {VoiceState[]} */
@@ -20,18 +29,19 @@ function currentVoices(state) {
 }
 
 /**
- * Only a new, effective approval from this source can clear an objection.
+ * Only a new, effective approval from this voice can clear an objection.
  * @param {State} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved
  */
 function recordVoices(state, approved) {
-  const voices = new Map(currentVoices(state).map(v => [v.source, v]));
+  const voices = new Map(currentVoices(state).map(v => [voiceKey(v), v]));
   const version = binding(state);
   for (const r of state.results || []) {
-    const previous = voices.get(r.source);
+    const key = voiceKey(r);
+    const previous = voices.get(key);
     const approval = approved(r, true);
-    voices.set(r.source, {
-      source: r.source,
+    voices.set(key, {
+      source: r.source, identity: r.identity ?? null,
       openObjection: !approval || (state.needs || []).some(n => n.source === r.source && !n.how),
       lastApproval: approval ? { round: state.round, ...version } : previous?.lastApproval,
       challenge: r.challenge || previous?.challenge,
@@ -59,6 +69,7 @@ function qualify(state) {
   const { material, dispatchMaterial, frame, ledger = [], risks = [], results = [] } = state;
   if (!material || material.files.some(f => !f.sha256) || state.changedPaths?.length || state.stopReason === "material-changed"
     || !dispatchMaterial || binding({ material: dispatchMaterial }).materialHash !== binding(state).materialHash) missing.push("material");
+  if (state.droppedPaths?.length) missing.push("material-dropped");
   if (!dissentCleared(state)) missing.push("dissent");
   if (ledger.some(e => e.condition || e.action === "condition")) missing.push("noConditions");
   if (ledger.some(e => !e.action || e.action === "defer") || risks.some(r => !r.action)) missing.push("noDeferrals");
@@ -72,8 +83,12 @@ function qualify(state) {
   if (state.status === "stopped") missing.push("stopped-by-stop-rule");
 
   // No host assertion or confidence label can substitute for these future engine checks.
-  missing.push("scope-signature", "independence", "lineage", "inline-delivery", "checks-evidence", "unverified-claims");
+  missing.push("scope-signature");
+  const identities = new Set(currentVoices(state).filter(v => !v.openObjection && v.identity).map(v => v.identity));
+  if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
+  missing.push("lineage", "inline-delivery", "checks-evidence");
+  if (state.unverified?.length) missing.push("unverified-claims");
   return { signedOff: state.status === "converged" && !missing.length, missing };
 }
 
-module.exports = { qualify, recordVoices, currentVoices, dissentCleared };
+module.exports = { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared };

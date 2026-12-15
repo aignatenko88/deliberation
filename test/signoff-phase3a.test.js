@@ -1,0 +1,362 @@
+"use strict";
+const { test, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createHmac } = require("node:crypto");
+const { buildServer } = require("../server/mcp/index.js");
+const { validateConfig } = require("../server/openrouter/config.js");
+const { CHECKLIST, parseStructuredReview } = require("../core/review-schema.js");
+const { readSession } = require("../core/sessions.js");
+const { readCarry } = require("../core/carry.js");
+const { canonical } = require("../core/config-history.js");
+const { askOne, peerOpinion } = require("../core/orchestrate.js");
+const { makeCodexProvider } = require("../core/providers/codex.js");
+const { makeGeminiApiProvider } = require("../core/providers/gemini.js");
+const { makeOpenAICompatibleProvider } = require("../core/providers/openai-compatible.js");
+const { makeGrokProvider } = require("../core/providers/grok.js");
+const bridge = require("../server/openrouter/index.js");
+const grok = require("../server/grok/index.js");
+
+const approve = { verdict: "APPROVE", blockers: [], notes: [], needs: [], assumptions: [], residualRisks: [], settled: [],
+  challenge: "None found after checking rollback.", frame: { ok: true, reason: "concrete bar" },
+  coverage: Object.fromEntries(CHECKLIST.map(k => [k, { status: "checked", detail: "checked " + k }])) };
+const impact = { security: false, dataLoss: true, irreversible: true };
+const issue = { category: "ops", condition: false, text: "Cannot restore backup", impact };
+const dissent = { verdict: "REQUEST_CHANGES", blockers: [issue] };
+const dismiss = id => ({ id, action: "dismiss", reason: "snapshot available", evidence: "checked app:1" });
+const reviseVote = { verdict: "REQUEST_CHANGES" };
+const frame = { decision: "Deploy?", bar: "No data loss", userRequest: "Review deployment", requiredChecks: ["restore test"] };
+const reference = { path: "app", quote: "snapshot available" };
+const claim = { text: "Rollback works", critical: true, evidence: [reference] };
+const files = (...names) => names.map(path => ({ path }));
+
+let cwd;
+beforeEach(t => {
+  cwd = fs.mkdtempSync(path.join(os.tmpdir(), "phase3a-"));
+  for (const key of ["XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) {
+    const old = process.env[key];
+    process.env[key] = path.join(cwd, key);
+    t.after(() => {
+      if (old === undefined) delete process.env[key];
+      else process.env[key] = old;
+    });
+  }
+  fs.writeFileSync(path.join(cwd, "app"), "restore if snapshot\n\t available today");
+  fs.writeFileSync(path.join(cwd, "other"), "snapshot available");
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+});
+
+async function start(scripts, init = {}, consensus = {}, sessionsDir) {
+  const calls = {};
+  const providers = Object.entries(scripts).map(([name, replies]) => {
+    calls[name] = [];
+    return { name, structuredReplies: true, health: async () => ({ ok: true }), capabilities: { walksFilesystem: true },
+      async ask(req) {
+        const reply = replies[calls[name].length] || {};
+        const { identity, ...patch } = typeof reply === "function" ? reply() : reply;
+        calls[name].push(req);
+        const base = init.mode === "advisory" ? { verdict: "APPROVE", blockers: [], notes: [], needs: [] } : approve;
+        return { provider: name, identity, model: "requested-alias", isError: false, ms: 1, text: JSON.stringify({ ...base, ...patch }) };
+      } };
+  });
+  const server = buildServer({ providers, sessionsDir, getConfig: () => ({
+    providers: {}, orientation: { enabled: false }, sessions: { persist: !!sessionsDir },
+    consensus: { quorumFloor: 1, maxRounds: 3, strictFromRound: 2, ...consensus },
+  }) });
+  let sessionId;
+  async function step(action, args) {
+    const res = await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "consensus-step", arguments: { action, sessionId, ...args } } });
+    return JSON.parse(res.result.content[0].text);
+  }
+  const initial = await step("init", { mode: "signoff", prompt: "plan", cwd, ...frame, ...init });
+  sessionId = initial.sessionId;
+  async function dispatch() {
+    assert.equal((await step("record_blind", { blindVerdict: "VERDICT: APPROVE" })).status, "await_peers");
+    return step("dispatch_peers");
+  }
+  const rule = args => step("submit_adjudication", { verdict: "APPROVE", decisions: [], ...args });
+  const revise = args => step("submit_revision", { revisedPlan: "plan", ...args });
+  return { initial, calls, dispatch, rule, revise };
+}
+
+test("sign-off validates exact impact and assumption shapes, bounds and evidence keys", async () => {
+  const parse = patch => parseStructuredReview(JSON.stringify({ ...approve, ...patch }), "signoff");
+  for (const bad of [undefined, null, {}, { ...impact, extra: false }, { ...impact, security: 0 }]) {
+    assert.equal(parse({ blockers: [{ ...issue, impact: bad }] }), null);
+  }
+  for (const assumptions of [undefined, null, [null], Array(21).fill(claim), [{ ...claim, critical: "yes" }],
+    [{ ...claim, text: "a".repeat(501) }], [{ ...claim, extra: 1 }], [{ ...claim, evidence: Array(6).fill(reference) }],
+    ...[null, { path: 1, quote: "x" }, { ...reference, quote: "a".repeat(501) }, { ...reference, matched: true }]
+      .map(ref => [{ ...claim, evidence: [ref] }])]) assert.equal(parse({ assumptions }), null);
+  assert.ok(parse({ assumptions: Array(20).fill({ ...claim, text: "😀".repeat(500), evidence: Array(5).fill(reference) }) }));
+  const s = await start({ codex: [{ blockers: [{ ...issue, impact: undefined }] }] });
+  assert.equal((await s.dispatch()).opinions[0].invalidReply, true);
+});
+
+test("impact survives rulings and stops but never changes either outcome", async () => {
+  const outcomes = [];
+  for (const flags of [impact, { security: true, dataLoss: false, irreversible: false }, { security: false, dataLoss: false, irreversible: false }]) {
+    const reply = { ...dissent, blockers: [{ ...issue, impact: flags }] };
+    const settled = [{ id: "R1-1", agree: true, reason: "verified" }];
+    const s = await start({ codex: [reply, { settled }] });
+    assert.deepEqual((await s.dispatch()).ledger[0].impact, flags);
+    await s.rule({ decisions: [dismiss("R1-1")] });
+    await s.revise();
+    await s.dispatch();
+    const end = await s.rule();
+    assert.equal(end.converged, true);
+    assert.equal(end.ledger[0].action, "dismiss");
+    assert.ok(end.finalReport.includes("impact: " + (flags.dataLoss ? "data loss, irreversible" : flags.security ? "security" : "none")));
+    const stop = await start({ codex: [{}, reply] });
+    await stop.dispatch();
+    await stop.rule(reviseVote);
+    await stop.revise();
+    const stopped = await stop.dispatch();
+    assert.equal(stopped.status, "stopped");
+    assert.deepEqual(stopped.openBlockers[0].impact, flags);
+    outcomes.push([end.missing, stopped.missing]);
+  }
+  assert.deepEqual(outcomes[0], outcomes[1]);
+  assert.deepEqual(outcomes[1], outcomes[2]);
+});
+
+test("API bridges use response metadata across JSON and streams, Gemini falls back to the requested model", async () => {
+  const text = JSON.stringify(approve);
+  const req = { prompt: "review", structuredPrompt: "json", context: "consensus", reviewMode: "signoff", apiKey: "test" };
+  for (const stream of [false, true]) {
+    for (const reported of [true, false]) {
+      const metadata = reported ? { model: "served", modelVersion: "version" } : {};
+      const fetchImpl = async () => {
+        const data = { ...metadata, choices: [{ [stream ? "delta" : "message"]: { content: text } }] };
+        return stream ? new Response("data: " + JSON.stringify(data) + "\n\ndata: {\"choices\":[]}\n\ndata: [DONE]\n\n",
+          { headers: { "Content-Type": "text/event-stream" } }) : new Response(JSON.stringify(data));
+      };
+      const opts = { stream, bridge: { ...bridge, callOpenRouter: args => bridge.callOpenRouter({ ...args, fetchImpl }) } };
+      const router = makeOpenAICompatibleProvider({ ...opts, structuredReplies: true, apiBase: "https://example.invalid",
+        apiKeyEnv: "", resolveModel: () => "requested" });
+      const gemini = makeGeminiApiProvider({ ...opts, model: "requested" });
+      for (const [p, expected] of [[router, reported ? "served" : null], [gemini, reported ? "version" : "requested"]]) {
+        const result = await askOne(p, req);
+        assert.equal(result.isError, false, result.message);
+        assert.equal(peerOpinion(result, p, "signoff").identity, expected);
+        assert.equal(result.model, "requested");
+      }
+    }
+  }
+  const p = makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runGrok: args => grok.runGrok({ ...args,
+    fetchImpl: async () => new Response(JSON.stringify({ output_text: text, model: "reported" })) }) } });
+  assert.equal((await askOne(p, req)).identity, "reported");
+});
+
+test("Codex identity follows the pin passed to the CLI, inherited settings remain unknown", async () => {
+  for (const model of [undefined, "gpt-6.3-astra"]) {
+    const p = makeCodexProvider({ model, execHelp: () => "--output-schema <FILE>", run: async ({ pin }) => {
+      assert.equal(pin.model, model);
+      return { code: 0, stdout: JSON.stringify(approve), stderr: "" };
+    } });
+    const result = await askOne(p, { prompt: "review", context: "consensus", reviewMode: "signoff", structuredPrompt: "json" });
+    assert.equal(result.isError, false, result.message);
+    assert.equal(result.identity, model ?? null);
+  }
+});
+
+test("only config sets the independence threshold and normalized aliases count once", async () => {
+  for (const [value, expected] of [[-1, 1], [0, 1], [2, 2]]) {
+    const config = validateConfig({ version: 1, consensus: { qualifyQuorum: value } });
+    assert.equal(config.resolved.consensus.qualifyQuorum, expected);
+  }
+  for (const [alias, independent] of [["openai.GPT-X-20260418", false], ["models/gpt-x", false], ["google/GPT-Y", true], [null, false]]) {
+    const s = await start({ codex: [{ identity: "OpenAI/GPT-X-2026-04-18" }], gemini: [{ identity: alias }] },
+      { qualifyQuorum: 1 }, { qualifyQuorum: 2 });
+    const d = await s.dispatch();
+    assert.deepEqual(d.opinions.map(r => r.identity), ["gpt-x", independent ? "gpt-y" : alias ? "gpt-x" : null]);
+    const end = await s.rule();
+    assert.equal(end.converged, true);
+    assert.equal(end.missing.includes("independence"), !independent);
+    assert.match(end.finalReport, /Reviewers: codex \(gpt-x\)/);
+    if (!alias) assert.match(end.finalReport, /gemini \(identity unknown\)/);
+  }
+  const s = await start({ codex: [{ identity: "one" }] }, { qualifyQuorum: 2 });
+  await s.dispatch();
+  assert.deepEqual((await s.rule()).missing, ["scope-signature", "lineage", "inline-delivery", "checks-evidence"]);
+});
+
+test("a normalized identity keeps its voice across aliases and survives session storage", async () => {
+  const dir = path.join(cwd, "sessions");
+  const s = await start({ codex: [{ ...reviseVote, identity: "OpenAI/A-2025-06-01" }, { identity: "a" }] }, {}, {}, dir);
+  await s.dispatch();
+  await s.rule();
+  await s.revise();
+  const d = await s.dispatch();
+  assert.equal(d.voiceStates.length, 1);
+  assert.equal(d.voiceStates[0].openObjection, false);
+  const end = await s.rule();
+  assert.equal(end.converged, true);
+  const saved = readSession(end.sessionId, { dir });
+  assert.equal(saved.voiceStates[0].identity, "a");
+  assert.equal(saved.opinions[0].identity, "a");
+  assert.equal(saved.opinions[0].model, "requested-alias");
+});
+
+test("a new identity cannot clear its predecessor's objection or inherit its stop rule", async () => {
+  for (const reply of [{}, dissent]) {
+    const s = await start({ codex: [{ ...reviseVote, identity: "first" }, { ...reply, identity: "second" }] }, {}, { maxRounds: 2 });
+    await s.dispatch();
+    await s.rule();
+    await s.revise();
+    const second = await s.dispatch();
+    assert.equal(second.status, "await_adjudication");
+    assert.equal(second.opinions[0].firstLook, true);
+    assert.deepEqual(second.voiceStates.map(v => [v.identity, v.openObjection]), [["first", true], ["second", reply === dissent]]);
+    if (reply === dissent) continue;
+    const end = await s.rule();
+    assert.equal(end.converged, false);
+    assert.ok(end.missing.includes("dissent"));
+  }
+});
+
+test("only approvals on current material contribute to independence", async () => {
+  const s = await start({ codex: [{ identity: "first" }] }, { files: files("app") });
+  await s.dispatch();
+  fs.writeFileSync(path.join(cwd, "app"), "changed");
+  const end = await s.rule();
+  assert.equal(end.stopReason, "material-changed");
+  assert.ok(end.missing.includes("independence"));
+});
+
+test("premises persist, deduplicate and cannot be removed by host assertions", async () => {
+  for (const premises of [Array(11).fill("x"), ["x".repeat(301)]]) {
+    assert.equal((await start({}, { premises })).initial.error, "frame-too-long");
+  }
+  assert.equal((await start({}, { premises: [1] })).initial.error, "frame-incomplete");
+  const premises = ["Backup is safe", " BACKUP   is safe "];
+  const s = await start({ codex: [{ assumptions: [{ ...claim, evidence: [] }] }, {}] }, { premises, unverified: [] });
+  assert.deepEqual(s.initial.frame.premises, premises);
+  const d = await s.dispatch();
+  assert.deepEqual(d.unverified.map(u => u.text), [premises[0], claim.text]);
+  assert.match(s.calls.codex[0].prompt, /Backup is safe/);
+  await s.rule(reviseVote);
+  await s.revise();
+  const next = await s.dispatch();
+  assert.deepEqual(next.unverified, [{ text: premises[0], source: "frame", reason: "premise" }]);
+  const end = await s.rule({ unverified: [] });
+  assert.deepEqual(end.unverified, next.unverified);
+  assert.ok(end.missing.includes("unverified-claims"));
+  assert.match(end.finalReport, /Unverified[\s\S]*Backup is safe/);
+});
+
+test("evidence checks snapshot text, whitespace, exact paths and every unmatched quote", async () => {
+  const assumptions = [
+    { ...claim, evidence: [reference, { path: "app", quote: "missing" }] },
+    { ...claim, text: "other claim", evidence: [{ ...reference, path: "other" }] },
+    { ...claim, text: " OTHER  CLAIM", evidence: [] },
+    { text: "optional", critical: false, evidence: [{ path: "unreviewed", quote: "x" }] },
+  ];
+  const s = await start({ codex: [{ assumptions }, { assumptions: [claim] }] }, { files: files("app") });
+  const d = await s.dispatch();
+  assert.deepEqual(d.opinions[0].assumptions.flatMap(a => a.evidence.map(e => e.matched)), [true, false, false, false]);
+  assert.deepEqual(d.unverified.map(x => x.text), ["quote not found in app", "other claim", "quote not found in other", "quote not found in unreviewed"]);
+  assert.ok(d.unverified.every(x => x.source === "codex" && x.reason));
+  await s.rule(reviseVote);
+  await s.revise();
+  assert.deepEqual((await s.dispatch()).unverified, []);
+  const end = await s.rule();
+  assert.deepEqual(end.unverified, []);
+  assert.ok(!end.missing.includes("unverified-claims"));
+});
+
+test("quotes are checked against the dispatch bytes even when a file changes during review", async () => {
+  const s = await start({ codex: [() => {
+    fs.writeFileSync(path.join(cwd, "app"), "after");
+    return { assumptions: [{ ...claim, evidence: [reference, { path: "app", quote: "after" }] }] };
+  }] }, { files: files("app") });
+  const d = await s.dispatch();
+  assert.deepEqual(d.opinions[0].assumptions[0].evidence.map(ref => ref.matched), [true, false]);
+  const end = await s.rule();
+  assert.equal(end.stopReason, "material-changed");
+  assert.deepEqual(end.unverified, d.unverified);
+});
+
+test("authenticated carry preserves ids, full entries and outcomes through multiple follow-ups", async () => {
+  const s = await start({ codex: [dissent] }, {}, { maxRounds: 1 });
+  await s.dispatch();
+  const end = await s.rule({ decisions: [dismiss("R1-1")] });
+  assert.match(end.carry, /^carry:[a-f0-9]{32}$/);
+  const record = readCarry(end.carry);
+  assert.deepEqual([record.sessionId, record.materialHash, record.planVersion, record.decision, record.lastRound],
+    [s.initial.sessionId, end.materialHash, 1, frame.decision, 1]);
+  assert.deepEqual(record.entries, [{ id: "R1-1", source: "codex", category: "ops", description: issue.text, impact,
+    action: "dismiss", reason: "snapshot available" }]);
+  const key = path.join(process.env.XDG_CONFIG_HOME, "deliberation", "carry.key");
+  assert.equal(fs.statSync(key).size, 32);
+  if (process.platform !== "win32") assert.equal(fs.statSync(key).mode & 0o777, 0o600);
+  const file = path.join(process.env.XDG_CACHE_HOME, "deliberation", "carry", record.id + ".json");
+  const { mac, ...stored } = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(mac, createHmac("sha256", fs.readFileSync(key)).update(JSON.stringify(canonical(stored))).digest("hex"));
+  const follow = await start({ codex: [dissent] }, { carry: end.carry }, { maxRounds: 1 });
+  assert.deepEqual(follow.initial.carriedLedger, record.entries);
+  assert.equal((await follow.dispatch()).ledger[0].id, "R2-1");
+  assert.match(follow.calls.codex[0].prompt, /R1-1.*dismissed.*snapshot available/);
+  assert.match(follow.calls.codex[0].prompt, /For new blockers identify what changed/);
+  const next = await follow.rule({ decisions: [dismiss("R2-1")] });
+  assert.deepEqual(readCarry(next.carry).entries.map(e => e.id), ["R1-1", "R2-1"]);
+  const third = await start({ codex: [dissent] }, { carry: next.carry });
+  assert.equal((await third.dispatch()).ledger[0].id, "R3-1");
+});
+
+test("sign-off rejects free text, unknown, malformed and tampered carry while advisory keeps text", async () => {
+  const text = "R4-1 old issue";
+  const advisory = await start({ codex: [] }, { mode: "advisory", carry: text });
+  await advisory.dispatch();
+  assert.equal((await advisory.rule()).carry, text);
+  for (const carry of [text, "", null, "carry:" + "0".repeat(32), "carry:../bad"]) {
+    assert.equal((await start({}, { carry })).initial.error, "carry-invalid");
+  }
+  const s = await start({});
+  const { carry } = await s.dispatch();
+  const record = readCarry(carry);
+  const file = path.join(process.env.XDG_CACHE_HOME, "deliberation", "carry", record.id + ".json");
+  const original = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const value of [JSON.stringify({ ...original, decision: "forged" }), "{"]) {
+    fs.writeFileSync(file, value);
+    assert.equal((await start({}, { carry })).initial.error, "carry-invalid");
+  }
+});
+
+test("changed carry material starts discovery even in a closing round or after an edit before dispatch", async () => {
+  const init = { files: files("app") };
+  const s = await start({ codex: [] }, init);
+  await s.dispatch();
+  const { carry } = await s.rule();
+  for (const when of ["dispatch", "init"]) {
+    const follow = await start({ codex: [] }, { ...init, carry }, { maxRounds: 1 });
+    if (when === "dispatch") fs.writeFileSync(path.join(cwd, "app"), "changed");
+    else assert.equal(follow.initial.followUpOnChangedMaterial, true);
+    const d = await follow.dispatch();
+    assert.equal(d.followUpOnChangedMaterial, true);
+    assert.match(follow.calls.codex[0].prompt, /List every blocker/);
+    assert.doesNotMatch(follow.calls.codex[0].prompt, /For new blockers identify|earlier review of the same material/);
+    const end = await follow.rule();
+    assert.equal(end.followUpOnChangedMaterial, true);
+    assert.match(end.finalReport, /follow-up on changed material/);
+  }
+});
+
+test("removing files is allowed and stays visible even after they return", async () => {
+  const s = await start({ codex: [] }, { files: files("app", "other") });
+  await s.dispatch();
+  await s.rule(reviseVote);
+  assert.deepEqual((await s.revise({ files: [] })).droppedPaths, ["app", "other"]);
+  await s.dispatch();
+  await s.rule(reviseVote);
+  await s.revise({ files: files("app", "other") });
+  await s.dispatch();
+  const end = await s.rule();
+  assert.equal(end.converged, true);
+  assert.deepEqual(end.droppedPaths, ["app", "other"]);
+  assert.ok(end.missing.includes("material-dropped"));
+  for (const name of end.droppedPaths) assert.ok(end.finalReport.includes("Removed from review: " + name));
+});
