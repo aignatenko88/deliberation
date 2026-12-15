@@ -13,7 +13,8 @@ const FIRST_KEY = "first key must be enrolled by a pull request the maintainer m
 /** @type {Record<string, string[]>} */
 const FIELDS = {
   scope: ["userRequest", "decisionClass", "paths", "decision", "bar", "requiredChecks", "premises", "materialHash", "lineageId"],
-  "check-evidence": ["sessionId", "check", "evidence", "materialHash", "lineageId"],
+  "check-run": ["sessionId", "policyCommit", "check", "argv", "tree", "materialHash", "planVersion"],
+  "check-evidence": ["sessionId", "policyCommit", "check", "evidence", "materialHash", "lineageId"],
   "unverified-acceptance": ["sessionId", "unverifiedDigest", "items"],
   receipt: ["repo", "base", "head", "diffHash", "frameHash", "outcome", "signedOff", "missing", "conditions", "recordDigest", "lineageId"],
   attestation: ["repo", "pr", "head", "receiptDigest"],
@@ -46,9 +47,10 @@ function canonical(input) {
   if (!Object.hasOwn(payload, "version") || version !== 1) throw new TypeError("Expected payload version 1");
   for (const field of FIELDS[kind]) {
     const value = payload[field];
-    const valid = ARRAYS.has(field) ? Array.isArray(value)
+    const valid = field === "argv" ? Array.isArray(value) && value.length > 0 && value.every(arg => typeof arg === "string" && arg && !arg.includes("\0"))
+      : ARRAYS.has(field) ? Array.isArray(value)
       : field === "signedOff" ? typeof value === "boolean"
-      : field === "pr" ? typeof value === "number" && Number.isSafeInteger(value) && value > 0
+      : field === "pr" || field === "planVersion" ? typeof value === "number" && Number.isSafeInteger(value) && value > 0
       : typeof value === "string" && value.trim();
     if (!valid || !Object.hasOwn(payload, field)) throw new TypeError(`Missing or invalid ${kind} field: ${field}`);
   }

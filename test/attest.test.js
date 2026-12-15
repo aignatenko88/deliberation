@@ -20,6 +20,8 @@ const scope = {
 };
 const payloads = [
   scope,
+  { kind: "check-run", version: 1, sessionId: "S", policyCommit: "abc", check: "test", argv: ["node", "test"], tree: "def", materialHash: "abc", planVersion: 1 },
+  { kind: "check-evidence", version: 1, sessionId: "S", policyCommit: "abc", check: "manual", evidence: "done", materialHash: "abc", lineageId: "L" },
   { kind: "unverified-acceptance", version: 1, sessionId: "S", unverifiedDigest: "abc", items: [{ id: 1 }] },
   { kind: "receipt", version: 1, repo: "owner/repo", base: "a", head: "b", diffHash: "d", frameHash: "f",
     outcome: "unresolved", signedOff: false, missing: ["scope"], conditions: [], recordDigest: "r", lineageId: "L" },

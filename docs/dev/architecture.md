@@ -106,12 +106,15 @@ the affected voices in loop state and excludes their approvals for the run.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
 It reopens outstanding carried blockers under their original ids at init.
-`core/checks.js` reads engine commands from the reviewed remote default
-branch and compares material snapshots around each execution.
-`core/signing.js` builds scope, check evidence, claim acceptance and receipt payloads.
-It resolves the committed signer list from the reviewed remote default branch
-or, if absent, the plugin's remote upstream. The driver prints commands for
-the user and verifies the returned signatures through `core/attest.js`, which
+`core/signing.js` pins the first matching configured remote or the sole
+remote HEAD for checks and signers. Only a missing signer file permits a
+separate signer commit pinned from `consensus.signersFallback`. It builds scope, evidence, claim
+acceptance and receipt payloads. `core/checks.js` builds a temporary Git tree
+with reviewed overlays and shares the raw blob exporter with walker snapshots.
+The driver requests a separate signature per command and tree after convergence.
+Qualification rechecks each pinned policy against current refs and fetch URL hashes.
+The driver prints signing commands for the user and verifies the returned
+signatures through `core/attest.js`, which
 identifies the key type and checks user presence for hardware keys.
 `scripts/certify.js` and `scripts/verify-certs.js` share the GitHub API,
 certification chain and base signer checks in `scripts/certification.js`.

@@ -10,11 +10,11 @@ const { canonical } = require("./config-history.js");
 const { resolveSignoffDir } = require("./paths.js");
 
 /** @typedef {import("./consensus-loop.js").ReportState} State */
-/** @typedef {{principal:string, keyFingerprint:string, digest:string, keyType:string, hardware:boolean, signersSource:string}} Signature */
+/** @typedef {{principal:string, keyFingerprint:string, digest:string, keyType:string, hardware:boolean, signersSource:string, policyCommit:string}} Signature */
 /** @typedef {{signingKey?:string}} Config */
 
 const SIGNERS_PATH = ".github/consensus/allowed_signers";
-const PLUGIN_ROOT = path.resolve(__dirname, "..");
+/** @typedef {{repository:string, remote:string, ref:string, commit:string}} Policy */
 
 /** @param {unknown} value */
 const hash = value => createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
@@ -30,7 +30,7 @@ function scopePayload(state) {
 
 /** @param {State} state @param {string} check @param {string} evidence @param {string} materialHash */
 function checkPayload(state, check, evidence, materialHash) {
-  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, check, evidence, materialHash, lineageId: state.lineageId };
+  return { kind: "check-evidence", version: 1, sessionId: state.loopSessionId, check, evidence, materialHash, policyCommit: state.policy?.commit, lineageId: state.lineageId };
 }
 
 /** @param {State} state */
@@ -43,7 +43,7 @@ function acceptancePayload(state) {
 /** @param {string} cwd @param {string[]} args */
 function git(cwd, ...args) {
   try {
-    return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
+    return execFileSync("git", ["--no-replace-objects", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
   } catch { return null; }
 }
 
@@ -59,46 +59,87 @@ function readText(file) {
   } catch { return ""; }
 }
 
-/** @param {string} root @param {string} ref */
-function remoteCommit(root, ref) {
-  if (!ref.startsWith("refs/remotes/")) return;
-  const target = git(root, "symbolic-ref", "--quiet", ref)?.trim() || ref;
-  if (!target.startsWith("refs/remotes/")) return;
-  const commit = git(root, "show-ref", "--verify", "--hash", target)?.trim();
-  if (commit) return { root, ref: target.slice("refs/remotes/".length), commit };
-}
-
-/** @param {string} cwd */
-function defaultBranch(cwd) {
-  return remoteCommit(cwd, "refs/remotes/origin/HEAD")
-    || remoteCommit(cwd, "refs/remotes/origin/master")
-    || remoteCommit(cwd, "refs/remotes/origin/main");
-}
-
-/** @param {string} cwd */
-function signers(cwd) {
-  const reviewed = defaultBranch(cwd);
-  if (reviewed) {
-    const entry = git(cwd, "ls-tree", "--full-tree", reviewed.commit, "--", SIGNERS_PATH);
-    if (entry === null) return;
-    if (entry) return reviewed;
+/** @param {string} cwd @param {string|string[]|null} [configured] */
+function defaultBranch(cwd, configured) {
+  const remotes = git(cwd, "remote")?.trim().split(/\r?\n/).filter(Boolean) || [];
+  const names = configured == null ? [] : Array.isArray(configured) ? configured : [configured];
+  if (configured != null && (!names.length || names.some(name => typeof name !== "string" || !name.trim() || /[\0\r\n]/.test(name)))) {
+    return { error: "policy-remote-missing", detail: "Invalid consensus.policyRemote" };
   }
-  if (!fs.existsSync(path.join(PLUGIN_ROOT, ".git"))) return;
-  const upstream = git(PLUGIN_ROOT, "rev-parse", "--symbolic-full-name", "@{upstream}")?.trim();
-  if (upstream) return remoteCommit(PLUGIN_ROOT, upstream);
+  const selected = names.find(name => remotes.includes(name));
+  if (!selected && remotes.length > 1) {
+    return { error: "policy-remote-ambiguous", detail: "Remotes: " + remotes.join(", ") + ". Configured consensus.policyRemote: " + (names.join(", ") || "none") + ". Choose a trusted remote in config" };
+  }
+  return remoteHead(cwd, selected ?? remotes[0]);
 }
 
-/** @param {{reviewRoot:string}} state @param {unknown} payload @param {{signaturePath:string,principal:string}} args */
+/** @param {string} cwd @param {string} remote */
+function remoteHead(cwd, remote) {
+  if (!remote || remote.startsWith("-")) return { error: "policy-remote-missing", detail: "No matching Git remote. Set consensus.policyRemote" };
+  const prefix = "refs/remotes/" + remote + "/";
+  const target = git(cwd, "symbolic-ref", "--quiet", "--no-recurse", prefix + "HEAD")?.trim();
+  const commit = target?.startsWith(prefix) && !git(cwd, "symbolic-ref", "--quiet", target)
+    && git(cwd, "show-ref", "--verify", "--hash", target)?.trim();
+  if (!target || !commit || git(cwd, "cat-file", "-t", commit)?.trim() !== "commit") {
+    return { error: "policy-ref-missing", detail: "Cannot resolve " + prefix + "HEAD. Run git remote set-head " + remote + " -a" };
+  }
+  const url = git(cwd, "remote", "get-url", remote)?.trim();
+  if (!url) return { error: "policy-remote-missing", detail: "No fetch URL for " + remote };
+  return { policyUrlHash: hash(url), policy: { repository: repository(url), remote, ref: target.slice("refs/remotes/".length), commit } };
+}
+
+/** @param {string} root @param {Policy} policy @param {{repo:string,remote:string}} fallback */
+function pinSigners(root, policy, fallback) {
+  const entry = git(root, "ls-tree", "--full-tree", policy.commit, "--", SIGNERS_PATH);
+  if (entry === null) return { error: "policy-ref-missing", detail: "Cannot inspect signers at " + policy.ref };
+  if (entry) return {};
+  const { repo, remote } = fallback;
+  if (typeof repo !== "string" || !path.isAbsolute(repo) ||
+      git(repo, "rev-parse", "--is-inside-work-tree", "--show-prefix")?.trimEnd() !== "true") {
+    return { error: "policy-remote-missing", detail: "consensus.signersFallback.repo must be an absolute Git checkout root" };
+  }
+  if (!remote || !git(repo, "remote")?.split(/\r?\n/).includes(remote)) {
+    return { error: "policy-remote-missing", detail: "Missing consensus.signersFallback remote " + remote };
+  }
+  const resolved = remoteHead(repo, remote);
+  if (!resolved.policy) return { error: resolved.error, detail: "consensus.signersFallback: " + resolved.detail };
+  return { signersRoot: repo, signersPolicy: resolved.policy, signersPolicyUrlHash: resolved.policyUrlHash };
+}
+
+/** @typedef {Pick<State,"reviewRoot"|"policy"|"policyRemote"|"policyUrlHash"|"signersRoot"|"signersPolicy"|"signersPolicyUrlHash">} PolicyState */
+
+/** @param {PolicyState} state */
+function currentPolicy(state) {
+  if (!state.reviewRoot || !state.policy) return;
+  const resolved = defaultBranch(state.reviewRoot, state.policyRemote);
+  if (!resolved.policy || state.policyUrlHash !== resolved.policyUrlHash || hash(state.policy) !== hash(resolved.policy)) return;
+  if (state.signersPolicy) {
+    if (!state.signersRoot) return;
+    const current = pinSigners(state.reviewRoot, resolved.policy, { repo: state.signersRoot, remote: state.signersPolicy.remote });
+    if (!current.signersPolicy || current.signersPolicyUrlHash !== state.signersPolicyUrlHash || hash(current.signersPolicy) !== hash(state.signersPolicy)) return;
+  }
+  return resolved.policy;
+}
+
+/** @param {string} root @param {Policy} policy */
+function signerList(root, policy) {
+  return git(root, "cat-file", "blob", policy.commit + ":" + SIGNERS_PATH) || "";
+}
+
+/** @param {PolicyState & {reviewRoot:string}} state @param {unknown} payload @param {{signaturePath:string,principal:string}} args */
 function verify(state, payload, { signaturePath, principal }) {
-  const source = signers(state.reviewRoot);
-  const text = source && git(source.root, "cat-file", "blob", source.commit + ":" + SIGNERS_PATH);
+  const resolved = state.policy ? { policy: currentPolicy(state), error: "stale-policy", detail: "Policy changed. Restart sign-off" }
+    : defaultBranch(state.reviewRoot, state.policyRemote);
+  if (!resolved.policy) return { error: resolved.error, detail: resolved.detail };
+  const source = state.signersPolicy ?? resolved.policy;
+  const text = signerList(state.signersRoot ?? state.reviewRoot, source);
   const result = attest.verify({ payload, allowedSignersText: text || "", signature: readText(signaturePath),
     principal: typeof principal === "string" ? principal : "" });
-  if (!source || result.error === "No allowed signers") return { error: "no-signers", detail: "enroll a key: docs/dev/signing.md" };
-  if (!result.ok || !result.keyFingerprint) return { error: "signature-invalid", detail: result.error || "Missing key fingerprint" };
-  const signersSource = repository(source.root, source.ref.split("/")[0]) + "@" + source.ref;
+  if (result.error === "No allowed signers") return { error: "no-signers", detail: source.ref + ": enroll a key: docs/dev/signing.md" };
+  if (!result.ok || !result.keyFingerprint) return { error: "signature-invalid", detail: source.ref + ": " + (result.error || "Missing key fingerprint") };
+  const signersSource = source.repository + "@" + source.ref + (state.signersPolicy ? " (configured fallback for " + resolved.policy.repository + ")" : "");
   return { signature: { principal, keyFingerprint: result.keyFingerprint, digest: attest.digest(payload),
-    keyType: result.keyType, hardware: result.hardware, signersSource } };
+    keyType: result.keyType, hardware: result.hardware, policyCommit: source.commit, signersSource } };
 }
 
 /** @param {string} sessionId @param {{kind:string}} payload */
@@ -106,7 +147,7 @@ function writePayload(sessionId, payload) {
   const dir = path.join(resolveSignoffDir(), sessionId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const digest = attest.digest(payload);
-  const suffix = payload.kind === "check-evidence" ? "-" + digest : "";
+  const suffix = payload.kind === "check-evidence" || payload.kind === "check-run" ? "-" + digest : "";
   const payloadPath = path.join(dir, payload.kind + suffix + ".json");
   const tmp = payloadPath + "." + randomUUID();
   fs.writeFileSync(tmp, attest.canonical(payload), { flag: "wx", mode: 0o600 });
@@ -130,23 +171,23 @@ function request(sessionId, payload, { signingKey = "~/.deliberation-signing/del
   return { payloadPath, digest, command: command.map(quote).join(" ") };
 }
 
-/** @param {string} root @param {string} [remote] */
-function repository(root, remote = "origin") {
-  const origin = git(root, "remote", "get-url", remote)?.trim() || "";
-  const match = /^(?:\w+:\/\/[^/]+\/|(?:[^@/]+@)?[\w.-]+:)([\w.-]+\/[\w.-]+?)\/?$/.exec(origin);
-  return match ? match[1].replace(/\.git$/, "") : path.basename(root);
+/** @param {string} url */
+function repository(url) {
+  const match = /^(?:\w+:\/\/[^/]+\/|(?:[^@/]+@)?[\w.-]+:)([\w.-]+\/[\w.-]+?)\/?$/.exec(url);
+  return match ? match[1].replace(/\.git$/, "") : "remote-" + hash(url);
 }
 
-/** @param {Pick<State,"scopeSignature"|"unverifiedAccepted"|"checkAttestations">} state */
+/** @param {Pick<State,"scopeSignature"|"unverifiedAccepted"|"checkAttestations"|"checkRuns">} state */
 function signerHardware(state) {
   return state.scopeSignature?.hardware === true && (!state.unverifiedAccepted || state.unverifiedAccepted.hardware === true)
+    && (state.checkRuns || []).every(run => run.signature?.hardware === true)
     && Object.values(state.checkAttestations || {}).every(a => a.signature.hardware === true);
 }
 
 /** @param {State} state @param {ReturnType<typeof import("./consensus-loop.js").finalize>} report */
 function receiptPayload(state, report) {
   const diff = state.material?.diff;
-  if (!diff || state.status !== "converged" || report.signedOff !== true || report.missing?.length !== 0) return;
+  if (!diff || !state.policy || state.status !== "converged" || report.signedOff !== true || report.missing?.length !== 0) return;
   const record = {
     ledger: [...(state.carriedLedger || []), ...(state.ledger || [])], risks: state.risks || [], needs: state.needs || [],
     unverified: state.unverified || [], voiceStates: report.voiceStates || state.voiceStates || [], freshPass: state.freshPass ?? null,
@@ -154,7 +195,7 @@ function receiptPayload(state, report) {
     ...(state.checkAttestations ? { checkAttestations: state.checkAttestations } : {}),
     ...(state.freshApproval ? { freshApproval: state.freshApproval } : {}), attempts: state.attempts || [],
   };
-  return { kind: "receipt", version: 1, repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
+  return { kind: "receipt", version: 1, repo: state.policy.repository, base: diff.base, head: diff.head, diffHash: diff.sha256,
     frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, signerHardware: signerHardware(state), missing: [],
     conditions: (report.conditions || []).map(c => c.id), recordDigest: hash(record), lineageId: state.lineageId };
 }
@@ -165,4 +206,4 @@ function writeReceipt(state, report) {
   if (payload && state.loopSessionId) return writePayload(state.loopSessionId, payload);
 }
 
-module.exports = { SIGNERS_PATH, defaultBranch, repository, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };
+module.exports = { SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };

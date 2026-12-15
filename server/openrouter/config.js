@@ -762,6 +762,21 @@ function resolveConsensus(rawConsensus, models) {
   }
 
   const qualification = {};
+  const validRemote = name => typeof name === "string" && name.trim() && !/[\0\r\n]/.test(name);
+  if (block.policyRemote != null) {
+    const value = block.policyRemote;
+    if (validRemote(value) || (Array.isArray(value) && value.length && value.every(validRemote))) qualification.policyRemote = value;
+    else {
+      warnings.push("Invalid consensus.policyRemote, sign-off policy unavailable");
+      qualification.policyRemote = "";
+    }
+  }
+  if (block.signersFallback != null) {
+    const { repo, remote } = block.signersFallback;
+    if (typeof repo === "string" && require("node:path").isAbsolute(repo) && !/[\0\r\n]/.test(repo) && validRemote(remote)) {
+      qualification.signersFallback = { repo, remote };
+    } else warnings.push("Invalid consensus.signersFallback, signer fallback disabled");
+  }
   if (block.signingKey != null) {
     const value = block.signingKey;
     if (typeof value === "string" && value.trim() && !/[\0\r\n]/.test(value)) qualification.signingKey = value;

@@ -9,7 +9,7 @@ const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const attest = require("../core/attest.js");
 const { gitDiff } = require("../core/review-material.js");
-const { receiptPayload, SIGNERS_PATH } = require("../core/signing.js");
+const { defaultBranch, receiptPayload, SIGNERS_PATH } = require("../core/signing.js");
 const { main, prepare, publish } = require("../scripts/certify.js");
 const { verifyCerts } = require("../scripts/verify-certs.js");
 const { commentBody } = require("../scripts/certification.js");
@@ -49,9 +49,14 @@ before(() => {
   git("add", "unrelated");
   git("commit", "-qm", "advance base");
   baseSha = git("rev-parse", "HEAD").trim();
+  const remoteRef = "refs/remotes/origin/" + baseRef;
+  git("update-ref", remoteRef, baseSha);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", remoteRef);
+  const { policy } = defaultBranch(cwd);
+  assert.equal(policy?.commit, baseSha);
   const diff = gitDiff(cwd, { target: baseSha, head }).refs;
   assert.equal(diff.sha256, hash(git("diff", mergeBase, head)));
-  receipt = receiptPayload({ material: { diff }, status: "converged", lineageId: "lineage",
+  receipt = receiptPayload({ policy, material: { diff }, status: "converged", lineageId: "lineage",
     frameConfirmation: { frameHash: hash("frame") } }, { signedOff: true, missing: [] });
   inputs = { repo, pr, head, baseSha, baseRef, mergeBase, cwd };
 });

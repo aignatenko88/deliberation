@@ -208,11 +208,18 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [resumedFromDisk]
  * @property {ReturnType<typeof import("./signing.js").request>} [scope]
  * @property {ReturnType<typeof import("./signing.js").request>} [unverifiedAcceptance]
+ * @property {import("./signing.js").Policy} [policy]
+ * @property {string|string[]} [policyRemote]
+ * @property {import("./signing.js").Policy} [signersPolicy]
+ * @property {string} [signersPolicyUrlHash]
+ * @property {string} [signersRoot]
+ * @property {string} [policyUrlHash]
+ * @property {string} [reviewRoot]
  * @property {import("./signing.js").Signature} [scopeSignature]
  * @property {import("./signing.js").Signature} [unverifiedAccepted]
  * @property {import("./checks.js").CheckRun[]} [checkRuns]
  * @property {Record<string,string>} [pendingCheckEvidence]
- * @property {Record<string,{evidence:string, signature:import("./signing.js").Signature, materialHash:string}>} [checkAttestations]
+ * @property {Record<string,{evidence:string, signature:import("./signing.js").Signature, materialHash:string, policyCommit:string}>} [checkAttestations]
  * @property {string[]} [signedPaths]
  * @property {string[]} [lineageIds]
  * @property {string} [carrySessionId]
@@ -1334,7 +1341,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"policy"|"policyRemote"|"policyUrlHash"|"signersPolicy"|"signersPolicyUrlHash"|"signersRoot"|"reviewRoot"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
