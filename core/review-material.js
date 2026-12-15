@@ -6,6 +6,7 @@ const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const { resolveSnapshotsDir } = require("./paths.js");
 const { snapshotReviewFiles, PER_FILE_CAP, TOTAL_CAP } = require("./review-files.js");
+const { parseRemote } = require("./project.js");
 const { unifiedDiff } = require("./review-diff.js");
 
 /** @typedef {{target:string,head:string}} DiffRefs */
@@ -135,13 +136,31 @@ function materialDiff(before, after) {
   return "## Engine material diff (engine-verified)\n" + (diffs.join("\n") || "(unchanged)");
 }
 
-/** @param {Material} material @param {string} decision */
-function lineageId({ diff, files }, decision) {
+/** @param {string} root */
+function projectIdentity(root) {
+  try {
+    const names = git(root, "remote").toString().trim().split("\n");
+    const name = names.includes("origin") ? "origin" : names[0];
+    if (name) {
+      const url = git(root, "remote", "get-url", "--", name).toString().trim();
+      const remote = parseRemote(url);
+      if (remote) {
+        const port = /^[a-z]+:\/\/(?:[^@/]*@)?[^/:]+:(\d+)\//i.exec(url)?.[1];
+        return ["remote", remote.host, port, remote.path];
+      }
+    }
+  } catch {}
+  return ["root", fs.realpathSync.native(root)];
+}
+
+/** @param {Material} material @param {string} decision @param {ReturnType<typeof projectIdentity>} project */
+function lineageId({ diff, files }, decision, project) {
   if (diff) {
     const tree = git(diff.repoRoot, "rev-parse", "--verify", diff.head + "^{tree}").toString().trim();
     return digest([fs.realpathSync.native(diff.repoRoot), diff.base, tree].join("\n"));
   }
-  return digest(decision.toLowerCase().trim().replace(/\s+/g, " ") + "\n" + files.map(f => f.path).sort().join("\n"));
+  if (!project) throw new Error("Missing project identity for sign-off lineage");
+  return digest(JSON.stringify([project, decision.toLowerCase().trim().replace(/\s+/g, " "), files.map(f => f.path).sort()]));
 }
 
-module.exports = { tooLarge, inputError, fitsInline, gitDiff, snapshot, changes, materialDiff, lineageId };
+module.exports = { tooLarge, inputError, fitsInline, gitDiff, snapshot, changes, materialDiff, projectIdentity, lineageId };

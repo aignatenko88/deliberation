@@ -50,7 +50,12 @@ function currentBase(gh, { repo, pr, head }) {
   const pull = gh(`repos/${repo}/pulls/${pr}`);
   check(pull.head.sha === head, "Pull request head does not match the reviewed head");
   check(/^[a-f0-9]{40}$/.test(pull.base.sha), "Invalid base SHA");
-  return pull.base;
+  check(typeof pull.base.ref === "string" && pull.base.ref.length, "Invalid base ref");
+  return { sha: pull.base.sha, ref: pull.base.ref };
+}
+
+function checkTarget(receipt, base) {
+  check(receipt.targetRef === base.ref, "Receipt target ref mismatch");
 }
 
 function verifySignature(gh, repo, baseSha, payload, signature) {
@@ -93,23 +98,39 @@ function decode(line, kind) {
   throw new InvalidCertification("Expected canonical " + kind);
 }
 
-function registrations(gh, { repo, head }) {
-  return list(gh, `repos/${repo}/commits/${head}/statuses`)
-    .filter(s => /^consensus-cert-\d+$/.test(s.context))
-    .map(({ context, description, id, state }) => ({ seq: context.slice("consensus-cert-".length), description, id, state }))
-    .sort((a, b) => a.id - b.id);
+const summary = pr => `consensus-cert-pr-${pr}`;
+
+function registrations(gh, { repo, pr, head }) {
+  // Submitted reviews retain their commit_id across force pushes and comment deletions.
+  const heads = new Set(list(gh, `repos/${repo}/pulls/${pr}/reviews`)
+    .filter(r => r.state !== "PENDING").map(r => r.commit_id));
+  const indexed = heads.has(head);
+  heads.add(head);
+  const prefix = summary(pr) + "-";
+  const entries = [];
+  for (const sha of heads) {
+    check(/^[a-f0-9]{40}$/.test(sha), "Invalid review commit");
+    for (const { context, description, id, state } of list(gh, `repos/${repo}/commits/${sha}/statuses`)) {
+      if (!context.startsWith(prefix)) continue;
+      const seq = context.slice(prefix.length);
+      if (/^[1-9]\d*$/.test(seq)) entries.push({ head: sha, seq, description, id, state });
+    }
+  }
+  return { indexed, entries: entries.sort((a, b) => a.id - b.id) };
 }
 
-function chain(gh, { repo, pr }, registered = []) {
+function chain(gh, { repo, pr }, registered, retry) {
   const comments = [];
   for (const { body, author_association } of list(gh, `repos/${repo}/issues/${pr}/comments`)) {
     if (!maintainers.has(author_association)) continue;
     const match = marker.exec(body.split(/\r?\n/, 1)[0]);
     if (match) comments.push({ body, hash: sha256(body), seq: Number(match[1]), head: match[2] });
   }
-  const visible = new Map(comments.map(c => [c.hash, String(c.seq)]));
-  for (const { seq, description } of registered) {
-    check(visible.get(description) === seq, `certification ${seq} registered but missing or changed`);
+  const visible = new Map(comments.map(c => [c.hash, c]));
+  for (const { seq, description, head } of registered) {
+    const comment = visible.get(description);
+    if (!comment && retry?.description === description && retry.head === head && String(retry.seq) === seq) continue;
+    check(comment?.head === head && String(comment.seq) === seq, `certification ${seq} registered but missing or changed`);
   }
   let latest, prev = "", next = 1;
   for (const { body, seq, head, hash } of comments.sort((a, b) => a.seq - b.seq)) {
@@ -132,4 +153,4 @@ function chain(gh, { repo, pr }, registered = []) {
 }
 
 module.exports = { InvalidCertification, check, ghApi, target, currentBase, verifySignature, checkReceipt,
-  sha256, commentBody, registrations, chain };
+  sha256, commentBody, registrations, chain, checkTarget, summary };

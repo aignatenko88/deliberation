@@ -257,3 +257,16 @@ test("Claude rejects repeated keys before reserializing structured_output", asyn
     assert.ok(opinion.invalidReply || opinion.errorKind === "parse");
   }
 });
+
+test("R1-9: Claude sign-off approvals require a successful completion without refusal", async t => {
+  for (const patch of [{ refusal: "refused" }, { stop_reason: "refusal" }, { stop_reason: "max_tokens" },
+    { stop_reason: "model_context_window_exceeded" }, { stop_reason: "pause_turn" }, { terminal_reason: "max_turns" },
+    { stop_reason: "end_turn" }, { stop_reason: "tool_use", terminal_reason: "completed" }]) {
+    const { bin } = fixture(t, { ...success, structured_output: signoff, ...patch });
+    const provider = makeClaudeProvider({ bin });
+    const result = await provider.ask({ prompt: "review", reviewMode: "signoff" });
+    const opinion = peerOpinion(result, provider, "signoff");
+    if (["end_turn", "tool_use"].includes(patch.stop_reason)) assert.equal(opinion.verdict, "APPROVE");
+    else assert.deepEqual([opinion.invalidReply, opinion.verdict], [true, null]);
+  }
+});

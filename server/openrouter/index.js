@@ -95,7 +95,8 @@ async function readChatStream(body, signal, label, signed) {
         throw Object.assign(new Error("Parse error: invalid choice index"), { code: "parse" });
       }
       const row = choices.get(index) ?? { index, message: { content: "", refusal: false }, finish_reason: null };
-      row.message.refusal ||= refused(choice.delta) || choice.finish_reason === "content_filter";
+      row.message.refusal ||= refused(choice.delta);
+      row.abnormalFinish ||= choice.finish_reason != null && choice.finish_reason !== "stop";
       row.message.content += contentText(choice.delta?.content) ?? "";
       if (row.finish_reason !== "length") row.finish_reason = choice.finish_reason ?? row.finish_reason;
       choices.set(index, row);
@@ -108,10 +109,11 @@ async function readChatStream(body, signal, label, signed) {
 }
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
-function parseCompletion(data, structured = false) {
+function parseCompletion(data, structured = false, signoff = false) {
   const fail = (why) => { const e = new Error(`Parse error: ${why}`); e.code = "parse"; return e; };
   if (!data || typeof data !== "object") throw fail("body was not a JSON object");
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
+  if (signoff && (choice?.finish_reason !== "stop" || choice.abnormalFinish || refused(choice.message))) return "";
   const content = choice && choice.message && choice.message.content;
   const text = contentText(content);
   if (choice?.finish_reason === "length") {
@@ -212,14 +214,11 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
     if (res.status === 429) { const ra = parseRetryAfterMs(res.headers && res.headers.get("retry-after")); if (ra !== undefined) e.retryAfterMs = ra; }
     throw e;
   }
-  const streamed = !!data;
   data ??= parseJson(bodyText);
-  const choice = data?.choices?.[0];
   const multiple = response_format?.type === "json_schema" && data?.choices?.length > 1;
-  const invalidFrame = response_format?.json_schema?.name === "frame_v1" &&
-    (refused(choice?.message) || ((streamed || choice?.finish_reason != null) && choice?.finish_reason !== "stop"));
+  const signoff = ["frame_v1", "review_v2"].includes(response_format?.json_schema?.name);
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text: multiple || invalidFrame ? "" : parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage),
+  return { text: multiple ? "" : parseCompletion(data, !!response_format, signoff), usage: normalizeUsage(data.usage),
     ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
 }
 
