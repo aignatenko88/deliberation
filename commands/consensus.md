@@ -238,6 +238,11 @@ Never edit it after seeing the panel.
 
 Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 
+- After the round-1 sign-off dispatch, print the host's `frame.decision` from init
+  next to each reviewer's `independentFrames[].frame.decision`, labelled by source.
+  For a failed pass show its `error` in place of the decision. Each reviewer framed
+  the question before seeing the host's frame. Report material differences through
+  the existing `Frame:` blockers. A failed pass alone does not block agreement.
 - Announce each `droppedProviders[]` voice once, when first listed, then never report
   it as errored again. Use `Dropped from the panel: <name> (2 failed rounds running)`.
 - On `status: "stopped"` show the open blockers and go straight to Final output.
@@ -393,7 +398,7 @@ and `accept_unverified`. Use its payload path plus `.sig` and the original loop 
 Report the updated result, including Signatures.
 
 Keep terminal `carry` unchanged for follow-ups. Preserve the advisory notice as the
-first line when present. For sign-off include the Signatures, Fresh pass and Lineage sections, reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
+first line when present. For sign-off include the Independent framing, Signatures, Fresh pass and Lineage sections, reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
 failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`

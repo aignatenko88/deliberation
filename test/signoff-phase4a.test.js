@@ -1,4 +1,5 @@
 "use strict";
+const { frameReply } = require("./_helpers.js");
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -84,8 +85,9 @@ function payload(request) {
 async function start(init = {}, consensus = {}, persist = false) {
   let calls = 0;
   const provider = { name: "codex", structuredReplies: true, health: async () => ({ ok: true }),
-    capabilities: { walksFilesystem: true }, async ask() {
+    capabilities: { walksFilesystem: true }, async ask(req) {
       calls++;
+      if (req.framePass) return frameReply("codex", "known");
       return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(approval) };
     } };
   const sessionsDir = path.join(cwd, "sessions");
@@ -284,7 +286,7 @@ test("both signatures after convergence update one terminal record without repea
   for (const field of ["carry", "loopSessionId", "sessionId", "spent", "reviewFiles", "fileBlind", "workspaceMutated", "freshPass"]) {
     assert.deepEqual(accepted[field], end[field]);
   }
-  assert.equal(s.calls(), 2);
+  assert.equal(s.calls(), 3);
   assert.equal(fs.readdirSync(s.sessionsDir).length, 1);
   const saved = readSession(end.sessionId, { dir: s.sessionsDir });
   assert.deepEqual(saved.missing, accepted.missing);

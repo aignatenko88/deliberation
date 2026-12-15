@@ -829,6 +829,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     throw e;
   }
 
+  const framePass = response_format?.json_schema?.name === "frame_v1";
   let data, text;
   if (streamed) {
     if (streamed.failure) {
@@ -844,7 +845,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // vocabulary ever changes, every call would fail. Retry once without streaming so a
     // contract drift degrades to the old behavior instead of taking Grok offline (and,
     // inside /consensus, silently getting it dropped by the circuit breaker).
-    if (!streamed.sawEvent && !streamed.final && !trimmedDeltas) {
+    if (!framePass && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
       return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }
@@ -863,7 +864,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     if (streamed.final) {
       data = streamed.final;
       try { text = parseResponsesOutput(data, !!response_format); } catch (e2) {
-        if (!trimmedDeltas) throw e2;
+        if (framePass || !trimmedDeltas) throw e2;
         data = { output_text: streamed.deltas, model: data.model };
         text = parseResponsesOutput(data, !!response_format);
       }
@@ -880,6 +881,8 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     }
     text = parseResponsesOutput(data, !!response_format);
   }
+  if (framePass && ((streamed && (streamed.incomplete || !streamed.final)) || (data.status && data.status !== "completed")
+    || data.incomplete_details || data.output?.some(item => item?.status === "incomplete" || item?.content?.some(p => p?.type === "refusal")))) text = "";
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {
     const e = new Error(`Grok returned a stub, not an answer (${stub}): ${truncate(text.trim(), 200)}`);

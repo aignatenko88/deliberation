@@ -554,6 +554,9 @@ The Claude command requests sign-off by default. Choose reviewers that support s
 Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step` calls
 default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
 stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when sessions are off.
+Budget one extra call per initial reviewer on each sign-off run. After round 1,
+compare their independent decision lines with the host's question. The report
+shows the full comparison and any failed passes under **Independent framing**.
 Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
 (default and minimum 1). Only the config file sets this threshold.
 

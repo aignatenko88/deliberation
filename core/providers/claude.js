@@ -129,7 +129,8 @@ function makeClaudeProvider(opts = {}) {
         const fileNotes = fileDelivery.filter(row => !row.delivered);
         return { provider: name, model: served ?? model, servedModel: served,
           ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
-          isError: false, text: JSON.stringify(reply.structured_output), ms: Date.now() - started,
+          isError: false, text: req.framePass && (reply.refusal || ["refusal", "max_tokens", "model_context_window_exceeded"].includes(reply.stop_reason))
+            ? "" : JSON.stringify(reply.structured_output), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),
           ...(fileDelivery.length ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };

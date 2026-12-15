@@ -109,6 +109,30 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   of UTF-8 `JSON.stringify([decision, bar, outOfScope, requiredChecks])`, with
   absent exclusions represented by an empty string. Nonempty `premises` append a fifth element. This records a host assertion.
   Agreement ends as `converged` for all classes, even without confirmation.
+- In round 1, `dispatch_peers` first asks each initial reviewer to frame the decision
+  independently. These calls run in parallel. Each gets the verbatim fenced request,
+  decision class, plan and the same inline file snapshot as the review. The host's
+  frame, blind verdict, ledger and prior rulings stay out of this pass. Every new
+  run, including one with `carry`, makes its own pass. Later rounds and the fresh
+  review skip it.
+- `FRAME_SCHEMA` requires exactly five fields. `decision` is the yes/no question,
+  `blocks` says what would make the answer no, and `outOfScope` lists exclusions
+  in a string. Only the last may be empty. `premises` and `requiredChecks` are
+  arrays of up to 10 nonblank strings each. All strings are limited to 2,000
+  Unicode characters. The regular structured transports send this schema.
+  Gemini API gets the shape without length or count constraints. The server
+  validates all replies against the same limits and rejects duplicate keys.
+- Each round-1 review receives only that reviewer's independent frame alongside
+  the host's. A different question or an omission in the bar, scope, premises
+  or executable checks that could change the answer calls for `frame.ok: false`
+  and the difference in `frame.reason`. This creates the usual `Frame:` ambiguity
+  blocker. Wording alone does not count.
+- `independentFrames` on dispatch and terminal replies records
+  `{source, identity, round: 1, frame}` or `{source, error}` per initial reviewer.
+  The report compares them with the host under **Independent framing**.
+  A refusal, cutoff, invalid reply, workspace mutation or provider error leaves
+  that voice without a frame. The engine still requests its review and does
+  not retry the frame pass. A failed pass alone does not block convergence.
 - Every terminal reply includes `signedOff` and `missing`. The report and saved session
   use the same result from `core/qualify.js`. The outcome line reads
   `CONVERGED (signed off)` or `CONVERGED (not signed off: <comma-separated missing facts>)`.
@@ -125,6 +149,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `coverage` | A complete checklist with no approving voice reporting `could-not-check`, even if another checked that item. |
   | `frame` | The request, decision, bar and required checks are complete. |
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
+  | `independent-frame` | At least one current approving voice has a valid round-1 frame from this run with the same source and known normalized identity. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
   | `lineage` | This attempt registered and the final locked reconciliation found no new open findings to import. |
   | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
@@ -480,7 +505,11 @@ can change it.
   the log, and to no call after a config change. A voice's `ms` spans the fastest and the slowest of those calls, and its
   `tokens` the smallest and the largest token total among them;
   `roundMs` takes the largest `low` and the largest `high` among the voices (they run in parallel), and `runMs` runs from one round
-  to `rounds` (the round limit) rounds. `roundMs` and `runMs` are `null` until every
+  to `rounds` (the round limit) rounds. In sign-off, `estimate.framePass` is true.
+  The time and cost ranges for the run include one extra parallel call per initial
+  voice. These calls share the dispatch deadline and contribute to samples,
+  reviewer time, tokens and price without incrementing `spent.rounds`.
+  `roundMs` and `runMs` are `null` until every
   voice of the loop has a matching call on record. `costUsd` needs less: it sums the voices that
   have a priced call on record, and is `null` when none has. `dispatch_peers` and the
   reply that ends the run return `spent`: `wallMs` since `init`, `reviewerMs` (the
@@ -2928,6 +2957,7 @@ surfaces.
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
   converged?, confidence?, rounds?,                     // consensus LOOP summary
   status?, signedOff?, missing?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
+  independentFrames?: [{ source, identity, round: 1, frame } | { source, error }],
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
   deliveries?: [{ source, identity, round, walkerRoot?, files }],
   reviewFiles?: { root, paths } }                       // consensus-step files under review (metadata; never re-attached)

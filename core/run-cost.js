@@ -220,11 +220,12 @@ const NOTHING = { d: BigInt(0), p: 6 };
  * What a run of these voices is likely to take and cost, from their earlier calls: one
  * round takes as long as its slowest voice, from that voice's fastest to its slowest call on record, a run spans one round and
  * `maxRounds` rounds. Reviewer time only: the host's own turns are not predictable.
- * @param {{voices:{source:string, model:(string|null), config?:string}[], samples:Samples, pricing?:unknown, maxRounds:number}} o
- * @returns {{rounds:number, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), costCents?:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
+ * @param {{voices:{source:string, model:(string|null), config?:string}[], samples:Samples, pricing?:unknown, maxRounds:number, framePass?:boolean}} o
+ * @returns {{rounds:number, framePass?:boolean, roundMs:(Range|null), runMs:(Range|null), costUsd:(Range|null), costCents?:(Range|null), voices:{source:string, model:(string|null), calls:number, ms:(Range|null), tokens:(Range|null), costUsd:(Range|null), unpriced?:Unpriced}[]}}
  */
 function estimateRun(o) {
   const rounds = Math.max(1, Math.floor(o.maxRounds) || 1);
+  const extra = o.framePass ? 1 : 0;
   const voices = o.voices.map((v) => {
     const last = o.samples.lastModel.get(v.source) ?? null, lastConfig = o.samples.lastConfig.get(v.source);
     // Same config as at its last call: go by the model that call reported, whatever the config names.
@@ -251,11 +252,11 @@ function estimateRun(o) {
   const priced = voices.filter((v) => v.exact);
   const sum = (/** @type {("low"|"high")} */ side) => priced.reduce((a, v) => add(a, /** @type {{low:Dec, high:Dec}} */ (v.exact)[side]), NOTHING);
   return {
-    rounds,
+    rounds, ...(o.framePass ? { framePass: true } : {}),
     roundMs,
-    runMs: roundMs ? { low: roundMs.low, high: roundMs.high * rounds } : null,
-    costUsd: priced.length ? { low: roundUsd(sum("low")), high: roundUsd(mul(sum("high"), dec(rounds))) } : null,
-    costCents: priced.length ? { low: roundCents(sum("low")), high: roundCents(mul(sum("high"), dec(rounds))) } : null,
+    runMs: roundMs ? { low: roundMs.low * (1 + extra), high: roundMs.high * (rounds + extra) } : null,
+    costUsd: priced.length ? { low: roundUsd(mul(sum("low"), dec(1 + extra))), high: roundUsd(mul(sum("high"), dec(rounds + extra))) } : null,
+    costCents: priced.length ? { low: roundCents(mul(sum("low"), dec(1 + extra))), high: roundCents(mul(sum("high"), dec(rounds + extra))) } : null,
     voices: voices.map(({ exact, unpriced, ...v }) => ({ ...v, costUsd: exact && { low: roundUsd(exact.low), high: roundUsd(exact.high) }, ...(unpriced ? { unpriced } : {}) })),
   };
 }
@@ -353,6 +354,7 @@ function formatEstimateLines(estimate, host) {
       const limit = budgetMs === null ? "" : `; hard stop at ${timeSpan(budgetMs)}`;
       timing = `No timing data for ${panelLabel(missing)} yet. Up to ${quantity(rounds, "round")}${limit}.`;
     }
+    if (estimate.framePass) timing = "Allow one extra call per reviewer for independent framing. " + timing;
     const price = priceText(estimate);
     return [intro, timing + (price ? ` Cost: ${price}.` : "")];
   } catch {
@@ -378,7 +380,7 @@ function countRulings(ledger) {
 }
 
 /**
- * @param {{round:number, maxRounds:number, closing?:boolean, status:string,
+ * @param {{round:number, maxRounds:number, closing?:boolean, status:string, mode?:string,
  *   spent:Pick<ReturnType<typeof summarizeSpent>, "rounds"|"reviewerMs"|"hostMs">,
  *   budgetMs:number|null, roundMs:Range|null, ledger:Ruling[], host?:string, stopReason?:string,
  *   pinnedProviders?:{name:string}[], voices?:string[], results?:import("./consensus-loop.js").ReviewResult[],
@@ -400,12 +402,13 @@ function progressOf(state) {
   const panel = opinions.length && !stopReason ? opinions.map(o => o.name) : (active.length ? active : pinned).map(voiceLabel);
   // A blind verdict starts a round, but its fan-out still lies ahead.
   const done = status === "converged" || status === "stopped" || status === "unresolved";
-  const remaining = done ? 0 : (closing ? round : maxRounds) - spent.rounds;
+  const framing = state.mode === "signoff" && status === "await_peers" && round === 1;
+  const remaining = done ? 0 : (closing ? round : maxRounds) - spent.rounds + Number(framing);
   let leftMs = null;
   if (roundMs && remaining > 0) {
     const budgetLeft = budgetMs === null ? Infinity : Math.max(0, budgetMs - reviewerMs);
     const high = Math.min(roundMs.high * remaining, budgetLeft);
-    leftMs = { low: Math.min(roundMs.low, high), high };
+    leftMs = { low: Math.min(roundMs.low * (framing ? 2 : 1), high), high };
   }
   return { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs,
     ...(status === "await_adjudication" && state.extraRounds && state.hostVerdict ? { reopened: true } : {}),

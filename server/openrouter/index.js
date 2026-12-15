@@ -73,8 +73,13 @@ function apiError(label, status, message, signed) {
   return e;
 }
 
+function refused(message) {
+  return !!message?.refusal || (Array.isArray(message?.content) && message.content.some(p => p?.type === "refusal"));
+}
+
 async function readChatStream(body, signal, label, signed) {
   let content = "", finish_reason = null, usage, model, modelVersion;
+  let refusal = false;
   await readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
     if (chunk?.error && typeof chunk.error === "object") {
@@ -85,13 +90,14 @@ async function readChatStream(body, signal, label, signed) {
       throw e;
     }
     const choice = chunk?.choices?.[0];
+    refusal ||= refused(choice?.delta) || choice?.finish_reason === "content_filter";
     content += contentText(choice?.delta?.content) ?? "";
     if (finish_reason !== "length") finish_reason = choice?.finish_reason ?? finish_reason;
     usage = chunk?.usage ?? usage;
     model = chunk?.model ?? model;
     modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
   }, signal);
-  return { choices: [{ message: { content }, finish_reason }], usage, model, modelVersion };
+  return { choices: [{ message: { content, refusal }, finish_reason }], usage, model, modelVersion };
 }
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
@@ -199,9 +205,13 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
     if (res.status === 429) { const ra = parseRetryAfterMs(res.headers && res.headers.get("retry-after")); if (ra !== undefined) e.retryAfterMs = ra; }
     throw e;
   }
+  const streamed = !!data;
   data ??= parseJson(bodyText);
+  const choice = data?.choices?.[0];
+  const invalidFrame = response_format?.json_schema?.name === "frame_v1" &&
+    (refused(choice?.message) || ((streamed || choice?.finish_reason != null) && choice?.finish_reason !== "stop"));
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text: parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage),
+  return { text: invalidFrame ? "" : parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage),
     ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
 }
 

@@ -38,6 +38,8 @@ config:
 
 In sign-off mode, every reviewer receives the user’s original request and all
 reviewed file contents inline in each round, including the generated Git diff.
+In round 1 each initial reviewer receives this material twice, first to frame the
+question independently and then to compare its own frame with the host's and review the plan.
 Deliberation skips the orientation bundle. Codex and `agy` run in temporary
 directories that can also contain other tracked files from HEAD or the selected
 diff head. Deliberation strips [instruction files and symlinks](TECHNICAL.md#files-under-review-consensus-step)
@@ -119,7 +121,8 @@ What each one holds:
   these plaintext records. Anyone with the key can forge them. Deleting a record
   invalidates its token. Deleting the key invalidates all prior tokens.
 - **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
-  the synthesis and the critical issues of a consensus or ask-all run. With
+  the synthesis and the critical issues of a consensus or ask-all run. Sign-off
+  records also keep the independent frames and any frame pass errors. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,
   private keys, JWTs, `key=value` secrets), and from response text also likely personal

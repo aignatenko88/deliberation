@@ -82,4 +82,9 @@ function readArgv(logPath) {
   return invocations;
 }
 
-module.exports = { startBridge, send, collectResponses, readArgv };
+function frameReply(provider, identity) {
+  const frame = { decision: "Proceed?", blocks: "Outages", outOfScope: "", premises: [], requiredChecks: ["Smoke test"] };
+  return { provider, identity, model: "stub", ms: 1, isError: false, text: JSON.stringify(frame) };
+}
+
+module.exports = { frameReply, startBridge, send, collectResponses, readArgv };

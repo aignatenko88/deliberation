@@ -8,7 +8,7 @@ const path = require("node:path");
 const { resolveCommand, commandOnPath, shimMessage, killTree } = require("../resolve-bin.js");
 const { clampToHostBudget, annotateTimeout, spendHostBudget } = require("../host-budget.js");
 const { groundingNote } = require("../grounding.js");
-const { REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, isStructuredReview, structuredReplies } = require("../review-schema.js");
+const { reviewResponseFormat, isStructuredReview, structuredReplies } = require("../review-schema.js");
 const { codexModel, codexEffort } = require("../codex-shape.js");
 
 // npm ships @openai/codex with `bin: {"codex": "bin/codex.js"}` and zero dependencies, so on
@@ -125,17 +125,19 @@ function supportsOutputSchema(env) {
 /** @type {Map<string,string>} */
 const schemaPaths = new Map();
 
-/** @param {"signoff"|"advisory"} [mode] */
-function reviewSchemaPath(mode = "advisory") {
-  let schemaPath = schemaPaths.get(mode);
+/** @typedef {{model?:string, reasoningEffort?:string, consensusReasoningEffort?:string, reviewMode?:"signoff"|"advisory", structuredReview?:boolean, framePass?:boolean}} CodexPin */
+/** @param {CodexPin} pin */
+function reviewSchemaPath(pin) {
+  const { name, schema } = reviewResponseFormat(pin).json_schema;
+  let schemaPath = schemaPaths.get(name);
   if (!schemaPath) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "deliberation-review-"));
     process.once("exit", () => {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
     });
     const file = path.join(dir, "schema.json");
-    fs.writeFileSync(file, JSON.stringify(mode === "signoff" ? SIGNOFF_REVIEW_SCHEMA : REVIEW_SCHEMA), { mode: 0o600 });
-    schemaPaths.set(mode, file);
+    fs.writeFileSync(file, JSON.stringify(schema), { mode: 0o600 });
+    schemaPaths.set(name, file);
     schemaPath = file;
   }
   return schemaPath;
@@ -158,7 +160,7 @@ function reviewSchemaPath(mode = "advisory") {
  * re-checked here against a closed shape, so a malformed value is dropped (codex keeps its
  * own default) rather than reaching argv or codex's TOML parser.
  * @param {("advisory"|"implement")} [mode]
- * @param {{model?: string, reasoningEffort?: string, reviewMode?:"signoff"|"advisory", structuredReview?: boolean}} [pin]
+ * @param {CodexPin} [pin]
  * @returns {string[]}
  */
 function codexExecArgs(mode, pin = {}) {
@@ -166,7 +168,7 @@ function codexExecArgs(mode, pin = {}) {
   const args = ["exec", "--sandbox", implement ? "workspace-write" : "read-only", "--skip-git-repo-check"];
   // A review has nothing to resume: keep each voice's run out of `codex resume`.
   if (!implement) args.push("--ephemeral");
-  if (!implement && pin.structuredReview === true) args.push("--output-schema", reviewSchemaPath(pin.reviewMode));
+  if (!implement && pin.structuredReview === true) args.push("--output-schema", reviewSchemaPath(pin));
   // `codex exec` rejects every approval request and warns on each run; the sandbox still applies.
   args.push("-c", 'approval_policy="never"');
   const model = codexModel(pin.model);
@@ -186,7 +188,7 @@ function codexExecArgs(mode, pin = {}) {
  *
  * @param {Object} [o]
  * @param {("advisory"|"implement")} [o.mode]
- * @param {{model?: string, reasoningEffort?: string, reviewMode?:"signoff"|"advisory", structuredReview?: boolean}} [o.pin]  providers.codex model/effort
+ * @param {CodexPin} [o.pin]  providers.codex model/effort
  * @param {string[]} [o.args]  codex arguments instead of `exec ...` (the device login uses it)
  * @param {string} [o.platform]
  * @param {Record<string, (string|undefined)>} [o.env]
@@ -295,7 +297,7 @@ function codexHealth(o = {}) {
  * which costs a few `existsSync` probes on Windows and nothing at all anywhere else. The Gemini
  * bridge resolves once at module scope instead because it also gates startup on the result.
  *
- * @param {{prompt:string, cwd?:string, timeoutMs?:number, mode?:("advisory"|"implement"), env?:Record<string,(string|undefined)>, pin?:{model?:string, reasoningEffort?:string,reviewMode?:"signoff"|"advisory",structuredReview?:boolean},signal?:AbortSignal}} args
+ * @param {{prompt:string, cwd?:string, timeoutMs?:number, mode?:("advisory"|"implement"), env?:Record<string,(string|undefined)>, pin?:CodexPin,signal?:AbortSignal}} args
  * @returns {Promise<{code:number, stdout:string, stderr:string, timedOut:boolean, spawnFailed?:boolean}>}
  */
 function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
@@ -563,7 +565,7 @@ function loginMessage(prompt) {
 
 /**
  * @param {Object} [opts]
- * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:{model?:string,reasoningEffort?:string,consensusReasoningEffort?:string,reviewMode?:"signoff"|"advisory",structuredReview?:boolean},signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean}>} [opts.run]
+ * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:CodexPin,signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean}>} [opts.run]
  * @param {() => string} [opts.execHelp]  help text for an injected runner
  * @param {string} [opts.model]  providers.codex.model; absent -> codex's own (~/.codex/config.toml)
  * @param {string} [opts.reasoningEffort]  providers.codex.reasoningEffort (none|minimal|low|medium|high|xhigh|max|ultra)
@@ -723,9 +725,9 @@ function makeCodexProvider(opts = {}) {
     const effort = resolveEffort(req);
     const model = labelOf(req);
     const effectivePin = { model: modelOf(req), reasoningEffort: effort,
-      ...(isStructuredReview(req) && structured() ? { structuredReview: true, reviewMode: req.reviewMode } : {}) };
+      ...(isStructuredReview(req) && structured() ? { structuredReview: true, reviewMode: req.reviewMode, ...(req.framePass ? { framePass: true } : {}) } : {}) };
     const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
-    if (code === 0) {
+    if (code === 0 && !(req.framePass && (timedOut || spawnFailed))) {
       const usage = codexUsage(stderr);
       return { result: { provider: "codex", model, ...(req.reviewMode === "signoff" ? { identity: effectivePin.model ?? null } : {}), text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
     }
@@ -788,7 +790,7 @@ function makeCodexProvider(opts = {}) {
         return /** @type {any} */ ((await runOnce(afterWait(req, started), started)).result);
       }
       const first = await runOnce(req, started);
-      if (!(deviceLogin && first.refreshLine)) return /** @type {any} */ (first.result);
+      if (req.framePass || !(deviceLogin && first.refreshLine)) return /** @type {any} */ (first.result);
       // A spent login (a copied auth.json that another machine refreshed first): replace it, retry once.
       const blocked = await signIn(req, started, first.refreshLine);
       if (blocked) return /** @type {any} */ (blocked);

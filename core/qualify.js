@@ -2,7 +2,7 @@
 
 const { digest } = require("./attest.js");
 const { scopePayload, acceptancePayload } = require("./signing.js");
-const { CHECKLIST } = require("./review-schema.js");
+const { CHECKLIST, validFrame } = require("./review-schema.js");
 const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 
 /** @typedef {import("./consensus-loop.js").ReportState} State */
@@ -106,8 +106,12 @@ function qualify(state) {
   if (state.resumedFromDisk) missing.push("resumed-from-disk");
   if (!state.scopeSignature || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
     || state.scopeSignature.digest !== digest(scopePayload(state))) missing.push("scope-signature");
-  const identities = new Set(currentVoices(state).filter(v => !v.openObjection && v.identity).map(v => v.identity));
+  const voters = currentVoices(state).filter(v => !v.openObjection && v.identity);
+  const identities = new Set(voters.map(v => v.identity));
   if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
+  const approvals = voters.filter(v => state.round === undefined || v.lastApproval?.round === state.round);
+  if (!state.independentFrames?.some(pass => !("error" in pass) && pass.round === 1 && validFrame(pass.frame)
+    && approvals.some(v => voiceKey(v) === voiceKey(pass)))) missing.push("independent-frame");
   if (!freshApproved(state)) missing.push("fresh-pass");
   if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
   if (!inlineDelivered(state)) missing.push("inline-delivery");
