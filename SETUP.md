@@ -742,10 +742,10 @@ still running when the budget ends is cut and reported as a timeout. The `consen
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
 reviewers take, not the time Claude spends between rounds. `consensus.strictFromRound`
 (integer, default `3`) is the stop rule of `/consensus`: from that round on, in a reviewer's
-second and later verdicts of the run, only correctness and security blockers block, and any
-other blocker is recorded as a note; a request for changes left with no blocker counts as an
-approval. A reviewer's first verdict, a closing condition, a blocker that names an earlier
-blocker id, and an untagged or qualified point read from free text keep blocking. `0` turns
+second and later structured (JSON) replies of the run, only correctness and security blockers
+block, and any other blocker is recorded as a note; a request for changes left with no blocker
+counts as an approval. A reviewer's first verdict, a closing condition, a blocker that names
+an earlier blocker id, and every blocker of a free-text reply keep blocking. `0` turns
 it off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
 Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.5

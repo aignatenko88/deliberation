@@ -508,12 +508,12 @@ function prepareDecisionRound(state) {
       ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its description with its id, for example R1-2: still open because ..."
       : "",
     newBlockers,
-    strict,
     plan,
     ask,
   ].filter(Boolean);
   const peerPrompt = [...peer, format].join("\n\n");
-  const structuredPrompt = [...peer, state.closing ? JSON_CLOSING : JSON_REVIEW].join("\n\n");
+  // Only a structured reply is filtered, so only the structured prompt states the rule.
+  const structuredPrompt = [...peer, strict, state.closing ? JSON_CLOSING : JSON_REVIEW].filter(Boolean).join("\n\n");
   const blindPrompt = [
     header,
     rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
@@ -635,15 +635,14 @@ function addDecisionOpinions(state, owned) {
     const kept = [];
     /** @type {string[]} */
     const moved = [];
-    // A voice giving its first verdict in this run still collects every blocker.
-    const strictHere = strict && (state.answered || []).includes(r.source);
+    // A voice giving its first verdict in this run still collects every blocker. Free text loses what stood
+    // before a category tag (an id, a CONDITION marker, a qualified approval), so only a structured reply is filtered.
+    const strictHere = strict && r.structured === true && (state.answered || []).includes(r.source);
     for (const ci of r.criticalIssues) {
       const raw = typeof ci.description === "string" ? ci.description : "";
       const condition = !!state.closing && CONDITION_RE.test(raw);
-      // The parser files a qualified approval or an untagged point as ambiguity; only a structured reply's category is the reviewer's own.
-      const ownCategory = ci.category !== "ambiguity" || r.structured === true;
       // A condition, or a blocker that names an earlier one (in this run or a carried one), keeps blocking whatever its category.
-      if (strictHere && ownCategory && !condition && !ANY_ID_RE.test(raw) && !STRICT_CATEGORIES.includes(ci.category)) {
+      if (strictHere && !condition && !ANY_ID_RE.test(raw) && !STRICT_CATEGORIES.includes(ci.category)) {
         const text = `[${ci.category}] ${raw.trim()} (a blocker in another category; from round ${state.strictFrom} only correctness and security block)`;
         demoted.push({ round: state.round, source: r.source, category: ci.category, text: raw.trim() });
         notes.push({ round: state.round, source: r.source, text });

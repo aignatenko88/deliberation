@@ -242,17 +242,18 @@ mismatch counts as a response and blocks agreement.
   With no time samples for a voice or no rounds left, `leftMs` is `null`.
 - **Stop rule.** From round `consensus.strictFromRound` on (default 3; `0` turns it off,
   `1` is refused so round 1 always collects), only `correctness` and `security` blockers
-  block in a `consensus-step` run. The peer prompt says so. Unlike the late-blocker
+  block in a structured reply of a `consensus-step` run. Unlike the late-blocker
   sentence this is a filter: `addOpinions` records a blocker in any other category as a
   note marked with its category, gives it no ledger id, and counts it in `demoted`. A
   `REQUEST_CHANGES` whose every blocker was moved counts as `APPROVE` and carries
   `demotedFrom`; a `REJECT` stays a rejection. A closing-round `CONDITION:` line and a
   blocker that names any blocker id anywhere in its text (`R1-2: still open ...`, an id from
   this run or a carried one) keep blocking whatever their category, and so does every blocker
-  of a voice giving its first verdict in the run. An `ambiguity` blocker from a free-text
-  reply keeps blocking too, since the parser files untagged and qualified points under it;
-  only a structured reply's `ambiguity` is moved. The prompt sentence is sent only once a
-  voice has answered, and names these exceptions. A
+  of a voice giving its first verdict in the run. Only a structured reply (`structured:
+  true`) is filtered: the free-text parser drops what stands before a category tag (an id, a
+  `CONDITION:` marker) and files untagged and qualified points as `ambiguity`, so a free-text
+  reply keeps every blocker. The sentence goes only into the structured prompt, once a voice
+  has answered, and names these exceptions. A
   moved blocker is added to that opinion's `notes`, and `dispatch_peers` shows
   `demotedFrom` on an opinion whose verdict was turned into an approval.
   `evidence.strict` (`{ fromRound, demoted }`) says how many blockers were moved, and the

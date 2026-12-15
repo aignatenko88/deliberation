@@ -80,7 +80,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
 </ul>
 ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it controls'], [
   [c('maxRounds'), d('consensus.maxRounds'), `Rounds before the run ends as ${c('unresolved')}. 1 to 50.`],
-  [c('strictFromRound'), d('consensus.strictFromRound'), `Stop rule of ${c('/consensus')}: from this round, in a reviewer's second and later verdicts, only correctness and security blockers block and the rest become notes. ${c('0')} turns it off.`],
+  [c('strictFromRound'), d('consensus.strictFromRound'), `Stop rule of ${c('/consensus')}: from this round, in a reviewer's second and later structured replies, a blocker outside correctness and security becomes a note unless it is a closing condition or names an earlier blocker id. Free-text replies keep every blocker. ${c('0')} turns it off.`],
   [c('quorumFloor'), d('consensus.quorumFloor'), `Reviewers that must answer for a round to count. Below it the run ends unresolved with ${c('stopReason')} ${c('quorum-lost')}.`],
   [c('blindVote'), d('consensus.blindVote'), `Adds a blind pre-vote by the arbiter in the server-side ${c('consensus')} tool, at the cost of one extra call. The host-driven loop always starts with a blind verdict.`],
   [c('arbiter'), d('consensus.arbiter'), `Who rules on the issues: the host agent, a provider, ${c('openrouter:&lt;alias&gt;')}, or a model record by id.`],
