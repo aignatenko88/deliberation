@@ -36,13 +36,20 @@ config:
   keeps them in memory only and sends them nowhere; AWS receives the signature and, for
   temporary credentials, the session token.
 
-In sign-off mode, every reviewer receives the user’s original request in each round.
-The final report includes it and the reviewers’ last challenge answers.
+In sign-off mode, every reviewer receives the user’s original request and all
+reviewed file contents inline in each round, including the generated Git diff.
+Deliberation skips the orientation bundle. Codex and `agy` run in temporary
+directories that can also contain other tracked files from HEAD or the selected
+diff head. Deliberation strips [instruction files and symlinks](TECHNICAL.md#files-under-review-consensus-step)
+before writing the selected snapshots and removes the directory after the call.
+Outside Git the directory contains only the selected snapshots.
+The final report includes the original request and the reviewers’ last challenge answers.
 A fresh reviewer can be outside the selected panel and receive the request,
 frame, final plan and reviewed material. Set `consensus.freshVoice` to choose it.
 
-Orientation bundle: by default, Deliberation adds repo files from the current directory to
-requests for file-blind providers including Claude, Grok, OpenRouter and Bedrock: one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
+Outside sign-off, Deliberation adds an orientation bundle by default to requests
+for file-blind providers including Claude, Grok, OpenRouter and Bedrock. It includes
+one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
 `pyproject.toml`, `Cargo.toml`, `go.mod`, `tsconfig.json` and `main.tf`, and `README.md`.
 The default limits are 6 files and 16000 bytes. Set `orientation.enabled` to `false` to
 stop this.
@@ -111,7 +118,7 @@ What each one holds:
   rulings, reasons and run metadata even with sessions off. The local key authenticates
   these plaintext records. Anyone with the key can forge them. Deleting a record
   invalidates its token. Deleting the key invalidates all prior tokens.
-- **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts and per-voice approval metadata, each provider's verdict,
+- **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,

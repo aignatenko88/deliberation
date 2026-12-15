@@ -10,6 +10,7 @@ const { providerEnabled, disabledMessage } = require("../../core/provider.js");
 const { askAll, askOne, consensus, runToConvergence, peerOpinion, journalVerdict } = require("../../core/orchestrate.js");
 const { orientationFilesFor } = require("../../core/orientation.js");
 const reviewMaterial = require("../../core/review-material.js");
+const { dataBlock, deliveryOf } = require("../../core/review-data.js");
 const signoff = require("../../core/signoff.js");
 const lineage = require("../../core/lineage.js");
 const signing = require("../../core/signing.js");
@@ -909,6 +910,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       record.signedOff = parts.signedOff;
       record.missing = parts.missing;
       record.voiceStates = parts.voiceStates;
+      record.deliveries = parts.deliveries;
       record.status = parts.status;
     }
     try {
@@ -956,7 +958,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     };
     const parts = {
       provenance:state.provenance,
-      snapshots: state.snapshots,
+      snapshots: state.snapshots, deliveries: state.deliveries,
       personaHash: state.personaHash, frameConfirmation: state.frameConfirmation, status: state.status,
       opinions: Array.isArray(state.results) ? state.results : [],
       blindVerdict: state.blindVerdict || null,
@@ -1258,13 +1260,18 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    * @param {{root:string, paths:string[]}|null} [review]  the loop's files under review: the host's
    *   blind verdict must be written from them too, not from the plan text alone
    */
-  function enterBlind(state, review) {
+  function enterBlind(state, review, /** @type {import("../../core/review-files.js").ReviewBlock[]} */ blindFiles = []) {
+    if (state.mode === "signoff") {
+      const dataToken = loop.roundBoundary(state, blindFiles);
+      const { blindPrompt } = loop.prepareRound({ ...state, dataToken });
+      const blocks = blindFiles.map(f => dataBlock(dataToken, f.path, f.text).block);
+      return { state: { ...state, dataToken }, blindPrompt: [blindPrompt, ...blocks].join("\n\n") };
+    }
     const { peerPrompt, structuredPrompt, blindPrompt } = loop.prepareRound(state);
-    const virtual = state.virtualDiff !== undefined ? "Virtual file review.diff\n" + state.virtualDiff + "\n\n" : "";
     const files = review && review.paths.length
       ? `Files under review (root: ${review.root}):\n${review.paths.map((p) => `- ${p}`).join("\n")}\nOpen and read each of these files before you write your blind verdict.\n\n`
       : "";
-    return { state: { ...state, peerPrompt, structuredPrompt }, blindPrompt: files + virtual + blindPrompt };
+    return { state: { ...state, peerPrompt, structuredPrompt }, blindPrompt: files + blindPrompt };
   }
 
   /**
@@ -1562,7 +1569,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           if (parsed.paths.length) {
             if (typeof args.cwd !== "string" || !args.cwd) return { error: "cwd-required", note: "init needs cwd (the review root) when files are given" };
             const ok = reviewFiles.initReviewFiles(args.cwd, parsed.paths);
-            if ("error" in ok) return ok;
+            if ("error" in ok) return mode === "signoff" ? reviewMaterial.inputError(ok) : ok;
             review = /** @type {{root:string, paths:string[]}} */ (ok);
           }
         }
@@ -1601,20 +1608,24 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           : loop.DEFAULT_QUORUM_FLOOR;
         const quorumFloor = Math.max(1, Math.min(allCandidates.length, configuredQuorum));
         state = { ...state, quorumFloor };
+        let blindFiles;
         if (mode === "signoff" && review) {
           const snap = reviewMaterial.snapshot(review.root, review.paths, args.diff);
           if ("error" in snap) return snap;
+          blindFiles = snap.files;
           const initialPeerNames = allCandidates.map(p => p.name);
           const fresh = signoff.selectFresh(initialPeerNames, eligible.filter(p => p.structuredReplies).map(p => p.name), cc.freshVoice);
-          state = signoff.limitLedger({ ...state, ...fresh, freshProvider: eligible.find(p => p.name === fresh.freshVoice),
+          const inlineVoices = fresh.freshVoice ? [...initialPeerNames, fresh.freshVoice] : initialPeerNames;
+          if (!reviewMaterial.fitsInline(snap.files, inlineVoices)) return reviewMaterial.tooLarge;
+          state = signoff.limitLedger({ ...state, ...fresh, inlineVoices, freshProvider: eligible.find(p => p.name === fresh.freshVoice),
             qualifyQuorum: Number.isInteger(cc.qualifyQuorum) ? Math.max(1, cc.qualifyQuorum) : 1,
             ...(carried ? { carriedLedger: carried.entries, idBase: String(carried.lastRound),
               followUpOnChangedMaterial: carried.materialHash !== signoff.binding(snap).materialHash } : {}),
-            diff: args.diff, material: snap.material, virtualDiff: args.diff ? snap.files.at(-1)?.text : undefined,
+            diff: args.diff, material: snap.material,
             excludedAtInit: voices ? [] : excludedAtInit,
             snapshots: [{ action, round: 1, ...snap.material }], initialPeerNames });
         }
-        const entered = state.stopReason ? { state, blindPrompt: "" } : enterBlind(state, review);
+        const entered = state.stopReason ? { state, blindPrompt: "" } : enterBlind(state, review, blindFiles);
         const sid = sessions.newSessionId();
         // Stash the ORIGINAL prompt so a terminal record's `question` is the original
         // plan, not the final revision (currentPlan is overwritten each round). Rides
@@ -1738,9 +1749,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         loopStore.put(sid, { ...cur, dispatching: true });
         let settled = false;
         try {
-        // peerPrompt was stashed on entry to await_blind; fall back to the plan
-        // text (NOT prepareRound, which is guarded to await_blind and would throw).
-        let peerPrompt = discovery ? loop.prepareFresh(cur) : cur.peerPrompt || cur.currentPlan || "";
+        let peerPrompt = cur.peerPrompt || cur.currentPlan || "";
         // Review files: one snapshot per dispatch, BEFORE the fan-out. Any failure sends nothing.
         let dispatch = cur;
         const hasReview = !!cur.diff || (Array.isArray(cur.reviewFiles) && cur.reviewFiles.length > 0);
@@ -1763,12 +1772,15 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             }
             if (!discovery && cur.round === 1 && cur.carriedLedger && !cur.followUpOnChangedMaterial && signoff.binding(cur).materialHash !== signoff.binding(snap).materialHash) {
               dispatch = { ...cur, followUpOnChangedMaterial: true };
-              peerPrompt = loop.prepareRound({ ...dispatch, status: "await_blind" }).peerPrompt;
             }
-            if (!discovery && cur.dispatchMaterial) peerPrompt = reviewMaterial.materialDiff(cur.dispatchMaterial, snap.material) + "\n\n" + peerPrompt;
-            dispatch = { ...dispatch, material: snap.material,
+            if (!reviewMaterial.fitsInline(blindFiles, cur.inlineVoices)) return reviewMaterial.tooLarge;
+            const delta = !discovery && cur.dispatchMaterial ? reviewMaterial.materialDiff(cur.dispatchMaterial, snap.material) : "";
+            const dataToken = loop.roundBoundary(dispatch, blindFiles, delta, cur.dataToken);
+            dispatch = { ...dispatch, dataToken, material: snap.material,
               materialSince: signoff.binding(cur).materialHash === signoff.binding(snap).materialHash ? cur.materialSince : cur.round,
               snapshots: [...cur.snapshots, { action, round: cur.round, ...snap.material }] };
+            peerPrompt = discovery ? loop.prepareFresh(dispatch) : loop.prepareRound({ ...dispatch, status: "await_blind" }).peerPrompt;
+            if (delta) peerPrompt += "\n\n" + dataBlock(dataToken, "material-diff", delta).block;
           } else {
             const snap = reviewFiles.snapshotReviewFiles(cur.reviewRoot, cur.reviewFiles);
             if ("error" in snap) return snap;
@@ -1828,13 +1840,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const dispatchedAt = Date.now();
         const deadlineAt = budgetMs === null ? undefined : dispatchedAt + budgetMs - reviewerMs;
         /** @type {DelegationRequest} */
-        const peerReq = { prompt: peerPrompt, structuredPrompt: full ? peerPrompt : cur.structuredPrompt, ...(full ? { reviewMode: cur.mode } : {}), expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt, ...(!discovery && (full || firstLook.voices.length) ? { voiceNotes } : {}), cwd: hasReview || full ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
+        const peerReq = { prompt: peerPrompt, structuredPrompt: full ? peerPrompt : cur.structuredPrompt, ...(full ? { reviewMode: cur.mode, dataToken: dispatch.dataToken, snapshotHead: dispatch.material.diff?.head ?? dispatch.material.gitHead } : {}), expert: ex,signal:runContext.getStore()?.signal,provenance:cur.provenance,timeoutPolicy:cur.config?.timeoutPolicy,deadlineAt, ...(!discovery && (full || firstLook.voices.length) ? { voiceNotes } : {}), cwd: hasReview || full ? cur.reviewRoot : typeof args.cwd === "string" ? args.cwd : undefined,
           // Peers keep no conversation: review text must not linger in a provider's thread store.
           retain: false, ...(cur.frame ? { fileBlindNote: full ? loop.STRUCTURED_FILE_BLIND_NOTE : loop.FILE_BLIND_NOTE } : {}) };
         const lg = currentLogger();
         try { lg.logEvent({ event: "dispatch_start", at: Date.now(), tool: "consensus", round: cur.round, voices: selected.length }); } catch { /* never break */ }
         jemit("state", { state: "peers", round: cur.round, status: cur.status });
-        const peerResults = await askAll(selected, withPersona(peerReq, ex), { logger: lg, tool: "consensus", orientationFiles: discovery ? undefined : orient(peerReq), startedAt: toolStartedAt, blindFiles, trace: { journal:cur.journaled?journal:NULL_JOURNAL, runId: sid, role: "peer", round: cur.round,provenance:cur.provenance } });
+        const peerResults = await askAll(selected, withPersona(peerReq, ex), { logger: lg, tool: "consensus", orientationFiles: full ? undefined : orient(peerReq), startedAt: toolStartedAt, blindFiles, trace: { journal:cur.journaled?journal:NULL_JOURNAL, runId: sid, role: "peer", round: cur.round,provenance:cur.provenance } });
         // A timer can fire a millisecond or two before its deadline: a fan-out cut by the deadline
         // has spent the rest of the budget, so the next dispatch does not start on a remainder of 1 ms.
         const endedAt = Date.now();
@@ -1842,11 +1854,16 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const fanMs = (cut ? Math.max(endedAt, /** @type {number} */ (deadlineAt)) : endedAt) - dispatchedAt;
         const spent = runCost.addRound(cur.spent, fanMs, peerResults.map((/** @type {any} */ r) => ({ source: r.provider, model: r.model, ms: r.ms, isError: r.isError, cached: r.cached, usage: r.usage, costUsd: r.costUsd, retried: r.retried })));
         runCost.addSamples(callSamples, /** @type {any[]} */ (peerResults), new Map(selected.map((/** @type {Provider} */ p) => [p.name, voiceConfig(p)])));
-        const seen = sawFilesOf(selected, peerResults, blindFiles);
+        const delivery = full ? peerResults.map(r => deliveryOf(r, dispatch.material)) : undefined;
+        const seen = delivery ?? sawFilesOf(selected, peerResults, blindFiles);
         // A workspace changed during the fan-out may have changed the files under every reader.
         const dirty = peerResults.some((/** @type {any} */ r) => r.workspaceMutated);
         const results = peerResults.map((r, i) => {
           const opinion = peerOpinion(r, selected[i], cur.mode);
+          if (delivery) {
+            opinion.fileDelivery = delivery[i].fileDelivery;
+            opinion.walkerRoot = r.walkerRoot;
+          }
           if (r.isError) return opinion;
           return { ...opinion, text: r.text, sawMaterial: hasReview ? !dirty && seen[i].sawFiles : !r.workspaceMutated };
         });
@@ -1891,7 +1908,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             voiceStates: next.voiceStates, ...signoff.binding(next), unacknowledged: signoff.unacknowledged(next) } : {}),
           // next.results carries the ledger id of every blocker. An APPROVE with a blocker counts as REQUEST_CHANGES.
           opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, structured: r.structured === true, ...(r.invalidReply ? { invalidReply: true } : {}), isError: r.isError, ...((full ? r.firstLook : firstLook.first.includes(r.source)) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.message ? { message: r.message } : {}), verdict: r.verdict, ...(r.demotedFrom ? { demotedFrom: r.demotedFrom } : {}), ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, servedModel: r.servedModel, reasoningEffort: r.reasoningEffort, ms: r.ms,
-            ...(full ? { identity: r.identity, assumptions: r.assumptions, challenge: r.challenge, coverage: r.coverage, frame: r.frame, settled: r.settled, missingSettlements: r.missingSettlements } : {}),
+            ...(full ? { identity: r.identity, walkerRoot: r.walkerRoot, fileDelivery: r.fileDelivery, assumptions: r.assumptions, challenge: r.challenge, coverage: r.coverage, frame: r.frame, settled: r.settled, missingSettlements: r.missingSettlements } : {}),
             sawFiles: seen[i].sawFiles, ...(seen[i].fileNotes.length ? { fileNotes: seen[i].fileNotes } : {}),
             ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true, warning: "this voice changed the workspace during a read-only run; treat its review as tainted (check git status)" } : {}) })),
           // Non-errored voices that did not see the files under review (all blind voices when there are none).
@@ -1960,16 +1977,19 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             if (real !== review.root) return { error: "cwd-mismatch", note: "submit_revision cwd must be the review root the loop already has; omit it to use that root" };
           }
           const ok = reviewFiles.initReviewFiles(review ? review.root : args.cwd, parsed.paths);
-          if ("error" in ok) return ok;
+          if ("error" in ok) return full ? reviewMaterial.inputError(ok) : ok;
           review = /** @type {{root:string, paths:string[]}} */ (ok);
         }
         let revision = cur;
         let materialChanged = false;
+        let blindFiles;
         if (full && review && cur.status === "await_revision") {
           const snap = reviewMaterial.snapshot(review.root, review.paths, cur.diff);
           if ("error" in snap) return snap;
+          if (!reviewMaterial.fitsInline(snap.files, cur.inlineVoices)) return reviewMaterial.tooLarge;
+          blindFiles = snap.files;
           materialChanged = reviewMaterial.changes(cur.dispatchMaterial, snap.material).length > 0;
-          revision = { ...cur, material: snap.material, virtualDiff: cur.diff ? snap.files.at(-1)?.text : undefined,
+          revision = { ...cur, material: snap.material,
             reviewFiles: review.paths, reviewRoot: review.root };
         }
         const advanced = loop.submitRevision(revision, typeof args.revisedPlan === "string" ? args.revisedPlan : cur.currentPlan, args.diffSummary, { materialChanged, needsAnswered: args.needsAnswered, closing: args.closing === true, answers: Array.isArray(args.answers) ? args.answers : undefined });
@@ -1984,7 +2004,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           if (taken && cur.journaled) endStepRun(sid, advanced, { status: "unresolved", finalReport });
           return { ...terminalFields(advanced, report), ...(full ? { carry: report.carry } : {}), sessionId: id || undefined, loopSessionId: sid, persisted, ...(errorCode ? { persistError: errorCode } : {}), status: "unresolved", converged: false, confidence, finalReport };
         }
-        const entered = enterBlind(advanced, review);
+        const entered = enterBlind(advanced, review, blindFiles);
         // Re-stash originalPrompt EXPLICITLY across the revision loop-back (defensive,
         // mirrors the peerPrompt pin in record_blind) so a future pure-machine refactor
         // can't silently drop it and persist a revised plan as `question`.

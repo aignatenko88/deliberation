@@ -62,6 +62,23 @@ function dissentCleared(state) {
     && !unacknowledged(state).length;
 }
 
+/** @param {State} state */
+function inlineDelivered(state) {
+  const files = state.material?.files;
+  const voters = currentVoices(state).filter(v => !v.openObjection);
+  if (!files || !voters.length || (state.round !== undefined && voters.some(v => v.lastApproval?.round !== state.round))) return false;
+  const approvals = voters.map(v => ({ key: voiceKey(v), round: v.lastApproval?.round }));
+  if (state.freshJoined && !voters.some(v => v.source === state.freshVoice)) return false;
+  if ((state.freshVoice || state.freshPass) && !state.freshJoined) {
+    if (!state.freshPass || !freshApproved(state)) return false;
+    approvals.push({ key: voiceKey(state.freshPass), round: state.freshPass.round });
+  }
+  return approvals.every(({ key, round }) => {
+    const row = state.deliveries?.find(d => d.round === round && voiceKey(d) === key);
+    return row && files.every(f => f.sha256 && row.files.some(d => d.path === f.path && d.delivered === true && d.sha256 === f.sha256));
+  });
+}
+
 /** Single qualification decision for terminal replies, reports and saved sessions.
  * @param {State} state
  * @returns {{signedOff:boolean, missing:string[]}}
@@ -93,7 +110,8 @@ function qualify(state) {
   if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
   if (!freshApproved(state)) missing.push("fresh-pass");
   if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
-  missing.push("inline-delivery", "checks-evidence");
+  if (!inlineDelivered(state)) missing.push("inline-delivery");
+  missing.push("checks-evidence");
   if (state.unverified?.length && (!state.loopSessionId || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
     missing.push("unverified-claims");
   }

@@ -3,6 +3,7 @@
 
 /**
  * @typedef {Object} FileRef
+ * @property {string} [dataToken]
  * @property {string} [path]
  * @property {string} [dir]
  * @property {string} [file_id]
@@ -18,6 +19,7 @@
  * One delivered (or not) unit of attached files, reported by the HTTP bridges. A caller
  * `{dir}` gives one row per expanded child, plus one row when it matched nothing.
  * @typedef {Object} FileDelivery
+ * @property {string} [sha256]
  * @property {string} id
  * @property {string} path
  * @property {("review"|"orientation"|"caller")} channel
@@ -27,6 +29,8 @@
 
 /**
  * @typedef {Object} DelegationRequest
+ * @property {string} [dataToken]
+ * @property {string|null} [snapshotHead]
  * @property {AbortSignal} [signal]
  * @property {string} [timeoutPolicy]
  * @property {string} [tool]
@@ -128,7 +132,7 @@
  *   changed the consulted workspace before it failed.
  */
 
-/** @typedef {DelegationSuccess | DelegationError} DelegationResult */
+/** @typedef {(DelegationSuccess | DelegationError) & {walkerRoot?:"snapshot"}} DelegationResult */
 
 /**
  * @typedef {Object} ProviderCapabilities

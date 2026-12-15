@@ -95,6 +95,10 @@ saved sessions. The driver computes each voice’s pending ids after
 snapshotting the dispatch, so a file edit after revision also invalidates old votes. The MCP driver calls
 `core/review-material.js` to hash and store reviewed files and resolve Git refs.
 `core/review-diff.js` produces bounded unified diffs for both files and plans.
+For sign-off, `core/review-data.js` fences review content and checks delivery
+hashes from the inline bridges and walker prompts. `core/orchestrate.js` uses
+`core/walker-snapshot.js` to prepare and remove each walker's temporary tree
+and check the original worktree for changes.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
 `core/signing.js` builds the scope, claim acceptance and receipt payloads.

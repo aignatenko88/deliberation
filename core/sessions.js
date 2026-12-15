@@ -84,6 +84,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
 
 /**
  * @typedef {Object} SessionRecord
+ * @property {import("./signoff.js").Delivery[]} [deliveries]
  * @property {string} id
  * @property {(string|null)} parentId
  * @property {any} [provenance]
@@ -332,6 +333,10 @@ function sanitizeRecord(record) {
     } else {
       delete out.reviewFiles;
     }
+  }
+  if (record.deliveries) {
+    out.deliveries = record.deliveries.map(d => ({ source: d.source, identity: d.identity && capText(scrubSecrets(d.identity)),
+      round: d.round, walkerRoot: d.walkerRoot, files: d.files.map(f => ({ path: scrubSecrets(f.path), sha256: f.sha256, delivered: f.delivered })) }));
   }
   if (Array.isArray(record.snapshots)) {
     out.snapshots = record.snapshots.map(({ action, round, gitHead, files, diff }) => ({

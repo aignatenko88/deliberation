@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const glob = require("../grok/glob.js");
 const { readHead, isValidHeadBytes } = require("../../core/head-read.js");
+const { dataBlock } = require("../../core/review-data.js");
 const { REVIEW_BLOCK } = require("../../core/review-files.js");
 
 const DEFAULT_PER_FILE_CAP = Number(process.env.OPENROUTER_INLINE_MAX_BYTES) > 0
@@ -60,8 +61,8 @@ function inlineFiles(files, opts = {}) {
   const fileDelivery = [];
   let total = 0;
 
-  function row(entry, p, delivered, reason) {
-    fileDelivery.push({ id: entry.id || p, path: p, channel: entry.channel || "caller", delivered, ...(reason ? { reason } : {}) });
+  function row(entry, p, delivered, reason, sha256) {
+    fileDelivery.push({ id: entry.id || p, path: p, channel: entry.channel || "caller", delivered, ...(sha256 ? { sha256 } : {}), ...(reason ? { reason } : {}) });
   }
 
   // `preread`: a review block the server already checked (UTF-8, no NUL); the byte-ratio sniff
@@ -70,8 +71,10 @@ function inlineFiles(files, opts = {}) {
     if (!preread && !isProbablyText(buf)) { row(entry, p, false, "skipped (binary)"); return; }
     if (total + buf.length > totalCap) { row(entry, p, false, `omitted (aggregate inline budget ${totalCap} bytes exceeded)`); return; }
     total += buf.length;
-    blocks.push(`=== ${label} ===\n${buf.toString("utf8")}`);
-    row(entry, p, true);
+    const text = buf.toString("utf8");
+    const data = preread && entry.dataToken ? dataBlock(entry.dataToken, label, text, true) : undefined;
+    blocks.push(data ? data.block : `=== ${label} ===\n${text}`);
+    row(entry, p, true, undefined, data?.sha256);
   }
 
   function addFile(entry, abs, p, label, headBytes) {

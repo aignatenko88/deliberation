@@ -28,6 +28,7 @@ const CIRCUIT_BREAK_AFTER = 2;
 // into a single-model echo chamber.
 const DEFAULT_QUORUM_FLOOR = 2;
 const signoff = require("./signoff.js");
+const { boundary, dataBlock, DATA_RULE } = require("./review-data.js");
 const { normalizeIdentity, voiceKey, qualify, recordVoices, currentVoices, dissentCleared } = require("./qualify.js");
 const { unifiedDiff } = require("./review-diff.js");
 const { VERDICTS, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA } = require("./review-schema.js");
@@ -126,6 +127,8 @@ const STALL_FROM_ROUND = 3;
  * One voice's review for a round. An error gives a null verdict and blocks
  * signoff agreement. Advisory runs exclude it from the convergence bar.
  * @typedef {Object} ReviewResult
+ * @property {import("./signoff.js").Delivery["files"]} [fileDelivery]
+ * @property {"snapshot"} [walkerRoot]
  * @property {string|null} [identity]
  * @property {boolean} [firstLook]
  * @property {import("./review-schema.js").Assumption[]} [assumptions]
@@ -208,6 +211,8 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [followUpOnChangedMaterial]
  * @property {"signoff"|"advisory"} [mode]
  * @property {string} [userRequest]
+ * @property {string} [dataToken]
+ * @property {import("./signoff.js").Delivery[]} [deliveries]
  * @property {string} [requestDelimiter]
  * @property {import("./qualify.js").VoiceState[]} [voiceStates]
  * @property {import("./review-material.js").Material} [dispatchMaterial]
@@ -549,11 +554,20 @@ function frameText(frame, full) {
   ].filter(Boolean).join("\n\n");
 }
 
+/** @param {LoopState} state @param {{path:string,text:string}[]} files @param {string} [delta] @param {string} [candidate] */
+function roundBoundary(state, files, delta = "", candidate = undefined) {
+  return boundary([state.currentPlan, signoff.requestBlock(state), JSON.stringify(state.frame),
+    signoff.fullLedger(state), signoff.concerns(state), delta, ...state.history.flatMap(r => [r.plan, signoff.revisionSummary(r)]),
+    ...files.flatMap(f => [f.path, f.text])], candidate);
+}
+
 /** @param {LoopState} state */
 function prepareFresh(state) {
   assertStatus(state, "await_fresh", "prepareFresh");
-  return [signoff.requestBlock(state), frameText(/** @type {Frame} */ (state.frame), true),
-    "## Plan under review\n" + state.currentPlan,
+  const token = state.dataToken || roundBoundary(state, []);
+  return [DATA_RULE, dataBlock(token, "user-request", signoff.requestBlock(state)).block,
+    dataBlock(token, "frame", frameText(/** @type {Frame} */ (state.frame), true)).block,
+    "## Plan under review\n" + dataBlock(token, "plan", state.currentPlan).block,
     "Review the decision and frame independently. List every blocker you can find. Return settled as [].",
     jsonFormat(true, false), signoff.CHECKLIST_PROMPT].join("\n\n");
 }
@@ -568,30 +582,33 @@ function prepareDecisionRound(state) {
   const frame = /** @type {Frame} */ (state.frame);
   const ledger = state.ledger || [];
   const full = state.mode === "signoff";
+  const token = full ? state.dataToken || roundBoundary(state, []) : "";
+  const wrap = (/** @type {string} */ name, /** @type {string} */ text) => full && text ? dataBlock(token, name, text).block : text;
   const rounds = (state.history || []).map((r) => {
     const v = (r.hostVerdict && r.hostVerdict.verdict) || r.verdict || null;
     const summary = full ? signoff.revisionSummary(r) : r.diffSummary || "revised";
     return `Round ${r.round}${v ? ` (${v})` : ""}: ${summary}`;
   });
   const header = `Round ${state.round} of ${state.maxRounds}.${state.closing ? " This is the closing round: the last one. No revision follows it." : ""}`;
-  const frameBlock = frameText(frame, full);
-  const ledgerBlock = ledger.length ? `## Blockers so far\n${full ? ledger.map(signoff.ledgerLine).join("\n") : renderLedger(ledger)}` : "";
+  const frameBlock = wrap("frame", frameText(frame, full));
+  const ledgerBlock = ledger.length ? `## Blockers so far\n${full ? wrap("findings", ledger.map(signoff.ledgerLine).join("\n")) : renderLedger(ledger)}` : "";
   const carry = full ? state.carriedLedger?.map(signoff.ledgerLine).join("\n") : state.carry;
   const followUp = full ? !!state.carriedLedger && !state.followUpOnChangedMaterial : !!state.carry;
-  const carryBlock = carry ? `## Raised in earlier runs\n${carry}` : "";
+  const carryBlock = carry ? `## Raised in earlier runs\n${wrap("carry", carry)}` : "";
   const reviewed = (state.answered || []).length > 0;
   const newBlockers = full && (reviewed || followUp) ? "For new blockers identify what changed or state the concrete failure."
     : state.round > 1 && reviewed ? lateBlockerRule("the previous round")
     : state.carry ? lateBlockerRule("the earlier run")
     : state.closing && !state.followUpOnChangedMaterial ? "" : DISCOVERY_NOTE;
   const strict = !full && strictApplies(state) && reviewed ? strictRule(/** @type {number} */ (state.strictFrom)) : "";
-  const plan = `## Plan under review\n${state.currentPlan}`;
+  const plan = `## Plan under review\n${wrap("plan", state.currentPlan)}`;
   const format = state.closing ? CLOSING_FORMAT_INSTRUCTION : DECISION_FORMAT_INSTRUCTION;
   const ask = full ? "Review the plan against the stated decision and bar." : "Review the plan against the decision above. Judge whether that decision can be signed off, not whether the plan is complete in every detail.";
   const peer = [
+    full && DATA_RULE,
     header,
-    rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
-    full && signoff.requestBlock(state),
+    rounds.length ? `Earlier rounds:\n${wrap("prior-rounds", rounds.join("\n"))}` : "",
+    full && wrap("user-request", signoff.requestBlock(state)),
     frameBlock,
     "The plan's author wrote this frame. You may block on the frame itself: a bar that hides a real risk, or a decision that is not the one this plan needs.",
     carryBlock,
@@ -600,8 +617,8 @@ function prepareDecisionRound(state) {
     !full && ledger.length
       ? "First check each blocker above that came from you and say whether it is settled. Raise one again only if it is not, and start its description with its id, for example R1-2: still open because ..."
       : "",
-    full ? signoff.concerns(state) : "",
-    full && state.history.length ? "## Engine plan diff (engine-verified)\n" + unifiedDiff(state.history.at(-1)?.plan ?? "", state.currentPlan, "plan") : "",
+    full ? wrap("risks-and-needs", signoff.concerns(state)) : "",
+    full && state.history.length ? "## Engine plan diff (engine-verified)\n" + wrap("plan-diff", unifiedDiff(state.history.at(-1)?.plan ?? "", state.currentPlan, "plan")) : "",
     newBlockers,
     plan,
     ask,
@@ -609,8 +626,9 @@ function prepareDecisionRound(state) {
   const peerPrompt = [...peer, format].join("\n\n");
   const structuredPrompt = [...peer, strict, jsonFormat(full, !!state.closing), full && signoff.CHECKLIST_PROMPT].filter(Boolean).join("\n\n");
   const blindPrompt = [
+    full && DATA_RULE,
     header,
-    rounds.length ? `Earlier rounds:\n${rounds.join("\n")}` : "",
+    rounds.length ? `Earlier rounds:\n${wrap("prior-rounds", rounds.join("\n"))}` : "",
     frameBlock,
     carryBlock,
     ledgerBlock,
@@ -706,6 +724,7 @@ function addOpinions(state, results, files = []) {
   if (state.mode === "signoff") {
     for (const r of owned) r.identity = normalizeIdentity(r.identity);
     signoff.checkEvidence(owned, files);
+    state = signoff.recordDelivery(state, owned);
   }
   if (state.frame) return addDecisionOpinions(state, owned);
   return {
@@ -844,7 +863,7 @@ function addFresh(state, result, files = []) {
   const review = { ...result, source: "fresh:" + state.freshVoice, identity: normalizeIdentity(result.identity),
     criticalIssues: result.criticalIssues.map(issue => ({ ...issue })) };
   signoff.checkEvidence([review], files);
-  return addDecisionOpinions({ ...state, closing: false }, [review]);
+  return addDecisionOpinions({ ...signoff.recordDelivery(state, [review]), closing: false }, [review]);
 }
 
 /** @param {LoopState} state @param {ReviewResult} review @returns {LoopState} */
@@ -855,6 +874,7 @@ function finishFresh(state, review) {
     && !review.riskNotes?.length && !review.residualRisks?.length;
   const freshPass = { ...signoff.binding(state), source: review.source, round: state.round,
     coverage: review.coverage, assumptions: review.assumptions,
+    fileDelivery: review.fileDelivery, walkerRoot: review.walkerRoot, errorKind: review.errorKind,
     identity: review.identity ?? null, verdict: review.verdict,
     blockers: review.criticalIssues, challenge: review.challenge, error, approved: clean };
   const next = { ...state, freshPass,
@@ -953,7 +973,9 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   }
   if (state.mode === "signoff" && converged && state.freshVoice) {
     if (state.freshJoined && state.freshPass) {
-      return signoff.limitLedger({ ...next, status: "converged", freshPass: { ...state.freshPass, ...signoff.binding(next), round: next.round, approved: true } });
+      const joined = state.results?.find(r => r.source === state.freshVoice);
+      return signoff.limitLedger({ ...next, status: "converged", freshPass: { ...state.freshPass, ...signoff.binding(next),
+        fileDelivery: joined?.fileDelivery, walkerRoot: joined?.walkerRoot, round: next.round, approved: true } });
     }
     if (!signoff.freshApproved(state)) return signoff.limitLedger({ ...next, status: "await_fresh" });
   }
@@ -1222,7 +1244,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
@@ -1391,6 +1413,7 @@ module.exports = {
   VERDICTS,
   initConsensusLoop,
   prepareRound,
+  roundBoundary,
   prepareFresh,
   addFresh,
   idRound,

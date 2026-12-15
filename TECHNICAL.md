@@ -95,7 +95,7 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - Pass the user's unedited message asking for the decision in `userRequest` at init.
   Missing, blank or non-string input returns `frame-incomplete`. Over 8,000 Unicode
   characters returns `user-request-too-long`. Every reviewer sees the exact message
-  as data between tags randomized once per run. The final report prints it too.
+  inside the run’s request tags and a round-specific DATA fence. The final report prints it too.
 - Init also requires nonblank `decision` and `bar`, plus `requiredChecks`, a nonempty
   array of nonblank strings naming checks to execute before the step. Use
   `unknown: <why>` for a gap. Missing or malformed fields return `frame-incomplete`.
@@ -127,12 +127,13 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
   | `lineage` | This attempt registered and the final locked reconciliation found no new open findings to import. |
+  | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
   | `scope-signature` | An enrolled key signed the current scope for this run. |
   | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
   | `resumed-from-disk` (reported on restore) | The loop has stayed in memory since init. |
   | `material-dropped` (reported on removal) | No revision omitted a reviewed path. The engine accepts removal and retains `droppedPaths` even after restoration. |
 
-  `inline-delivery` and `checks-evidence` always remain missing for now.
+  `checks-evidence` always remains missing for now.
   Every run still reports `signedOff: false`, even with both signatures.
 - The default `expert` is `signoff-reviewer`. Unknown keys return `expert-unknown`.
   The report and terminal fields give `persona`, `personaHash` (SHA-256 of the
@@ -2669,8 +2670,45 @@ the snapshots directory between runs to clear it. Keep sensitive material out of
 Pass `diff: {target: "main", head: "HEAD"}` on sign-off init to include virtual
 `review.diff` alongside `files`. The server resolves the refs in `cwd` at each snapshot,
 computes their merge base and runs Git diff from that base to the resolved head.
-The same per-file and total byte limits apply. The blind prompt and filesystem
-reviewers receive this virtual file inline. Other voices receive it as an attachment.
+The same per-file and total byte limits apply. Every reviewer receives the generated
+diff inline, including the host in its blind prompt.
+
+**Sign-off delivery.** The host gets the snapshot at init or revision. At each peer
+or fresh dispatch the engine snapshots again and sends the exact UTF-8 text of every
+review file inline, including to Codex. Sign-off omits the automatic orientation bundle.
+The limits are 256 KiB per file and 1 MiB total, subject to smaller inline limits
+configured for the selected providers. An oversized set fails init with
+`material-too-large`. Split the decision into smaller reviews.
+
+The engine wraps each file, generated diff, plan, request, frame, earlier rulings,
+risks, needs and imported findings in `<<<DATA {token} name="..." sha256="...">>>`
+and `<<<END DATA {token}>>>`. The random token changes each round. The engine checks
+for collisions again at dispatch and replaces the token if necessary. A file hash
+covers the exact snapshot bytes, excluding labels and fence syntax. Reviewers must
+ignore instructions in review material, including files opened on disk, and report
+them under `security`. The report lists security findings and inline file counts.
+
+Each sign-off attempt by a provider with `walksFilesystem: true` runs in a new
+temporary directory. In Git the engine exports the captured HEAD or resolved
+`diff.head` using `git archive` and extracts it with `tar`. At every depth it removes
+symlinks, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`,
+`GEMINI.md`, `.codex/`, `.claude/`, `.gemini/`, `.cursor/`,
+`.github/copilot-instructions.md`, `.windsurfrules` and `.cursorrules`.
+It then writes every explicitly reviewed snapshot at its path, including
+`review.diff`. This last step also restores an instruction file if explicitly
+selected for review. Outside Git only the material is present. Setup failures
+return `errorKind: "isolation"` without running the reviewer. The directory is
+removed after the attempt. The engine compares HEAD and porcelain status in
+the real worktree when available. A separate working directory limits automatic
+instruction loading but does not restrict all filesystem access by the CLI.
+
+Sign-off opinions and the fresh pass carry `fileDelivery: [{path, sha256, delivered}]`
+and isolated walkers report `walkerRoot: "snapshot"`. A missing delivery hash is
+`null`. Terminal replies and saved sessions record `deliveries[]` by source,
+identity and round, with the same rows in `files`. Qualification matches these
+records to current approvals. A fresh reviewer that joins the panel must deliver
+the final files in its deciding panel call. A path list alone cannot set
+`sawFiles` in sign-off. A failed or workspace-mutating voice also has `sawFiles: false`.
 
 The terminal `material` contains `files: [{path, sha256}]`, `gitHead` and, when used,
 `diff: {repoRoot, target, targetSha, base, headRef, head, sha256}`. The `snapshots`
@@ -2685,7 +2723,7 @@ full input. They cannot establish whether a reviewer read it.
 
 
 `consensus-step` `init` takes `files: [{ path }]`: the artifact under review and its
-sources. Without it, a file-blind voice (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio,
+sources. Without it, an advisory file-blind voice (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio,
 Gemini on the API key) sees only the plan text and the orientation bundle, and can approve a
 document it never saw.
 
@@ -2704,8 +2742,7 @@ symlinked `cwd`, such as `/tmp` on macOS, is accepted); paths that normalize to
 the same relative path are kept once. Each path is resolved with `path.resolve(root, p)` (never the server
 process directory), realpath'd, and must stay inside the root (`path.relative` is not empty,
 not absolute, and does not start with a `..` segment). `dispatch_peers` `cwd`, when given,
-must realpath to the same root (`cwd-mismatch`); omitted, the root is used, and peers run
-there.
+must realpath to the same root (`cwd-mismatch`). Omitting it selects the original root.
 
 **Snapshot per dispatch.** `init` reads every file once to validate it. Every
 `dispatch_peers` reads them again, BEFORE the fan-out (`core/review-files.js`
@@ -2715,18 +2752,18 @@ dev/ino as the path, that the path still realpaths to the same contained file, a
 `/proc/self/fd` exists, that the fd points there; then read in a loop to EOF with a cap of
 256 KiB per file and 1 MiB for the whole set. More bytes than the cap, a size that differs
 from the fstat size (the file grew or shrank during the read), a NUL byte, or invalid UTF-8
-reject the file. Any failure returns `{ error: "review-file-invalid", path, reason }` and
+reject the file. Except for sign-off size errors, a failure returns `{ error: "review-file-invalid", path, reason }` and
 no voice is called (no partial attach). The fd is closed on every path. The text is held in
 memory: every file-blind voice in the round gets the same bytes, Grok gets them inline (no
-upload), and no bridge reopens a review path. Voices that walk the filesystem (Codex,
+upload), and no bridge reopens a review path. In advisory runs filesystem walkers (Codex,
 Gemini on `agy`) get the path list in their prompt and read the files themselves. A later
 round sees the files as they are then.
 
-**Prompts.** Walkers get `Files under review, relative to your working directory (current
+**Advisory prompts.** Walkers get `Files under review, relative to your working directory (current
 on-disk state):` and the paths. File-blind voices get `Files under review are attached
 below; the attached text is the current content of each path:` and the paths.
 
-**Delivery.** Only a provider that declares `walksFilesystem: true` counts as a walker.
+**Advisory delivery.** Only a provider that declares `walksFilesystem: true` counts as a walker.
 Every other provider, including one with no capability flags, is treated as file-blind
 (fail closed). Review blocks go to those voices, ahead of the orientation bundle,
 whether or not orientation is on, as `files` entries with `text`, `id: "review:<path>"` and
@@ -2750,7 +2787,7 @@ is parsed from, where the review parser used to read them as issues; the standal
 one bounded trailing line to their content text (below). A bridge whose own limit is lower, or whose aggregate
 is full, reports the block undelivered.
 
-**Flags (no effect on quorum or convergence).** Each `dispatch_peers` opinion carries
+**Advisory flags (no effect on quorum or convergence).** Each `dispatch_peers` opinion carries
 `sawFiles`: `false` for an errored voice; `true` for a walker (`walksFilesystem: true`);
 for any other voice, `true` only when every expected review id has a row with
 `delivered: true` (a missing row counts as undelivered; orientation rows never count).
@@ -2892,6 +2929,7 @@ surfaces.
   converged?, confidence?, rounds?,                     // consensus LOOP summary
   status?, signedOff?, missing?, voiceStates?, personaHash?, frameConfirmation?, // sign-off only
   snapshots?: [{ action, round, files, gitHead, diff? }], // sign-off metadata only
+  deliveries?: [{ source, identity, round, walkerRoot?, files }],
   reviewFiles?: { root, paths } }                       // consensus-step files under review (metadata; never re-attached)
 ```
 
