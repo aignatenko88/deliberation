@@ -157,5 +157,5 @@ export const STEPS = [
   { name: 'Your agent seals its own verdict', act: 'record_blind', text: 'Before it sees any reviewer, the host agent records its own verdict. The engine does not reveal the panel until that verdict is recorded.' },
   { name: 'Other models review the same plan', act: 'dispatch_peers', text: 'The plan goes to every reviewer in parallel. Each one answers independently with a verdict and a list of critical issues.' },
   { name: 'Reviewers check the rulings', act: 'submit_adjudication', text: 'Your agent accepts, dismisses or defers each blocker and rules on risks. In sign-off, every reviewer checks those rulings against the final plan and files. A disagreement reopens the issue.' },
-  { name: 'One verdict, with the dissent kept', act: 'converged', text: 'Sign-off requires valid JSON approvals from every selected reviewer. Infrastructure, security and data decisions also need owner confirmation of the frame. The report shows review coverage and lists checks still to run.' },
+  { name: 'One verdict, with the dissent kept', act: 'converged', text: 'Sign-off requires valid JSON approvals from every selected reviewer. A review can converge while sign-off evidence is missing. The report lists the gaps, challenge answers and checks still to run.' },
 ]

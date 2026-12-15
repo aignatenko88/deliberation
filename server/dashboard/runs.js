@@ -25,7 +25,7 @@ const { normalizeProject } = require("../../core/project.js");
 const { DEFAULT_TTL_MS: STEP_TTL_MS } = require("../../core/loop-store.js");
 
 /**
- * @typedef {("running"|"done"|"converged"|"reviewed"|"unresolved"|"error"|"abandoned")} RunStatus
+ * @typedef {("running"|"done"|"converged"|"reviewed"|"stopped"|"unresolved"|"error"|"abandoned")} RunStatus
  */
 
 /**
@@ -452,7 +452,7 @@ function legacySummary(id, record) {
   /** @type {RunStatus} */
   let status = "done";
   if (tool === "consensus" && typeof record.converged === "boolean") {
-    status = record.status === "reviewed" ? "reviewed" : record.converged ? "converged" : "unresolved";
+    status = record.status === "stopped" || record.status === "reviewed" ? record.status : record.converged ? "converged" : "unresolved";
   }
   return {
     runId: isSafeId(record.runId)?record.runId:id,

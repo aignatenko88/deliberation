@@ -64,11 +64,14 @@ Fan-out and single-provider:
   Raw `init` defaults to `mode: "advisory"`. Its terminal notice reads “Advisory run: not a sign-off.”
   For sign-off pass `mode: "signoff"` (the Claude command default), `decision`, `bar`
   and `requiredChecks` (a nonempty array of checks to execute, or `unknown: <why>`).
+  Include `userRequest`, the user's unedited message asking for the decision (up to
+  8,000 characters). Reviewers see it and answer a fixed `challenge` every round.
   Set `decisionClass` to `design`, `infrastructure`, `security`, `data` or `other` (default).
   For infrastructure, security or data, show the owner the decision, bar, exclusions
-  and checks before init. Pass `frameConfirmed: true` only if they confirm. Otherwise
-  agreement ends as `reviewed` with `signedOff: false`. Check `signedOff` on every
-  sign-off result and preserve the final list of checks still required.
+  and checks before init. Pass `frameConfirmed: true` only if they confirm.
+  Confirmation is host-reported. Agreement can converge in any class. Preserve
+  `signedOff`, `missing`, the request, last challenge answers and checks still required.
+  The engine currently lacks evidence for full sign-off, so `signedOff` stays false.
   The default `expert` is `signoff-reviewer`. Unknown keys fail sign-off init.
   Every persona reports `coverage` of correctness, security, data loss, rollback,
   failure modes and operability. A negative `frame.ok` creates a blocker.
@@ -90,10 +93,14 @@ Fan-out and single-provider:
   Sign-off stores unredacted file snapshots in the local Deliberation cache and returns
   final hashes in `material`. Changes during review, a dropped voice or a ledger over
   200,000 characters end the run unresolved. Plan-only confidence is at most low.
-  From round `consensus.strictFromRound` (default 3; `0` off), in a reviewer's second and
-  later structured replies, a blocker outside correctness and security becomes a risk in sign-off or a note in advisory mode unless
-  it is a closing condition or names an earlier blocker id; a request for changes left with
-  no blocker counts as an approval and carries `demotedFrom`. Free-text replies keep every blocker.
+  Only the same voice's approval clears its objections, including a rejection
+  without bullets. Plan or snapshot changes require new approvals.
+  From `consensus.strictFromRound` (default 3, `0` off), a returning structured
+  request for changes with only blockers outside correctness and security ends
+  sign-off at dispatch as `stopped`. Report `openBlockers` and stop. A closing
+  condition or earlier blocker id reference prevents that stop. Only advisory
+  mode moves eligible blockers to notes and counts a fully demoted request as
+  approval (`demotedFrom`). Free-text replies keep every blocker.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
@@ -151,7 +158,7 @@ Fan-out and single-provider:
   The round at the cap is the CLOSING round (`closing: true` in the response that opens
   it): a reviewer may APPROVE with conditions (blockers with `condition: true`), no
   revision follows, and `submit_adjudication` ends the run as `converged` (with
-  `conditions[]` when the reviewer set any), `reviewed` or `unresolved` (with `openBlockers[]`). Give
+  `conditions[]` when the reviewer set any) or `unresolved` (with `openBlockers[]`). Give
   every condition the action `condition` with its `id`: a dismissed, deferred or undecided
   condition leaves the run unresolved. When `submit_adjudication` returns `stalled: true`,
   pass `closing: true` on `submit_revision` to make the next round the closing round.
@@ -264,7 +271,7 @@ tools to apply one persona to every delegate):
 
 Session tools (only useful when `sessions.persist` is enabled in config; they report
 "persistence disabled" otherwise). When on, `consensus`, the host-driven `consensus-step`
-loop (on a terminal converged/reviewed/unresolved transition), and `ask-all` return a `sessionId`.
+loop (on a terminal converged/stopped/unresolved transition), and `ask-all` return a `sessionId`.
 By default the record stores the question + verdict/issue summaries only; set
 `sessions.captureText: true` to also persist each provider's response body (secret-scrubbed
 plus a best-effort PII pass). The metrics-only debug log never stores body text either way:

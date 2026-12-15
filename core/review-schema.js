@@ -54,10 +54,10 @@ const frame = {
 };
 /** @typedef {Record<string, {status:"checked"|"not-applicable"|"could-not-check", detail:string}>} Coverage */
 /** @typedef {{id:string, agree:boolean, reason:string}} Settlement */
-/** @typedef {{coverage:Coverage, settled:Settlement[], frame:{ok:boolean, reason:string}}} Assessment */
+/** @typedef {{challenge:string, coverage:Coverage, settled:Settlement[], frame:{ok:boolean, reason:string}}} Assessment */
 const SIGNOFF_REVIEW_SCHEMA = {
   ...REVIEW_SCHEMA, $id: "urn:deliberation:review:v2", title: "Deliberation review v2",
-  required: [...REVIEW_SCHEMA.required, "residualRisks", "coverage", "settled", "frame"],
+  required: [...REVIEW_SCHEMA.required, "residualRisks", "coverage", "settled", "frame", "challenge"],
   properties: {
     ...REVIEW_SCHEMA.properties,
     notes: { ...REVIEW_SCHEMA.properties.notes, items: note },
@@ -65,7 +65,7 @@ const SIGNOFF_REVIEW_SCHEMA = {
     coverage: { type: "object", additionalProperties: false, required: CHECKLIST,
       properties: Object.fromEntries(CHECKLIST.map(key => [key, assessment])) },
     settled: { type: "array", items: settlement },
-    frame,
+    frame, challenge: detail,
   },
 };
 
@@ -154,7 +154,7 @@ const nonempty = text => validText(text) && !!text.trim();
 
 /** @param {Assessment} review */
 function validAssessment(review) {
-  if (!exactKeys(review.frame, frame.required) || typeof review.frame.ok !== "boolean" || !nonempty(review.frame.reason)
+  if (!nonempty(review.challenge) || !exactKeys(review.frame, frame.required) || typeof review.frame.ok !== "boolean" || !nonempty(review.frame.reason)
     || !exactKeys(review.coverage, CHECKLIST) || !Array.isArray(review.settled)) return false;
   for (const item of Object.values(review.coverage)) {
     if (!exactKeys(item, assessment.required) || !statuses.includes(item.status) || !nonempty(item.detail)) return false;
@@ -204,7 +204,7 @@ function parseStructuredReview(text, mode) {
     const needs = items(review.needs, fields.needs.maxItems, Infinity);
     if (!needs || !residualRisks || residualRisks.length !== review.residualRisks.length) return null;
     return { verdict: review.verdict, criticalIssues, notes, needs, riskNotes, residualRisks,
-      frame: review.frame, coverage: review.coverage, settled: review.settled };
+      challenge: review.challenge, frame: review.frame, coverage: review.coverage, settled: review.settled };
   }
   const notes = items(review.notes, fields.notes.maxItems, 500);
   const needs = items(review.needs, fields.needs.maxItems, 300);

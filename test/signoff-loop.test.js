@@ -10,7 +10,7 @@ const { buildServer } = require("../server/mcp/index.js");
 
 const coverage = Object.fromEntries(["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"]
   .map(key => [key, { status: "checked", detail: "examined " + key }]));
-const approve = { verdict: "APPROVE", notes: [], blockers: [], needs: [], residualRisks: [],
+const approve = { verdict: "APPROVE", notes: [], blockers: [], needs: [], residualRisks: [], challenge: "None found after checking the plan.",
   coverage, settled: [], frame: { ok: true, reason: "checks sufficient" } };
 const settled = (...ids) => ({ ...approve, settled: ids.map(id => ({ id, agree: true, reason: "verified" })) });
 const blocker = (text, category = "correctness") => ({ text, category, condition: false });
@@ -61,7 +61,7 @@ async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
     return JSON.parse(res.result.content[0].text);
   }
   const initial = await step("init", { prompt: "original", mode: "signoff",
-    ...(!Object.hasOwn(init, "mode") ? { decision: "Proceed?", bar: "unsafe", requiredChecks: ["tests"] } : {}), ...init });
+    ...(!Object.hasOwn(init, "mode") ? { userRequest: "Check the plan", decision: "Proceed?", bar: "unsafe", requiredChecks: ["tests"] } : {}), ...init });
   sessionId = initial.sessionId;
   async function dispatch(blindVerdict = "VERDICT: APPROVE") {
     const b = await step("record_blind", { blindVerdict });
@@ -156,23 +156,16 @@ test("risk notes and residual risks each need a disposition and promotion forces
   for (const text of [risk, residual]) assert.ok(end.finalReport.includes(text));
 });
 
-test("stop rule demotions remain risks with ids even on a demoted approval", async () => {
+test("the stop rule preserves the full blocker in the report and carry", async () => {
   const text = "x".repeat(1000) + " last word";
-  const s = await start([voice("codex", [approve, dissent(blocker(text, "ops")), settled("R2-k1")])]);
+  const s = await start([voice("codex", [approve, dissent(blocker(text, "ops"))])]);
   await s.dispatch();
   await s.rule([], [], "REQUEST_CHANGES");
   await s.revise();
-  const d = await s.dispatch();
-  assert.equal(d.opinions[0].demotedFrom, "REQUEST_CHANGES");
-  assert.equal(d.risks[0].id, "R2-k1");
-  assert.equal((await s.rule()).error, "adjudication-incomplete");
-  assert.equal((await s.rule([], [noted("R2-k1")])).status, "await_revision");
-  await s.revise();
-  await s.dispatch();
-  const end = await s.rule();
-  assert.equal(end.converged, true);
-  assert.ok(end.finalReport.includes(text));
-  assert.match(end.finalReport, /demoted from blocker by the stop rule/);
+  const end = await s.dispatch();
+  assert.equal(end.status, "stopped");
+  assert.deepEqual(end.risks, []);
+  for (const output of [end.finalReport, end.carry]) assert.ok(output.includes(text));
 });
 
 test("an open need outlives its round and remains blocking until answered", async () => {

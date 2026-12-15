@@ -11,6 +11,10 @@
 // prompt "Sag nur: ok" made agy answer `ok` (2 chars, exit 0) and every call failed as
 // `empty`. A length floor cannot tell a terse answer from a stub; the opening phrase can.
 //
+// Consensus passes every nonempty reply straight through to peerOpinion. A verdict
+// can follow an intent phrase, and even an invalid review must survive for the
+// engine to count. Only a missing reply can trigger an empty-answer retry.
+//
 // Two checks, both disabled by a floor of 0 (the documented escape hatch):
 //   1. trimmed length < minChars           -> stub ("N chars, below the M-char answer floor")
 //   2. length < 400 AND opens with intent  -> stub ("N chars that only announce intent")
@@ -54,11 +58,13 @@ function readMinAnswerChars(envValue) {
  * Why `text` is a stub, or null when it counts as an answer.
  * @param {unknown} text
  * @param {number} minChars 0 disables both checks.
+ * @param {boolean} [consensus]
  * @returns {(string|null)}
  */
-function stubReason(text, minChars) {
+function stubReason(text, minChars, consensus = false) {
   if (minChars === 0) return null;
   const t = String(text == null ? "" : text).trim();
+  if (consensus && t) return null;
   if (t.length < minChars) return `${t.length} chars, below the ${minChars}-char answer floor`;
   if (t.length < INTENT_STUB_MAX_CHARS && INTENT_STUB_RE.test(t)) return `${t.length} chars that only announce intent`;
   return null;

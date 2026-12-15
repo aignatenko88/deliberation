@@ -4,8 +4,8 @@
 
 import { s, fmtMs, verdictLabel, num, providerLabel } from "./dom.js";
 
-const ENDED = new Set(["done", "converged", "reviewed", "unresolved", "error"]);
-const PHASE_ORDER = ["init", "request", "start", "blind", "peers", "adjudicate", "synthesize", "revise", "converged", "reviewed", "unresolved", "done"];
+const ENDED = new Set(["done", "converged", "reviewed", "stopped", "unresolved", "error"]);
+const PHASE_ORDER = ["init", "request", "start", "blind", "peers", "adjudicate", "synthesize", "revise", "converged", "reviewed", "stopped", "unresolved", "done"];
 const HOST_OPENS = new Set(["init", "adjudicate", "revise"]);
 const KNOWN_INKS = { codex: 1, gpt: 1, gemini: 2, grok: 3 };
 
@@ -101,7 +101,7 @@ function templateFor(run, round, entries) {
   const wf = run.workflow;
   const entered = (p) => entries.some((e) => e.phase === p && e.round === round);
   const hasSynth = run.states.some((st) => st.state === "synthesize");
-  const terminal = ["unresolved", "reviewed"].includes(run.status) ? run.status : hasSynth ? "done" : "converged";
+  const terminal = ["unresolved", "reviewed", "stopped"].includes(run.status) ? run.status : hasSynth ? "done" : "converged";
   if (wf === "consensus-step") return [...(round === 1 ? ["init"] : []), "blind", "peers", "adjudicate", terminal, "revise"];
   if (hasSynth) return [...(entered("blind") ? ["blind"] : []), "peers", "synthesize", "done"];
   return [...(entered("blind") ? ["blind"] : []), "peers", "adjudicate", terminal, "revise"];
@@ -112,7 +112,7 @@ function phaseNodes(run, round, lastRound, entries) {
   const hostVerdict = new Map(run.arbiter.filter((a) => a.action === "submit_adjudication").map((a) => [roundOf(a.round), a.verdict]));
   return templateFor(run, round, entries).map((phase) => {
     const key = `phase:${phase}:${round}`;
-    if (phase === "converged" || phase === "reviewed" || phase === "unresolved" || phase === "done") {
+    if (phase === "converged" || phase === "reviewed" || phase === "stopped" || phase === "unresolved" || phase === "done") {
       const isLast = round === lastRound && ENDED.has(run.status);
       let state = "pending";
       if (isLast) state = run.status === "unresolved" || run.status === "error" ? "failed" : "succeeded";

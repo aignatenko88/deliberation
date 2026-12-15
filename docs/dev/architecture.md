@@ -87,7 +87,9 @@ shared by two drivers so there is ONE rules layer, not a Claude copy and a non-C
 
 The host-driven loop selects advisory or sign-off at init. `core/signoff.js` handles
 frame validation, persona hashing, rulings, risks, needs, ledger limits and
-acknowledgements without I/O. The driver computes each voice’s pending ids after
+acknowledgements. `core/qualify.js` tracks per-voice objections and approvals,
+then computes `signedOff` and `missing` from engine state for reports, replies and
+saved sessions. The driver computes each voice’s pending ids after
 snapshotting the dispatch, so a file edit after revision also invalidates old votes. The MCP driver calls
 `core/review-material.js` to hash and store reviewed files and resolve Git refs.
 `core/review-diff.js` produces bounded unified diffs for both files and plans.
@@ -96,7 +98,7 @@ The quorum and circuit behavior below describes advisory runs.
 
 The cap is `consensus.maxRounds` (config, default 5, clamped to 50; a per-call `maxRounds` overrides it). A configurable quorum floor `consensus.quorumFloor` (default 2, min 1; both drivers cap it at the selected panel size, so a one-peer panel needs that peer) guarantees consensus cannot converge when surviving responding peers drop below the quorum threshold. A wall-time budget `consensus.maxWallMs` (default 1 800 000 ms, 30 min) stops the provider-arbiter `consensus` loop before the next round when the budget is spent, returning `stopReason: "budget-exhausted"`; the host-driven `consensus-step` path applies the same budget before each `dispatch_peers` fan-out, to the summed time of its earlier fan-outs. The Codex provider is no longer unbounded: `core/providers/codex.js` caps each `codex exec` call to `CODEX_DEFAULT_TIMEOUT_MS` (600 000 ms), and a run killed by that timer reports `errorKind: "timeout"` from the kill flag rather than from a stderr substring (a SIGKILL'd codex often writes nothing, and an `unknown` can never trip the circuit breaker). Every provider's ceiling is configurable: `providers.defaults.timeout` covers all four at once, `providers.<name>.timeout` overrides one (`providers.openrouter.defaults.timeout` for OpenRouter), and a pinned alias's `models.<id>.timeout` still wins - the ladder resolves in `server/openrouter/config.js resolveProviders`, so the composition root just reads the resolved value. Both HTTP bridges keep the `AbortController` armed until the response BODY is read, so a slow body is a `timeout` rather than an unbounded run. `callProvider` retries once - and only once - on `network`, `rate-limit` (waiting for the upstream's `Retry-After`, clamped to 30s), or `empty`; it does not retry timeout or application errors.
 The `consensus` tool AND the host-driven `consensus-step` loop persist a session record on a
-terminal transition - converged, reviewed or unresolved (when `sessions.persist` is on, with the mode flag).
+terminal transition - converged, stopped or unresolved (when `sessions.persist` is on, with the mode flag).
 `consensus-step` uses an atomic `loopStore.take()` before the write so a terminal transition writes
 at most one record, lock-free; the record's `question` is the ORIGINAL prompt, not the final
 revision. `session-revisit` replays the recorded mode (loop or synthesize), not a one-shot pass.

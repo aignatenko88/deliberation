@@ -9,9 +9,9 @@ The home page prerenders one run in full, the one named by `DEFAULT_RUN` in
 run selector fetches from the same origin when that run is picked. Each run also gets its own readable page at `/sample-runs/<id>/`,
 listed on `/sample-runs/`; `subject.title` is that page's title, so keep it plain.
 
-For new sign-off runs keep the terminal `status` and `signedOff` in `outcome`.
-A `reviewed` result means agreement without owner confirmation. Older recordings
-use `converged` alone. Preserve the original text of the reviews.
+For new sign-off runs keep the terminal `status`, `signedOff` and `missing` in `outcome`.
+A `stopped` run ended with open blockers. Older recordings may use `reviewed`
+for agreement without owner confirmation or `converged` alone. Preserve the original text of the reviews.
 
 ## Shape
 
@@ -36,7 +36,7 @@ arbiter               object   { kind: "host" } - the host model adjudicates
 limits                object   { maxRounds }
 steps[]               object   { action, status, round } per consensus-step call, in order
 rounds[]              object   see below
-outcome               object   { verdict, converged, status?, signedOff?, rounds, confidence,
+outcome               object   { verdict, converged, status?, signedOff?, missing?, rounds, confidence,
                                  finalReportHeadline, openDissent[], nonBlockingThemes[] }
                                openDissent[{ source, issue }] lists the voices still holding
                                out when an unresolved run hit its cap; nonBlockingThemes[]

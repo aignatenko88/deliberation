@@ -14,7 +14,7 @@ const hash = s => createHash("sha256").update(s).digest("hex");
 const keys = ["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"];
 const coverage = Object.fromEntries(keys.map(key => [key, { status: "checked", detail: "inspected " + key }]));
 const v1 = { verdict: "APPROVE", blockers: [], notes: [], needs: [] };
-const approve = { ...v1, residualRisks: [], coverage, settled: [], frame: { ok: true, reason: "sufficient" } };
+const approve = { ...v1, residualRisks: [], challenge: "None found after checking the plan.", coverage, settled: [], frame: { ok: true, reason: "sufficient" } };
 const frame = { decision: "Deploy?", bar: "No downtime", outOfScope: "cost", requiredChecks: ["dry run", "smoke test"] };
 const answer = (id, agree = true) => ({ id, agree, reason: agree ? "verified" : "still fails on retry" });
 const agree = (...ids) => ({ settled: ids.map(id => answer(id)) });
@@ -59,7 +59,7 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
       params: { name: "consensus-step", arguments: { action, sessionId, ...args } } });
     return JSON.parse(res.result.content[0].text);
   }
-  const initial = await step("init", { mode: "signoff", prompt: "v1", ...frame, ...init });
+  const initial = await step("init", { mode: "signoff", userRequest: "Review v1", prompt: "v1", ...frame, ...init });
   sessionId = initial.sessionId;
   async function dispatch(blindVerdict = "VERDICT: APPROVE") {
     assert.equal((await step("record_blind", { blindVerdict })).status, "await_peers");
@@ -102,7 +102,8 @@ test("every persona gets the checklist and the report hashes the actual develope
     assert.equal(end.personaHash, hash(req.developerInstructions));
     assert.equal(end.frame.decisionClass, "other");
     assert.equal(end.confidence, "medium");
-    assert.equal(end.signedOff, true);
+    assert.equal(end.signedOff, false);
+    assert.equal(end.converged, true);
     assert.equal(end.coverage[0].source, "codex");
     assert.deepEqual(end.coverage[0].coverage, coverage);
     for (const key of keys) {
@@ -148,22 +149,19 @@ test("coverage and unknown checks independently cap confidence with files", asyn
   }
 });
 
-test("owner confirmation binds the frame and reviewed is terminal for each protected class", async () => {
+test("owner confirmation binds the frame but cannot certify any decision class", async () => {
   for (const decisionClass of ["design", "other", "infrastructure", "security", "data"]) {
     for (const frameConfirmed of [false, true]) {
       const s = await start({ codex: [] }, { decisionClass, frameConfirmed });
       await s.dispatch();
       const end = await s.rule();
-      const signed = frameConfirmed || ["other", "design"].includes(decisionClass);
-      assert.equal(end.status, signed ? "converged" : "reviewed");
-      assert.equal(end.converged, signed);
-      assert.equal(end.signedOff, signed);
+      assert.equal(end.status, "converged");
+      assert.equal(end.converged, true);
+      assert.equal(end.signedOff, false);
       assert.deepEqual(end.frameConfirmation, { confirmed: frameConfirmed, frameHash: hash(JSON.stringify(Object.values(frame))) });
-      if (!signed) {
-        assert.equal(end.reason, "frame not confirmed by the owner");
-        assert.match(end.finalReport, /REVIEWED.*frame not confirmed by the owner/);
-        assert.equal((await s.rule()).error, "session-expired");
-      }
+      assert.ok(end.missing.includes("scope-signature"));
+      assert.match(end.finalReport, /CONVERGED \(not signed off: .*scope-signature/);
+      assert.equal((await s.rule()).error, "session-expired");
     }
   }
 });
@@ -198,7 +196,8 @@ test("every voice settles every ruling, including host blockers and noted risks,
   assert.match(s.calls.codex[2].prompt, /acknowledgement in settled: none/);
   assert.match(s.calls.gemini[2].prompt, /acknowledgement in settled: R1-3, R1-k1/);
   const end = await s.rule();
-  assert.equal(end.signedOff, true);
+  assert.equal(end.converged, true);
+  assert.ok(end.missing.includes("noDeferrals"));
   assert.ok(end.acknowledgements.some(a => a.ignored && a.id === "unknown"));
   for (const text of ["real issue", "guard exists", "checked app:7", "before rollout", "new retry", "changed retry", risk.reason]) {
     for (const output of [s.calls.codex[1].prompt, end.finalReport]) {

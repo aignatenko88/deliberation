@@ -397,7 +397,7 @@ function progressOf(state) {
   const active = pinned.filter(name => !dropped.includes(name));
   const panel = opinions.length && !stopReason ? opinions.map(o => o.name) : (active.length ? active : pinned).map(voiceLabel);
   // A blind verdict starts a round, but its fan-out still lies ahead.
-  const done = status === "converged" || status === "reviewed" || status === "unresolved";
+  const done = status === "converged" || status === "stopped" || status === "unresolved";
   const remaining = done ? 0 : (closing ? round : maxRounds) - spent.rounds;
   let leftMs = null;
   if (roundMs && remaining > 0) {
@@ -407,7 +407,7 @@ function progressOf(state) {
   }
   return { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs,
     step: status, reviewer: panelLabel(panel, "reviewers"), panel, host: hostLabel(state.host),
-    roundMs, opinions, rulings, openProblems: state.openProblems ?? (status === "unresolved" ? rulings.raised : 0), stopReason };
+    roundMs, opinions, rulings, openProblems: state.openProblems ?? (status === "unresolved" || status === "stopped" ? rulings.raised : 0), stopReason };
 }
 
 /** @typedef {ReturnType<typeof progressOf>} Progress */
@@ -454,7 +454,7 @@ function stepText(p, reviewer) {
       const who = approved.length ? panelLabel(approved) : reviewer;
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
-    case "reviewed": return "Reviewed without sign-off. The owner has not confirmed the frame.";
+    case "stopped": return "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
         case "unacknowledged": return "Stopped with unacknowledged rulings.";
@@ -494,7 +494,7 @@ function formatProgressLines(progress) {
     const bar = "■".repeat(round) + "□".repeat(maxRounds - round);
     const prefix = `Round ${round} of ${maxRounds}${closing ? " (last round)" : ""} ${bar}  `;
     const lines = [prefix + sentence];
-    const done = step === "converged" || step === "reviewed" || step === "unresolved";
+    const done = step === "converged" || step === "stopped" || step === "unresolved";
     const times = [];
     if (reviewerMs || leftMs || hostMs) times.push(`${reviewer} ${duration(reviewerMs)}`);
     if (hostMs) times.push(`${host} ${duration(hostMs)}`);

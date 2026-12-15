@@ -33,6 +33,9 @@ config:
   keeps them in memory only and sends them nowhere; AWS receives the signature and, for
   temporary credentials, the session token.
 
+In sign-off mode, every reviewer receives the user’s original request in each round.
+The final report includes it and the reviewers’ last challenge answers.
+
 Orientation bundle: by default, Deliberation adds repo files from the current directory to
 requests for Grok, OpenRouter and Bedrock: one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
 `pyproject.toml`, `Cargo.toml`, `go.mod`, `tsconfig.json` and `main.tf`, and `README.md`.
@@ -82,7 +85,7 @@ What each one holds:
   review, even with session persistence off. Later rounds send changes against the
   previous snapshot to reviewers, including removed text. Snapshots remain until you
   delete them. Clear the snapshots directory between runs. Advisory runs skip this store.
-- **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag and sign-off outcome, each provider's verdict,
+- **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,

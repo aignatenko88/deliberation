@@ -52,13 +52,13 @@ function makeGrokProvider(opts = {}) {
         // runGrok takes pre-built turns. Both return { text, output }.
         const out = (req && req.files && req.files.length)
           ? await bridge.runWithFiles({
-              ...format,
+              ...format, ...(isConsensus ? { consensus: true } : {}),
               files: req.files, prompt: req.prompt, "developer-instructions": req.developerInstructions,
               apiKey, apiBase, model, reasoningEffort, timeout: timeoutMs, cwd: req.cwd,
               hostBudgetRemainingMs: req.hostBudgetRemainingMs,signal:req.signal,deadlineAt:req.deadlineAt,
             })
           : await bridge.runGrok({
-              ...format,
+              ...format, ...(isConsensus ? { consensus: true } : {}),
               turns: bridge.buildInitialTurns(req && req.developerInstructions, req && req.prompt, []),
               model, apiKey, apiBase, reasoningEffort, timeoutMs, hostBudgetRemainingMs: req && req.hostBudgetRemainingMs,signal:req.signal,
             });

@@ -95,7 +95,9 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {string} [personaHash]
  * @property {{confirmed:boolean,frameHash:string}} [frameConfirmation]
  * @property {boolean} [signedOff]
- * @property {"converged"|"reviewed"|"unresolved"} [status]
+ * @property {string[]} [missing]
+ * @property {Omit<import("./qualify.js").VoiceState,"challenge">[]} [voiceStates]
+ * @property {"converged"|"reviewed"|"stopped"|"unresolved"} [status]
  * @property {(SessionFileRef[]|null)} [files]
  * @property {SessionOpinion[]} opinions
  * @property {(string|null)} [blindVerdict]

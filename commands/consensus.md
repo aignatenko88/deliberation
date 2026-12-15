@@ -180,7 +180,8 @@ Call `consensus-step` with `action: "init"`, `mode` as above, `host: "Claude <yo
 `prompt` (the input with the additions above), `expert`, `cwd`, `decision`, `bar` and, as applicable,
 `outOfScope`, `voices`, `files`, `diff` and `carry`.
 
-For sign-off include `requiredChecks`, `decisionClass` and any `frameConfirmed`.
+For sign-off pass `userRequest` as the user's own message text that asked for the
+decision, unedited (up to 8,000 characters). Include `requiredChecks`, `decisionClass` and any `frameConfirmed`.
 If init ends unresolved, go straight to Final output.
 
 **Print every entry of `estimateLines` word for word, one per line, as your first text
@@ -220,12 +221,13 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 
 - Announce each `droppedProviders[]` voice once, when first listed, then never report
   it as errored again. Use `Dropped from the panel: <name> (2 failed rounds running)`.
+- On `status: "stopped"` show the open blockers and go straight to Final output.
 - On `status: "unresolved"` report `stopReason` and any `unavailableProviders[]` names
   and reasons. Go straight to Final output with `finalReport` and `spent`. No further
   call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
-In sign-off, read each voice's `coverage` and `frame`. A frame objection blocks.
+In sign-off, read each voice's `challenge`, `coverage` and `frame`. A frame objection blocks.
 Every voice must agree in `settled` to each accepted, dismissed or deferred blocker
 and noted risk on the final plan and material. Disagreement reopens the same id.
 Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
@@ -301,11 +303,11 @@ since the prior round or run, or show a concrete failure. Otherwise `defer` with
 material" and name the follow-up. A voice with `firstLook: true` has no late blockers,
 even in closing or if nobody answered round 1. Follow-ups have no `firstLook`.
 
-**Stop rule.** From round `consensus.strictFromRound` (default 3), in a reviewer's structured
-(JSON) replies, only `correctness` and `security` blockers block. A closing condition, a blocker naming an earlier blocker id and every blocker
-of a first verdict keep blocking. Other demoted blockers become risks requiring a ruling
-in sign-off and notes in advisory mode. A request for changes whose blockers were all
-demoted counts as an approval marked `demotedFrom`. Advisory text replies keep all blockers.
+**Stop rule.** From `consensus.strictFromRound` (default 3), a returning reviewer's
+structured request for changes with only blockers outside correctness and security
+ends sign-off as `stopped`. Keep every verdict and blocker. A closing condition or
+reference to an earlier blocker id prevents this stop. Only advisory mode moves
+eligible blockers to notes and counts a fully demoted request as approval.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
@@ -321,7 +323,7 @@ For open blockers give your position in `reason`, including the proposed fix for
 
 Call `submit_adjudication` with those `decisions` and `verdict` (`APPROVE`,
 `REQUEST_CHANGES` or `REJECT`). Approve only with zero accepted blockers.
-On `converged`, `reviewed` or `unresolved` go to Final output.
+On `converged` or `unresolved` go to Final output.
 
 ### `await_revision` → `submit_revision`
 
@@ -351,13 +353,13 @@ failed or excluded voices, material hashes and Git references. Lead with the out
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`
 by source. Synthesize findings. Keep conditions in the reviewer’s words.
 
-For sign-off preserve `signedOff`, persona and hash, coverage, Not checked, acknowledgements
+For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. End with the exact required-checks
 line from `finalReport`. Unknown checks or gaps in approving coverage cap confidence at low.
 
-- **REVIEWED** means agreement without owner confirmation. Report `signedOff: false`.
-- **CONVERGED** means agreement.
-- **CONVERGED WITH CONDITIONS** holds only if every listed condition is met before
+- **STOPPED** means the stop rule ended review with unresolved objections.
+- **CONVERGED** means agreement. Only the engine can report `signedOff: true`.
+- **Conditional agreement** holds only if every listed condition is met before
   its named step. Include every `conditions[]` entry with its ID, source and step.
 - **UNRESOLVED** means closing without agreement or an early stop. For each entry in
   `openBlockers[]` include both positions and add options (proposed fix, accept risk,

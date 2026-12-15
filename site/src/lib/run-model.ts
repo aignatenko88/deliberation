@@ -80,8 +80,9 @@ export interface Run {
   outcome: {
     verdict: string
     converged: boolean
-    status?: 'converged' | 'reviewed' | 'unresolved'
+    status?: 'converged' | 'reviewed' | 'stopped' | 'unresolved'
     signedOff?: boolean
+    missing?: string[]
     rounds: number
     confidence?: string
     finalReportHeadline: string
@@ -228,12 +229,14 @@ export function tally(round: Round): string {
   return `${head}${lost ? `, ${lost} failed` : ''}`
 }
 
-export function outcomeWord(run: Run): 'converged' | 'reviewed' | 'unresolved' {
+export function outcomeWord(run: Run): 'converged' | 'reviewed' | 'stopped' | 'unresolved' {
   return run.outcome.status ?? (run.outcome.converged ? 'converged' : 'unresolved')
 }
 
 export function outcomeText(run: Run): string {
   const n = plural(run.rounds.length, 'round')
+  if (run.outcome.status === 'stopped') return `stopped with open blockers after ${n}`
+  if (run.outcome.converged && run.outcome.signedOff === false) return `converged without sign-off in ${n}`
   if (run.outcome.status === 'reviewed') return `reviewed without sign-off after ${n}`
   return run.outcome.converged ? `converged in ${n}` : `unresolved after ${n}`
 }
@@ -274,7 +277,7 @@ export interface Window {
   width: number
   px: number
   final: boolean
-  reviewed?: boolean
+  terminal?: Run['outcome']['status']
 }
 
 export interface Segment {
@@ -300,7 +303,7 @@ export function windows(run: Run): Window[] {
   return run.rounds.map((round, i) => {
     const share = total > 0 ? (round.roundMs || 0) / total : 1 / n
     const width = usable * (0.5 / n + 0.5 * share)
-    const w = { round, left, width, px: (width / 100) * NOMINAL_TRACK_PX, final: i === n - 1, reviewed: run.outcome.status === 'reviewed' }
+    const w = { round, left, width, px: (width / 100) * NOMINAL_TRACK_PX, final: i === n - 1, terminal: run.outcome.status }
     left += width + GAP
     return w
   })
@@ -351,8 +354,8 @@ export function segments(run: Run, source: string, wins: Window[] = windows(run)
 /** Label of the trigger that closes a round window, sized to the window. */
 export function closing(w: Window): { text: string; long: string } {
   const r = w.round
-  const state = r.convergence.converged ? 'converged' : r.revision ? 'revise' : !w.final ? 'next round' : w.reviewed ? 'reviewed' : 'unresolved'
-  const long = `adjudicate, ${state}`
+  const state = r.convergence.converged ? 'converged' : r.revision ? 'revise' : !w.final ? 'next round' : w.terminal ?? 'unresolved'
+  const long = state === 'stopped' ? 'stopped with open blockers' : `adjudicate, ${state}`
   return { long, text: w.px >= 300 ? long : w.px >= 150 ? state : '' }
 }
 
