@@ -229,7 +229,7 @@ Never rebuild either set of lines.
 
 Report any `consensus-step` `error` and stop the run. Recovery after `session-expired`
 (timeout or server restart) requires a new `init` in the same mode with the latest plan and the
-latest `files` or `diff`. List every unresolved finding from the lost run in `prompt` and follow
+latest `files` and `diff` that run used. List every unresolved finding from the lost run in `prompt` and follow
 step 6. The one setup retry is for `voices-unavailable`. Report it, reselect from `available` by
 step 4 and retry `init` once.
 
