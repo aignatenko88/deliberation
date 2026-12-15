@@ -6,7 +6,7 @@ const { parseStructuredReview, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, reviewRespo
 const { makeCodexProvider, codexExecArgs } = require("../core/providers/codex.js");
 const { makeGeminiApiProvider } = require("../core/providers/gemini.js");
 const { makeOpenAICompatibleProvider } = require("../core/providers/openai-compatible.js");
-const { askOne } = require("../core/orchestrate.js");
+const { askOne, peerOpinion } = require("../core/orchestrate.js");
 const bridge = require("../server/openrouter/index.js");
 const coverage = Object.fromEntries(["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"]
   .map(key => [key, { status: "checked", detail: "examined " + key }]));
@@ -70,7 +70,8 @@ test("finish_reason length discards even valid JSON in streamed and non-streamed
         stream, structuredReplies: true, bridge: { ...bridge, callOpenRouter: opts => bridge.callOpenRouter({ ...opts, fetchImpl }) } });
       for (const reviewMode of ["signoff", "advisory", undefined]) {
         const r = await askOne(provider, { prompt: "plan", context: "consensus", reviewMode, structuredPrompt: reviewMode && "json" });
-        assert.deepEqual([r.isError, r.errorKind, r.text], [true, "truncated", undefined]);
+        if (reviewMode === "signoff") assert.deepEqual([r.isError, r.errorKind, r.text], [false, undefined, ""]);
+        else assert.deepEqual([r.isError, r.errorKind, r.text], [true, "truncated", undefined]);
       }
     }
   }
@@ -108,5 +109,52 @@ test("Grok reviews take only assistant output_text even when reasoning comes las
     content: [{ type: "output_text", text: approval }] }] })).text, reject);
   for (const output of [[reasoning], [{ ...assistant, content: reasoning.content }], []]) {
     assert.equal(parseStructuredReview((await request({ output, output_text: approval })).text, "signoff"), null);
+  }
+});
+
+test("R1-9: OpenRouter and Gemini sign-off reviews require an unrefused stop in JSON and SSE", async () => {
+  const content = JSON.stringify(valid);
+  for (const stream of [false, true]) {
+    for (const [reason, message] of [["stop", { content, refusal: "no" }],
+      ["stop", { content: [{ type: "text", text: content }, { type: "refusal" }] }],
+      ["content_filter"], ["tool_calls"], ["length"], [null], [undefined], ["stop"]]) {
+      const choice = { [stream ? "delta" : "message"]: message ?? { content }, finish_reason: reason };
+      const body = JSON.stringify({ choices: [choice] });
+      const tail = reason === "tool_calls" ? 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' : "";
+      const fetchImpl = async () => new Response(stream ? "data: " + body + "\n\n" + tail + "data: [DONE]\n\n" : body);
+      const opts = { stream, bridge: { ...bridge, callOpenRouter: args => bridge.callOpenRouter({ ...args, fetchImpl }) } };
+      const router = makeOpenAICompatibleProvider({ ...opts, structuredReplies: true, apiBase: "https://example.invalid",
+        apiKeyEnv: "", resolveModel: () => "m" });
+      for (const p of [router, makeGeminiApiProvider(opts)]) {
+        const reply = await askOne(p, { prompt: "review", structuredPrompt: "json", context: "consensus", reviewMode: "signoff", apiKey: "test" });
+        const opinion = peerOpinion(reply, p, "signoff");
+        if (reason === "stop" && !message) assert.equal(opinion.verdict, "APPROVE");
+        else assert.deepEqual([opinion.invalidReply, opinion.verdict], [true, null], p.name + " " + body);
+      }
+    }
+  }
+});
+
+test("R1-9: Grok sign-off reviews reject refusals and incomplete responses despite valid approval text", async () => {
+  const grok = require("../server/grok/index.js");
+  const content = [{ type: "output_text", text: JSON.stringify(valid) }];
+  const assistant = { type: "message", role: "assistant", content };
+  const complete = { status: "completed", output: [assistant] };
+  const request = async (data, events) => {
+    const fetchImpl = async () => new Response(events ? events.map(e => "data: " + JSON.stringify(e) + "\n\n").join("") : JSON.stringify(data),
+      { headers: { "Content-Type": events ? "text/event-stream" : "application/json" } });
+    const reply = await grok.runGrok({ turns: [], apiKey: "test", response_format: reviewResponseFormat({ reviewMode: "signoff" }), fetchImpl });
+    return parseStructuredReview(reply.text, "signoff");
+  };
+  for (const data of [complete, { ...complete, status: "incomplete" }, { ...complete, incomplete_details: { reason: "max_output_tokens" } },
+    { output: [{ ...assistant, status: "incomplete" }] }, { output: [{ ...assistant, content: [...content, { type: "refusal" }] }] }]) {
+    for (const events of [undefined, [{ type: "response.completed", response: data }]]) {
+      const parsed = await request(data, events);
+      if (data === complete) assert.equal(parsed.verdict, "APPROVE");
+      else assert.equal(parsed, null);
+    }
+  }
+  for (const type of ["response.refusal.delta", "response.incomplete"]) {
+    assert.equal(await request(null, [{ type }, { type: "response.completed", response: complete }]), null);
   }
 });

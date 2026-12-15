@@ -53,6 +53,7 @@ if [ ! -f "$CFG" ]; then
   if cp "$PLUGIN_ROOT/config/config.default.json" "$CFG" 2>/dev/null; then
     CONFIG_CREATED=1
     # Point $schema at this install's own schema file, so an editor accepts what this server does.
+    # shellcheck disable=SC2016
     node -e 'const fs=require("fs");const a=process.argv;const j=JSON.parse(fs.readFileSync(a[1],"utf8"));j["$schema"]=require(a[2]+"/core/schema-ref.js").schemaRef();fs.writeFileSync(a[1],JSON.stringify(j,null,2)+"\n")' "$CFG" "$PLUGIN_ROOT" 2>/dev/null || true
   else
     echo "WARN: could not seed default config at $CFG"
