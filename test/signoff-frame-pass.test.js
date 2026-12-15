@@ -2,6 +2,7 @@
 
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -311,6 +312,13 @@ test("sign-off publishes private progress for each reply, framing, reviews and f
   const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
   const snapshots = [];
   const peer = voice("codex", () => { snapshots.push(read()); });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], { cwd, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "app");
+  git("commit", "-qm", "policy");
+  git("remote", "add", "origin", "git@example.org:owner/project.git");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   const s = server([peer]);
   const decision = "Release? ".repeat(30).trim();
   const init = await s.init({ decision });
