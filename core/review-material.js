@@ -115,4 +115,13 @@ function materialDiff(before, after) {
   return "## Engine material diff (engine-verified)\n" + (diffs.join("\n") || "(unchanged)");
 }
 
-module.exports = { snapshot, changes, materialDiff };
+/** @param {Material} material @param {string} decision */
+function lineageId({ diff, files }, decision) {
+  if (diff) {
+    const tree = git(diff.repoRoot, "rev-parse", "--verify", diff.head + "^{tree}").toString().trim();
+    return digest([fs.realpathSync.native(diff.repoRoot), diff.base, tree].join("\n"));
+  }
+  return digest(decision.toLowerCase().trim().replace(/\s+/g, " ") + "\n" + files.map(f => f.path).sort().join("\n"));
+}
+
+module.exports = { snapshot, changes, materialDiff, lineageId };

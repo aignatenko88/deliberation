@@ -557,6 +557,14 @@ stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when
 Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
 (default and minimum 1). Only the config file sets this threshold.
 
+Set `"freshVoice": "gemini"` inside `consensus` to choose the final reviewer.
+Omit it or use `null` to prefer a different vendor from the main panel.
+The fresh reviewer receives your request, frame, plan and material even when
+outside the main panel. On `await_fresh`, print the progress line and call
+`dispatch_fresh` with the same session id and working directory. Check for
+`await_adjudication` again. The server can reopen a review for fresh findings
+or unresolved points from this user's [local registry](TECHNICAL.md#sign-off-lineage-and-attempts).
+
 For example, start a review with the following `consensus-step` arguments.
 
 ```json

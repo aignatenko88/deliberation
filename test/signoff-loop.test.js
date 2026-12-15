@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -50,6 +50,8 @@ function workspace(t) {
   return root;
 }
 
+beforeEach(t => { workspace(t); });
+
 async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
   const srv = buildServer({ providers, sessionsDir, getConfig: () => ({
     sessions: { persist: !!sessionsDir },
@@ -69,7 +71,10 @@ async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
     assert.equal(b.status, "await_peers", JSON.stringify(b));
     return step("dispatch_peers");
   }
-  const rule = (decisions = [], riskDecisions = [], verdict = "APPROVE") => step("submit_adjudication", { decisions, riskDecisions, verdict });
+  const rule = async (decisions = [], riskDecisions = [], verdict = "APPROVE") => {
+    const out = await step("submit_adjudication", { decisions, riskDecisions, verdict });
+    return out.status === "await_fresh" ? step("dispatch_fresh") : out;
+  };
   const revise = (args = {}) => step("submit_revision", { revisedPlan: "updated", ...args });
   return { initial, step, dispatch, rule, revise };
 }

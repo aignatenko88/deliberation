@@ -77,7 +77,10 @@ async function start(scripts, init = {}, consensus = {}, sessionsDir) {
     assert.equal((await step("record_blind", { blindVerdict: "VERDICT: APPROVE" })).status, "await_peers");
     return step("dispatch_peers");
   }
-  const rule = args => step("submit_adjudication", { verdict: "APPROVE", decisions: [], ...args });
+  const rule = async args => {
+    const out = await step("submit_adjudication", { verdict: "APPROVE", decisions: [], ...args });
+    return out.status === "await_fresh" ? step("dispatch_fresh") : out;
+  };
   const revise = args => step("submit_revision", { revisedPlan: "plan", ...args });
   return { initial, calls, dispatch, rule, revise };
 }
@@ -99,6 +102,7 @@ test("sign-off validates exact impact and assumption shapes, bounds and evidence
 test("impact survives rulings and stops but never changes either outcome", async () => {
   const outcomes = [];
   for (const flags of [impact, { security: true, dataLoss: false, irreversible: false }, { security: false, dataLoss: false, irreversible: false }]) {
+    process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
     const reply = { ...dissent, blockers: [{ ...issue, impact: flags }] };
     const settled = [{ id: "R1-1", agree: true, reason: "verified" }];
     const s = await start({ codex: [reply, { settled }] });
@@ -181,7 +185,7 @@ test("only config sets the independence threshold and normalized aliases count o
   }
   const s = await start({ codex: [{ identity: "one" }] }, { qualifyQuorum: 2 });
   await s.dispatch();
-  assert.deepEqual((await s.rule()).missing, ["scope-signature", "lineage", "inline-delivery", "checks-evidence"]);
+  assert.deepEqual((await s.rule()).missing, ["scope-signature", "inline-delivery", "checks-evidence"]);
 });
 
 test("a normalized identity keeps its voice across aliases and survives session storage", async () => {

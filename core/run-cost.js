@@ -382,7 +382,7 @@ function countRulings(ledger) {
  *   spent:Pick<ReturnType<typeof summarizeSpent>, "rounds"|"reviewerMs"|"hostMs">,
  *   budgetMs:number|null, roundMs:Range|null, ledger:Ruling[], host?:string, stopReason?:string,
  *   pinnedProviders?:{name:string}[], voices?:string[], results?:import("./consensus-loop.js").ReviewResult[],
- *   errorStreak?:Record<string, number>, openProblems?:number}} state
+ *   freshVoice?:string, extraRounds?:boolean, hostVerdict?:unknown, errorStreak?:Record<string, number>, openProblems?:number}} state
  */
 function progressOf(state) {
   const { round, maxRounds, closing = false, status, spent, budgetMs, roundMs, ledger, stopReason = null } = state;
@@ -408,6 +408,8 @@ function progressOf(state) {
     leftMs = { low: Math.min(roundMs.low, high), high };
   }
   return { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs,
+    ...(status === "await_adjudication" && state.extraRounds && state.hostVerdict ? { reopened: true } : {}),
+    ...(status === "await_fresh" ? { freshVoice: state.freshVoice } : {}), ...(state.extraRounds ? { extraRounds: true } : {}),
     step: status, reviewer: panelLabel(panel, "reviewers"), panel, host: hostLabel(state.host),
     roundMs, opinions, rulings, openProblems: state.openProblems ?? (status === "unresolved" || status === "stopped" ? rulings.raised : 0), stopReason };
 }
@@ -443,7 +445,8 @@ function stepText(p, reviewer) {
       const timing = roundMs ? "usually " + roundTime(roundMs, budgetMs) : "no timing data yet";
       return `Sending the plan to ${reviewer} for review (${timing})…`;
     }
-    case "await_adjudication": return opinionText(p, reviewer);
+    case "await_fresh": return "Sending the final plan to " + p.freshVoice + " for a fresh pass.";
+    case "await_adjudication": return p.reopened ? "The review reopened for adjudication." : opinionText(p, reviewer);
     case "await_revision": {
       const { accepted, dismissed, deferred } = rulings;
       const choices = [accepted && `agreed with ${accepted}`, dismissed && `rejected ${dismissed}`, deferred && `postponed ${deferred}`].filter(Boolean);
@@ -482,7 +485,7 @@ function formatProgressLines(progress) {
   const unavailable = ["Consensus review: progress not available."];
   try {
     const { round, maxRounds, closing, reviewerMs, hostMs, budgetMs, blockers, leftMs, host, panel, step, openProblems } = progress;
-    if (!Number.isInteger(round) || !Number.isInteger(maxRounds) || round < 1 || round > maxRounds || maxRounds > 50 ||
+    if (!Number.isInteger(round) || !Number.isInteger(maxRounds) || round < 1 || round > maxRounds || maxRounds > (progress.extraRounds ? 52 : 50) ||
         typeof closing !== "boolean" || count(reviewerMs) === null || (hostMs !== null && count(hostMs) === null) ||
         (budgetMs !== null && (!Number.isInteger(budgetMs) || budgetMs <= 0)) || !validRange(leftMs) ||
         !validRange(progress.roundMs) || !panel.every(validLabel) || !validLabel(progress.reviewer) || !validLabel(host) || hostLabel(host) !== host ||

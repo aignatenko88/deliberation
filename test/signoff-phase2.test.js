@@ -1,5 +1,5 @@
 "use strict";
-const { test } = require("node:test");
+const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
@@ -35,6 +35,8 @@ function directory(t) {
   return { cwd, files: [{ path: "app" }] };
 }
 
+beforeEach(t => { directory(t); });
+
 async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
   const calls = {};
   const providers = Object.entries(scripts).map(([name, replies]) => {
@@ -67,7 +69,10 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
     assert.equal(out.status, "await_adjudication", JSON.stringify(out));
     return out;
   }
-  const rule = (decisions = [], riskDecisions = [], verdict = "APPROVE") => step("submit_adjudication", { decisions, riskDecisions, verdict });
+  const rule = async (decisions = [], riskDecisions = [], verdict = "APPROVE") => {
+    const out = await step("submit_adjudication", { decisions, riskDecisions, verdict });
+    return out.status === "await_fresh" ? step("dispatch_fresh") : out;
+  };
   async function revise(revisedPlan = "v1", extra = {}) {
     const out = await step("submit_revision", { revisedPlan, ...extra });
     assert.equal(out.status, "await_blind", JSON.stringify(out));

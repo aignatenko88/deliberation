@@ -49,6 +49,28 @@ const CHECKLIST_PROMPT = [
 /** @param {string} text */
 const sha256 = text => createHash("sha256").update(text).digest("hex");
 
+/** @param {string} name */
+function vendor(name) {
+  const provider = name.split(":")[0];
+  if (provider === "codex" || provider === "openai") return "openai";
+  if (provider === "gemini") return "google";
+  return provider === "claude" ? "anthropic" : provider;
+}
+
+/** @param {string[]} main @param {string[]} available @param {string|null} [configured] */
+function selectFresh(main, available, configured) {
+  const vendors = new Set(main.map(vendor));
+  const choices = (configured ? [configured] : ["claude", "gemini", "codex"]).filter(name => available.includes(name));
+  const freshVoice = choices.find(name => !vendors.has(vendor(name))) ?? choices[0];
+  return { freshVoice, freshSameVendor: !!freshVoice && vendors.has(vendor(freshVoice)) };
+}
+
+/** @param {State} state @returns {State} */
+function reopen(state) {
+  const maxRounds = state.extraRounds ? state.maxRounds : state.maxRounds + 2;
+  return limitLedger({ ...state, maxRounds, extraRounds: true, closing: state.round >= maxRounds, status: "await_adjudication" });
+}
+
 /** @param {Frame} frame */
 function frameHash(frame) {
   return sha256(JSON.stringify([frame.decision, frame.bar, frame.outOfScope, frame.requiredChecks, ...(frame.premises?.length ? [frame.premises] : [])]));
@@ -101,8 +123,12 @@ function checkEvidence(results, files) {
   }
 }
 
-/** @param {Frame} frame @param {ReviewResult[]} results */
-function unverifiedClaims(frame, results) {
+/** @typedef {Pick<ReviewResult,"source"|"verdict"|"challenge"|"coverage"|"assumptions"> & ReturnType<typeof binding> & {identity:string|null, blockers:ReviewResult["criticalIssues"], error?:string, round:number, approved:boolean}} FreshPass */
+
+/** @param {Frame} frame @param {ReviewResult[]} results @param {State} [state] */
+function unverifiedClaims(frame, results, state) {
+  const reviews = results.filter(r => !r.isError && !r.invalidReply);
+  const fresh = state?.freshPass && freshApproved(state) && !state.freshJoined ? [state.freshPass] : [];
   /** @type {Map<string, Unverified>} */
   const items = new Map();
   /** @param {string} text @param {string} source @param {string} reason */
@@ -111,8 +137,7 @@ function unverifiedClaims(frame, results) {
     if (!items.has(key)) items.set(key, { text, source, reason });
   }
   for (const premise of frame.premises || []) add(premise, "frame", "premise");
-  for (const r of results) {
-    if (r.isError || r.invalidReply) continue;
+  for (const r of [...reviews, ...fresh]) {
     for (const a of r.assumptions || []) {
       if (a.critical && !a.evidence.some(ref => ref.matched)) add(a.text, r.source, "critical assumption without matched evidence");
       for (const ref of a.evidence) {
@@ -132,6 +157,13 @@ function requestBlock(state) {
 /** @param {ReviewState} state */
 function binding(state) {
   return { planVersion: state.planVersion ?? 1, materialHash: sha256(JSON.stringify(state.material ?? null)) };
+}
+
+/** @param {ReviewState & Pick<State,"freshPass">} state */
+function freshApproved(state) {
+  const { planVersion, materialHash } = binding(state);
+  const pass = state.freshPass;
+  return pass?.approved && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
 }
 
 /** @param {ReviewState} state */
@@ -219,7 +251,8 @@ function invalidIds(expected, given) {
 /** @param {State} state @param {Decision[]} decisions @param {RiskDecision[]} rulings @param {string} prefix */
 function adjudicate(state, decisions, rulings, prefix) {
   if (!Array.isArray(rulings)) throw new SignoffError("adjudication-incomplete", "riskDecisions must be an array");
-  const entries = (state.ledger || []).filter(e => e.round === state.round);
+  const current = (state.ledger || []).filter(e => e.round === state.round);
+  const entries = current.filter(e => !e.action);
   const risks = state.risks || [];
   const ids = [
     ...invalidIds(entries.map(e => e.id), decisions),
@@ -231,6 +264,10 @@ function adjudicate(state, decisions, rulings, prefix) {
     const entry = /** @type {Entry} */ (byId.get(String(d.id)));
     Object.assign(d, { source: entry.source, category: entry.category, description: entry.description });
     if (!["accept", "dismiss", "defer", "condition"].includes(d.action)) throw new SignoffError("adjudication-incomplete", "Invalid action for " + d.id, [entry.id]);
+    const fresh = entry.source.startsWith("fresh:") || (state.freshJoined && entry.source === state.freshVoice);
+    if (fresh && (d.action === "defer" || d.action === "condition")) {
+      throw new SignoffError("fresh-not-deferrable", "Accept or dismiss " + entry.id + " with evidence", [entry.id]);
+    }
     if (d.action !== "dismiss" && d.action !== "defer") continue;
     const evidence = typeof d.evidence === "string" ? d.evidence.trim() : "";
     if (!/^(?:checked \S.*:[1-9]\d*|ran \S.* -> \S.*|unchecked: \S.*)$/.test(evidence)) {
@@ -240,7 +277,7 @@ function adjudicate(state, decisions, rulings, prefix) {
   }
   const riskById = new Map(rulings.map(r => [r.id, r]));
   const ledger = [...(state.ledger || [])];
-  let n = entries.length;
+  let n = current.length;
   const updated = risks.map(r => {
     const d = riskById.get(r.id);
     if (!d) return r;
@@ -320,7 +357,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
+/** @param {ReviewState & Pick<State,"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -328,6 +365,8 @@ function reportFields(state, approved) {
   }));
   const notChecked = CHECKLIST.filter(key => !coverage.some(r => r.approving && r.coverage?.[key]?.status === "checked"));
   return {
+    freshVoice: state.freshVoice, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
+    lineageId: state.lineageId, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
     userRequest: state.userRequest, voiceStates: state.voiceStates || [],
@@ -343,6 +382,16 @@ const cell = s => s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
 /** @param {ReturnType<typeof reportFields>} fields */
 function renderReport(fields) {
   const { frame, frameConfirmation, coverage, notChecked, acknowledgements, unacknowledged } = fields;
+  const pass = fields.freshPass;
+  const fresh = [
+    "**Fresh pass**",
+    fields.freshVoice ? fields.freshVoice + (fields.freshSameVendor ? " (same vendor)" : "") : "No voice available",
+    pass ? "Identity: " + (pass.identity || "unknown") + "\nVerdict: " + (pass.verdict || "unavailable") : "No review returned",
+    pass?.error && "Error: " + pass.error,
+    pass && "Blockers: " + (pass.blockers.map(b => b.id + " " + b.description).join("\n") || "none"),
+    pass?.challenge && "Challenge: " + pass.challenge,
+    pass?.approved && pass.verdict !== "APPROVE" && "Final verdict after review: APPROVE",
+  ].filter(Boolean).join("\n");
   const table = ["| Reviewer | Item | Status | Detail |", "|---|---|---|---|"];
   for (const r of coverage) {
     for (const key of CHECKLIST) {
@@ -357,6 +406,9 @@ function renderReport(fields) {
     `Decision class: ${frame.decisionClass}\nFrame confirmation (host-reported): ${frameConfirmation?.confirmed}\nFrame SHA-256 (engine-verified): ${frameConfirmation?.frameHash}`,
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
+    fresh,
+    fields.lineageId && ["Lineage " + fields.lineageId.slice(0, 12) + ": " + (fields.attempts.length + 1) + " attempts",
+      ...fields.attempts.map(a => "- " + a.session + ": " + a.status)].join("\n"),
     fields.followUpOnChangedMaterial && "follow-up on changed material",
     fields.droppedPaths.map(path => "Removed from review: " + path).join("\n"),
     "Reviewers: " + (fields.voiceStates.map(v => v.source + " (" + (v.identity || "identity unknown") + ")").join(", ") || "none"),
@@ -370,5 +422,5 @@ function renderReport(fields) {
   ].filter(Boolean).join("\n\n");
 }
 
-module.exports = { checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
+module.exports = { freshApproved, selectFresh, reopen, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
   ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };
