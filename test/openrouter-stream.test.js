@@ -26,6 +26,23 @@ function request(response, options = {}) {
   return callOpenRouter({ messages: [], stream: true, fetchImpl: async () => response, ...options });
 }
 
+test("chat transport follows the clamped timeout unless fetchImpl is injected", async t => {
+  const stub = name => async () => json(completion(name));
+  t.mock.method(globalThis, "fetch", stub("global"));
+  t.mock.method(require("../core/long-fetch.js"), "longFetch", stub("long"));
+  const call = async (timeoutMs, options) => (await callOpenRouter({ messages: [], timeoutMs, ...options })).text;
+  assert.equal(await call(120_000), "global");
+  assert.equal(await call(290_000), "global");
+  assert.equal(await call(290_001), "long");
+  assert.equal(await call(900_000, { stream: true }), "long");
+  for (const timeoutMs of [120_000, 900_000]) {
+    assert.equal(await call(timeoutMs, { fetchImpl: stub("injected") }), "injected");
+  }
+  process.env.MCP_TOOL_TIMEOUT = "295000";
+  t.after(() => { delete process.env.MCP_TOOL_TIMEOUT; });
+  assert.equal(await call(900_000), "global");
+});
+
 test("chat stream joins split lines and UTF-8, skips comments and stops at DONE after usage", async () => {
   const bytes = Buffer.from(": keepalive\r\n\r\n" + delta("café ") + ": ping\n" +
     delta([{ text: "a" }, { type: "image" }, { text: "b" }], "stop") +

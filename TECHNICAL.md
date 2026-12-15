@@ -613,7 +613,7 @@ This is the single source of truth for the bridge environment variables.
 | `GROK_REASONING_EFFORT` | Grok | `high` | `low`/`medium`/`high`; `none` or `off` omits the field. Overridden by `providers.grok.reasoningEffort` (`providers.grok.consensusReasoningEffort` during consensus) |
 | `GROK_FILE_TTL_SECONDS` | Grok | `604800` (7 days) | Upload lifetime, clamped 1h..30d |
 | `GROK_UPLOAD_TIMEOUT_MS` | Grok | `120000` | Ceiling for one Files API upload (separate from the answer timeout). `0` disables it |
-| `GROK_STREAM` | Grok | unset (streaming on) | `0` forces the legacy non-streaming request, which reinstates undici's 300s transport ceiling (see [Grok streaming](#grok-streaming)) |
+| `GROK_STREAM` | Grok | unset (streaming on) | `0` disables streaming. Grok always uses `fetch`, so a non-streaming reply can hit its 300s header limit. See [Grok streaming](#grok-streaming) |
 | `GROK_MIN_ANSWER_CHARS` | Grok | `1` | Minimum trimmed answer length; shorter text, or a reply under 400 chars that only announces intent ("I'll verify the cited files..."), fails as `empty` (see [Answer floor](#answer-floor-gemini-grok)). `0` disables both checks |
 | `DELIBERATION_SESSIONS` | sessions | `<XDG cache>/deliberation/sessions` | Override the session store directory (see [Session persistence](#session-persistence)) |
 | `CODEX_BIN` | Codex | `codex` | Override the path to the `codex` binary (see [Windows CLI resolution](#windows-cli-resolution)) |
@@ -2021,15 +2021,19 @@ now means an install older than that manifest (the CTF container seed pinned v3.
 before v3.14.9 shipped, which is how "still 60s" was reported after the clamp landed) or a host
 with no per-server timeout; `/deliberation:doctor` says so. Garbage or zero reads as "no cap".
 
-**A ceiling above 300s needs a streamed reply.** Node's built-in `fetch` (undici)
-waits 300 seconds for response headers (`headersTimeout`) and allows 300 seconds
-between body chunks (`bodyTimeout`).
-Raising `timeoutMs` cannot extend either limit. A Gemini API call with a 900000 ms
-timeout and streaming off failed after 300.9 seconds with `UND_ERR_HEADERS_TIMEOUT`.
-Streaming lets the endpoint send headers early and keep the connection active with
-deltas or keepalive comments. The configured deadline and host cap still apply.
-Deliberation classifies both `UND_ERR_HEADERS_TIMEOUT` and `UND_ERR_BODY_TIMEOUT`
-as `timeout` and does not retry them.
+**Long chat calls use the configured deadline even when headers arrive late.**
+After applying the host cap, the OpenAI-compatible bridge uses Node's built-in
+`fetch` for timeouts up to 290 seconds. Above 290 seconds it uses `core/long-fetch.js`,
+which sends a direct `node:http` or `node:https` request with no header or idle
+timeout. The caller's `AbortSignal` enforces the deadline through the last body
+chunk, with streaming on or off. Neither path configures a proxy.
+
+Built-in `fetch` (undici) allows 300 seconds for headers and 300 seconds between
+body chunks. An `AbortController` cannot extend either limit. Streaming alone
+cannot help when an endpoint waits until reasoning finishes to send headers.
+With `stream: true` and a 900000 ms timeout, a Gemini API call through `fetch`
+failed after 300.8 seconds with `UND_ERR_HEADERS_TIMEOUT`. Deliberation treats
+both `UND_ERR_HEADERS_TIMEOUT` and `UND_ERR_BODY_TIMEOUT` as non-retryable timeouts.
 
 The Gemini API and OpenRouter stream by default. Set `providers.gemini.stream` or
 `providers.openrouter.stream` to `false` to turn it off. The Gemini setting has no
@@ -2077,7 +2081,8 @@ The deadline also covers these cases.
   long reasoning answer), and the call ran until the host's own cap. Both bridges
   use the shared reader in `core/sse.js`, which takes the call's signal, races every
   `reader.read()` against it, and cancels the reader it owns, so the socket is actually
-  released. A body without `getReader` (test doubles) falls back to `for await`.
+  released. For long chat calls the reader iterates the Node response with
+  `for await`. On abort, `longFetch` destroys the response and request directly.
 - **A killed Codex child.** The kill timer is authoritative, so a SIGKILL'd `codex exec`
   reports `timeout` even when it wrote nothing to stderr (stderr-substring classification
   would otherwise call it `unknown` - and an `unknown` can never trip the circuit breaker).
@@ -2128,8 +2133,9 @@ to `server/grok/stream.js`, which interprets the events.
   case exactly once with `stream: false`, so a drift in the event vocabulary degrades to
   the old behavior instead of taking Grok offline (and, inside `/consensus`, getting it
   circuit-broken off the panel). The fallback cannot recurse.
-- Set `GROK_STREAM=0` to force the non-streaming request outright. That reinstates the
-  300s ceiling, so use it only to isolate a suspected streaming problem.
+- Set `GROK_STREAM=0` to force a non-streaming request when diagnosing a streaming
+  problem. Grok uses `fetch` at every timeout, so waiting for the entire reply
+  before receiving headers can trigger its 300s limit.
 
 ### Answer floor (Gemini, Grok)
 

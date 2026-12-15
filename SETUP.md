@@ -697,9 +697,14 @@ start, so a change needs a restart; the `models` map keeps hot-reloading.
 This covers both paths: the tools on the unified server, and the standalone bridges behind
 `/ask-grok`, `/ask-gemini`, and `/ask-openrouter`.
 
-**For calls longer than five minutes**, keep streaming on. The Gemini API and OpenRouter
-stream by default. If the endpoint sends headers promptly and keeps sending data, the
-call can run up to the configured deadline. The tool still returns one complete answer.
+**For calls longer than five minutes**, raise the timeout and check the host cap.
+When the effective timeout exceeds 290 seconds, the OpenAI-compatible bridge uses
+Node's HTTP client directly to avoid the 300-second limits on waiting for headers
+and between chunks. This works with streaming on or off, even if the endpoint
+waits until reasoning finishes to send headers.
+
+The Gemini API and OpenRouter stream by default. Streaming lets the bridge receive
+partial text and usage as they arrive. The tool still returns one complete answer.
 
 For a proxy that rejects `stream_options.include_usage`, set `providers.openrouter.stream`
 to `false`. The equivalent Gemini setting is `providers.gemini.stream` (API only).

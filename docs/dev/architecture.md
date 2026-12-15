@@ -25,7 +25,9 @@ How the repo is put together. Read before changing `core/`, `server/`, or the co
   or to the `antigravity.js` leg - see design decision 23); `paths.js`
   (config + cache path resolver, `DELIBERATION_CONFIG` override); `sse.js`
   (shared UTF-8 decoding, line endings and cancellation for SSE, with whole events
-  for Grok and individual `data:` lines for chat completions).
+  for Grok and individual `data:` lines for chat completions). `long-fetch.js`
+  uses Node HTTP(S) for chat calls with more than 290 seconds left after the
+  host budget clamp. The caller's signal controls the entire request.
 - **`server/mcp/`** - stdio JSON-RPC MCP server over `core`. Published as
   `@antonbabenko/deliberation-mcp`: an esbuild `prepack` step bundles `core` + the three bridges
   into a self-contained `dist/index.js` (build-time devDep only; `dist/` gitignored). `server.json`

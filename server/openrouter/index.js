@@ -16,6 +16,7 @@ const MAX_MS = 600_000;
 
 const { parseRetryAfterMs, fetchFailureError } = require("../../core/provider.js");
 const { clampToHostBudget, annotateTimeout } = require("../../core/host-budget.js");
+const longTransport = require("../../core/long-fetch.js");
 const { STREAM_DEFAULTS } = require("../../core/providers/openai-compatible.js");
 const { readSseDataLines } = require("../../core/sse.js");
 const { groundingNote } = require("../../core/grounding.js");
@@ -112,8 +113,6 @@ function parseCompletion(data, structured = false) {
 // maxTokens: output limit, sent as maxTokensParam ("max_tokens"; Bedrock uses "max_completion_tokens").
 // sign: async ({ method, url, body }) => headers, for an endpoint that signs requests (AWS SigV4).
 async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, stream = false, response_format, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
-  const f = fetchImpl || globalThis.fetch;
-  if (typeof f !== "function") { const e = new Error("global fetch unavailable; Node 18+ required"); e.code = "network"; throw e; }
   const base = (apiBase || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const url = `${base}/chat/completions`;
   const payload = { messages, stream };
@@ -140,6 +139,9 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   // Clamped under the host's per-call cap (MCP_TOOL_TIMEOUT): time out here first, naming the cap.
   const hostClamp = clampToHostBudget((typeof timeoutMs === "number" && timeoutMs > 0) ? timeoutMs : DEFAULT_TIMEOUT_MS, process.env, hostBudgetRemainingMs);
   const t = /** @type {number} */ (hostClamp.timeoutMs);
+  // Leave headroom below fetch's 300s limits on late headers and gaps between chunks.
+  const f = fetchImpl || (t > 290_000 ? longTransport.longFetch : globalThis.fetch);
+  if (typeof f !== "function") { const e = new Error("global fetch unavailable; Node 18+ required"); e.code = "network"; throw e; }
   const controller = new AbortController();
   const abort=()=>controller.abort();
   signal?.addEventListener("abort",abort,{once:true});

@@ -427,7 +427,7 @@
         "stream": {
           "type": "boolean",
           "default": true,
-          "description": "Stream API replies with usage so active calls can exceed 300 seconds. Has no effect on agy."
+          "description": "Receive partial API replies and usage as they arrive. Long timeouts work with streaming on or off. Has no effect on agy."
         },
         "enabled": {
           "type": "boolean",
@@ -530,7 +530,7 @@
         "stream": {
           "type": "boolean",
           "default": true,
-          "description": "Stream replies with usage so active calls can exceed 300 seconds. Model records can override this setting."
+          "description": "Receive partial replies and usage as they arrive. Long timeouts work with streaming on or off. Model records can override this setting."
         },
         "structuredReplies": {
           "type": "boolean",
