@@ -420,10 +420,16 @@ test("M1e: a --model pin agy rejects is retried without the pin, then omitted fo
   const responsesP = collectResponses(child);
   send(child, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   send(child, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "gemini", arguments: { prompt: "hi", model: "auto-gemini-3" } } });
-  setTimeout(() => {
-    send(child, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "gemini", arguments: { prompt: "again", model: "auto-gemini-3" } } });
-  }, 800);
-  setTimeout(() => child.stdin.end(), 1800);
+  let output = "";
+  let sent = false;
+  child.stdout.on("data", (d) => {
+    output += d.toString();
+    if (!sent && /"id":2\b/.test(output)) {
+      sent = true;
+      send(child, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "gemini", arguments: { prompt: "again", model: "auto-gemini-3" } } });
+    }
+    if (/"id":3\b/.test(output)) child.stdin.end();
+  });
   const responses = await responsesP;
   const r2 = responses.find((x) => x.id === 2);
   const r3 = responses.find((x) => x.id === 3);
