@@ -11,7 +11,7 @@ const { buildServer, makeRuntime } = require("../server/mcp/index.js");
 const { validateConfig } = require("../server/openrouter/config.js");
 
 const approve = { verdict: "APPROVE", blockers: [], notes: [], needs: [] };
-const signoff = { ...approve, residualRisks: [], settled: [], challenge: "No further failure found after checking rollback.",
+const signoff = { ...approve, assumptions: [], residualRisks: [], settled: [], challenge: "No further failure found after checking rollback.",
   coverage: Object.fromEntries(CHECKLIST.map(key => [key, { status: "checked", detail: "checked " + key }])),
   frame: { ok: true, reason: "The checks cover deployment." } };
 const success = {
@@ -227,6 +227,7 @@ test("the configured Claude voice reviews inline files with the signoff schema i
   assert.equal(voice.sawFiles, true);
   assert.equal(voice.model, "served-model");
   assert.equal(voice.servedModel, "served-model");
+  assert.equal(voice.identity, "served-model");
   assert.equal(voice.reasoningEffort, "medium");
   assert.deepEqual(round.spent.voices[0].tokens, { input: 17, cachedInput: 4, output: 8, total: 25 });
   assert.equal(round.spent.costUsd, 0.125);

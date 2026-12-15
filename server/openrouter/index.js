@@ -74,7 +74,7 @@ function apiError(label, status, message, signed) {
 }
 
 async function readChatStream(body, signal, label, signed) {
-  let content = "", finish_reason = null, usage;
+  let content = "", finish_reason = null, usage, model, modelVersion;
   await readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
     if (chunk?.error && typeof chunk.error === "object") {
@@ -88,8 +88,10 @@ async function readChatStream(body, signal, label, signed) {
     content += contentText(choice?.delta?.content) ?? "";
     if (finish_reason !== "length") finish_reason = choice?.finish_reason ?? finish_reason;
     usage = chunk?.usage ?? usage;
+    model = chunk?.model ?? model;
+    modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
   }, signal);
-  return { choices: [{ message: { content }, finish_reason }], usage };
+  return { choices: [{ message: { content }, finish_reason }], usage, model, modelVersion };
 }
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
@@ -118,7 +120,7 @@ function parseCompletion(data, structured = false) {
 // OpenAI field (the Gemini API) instead of OpenRouter's `reasoning: {effort}` object.
 // maxTokens: output limit, sent as maxTokensParam ("max_tokens"; Bedrock uses "max_completion_tokens").
 // sign: async ({ method, url, body }) => headers, for an endpoint that signs requests (AWS SigV4).
-async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, stream = false, response_format, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
+async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, stream = false, response_format, reportModel, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
   const base = (apiBase || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const url = `${base}/chat/completions`;
   const payload = { messages, stream };
@@ -199,7 +201,8 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   }
   data ??= parseJson(bodyText);
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text: parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage) };
+  return { text: parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage),
+    ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
 }
 
 function cachedTokensOf(u) {

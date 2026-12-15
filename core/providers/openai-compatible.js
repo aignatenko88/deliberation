@@ -79,10 +79,11 @@ function makeOpenAICompatibleProvider(opts) {
         ? [...prior, { role: "user", text: req.prompt, inlineBlocks: blocks }]
         : bridge.buildInitialTurns(req.developerInstructions, req.prompt, blocks);
       try {
-        const { text, usage } = await bridge.callOpenRouter({
+        const { text, usage, model: served, modelVersion } = await bridge.callOpenRouter({
           apiBase, apiKey: auth ? undefined : (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), sign: auth ? auth.sign : undefined, model, preset,
           messages: bridge.buildMessages(turns),
           stream: req.stream ?? opts.stream ?? STREAM_DEFAULTS[name] ?? false,
+          ...(req.reviewMode === "signoff" ? { reportModel: true } : {}),
           ...(isStructuredReview(req) ? { response_format: reviewResponseFormat(req) } : {}),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,
@@ -101,7 +102,8 @@ function makeOpenAICompatibleProvider(opts) {
         // path: registry.js `pinAlias` merges the per-alias `reasoning_effort` into the
         // request before this runs. (The global `openrouter.defaults` block applies only
         // on the standalone /ask-openrouter bridge, not here.) So echoing it is correct.
-        return { provider: name, model: effectiveModel, text, threadId, isError: false, ms: Date.now() - started, reasoningEffort: req.reasoningEffort ?? null, usage,
+        const identity = name === "gemini" ? (typeof modelVersion === "string" && modelVersion.trim() ? modelVersion : model) : served;
+        return { provider: name, model: effectiveModel, ...(req.reviewMode === "signoff" ? { identity: identity ?? null } : {}), text, threadId, isError: false, ms: Date.now() - started, reasoningEffort: req.reasoningEffort ?? null, usage,
           ...(fileDelivery ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };
       } catch (e) {
         return toErrorResult(name, effectiveModel, started, /** @type {any} */ (e), bridge.classifyError, { reasoningEffort: req.reasoningEffort ?? null });

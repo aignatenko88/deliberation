@@ -14,13 +14,13 @@ const hash = s => createHash("sha256").update(s).digest("hex");
 const keys = ["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"];
 const coverage = Object.fromEntries(keys.map(key => [key, { status: "checked", detail: "inspected " + key }]));
 const v1 = { verdict: "APPROVE", blockers: [], notes: [], needs: [] };
-const approve = { ...v1, residualRisks: [], challenge: "None found after checking the plan.", coverage, settled: [], frame: { ok: true, reason: "sufficient" } };
+const approve = { ...v1, assumptions: [], residualRisks: [], challenge: "None found after checking the plan.", coverage, settled: [], frame: { ok: true, reason: "sufficient" } };
 const frame = { decision: "Deploy?", bar: "No downtime", outOfScope: "cost", requiredChecks: ["dry run", "smoke test"] };
 const answer = (id, agree = true) => ({ id, agree, reason: agree ? "verified" : "still fails on retry" });
 const agree = (...ids) => ({ settled: ids.map(id => answer(id)) });
 const dismiss = id => ({ id, action: "dismiss", reason: "guard exists", evidence: "checked app:7" });
 const risk = { id: "R1-k1", action: "noted", reason: "confined to staging" };
-const issue = { category: "ops", text: "bad restart", condition: false };
+const issue = { category: "ops", text: "bad restart", condition: false, impact: { security: false, dataLoss: false, irreversible: false } };
 
 function directory(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "review-"));

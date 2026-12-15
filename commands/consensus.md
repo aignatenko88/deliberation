@@ -82,7 +82,8 @@ $ARGUMENTS
    - `outOfScope` says what this run excludes. Omit when empty.
 
    For sign-off, list `requiredChecks` as a nonempty array of checks to execute before
-   the step. Use `unknown: <why>` for gaps. Set `decisionClass` to `design`,
+   the step. Include any `premises` (up to 10 strings of 300 characters each) in the
+   frame shown to the owner. They always remain unverified. Use `unknown: <why>` for gaps. Set `decisionClass` to `design`,
    `infrastructure`, `security`, `data` or `other` (default).
    For infrastructure, security and data, **before init** use one `AskUserQuestion`
    showing decision, bar, out of scope and required checks. Ask the owner to confirm
@@ -99,6 +100,7 @@ $ARGUMENTS
 6. **Follow-ups.** For another version of the same material in this conversation,
    pass the earlier terminal `carry` unchanged on `init`, even after convergence,
    interruption or an unresolved run. Otherwise omit it. Say what changed in `prompt`.
+   Sign-off requires the local `carry:<id>` token. Free text works only in advisory mode.
    On a follow-up print
    `/consensus: follow-up of the earlier run ([n] earlier blockers carried over)`.
 
@@ -178,7 +180,7 @@ facts, sources and as-of dates in `prompt`.
 
 Call `consensus-step` with `action: "init"`, `mode` as above, `host: "Claude <your own model name>"`,
 `prompt` (the input with the additions above), `expert`, `cwd`, `decision`, `bar` and, as applicable,
-`outOfScope`, `voices`, `files`, `diff` and `carry`.
+`outOfScope`, `premises`, `voices`, `files`, `diff` and `carry`.
 
 For sign-off pass `userRequest` as the user's own message text that asked for the
 decision, unedited (up to 8,000 characters). Include `requiredChecks`, `decisionClass` and any `frameConfirmed`.
@@ -227,7 +229,12 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
   call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
-In sign-off, read each voice's `challenge`, `coverage` and `frame`. A frame objection blocks.
+In sign-off, read each voice's `challenge`, `coverage`, `assumptions` and `frame`. A frame objection blocks.
+Blocker `impact` flags are for display only. Preserve the engine's `unverified` list
+of premises, critical assumptions without matching evidence and unmatched quotes.
+A nonempty list prevents sign-off. A source with a changed `identity` cannot clear
+the previous voice's objection. Only distinct known approving identities count toward
+`consensus.qualifyQuorum` (config only, default 1).
 Every voice must agree in `settled` to each accepted, dismissed or deferred blocker
 and noted risk on the final plan and material. Disagreement reopens the same id.
 Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
@@ -297,11 +304,11 @@ When it rests on something you cannot check from the material (a cloud API, a ch
 not have, runtime behaviour), say so in `reason`: `accept` it unchecked only when the failure
 it names would be costly, and otherwise `defer` it to the step where it can be checked.
 
-**Late blockers.** Round 1 of a fresh run collects every blocker. From round 2, and in
-**every** round with `carry`, judge new blockers by the bar only if they concern changes
+**Late blockers.** Round 1 collects every blocker on fresh runs and when
+`followUpOnChangedMaterial` is true. From round 2, or round 1 with unchanged carry material, judge new blockers by the bar only if they concern changes
 since the prior round or run, or show a concrete failure. Otherwise `defer` with "raised late on unchanged
 material" and name the follow-up. A voice with `firstLook: true` has no late blockers,
-even in closing or if nobody answered round 1. Follow-ups have no `firstLook`.
+even in closing or if nobody answered round 1. Follow-ups on unchanged material have no `firstLook`.
 
 **Stop rule.** From `consensus.strictFromRound` (default 3), a returning reviewer's
 structured request for changes with only blockers outside correctness and security
@@ -338,6 +345,7 @@ Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
   Unanswered needs block later rounds too. On a terminal reply go to Final output.
 - For new material (fix, new diff, cited file or requested attachment), write it to
   disk and send the **whole** `files` list. It replaces the list for future rounds.
+  Removing a reviewed path adds it to `droppedPaths` and prevents sign-off.
   Include `cwd` when introducing files for the first time. Edits in place need no new list.
 - If `stalled: true`, tell the user in one line that the plan is too broad to sign off
   as text. Add `closing: true` to this call so the next round closes early.
@@ -347,7 +355,7 @@ Return to `await_blind` with the new round and closing flag.
 ## Final output
 
 Keep terminal `carry` unchanged for follow-ups. Preserve the advisory notice as the
-first line when present. For sign-off include the full ledger, risks, suggestions, needs,
+first line when present. For sign-off include reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
 failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`

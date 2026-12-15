@@ -193,6 +193,7 @@ const REVIEW_FALLBACK_CATEGORY = "ambiguity";
 
 /**
  * @typedef {Object} ReviewCriticalIssue
+ * @property {import("./review-schema.js").Impact} [impact]
  * @property {("security"|"correctness"|"scope"|"ambiguity"|"performance"|"ops")} category
  * @property {string} description
  */

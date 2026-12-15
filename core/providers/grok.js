@@ -40,7 +40,10 @@ function makeGrokProvider(opts = {}) {
       // opts.reasoningEffort / consensusReasoningEffort carry providers.grok config
       // from the composition root; an explicit request wins. Core never reads config itself.
       const isConsensus = req && req.context === "consensus";
-      const format = isStructuredReview(req) ? { response_format: reviewResponseFormat(req) } : {};
+      const format = {
+        ...(isStructuredReview(req) ? { response_format: reviewResponseFormat(req) } : {}),
+        ...(req.reviewMode === "signoff" ? { reportModel: true } : {}),
+      };
       const defaultEffort = isConsensus
         ? (opts.consensusReasoningEffort ?? opts.reasoningEffort)
         : opts.reasoningEffort;
@@ -65,7 +68,7 @@ function makeGrokProvider(opts = {}) {
         // Files the bridge could not attach ride as structured rows, not as reply text.
         const fileDelivery = Array.isArray(out.fileDelivery) ? out.fileDelivery : undefined;
         const fileNotes = fileDelivery ? fileDelivery.filter((/** @type {any} */ r) => !r.delivered) : [];
-        return { provider: "grok", model, text: out.text || "", isError: false, ms: Date.now() - started, reasoningEffort: reasoningEffort ?? null, usage: out.usage,
+        return { provider: "grok", model, ...(req.reviewMode === "signoff" ? { identity: out.model ?? null } : {}), text: out.text || "", isError: false, ms: Date.now() - started, reasoningEffort: reasoningEffort ?? null, usage: out.usage,
           ...(fileDelivery ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };
       } catch (e) {
         return toErrorResult("grok", model, started, /** @type {any} */ (e), bridge.classifyGrokError, { reasoningEffort: reasoningEffort ?? null });

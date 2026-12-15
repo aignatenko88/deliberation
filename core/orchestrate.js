@@ -715,7 +715,7 @@ function okText(/** @type {any} */ res) {
 /** @param {DelegationResult} r @param {Provider} voice @param {"signoff"|"advisory"} [mode] @returns {PeerOpinion} */
 function peerOpinion(r, voice, mode) {
   const structured = voice.structuredReplies;
-  const base = { source: r.provider, structured, model: r.model,
+  const base = { source: r.provider, structured, ...(mode === "signoff" ? { identity: r.isError ? null : r.identity ?? null } : {}), model: r.model,
     ...(!r.isError && r.servedModel !== undefined ? { servedModel: r.servedModel } : {}), reasoningEffort: r.reasoningEffort ?? null,
     provenance: r.provenance, cached: r.cached, ms: r.ms, ...(r.workspaceMutated ? { workspaceMutated: true } : {}) };
   if (r.isError) return {

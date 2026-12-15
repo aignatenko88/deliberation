@@ -727,7 +727,7 @@ function makeCodexProvider(opts = {}) {
     const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
     if (code === 0) {
       const usage = codexUsage(stderr);
-      return { result: { provider: "codex", model, text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
+      return { result: { provider: "codex", model, ...(req.reviewMode === "signoff" ? { identity: effectivePin.model ?? null } : {}), text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
     }
     // The kill timer is authoritative: a run we killed is a timeout regardless of what
     // (if anything) landed on stderr. Without this a codex timeout classifies as

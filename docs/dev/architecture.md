@@ -95,6 +95,8 @@ saved sessions. The driver computes each voice’s pending ids after
 snapshotting the dispatch, so a file edit after revision also invalidates old votes. The MCP driver calls
 `core/review-material.js` to hash and store reviewed files and resolve Git refs.
 `core/review-diff.js` produces bounded unified diffs for both files and plans.
+The loop checks evidence against dispatch text. The driver uses `core/carry.js`
+to authenticate and store sign-off ledgers independently of session persistence.
 Sign-off requires every selected voice in the deciding round and stops on a circuit drop.
 The quorum and circuit behavior below describes advisory runs.
 

@@ -127,7 +127,8 @@ function makeClaudeProvider(opts = {}) {
         const promptTokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens;
         const usage = { promptTokens, cachedTokens: cache_read_input_tokens, completionTokens: output_tokens, totalTokens: promptTokens + output_tokens };
         const fileNotes = fileDelivery.filter(row => !row.delivered);
-        return { provider: name, model: served ?? model, servedModel: served, reasoningEffort: effort,
+        return { provider: name, model: served ?? model, servedModel: served,
+          ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
           isError: false, text: JSON.stringify(reply.structured_output), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),

@@ -739,7 +739,7 @@ const { readResponsesStream } = require("./stream.js");
 
 // One /v1/responses call returning the assistant text. Errors carry `.code`
 // and/or `.status`. `fetchImpl` is injectable for tests.
-async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, consensus, forceNoStream, hostBudgetRemainingMs, signal }) {
+async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream, hostBudgetRemainingMs, signal }) {
   const legStartedMs = Date.now();
   // A call that arrived unstamped (the standalone /ask-grok handler) still spends ONE
   // budget across its legs: seed it here so the fallback below cannot start the cap over.
@@ -842,7 +842,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // inside /consensus, silently getting it dropped by the circuit breaker).
     if (!streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
-      return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
+      return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }
     // Whitespace-only deltas are `empty` (retryable), never `parse`: the shape was fine,
     // the content was missing. Truthiness alone let "   " through to the parser, which
@@ -860,7 +860,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       data = streamed.final;
       try { text = parseResponsesOutput(data, !!response_format); } catch (e2) {
         if (!trimmedDeltas) throw e2;
-        data = { output_text: streamed.deltas };
+        data = { output_text: streamed.deltas, model: data.model };
         text = parseResponsesOutput(data, !!response_format);
       }
     } else {
@@ -884,7 +884,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   }
   // `output` is captured so grok-reply can replay the server's own items verbatim.
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text, output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
+  return { text, ...(reportModel ? { model: data.model } : {}), output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
 }
 
 function cachedTokensOf(u) {
@@ -963,7 +963,7 @@ async function runWithFiles(args) {
       signal:args.signal,
       model: args.model,
       reasoningEffort: args.reasoningEffort,
-      response_format: args.response_format,
+      response_format: args.response_format, reportModel: args.reportModel,
       consensus: args.consensus,
       hostBudgetRemainingMs: spendHostBudget(args.hostBudgetRemainingMs, Date.now() - startedMs),
     });
@@ -971,7 +971,7 @@ async function runWithFiles(args) {
 
   try {
     const out = await attempt(buildTurns(refs));
-    return { text: out.text, output: out.output, refs, ownedIds, usage: out.usage, fileDelivery };
+    return { ...out, refs, ownedIds, fileDelivery };
   } catch (e) {
     if (!isStaleFileError(e)) throw e;
     const matches = (e.message || "").match(STALE_FILE_ID_EXTRACT) || [];
@@ -1009,7 +1009,7 @@ async function runWithFiles(args) {
     }
 
     const out = await attempt(buildTurns(refs));
-    return { text: out.text, output: out.output, refs, ownedIds, usage: out.usage, fileDelivery };
+    return { ...out, refs, ownedIds, fileDelivery };
   }
 }
 

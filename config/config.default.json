@@ -94,6 +94,7 @@
     "maxRounds": 5,
     "maxWallMs": 1800000,
     "quorumFloor": 2,
+    "qualifyQuorum": 1,
     "strictFromRound": 3
   },
   "pricing": {},

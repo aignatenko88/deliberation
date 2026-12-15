@@ -31,6 +31,8 @@ const REQUEST_LIMIT = 8000;
 const CHECKLIST_PROMPT = [
   "Mandatory signoff checklist (applies regardless of persona). Judge every item against the bar before approving.",
   "A serious point stays a blocker in any category. Never move it to notes.",
+  "For every blocker give impact with boolean security, dataLoss and irreversible flags for display.",
+  "Return assumptions (up to 20) as {text, critical: boolean, evidence: [{path, quote}]}. Use exact review paths and up to 5 quotes per assumption. Limit each text and quote to 500 characters.",
   "Return coverage with exactly these keys: " + CHECKLIST.join(", ") + ".",
   "For each give {status, detail}. Use checked with what you examined, or not-applicable or could-not-check with a specific reason.",
   "Return frame: {ok, reason}. Judge whether the decision, bar, exclusions and required checks are sufficient. A false ok always blocks.",
@@ -39,9 +41,9 @@ const CHECKLIST_PROMPT = [
   "What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.",
 ].join(" ");
 
-/** @typedef {{userRequest?:unknown, decision?:unknown, bar?:unknown, outOfScope?:unknown, requiredChecks?:unknown, decisionClass?:unknown, frameConfirmed?:unknown}} FrameInput */
+/** @typedef {{userRequest?:unknown, decision?:unknown, bar?:unknown, outOfScope?:unknown, requiredChecks?:unknown, premises?:unknown, decisionClass?:unknown, frameConfirmed?:unknown}} FrameInput */
 /** @typedef {import("./consensus-loop.js").Frame} Frame */
-/** @typedef {import("./review-schema.js").Settlement & {source:string, round:number, planVersion:number, materialHash:string, ignored?:boolean}} Acknowledgement */
+/** @typedef {import("./review-schema.js").Settlement & {source:string, identity:string|null, round:number, planVersion:number, materialHash:string, ignored?:boolean}} Acknowledgement */
 /** @typedef {Pick<State,"ledger"|"risks"|"acknowledgements"|"material"|"materialSince"|"planVersion"|"initialPeerNames"|"results">} ReviewState */
 
 /** @param {string} text */
@@ -49,7 +51,7 @@ const sha256 = text => createHash("sha256").update(text).digest("hex");
 
 /** @param {Frame} frame */
 function frameHash(frame) {
-  return sha256(JSON.stringify([frame.decision, frame.bar, frame.outOfScope, frame.requiredChecks]));
+  return sha256(JSON.stringify([frame.decision, frame.bar, frame.outOfScope, frame.requiredChecks, ...(frame.premises?.length ? [frame.premises] : [])]));
 }
 
 /** @param {FrameInput} input @param {number} limit @param {string} [expert] */
@@ -57,24 +59,68 @@ function initialize(input, limit, expert = DEFAULT_EXPERT) {
   if (typeof expert !== "string" || expert === "arbiter" || !Object.hasOwn(PROMPTS, expert)) {
     throw new SignoffError("expert-unknown", "Choose a registered reviewer persona");
   }
-  const { userRequest, decision, bar, outOfScope = "", requiredChecks, decisionClass = "other", frameConfirmed = false } = input;
+  const { userRequest, decision, bar, outOfScope = "", requiredChecks, premises = [], decisionClass = "other", frameConfirmed = false } = input;
   if (typeof userRequest === "string" && (userRequest.length > 2 * REQUEST_LIMIT || [...userRequest].length > REQUEST_LIMIT)) {
     throw new SignoffError("user-request-too-long", "userRequest is limited to " + REQUEST_LIMIT + " characters");
   }
   if (typeof userRequest !== "string" || !userRequest.trim() || typeof decision !== "string" || !decision.trim() || typeof bar !== "string" || !bar.trim()
     || typeof outOfScope !== "string" || !Array.isArray(requiredChecks) || !requiredChecks.length
     || !requiredChecks.every(s => typeof s === "string" && s.trim())
+    || !Array.isArray(premises) || !premises.every(s => typeof s === "string")
     || typeof decisionClass !== "string" || !DECISION_CLASSES.includes(decisionClass) || typeof frameConfirmed !== "boolean") {
     throw new SignoffError("frame-incomplete", "Supply userRequest, a decision, bar, non-empty requiredChecks and valid frame fields");
   }
   if ([decision, bar, outOfScope, requiredChecks.join("\n")].some(s => s.length > limit)) {
     throw new SignoffError("frame-too-long", "Each frame field is limited to " + limit + " characters");
   }
-  const frame = { decision, bar, outOfScope, requiredChecks: [...requiredChecks], decisionClass };
+  if (premises.length > 10 || premises.some(s => s.length > 600 || [...s].length > 300)) {
+    throw new SignoffError("frame-too-long", "Supply at most 10 premises of up to 300 characters each");
+  }
+  const frame = { decision, bar, outOfScope, requiredChecks: [...requiredChecks], decisionClass, premises: [...premises] };
   return {
-    userRequest, requestDelimiter: randomUUID(), frame, frameConfirmation: { confirmed: frameConfirmed, frameHash: frameHash(frame) },
+    unverified: unverifiedClaims(frame, []), userRequest, requestDelimiter: randomUUID(), frame, frameConfirmation: { confirmed: frameConfirmed, frameHash: frameHash(frame) },
     expert, personaHash: sha256(PROMPTS[expert]), planVersion: 1,
   };
+}
+
+/** @typedef {{text:string, source:string, reason:string}} Unverified */
+/** @typedef {import("./consensus-loop.js").ReviewResult} ReviewResult */
+/** @param {string} text */
+const collapse = text => text.replace(/\s+/g, " ").trim();
+
+/** @param {ReviewResult[]} results @param {{path:string,text:string}[]} files */
+function checkEvidence(results, files) {
+  if (!results.some(r => r.assumptions?.some(a => a.evidence.length))) return;
+  const snapshots = new Map(files.map(f => [f.path, collapse(f.text)]));
+  for (const r of results) {
+    if (!r.assumptions) continue;
+    r.assumptions = r.assumptions.map(a => ({ ...a, evidence: a.evidence.map(ref => {
+      const quote = collapse(ref.quote);
+      return { ...ref, matched: !!quote && snapshots.get(ref.path)?.includes(quote) === true };
+    }) }));
+  }
+}
+
+/** @param {Frame} frame @param {ReviewResult[]} results */
+function unverifiedClaims(frame, results) {
+  /** @type {Map<string, Unverified>} */
+  const items = new Map();
+  /** @param {string} text @param {string} source @param {string} reason */
+  function add(text, source, reason) {
+    const key = collapse(text).toLowerCase();
+    if (!items.has(key)) items.set(key, { text, source, reason });
+  }
+  for (const premise of frame.premises || []) add(premise, "frame", "premise");
+  for (const r of results) {
+    if (r.isError || r.invalidReply) continue;
+    for (const a of r.assumptions || []) {
+      if (a.critical && !a.evidence.some(ref => ref.matched)) add(a.text, r.source, "critical assumption without matched evidence");
+      for (const ref of a.evidence) {
+        if (!ref.matched) add("quote not found in " + ref.path, r.source, "unmatched evidence");
+      }
+    }
+  }
+  return [...items.values()];
 }
 
 /** @param {State} state */
@@ -96,11 +142,11 @@ function rulings(state) {
 }
 
 /** @param {ReviewState} state @param {string} source */
-function pending(state, source) {
+function pending(state, source, identity = state.results?.find(r => r.source === source)?.identity ?? null) {
   const { planVersion, materialHash } = binding(state);
   const due = rulings(state);
   for (const a of state.acknowledgements || []) {
-    if (a.source === source && a.agree && !a.ignored && a.planVersion === planVersion && a.materialHash === materialHash
+    if (a.source === source && a.identity === identity && a.agree && !a.ignored && a.planVersion === planVersion && a.materialHash === materialHash
       && a.round >= (state.materialSince ?? 1) && a.round > (due.get(a.id) ?? Infinity)) due.delete(a.id);
   }
   return [...due.keys()];
@@ -115,7 +161,8 @@ function unacknowledged(state) {
 /** @param {State} state @param {string} source */
 function reviewNote(state, source) {
   const { planVersion, materialHash } = binding(state);
-  const ids = pending(state, source);
+  const previous = state.history.at(-1)?.results.find(r => r.source === source);
+  const ids = pending(state, source, previous?.identity ?? null);
   return `Plan v${planVersion}, material SHA-256 (engine-verified) ${materialHash}.\nRulings requiring acknowledgement in settled: ${ids.join(", ") || "none"}`;
 }
 
@@ -131,12 +178,12 @@ function acknowledge(state, results, ledger, risks) {
   const version = binding(state);
   for (const r of results) {
     if (r.isError || r.invalidReply || !r.verdict) continue;
-    const missing = new Set(pending(state, r.source));
+    const missing = new Set(pending(state, r.source, r.identity));
     for (const answer of r.settled || []) {
       const { id, agree, reason } = answer;
       missing.delete(id);
       const ignored = !known.has(id);
-      acknowledgements.push({ ...answer, ...version, source: r.source, round: state.round, ...(ignored ? { ignored } : {}) });
+      acknowledgements.push({ ...answer, ...version, source: r.source, identity: r.identity ?? null, round: state.round, ...(ignored ? { ignored } : {}) });
       if (ignored || agree) continue;
       let index = ledger.findIndex(e => e.id === id);
       if (index < 0) {
@@ -149,9 +196,9 @@ function acknowledge(state, results, ledger, risks) {
       const old = ledger[index];
       const prior = old.action ? [...(old.priorRulings || []), "R" + old.round + " " + disposition(old)] : old.priorRulings;
       const description = old.description + "\n" + r.source + " disagrees: " + reason;
-      ledger[index] = { id, source: old.source, fromPeer: old.fromPeer, category: old.category, description,
+      ledger[index] = { id, source: old.source, fromPeer: old.fromPeer, category: old.category, impact: old.impact, description,
         round: state.round, action: null, reopens: id, priorRulings: prior };
-      r.criticalIssues.push({ id, category: old.category, description });
+      r.criticalIssues.push({ id, category: old.category, impact: old.impact, description });
     }
     if (missing.size) r.missingSettlements = [...missing];
   }
@@ -231,21 +278,30 @@ function revisionSummary(record) {
   return record.diffSummary ? "host assertion: author's summary (claim): " + record.diffSummary : "no host summary supplied";
 }
 
-/** @param {Entry} e */
+/** @param {LedgerLine} e */
 function disposition(e) {
   const outcome = e.action ? ({ accept: "accepted", dismiss: "dismissed", defer: "deferred", condition: "condition" })[e.action] : "open";
   return [outcome, e.reason && "host assertion: " + e.reason,
     e.evidence && "host assertion: " + e.evidence, e.change && "host assertion: " + e.change].filter(Boolean).join(" | ");
 }
 
-/** @param {Entry} e */
+/** @typedef {Entry | (import("./carry.js").CarryEntry & Pick<Entry,"change"|"evidence"|"priorRulings">)} LedgerLine */
+/** @param {LedgerLine} e */
 function ledgerLine(e) {
   return [`- ${e.id} [${e.category}] ${e.source}: ${e.source === "host" ? "host assertion: " : ""}${e.description} -> ${disposition(e)}`, ...(e.priorRulings || [])].join(" | prior ruling: ");
 }
 
-/** @param {Pick<State,"ledger"|"carry">} state */
+/** @param {LedgerLine} entry */
+function reportLine(entry) {
+  const impact = entry.impact;
+  if (!impact) return ledgerLine(entry);
+  const labels = [impact.security && "security", impact.dataLoss && "data loss", impact.irreversible && "irreversible"];
+  return ledgerLine(entry) + " | impact: " + (labels.filter(Boolean).join(", ") || "none");
+}
+
+/** @param {Pick<State,"ledger"|"carriedLedger">} state */
 function fullLedger(state) {
-  return [state.carry, ...(state.ledger || []).map(ledgerLine)].filter(Boolean).join("\n");
+  return [...(state.carriedLedger || []), ...(state.ledger || [])].map(ledgerLine).join("\n");
 }
 
 /** @param {State} state @returns {State} */
@@ -264,7 +320,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates">} state
+/** @param {ReviewState & Pick<State,"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -272,6 +328,8 @@ function reportFields(state, approved) {
   }));
   const notChecked = CHECKLIST.filter(key => !coverage.some(r => r.approving && r.coverage?.[key]?.status === "checked"));
   return {
+    unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
+    followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
     userRequest: state.userRequest, voiceStates: state.voiceStates || [],
     persona: state.expert, personaHash: state.personaHash, coverage, notChecked,
     frame: /** @type {Frame} */ (state.frame), frameConfirmation: state.frameConfirmation,
@@ -299,6 +357,10 @@ function renderReport(fields) {
     `Decision class: ${frame.decisionClass}\nFrame confirmation (host-reported): ${frameConfirmation?.confirmed}\nFrame SHA-256 (engine-verified): ${frameConfirmation?.frameHash}`,
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
+    fields.followUpOnChangedMaterial && "follow-up on changed material",
+    fields.droppedPaths.map(path => "Removed from review: " + path).join("\n"),
+    "Reviewers: " + (fields.voiceStates.map(v => v.source + " (" + (v.identity || "identity unknown") + ")").join(", ") || "none"),
+    "**Unverified**\n" + (fields.unverified.map(u => "- " + u.text + " (" + u.source + ", " + u.reason + ")").join("\n") || "none"),
     "**Last challenge answers**\n" + fields.voiceStates.map(v => `- ${v.source}: ${v.challenge || "unavailable"}`).join("\n"),
     "**Coverage**\n" + table.join("\n"),
     "**Not checked**: " + (notChecked.join(", ") || "none"),
@@ -308,5 +370,5 @@ function renderReport(fields) {
   ].filter(Boolean).join("\n\n");
 }
 
-module.exports = { revisionSummary, reportFields, renderReport, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
-  ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, fullLedger, limitLedger, concerns };
+module.exports = { checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
+  ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };

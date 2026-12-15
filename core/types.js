@@ -85,6 +85,7 @@
 
 /**
  * @typedef {Object} DelegationSuccess
+ * @property {string|null} [identity]
  * @property {false}    isError
  * @property {string}   provider
  * @property {string}   model
