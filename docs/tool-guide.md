@@ -74,9 +74,16 @@ Fan-out and single-provider:
   Confirmation is host-reported. Agreement can converge in any class. Preserve
   `signedOff`, `missing`, the request, last challenge answers and checks still required.
   The engine currently lacks evidence for full sign-off, so `signedOff` stays false.
+  Print `scope.command` once after the sign-off init estimate. Ask the user to
+  inspect the payload and run the command themselves. Never sign for the user.
+  After they sign, call `confirm_scope` with the init `sessionId`, their enrolled
+  `principal` and `signaturePath` set to `scope.payloadPath` plus `.sig`.
+  After convergence, if `unverified-claims` is missing, show the list and repeat
+  with `unverifiedAcceptance.command`, its payload path and `accept_unverified`.
+  Keep using the original loop id. Report the updated result including Signatures.
   Optional `premises` accepts 10 strings of up to 300 characters each. The engine
   lists them, critical assumptions without matching evidence and failed quotes in
-  `unverified`. A nonempty list or any `droppedPaths` prevents sign-off. Blocker
+  `unverified`. A nonempty list needs signed acceptance. Any `droppedPaths` prevent sign-off. Blocker
   `impact` flags are for display only. A changed model `identity` creates a new voice.
   Only distinct known identities count toward `consensus.qualifyQuorum` (config only, default 1).
   Sign-off init returns a `lineageId`. The local registry retains open findings for

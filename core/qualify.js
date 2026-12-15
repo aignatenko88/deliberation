@@ -1,5 +1,7 @@
 "use strict";
 
+const { digest } = require("./attest.js");
+const { scopePayload, acceptancePayload } = require("./signing.js");
 const { CHECKLIST } = require("./review-schema.js");
 const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 
@@ -84,14 +86,17 @@ function qualify(state) {
     || frame.requiredChecks.some(c => !c.trim())) missing.push("frame");
   if (state.status === "stopped") missing.push("stopped-by-stop-rule");
 
-  // No host assertion or confidence label can substitute for these future engine checks.
-  missing.push("scope-signature");
+  if (state.resumedFromDisk) missing.push("resumed-from-disk");
+  if (!state.scopeSignature || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
+    || state.scopeSignature.digest !== digest(scopePayload(state))) missing.push("scope-signature");
   const identities = new Set(currentVoices(state).filter(v => !v.openObjection && v.identity).map(v => v.identity));
   if (identities.size < Math.max(1, state.qualifyQuorum ?? 1)) missing.push("independence");
   if (!freshApproved(state)) missing.push("fresh-pass");
   if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
   missing.push("inline-delivery", "checks-evidence");
-  if (state.unverified?.length) missing.push("unverified-claims");
+  if (state.unverified?.length && (!state.loopSessionId || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
+    missing.push("unverified-claims");
+  }
   return { signedOff: state.status === "converged" && !missing.length, missing };
 }
 

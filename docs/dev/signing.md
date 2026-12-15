@@ -1,8 +1,9 @@
 # Signing Deliberation payloads
 
 Run `node scripts/attest.js` from this checkout with Node.js 18 or later and
-OpenSSH `ssh-keygen` on your PATH. The script is standalone. The consensus
-engine and the existing CI gate do not use these signatures yet.
+OpenSSH `ssh-keygen` on your PATH. Start the server from this checkout with
+`node server/mcp/index.js` so the printed path points to the signing script.
+The standalone npm bundle does not include the script. The host prints the command. **Only you run it.**
 
 ## Enrol the first key
 
@@ -27,6 +28,53 @@ principal in the proposed file against the credential you just generated.
 **Merge this first pull request yourself** after the required reviews. The first
 key establishes trust. The tool refuses a missing, empty or comment-only base.
 
+## Sign during a review
+
+The engine reads `.github/consensus/allowed_signers` from Git at the review root.
+It resolves `refs/remotes/origin/HEAD` with `git symbolic-ref --quiet`, then tries
+`origin/master` or `master` if the default ref is unavailable. Fetch the merged
+enrolment commit first. Working-tree edits do not enrol a key. To select a
+trusted ref and use the credential above, set these keys in your config.
+
+```json
+{
+  "consensus": {
+    "signersRef": "origin/main",
+    "signingKey": "~/.ssh/deliberation_sk"
+  }
+}
+```
+
+The default key path is `~/.ssh/id_ed25519_sk`. For a repository without the
+committed file, set `consensus.signersFile` to an absolute path you trust. It
+takes precedence over Git. Keep it outside the reviewed tree. All three settings
+are config-only. An absent or empty signer list gives `no-signers`.
+
+1. Inspect the `scope.json` returned by sign-off `init`. Check the decision,
+   bar, exclusions, required checks, premises, initial material hash, lineage
+   and loop id. If you agree, run `scope.command` yourself (prefix with `!`
+   in Claude Code) and touch your key. Give the host your enrolled principal.
+2. The host calls `confirm_scope` with the original `sessionId`, your `principal`
+   and the output `signaturePath` ending in `.json.sig`. This works throughout
+   the live run, including after convergence.
+3. If the converged report lists unverified claims, inspect each one. To accept
+   them, run `unverifiedAcceptance.command` yourself. The host then calls
+   `accept_unverified` with the same loop id, principal and the new signature
+   path. The payload binds the full ordered list, including sources and reasons.
+   A changed list needs a new signature. The report keeps the claims visible.
+
+The engine checks the signature against live state and returns
+`signature-invalid` on failure. Keep the same server running. A saved record
+cannot resume the loop for signing. Any run restored from disk permanently
+fails qualification with `resumed-from-disk`.
+
+Look under `$XDG_CACHE_HOME/deliberation/signoff/<sessionId>/` (default
+`~/.cache/deliberation/signoff/<sessionId>/`) for payloads and signatures.
+Only a signed-off Git diff review produces `receipt.json`. It binds the
+repository, commits, diff, frame, outcome, review record digest and lineage.
+The receipt is not yet published or checked by CI. Even with both signatures,
+`inline-delivery` and `checks-evidence` still prevent full sign-off today.
+
 ## Sign and verify
 
 Inspect the entire JSON payload and confirm its inputs before touching the key.
@@ -36,8 +84,9 @@ For a version 1 scope payload in `scope.json`, run
 node scripts/attest.js digest --payload scope.json
 node scripts/attest.js sign --kind scope --payload scope.json \
   --key "$HOME/.ssh/deliberation_sk" --out scope.sig
+git show origin/main:.github/consensus/allowed_signers > base.signers
 node scripts/attest.js verify --payload scope.json --sig scope.sig \
-  --signers .github/consensus/allowed_signers --principal maintainer@example.org
+  --signers base.signers --principal maintainer@example.org
 ```
 
 Use a trusted copy of the signer file. The signing command checks that

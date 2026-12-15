@@ -258,12 +258,19 @@ function resolveCarryPaths(opts) {
 }
 
 /** @param {ResolveOptions} [opts] */
+function resolveSignoffDir(opts) {
+  const { home, env, platform } = resolveInjection(opts);
+  return path.join(canonicalCacheDir(home, env, platform), "signoff");
+}
+
+/** @param {ResolveOptions} [opts] */
 function resolveLineageDir(opts) {
   const { home, env, platform } = resolveInjection(opts);
   return path.join(canonicalCacheDir(home, env, platform), "lineage");
 }
 
 module.exports = {
+  resolveSignoffDir,
   resolveLineageDir,
   resolveCarryPaths,
   resolveSnapshotsDir,

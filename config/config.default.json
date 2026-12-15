@@ -96,6 +96,9 @@
     "quorumFloor": 2,
     "qualifyQuorum": 1,
     "freshVoice": null,
+    "signersRef": null,
+    "signersFile": null,
+    "signingKey": "~/.ssh/id_ed25519_sk",
     "strictFromRound": 3
   },
   "pricing": {},

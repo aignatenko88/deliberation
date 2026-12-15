@@ -190,6 +190,12 @@ If init ends unresolved, go straight to Final output.
 **Print every entry of `estimateLines` word for word, one per line, as your first text
 after every successful `init`. Do this before reading files or writing the blind verdict.**
 
+For sign-off, print `scope.command` once after the estimate. Ask the user to inspect
+the payload and run the command themselves (prefix with `!` in Claude Code).
+**Never run a signing command yourself.** After they sign, call `confirm_scope`
+with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig`
+and their enrolled `principal`.
+
 **Immediately after each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`,
 print every entry of `progressLines` word for word, one per line, even on terminal replies.**
 Never rebuild either set of lines.
@@ -242,7 +248,7 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 In sign-off, read each voice's `challenge`, `coverage`, `assumptions` and `frame`. A frame objection blocks.
 Blocker `impact` flags are for display only. Preserve the engine's `unverified` list
 of premises, critical assumptions without matching evidence and unmatched quotes.
-A nonempty list prevents sign-off. A source with a changed `identity` cannot clear
+A nonempty list requires signed acceptance. A source with a changed `identity` cannot clear
 the previous voice's objection. Only distinct known approving identities count toward
 `consensus.qualifyQuorum` (config only, default 1).
 Every voice must agree in `settled` to each accepted, dismissed or deferred blocker
@@ -378,8 +384,13 @@ Return to `await_blind` with the new round and closing flag.
 
 ## Final output
 
+On convergence with `unverifiedAcceptance` and `unverified-claims` still missing,
+show the list and repeat the user-only signing step with `unverifiedAcceptance.command`
+and `accept_unverified`. Use its payload path plus `.sig` and the original loop id.
+Report the updated result, including Signatures.
+
 Keep terminal `carry` unchanged for follow-ups. Preserve the advisory notice as the
-first line when present. For sign-off include the Fresh pass and Lineage sections, reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
+first line when present. For sign-off include the Signatures, Fresh pass and Lineage sections, reviewer identities, unverified items, removed paths, the full ledger with impact, risks, suggestions, needs,
 failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`

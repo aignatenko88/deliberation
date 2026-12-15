@@ -357,7 +357,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
+/** @param {ReviewState & Pick<State,"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -365,6 +365,7 @@ function reportFields(state, approved) {
   }));
   const notChecked = CHECKLIST.filter(key => !coverage.some(r => r.approving && r.coverage?.[key]?.status === "checked"));
   return {
+    scopeSignature: state.scopeSignature, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
     freshVoice: state.freshVoice, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
     lineageId: state.lineageId, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
@@ -378,6 +379,21 @@ function reportFields(state, approved) {
 
 /** @param {string} s */
 const cell = s => s.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+
+/** @param {import("./consensus-loop.js").ReportState} state @param {string[]} missing */
+function renderSignatures(state, missing) {
+  /** @param {import("./signing.js").Signature | undefined} signature @param {string} fact @param {string} [command] */
+  function status(signature, fact, command) {
+    if (signature && !missing.includes(fact)) return "signed by " + signature.principal + " " + signature.keyFingerprint;
+    return "not signed" + (command ? "\n\n    " + command + "\n" : "");
+  }
+  return [
+    "**Signatures**",
+    "Scope: " + status(state.scopeSignature, "scope-signature", state.scope?.command),
+    "Unverified acceptance: " + (state.unverified?.length
+      ? status(state.unverifiedAccepted, "unverified-claims", state.unverifiedAcceptance?.command) : "not needed"),
+  ].join("\n");
+}
 
 /** @param {ReturnType<typeof reportFields>} fields */
 function renderReport(fields) {
@@ -422,5 +438,5 @@ function renderReport(fields) {
   ].filter(Boolean).join("\n\n");
 }
 
-module.exports = { freshApproved, selectFresh, reopen, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
+module.exports = { freshApproved, selectFresh, reopen, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, renderSignatures, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
   ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };

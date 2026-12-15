@@ -149,7 +149,8 @@ function failure(principal, error) {
 function verify({ payload, signature, allowedSignersText, principal, sshKeygen = "ssh-keygen", allowSoftwareKeysForTest = false }) {
   try {
     const software = allowSoftwareKeysForTest === true;
-    if (!parseEntries(allowedSignersText, software).length) return failure(principal, "No allowed signers");
+    const entries = software ? parseEntries(allowedSignersText, true) : parseAllowedSigners(allowedSignersText);
+    if (!entries.length) return failure(principal, "No allowed signers");
     if (!principal.trim()) return failure(principal, "Missing principal");
     const input = canonical(payload);
     return withTempDir(directory => {

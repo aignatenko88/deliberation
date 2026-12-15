@@ -76,8 +76,9 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | What | Default | Where | Turned on by |
 |------|---------|-------|--------------|
 | Config file | Created by setup | `~/.config/deliberation/config.json`, or `DELIBERATION_CONFIG` | `/deliberation:setup`, or you create it |
+| Sign-off payloads | On for sign-off | `<cache>/signoff/<loopSessionId>/` | Sign-off mode |
 | Sign-off attempts | On for sign-off | `<cache>/lineage/<lineageId>/attempts.jsonl` | Sign-off mode |
-| Sign-off follow-ups | On for every terminal sign-off reply | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
+| Sign-off follow-ups | On at the end of a sign-off run | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
@@ -88,6 +89,11 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 
 What each one holds:
 
+- **Sign-off payloads** keep the unredacted decision, bar, exclusions, checks,
+  premises, hashes and any claims offered for acceptance. User-created signatures
+  and any local receipt share the directory. Files remain until you delete them,
+  even with session persistence off. The report can show the signing principal,
+  public key fingerprint and local paths. The engine never reads your private key.
 - **Sign-off attempts** keep loop ids, timestamps, material hashes, status and
   unredacted open findings until you delete the registry. Later reviews of the
   same lineage can send those findings to reviewers, even across projects that
