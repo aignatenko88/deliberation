@@ -258,14 +258,14 @@ function estimateRun(o) {
   // Discovery can reopen after round one, so every remaining round can include the fresh voice.
   const runMs = roundMs && {
     low: roundMs.low * (1 + extra) + (fresh?.ms?.low ?? 0),
-    high: roundMs.high * (1 + extra) + (fresh?.ms?.high ?? 0) + joinedMs * (rounds - 1),
+    high: roundMs.high * (1 + extra) + 2 * (fresh?.ms?.high ?? 0) + joinedMs * (rounds - 1),
   };
   const priced = voices.some(v => v.exact);
   const total = (/** @type {"low"|"high"} */ side) => {
     const first = main.reduce((sum, v) => add(sum, v.exact?.[side] ?? NOTHING), NOTHING);
     const joined = voices.reduce((sum, v) => add(sum, v.exact?.[side] ?? NOTHING), NOTHING);
     const initial = add(mul(first, dec(1 + extra)), fresh?.exact?.[side] ?? NOTHING);
-    return side === "low" ? initial : add(initial, mul(joined, dec(rounds - 1)));
+    return side === "low" ? initial : add(add(initial, fresh?.exact?.high ?? NOTHING), mul(joined, dec(rounds - 1)));
   };
   const low = total("low"), high = total("high");
   return {
@@ -489,6 +489,8 @@ function stepText(p, reviewer) {
     case "stopped": return "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
+        case "material-changed": return "The material changed. A new review is needed.";
+        case "fresh-reopened-twice": return "The second fresh pass raised objections. The review remains unresolved.";
         case "fresh-invalid": return "The fresh pass failed. The review remains unresolved.";
         case "unacknowledged": return "Stopped with unacknowledged rulings.";
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";

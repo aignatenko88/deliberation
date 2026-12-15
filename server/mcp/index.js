@@ -4,6 +4,7 @@
 /** @typedef {import("../../core/types.js").Provider} Provider */
 /** @typedef {import("../../core/types.js").DelegationRequest} DelegationRequest */
 
+const { StringDecoder } = require("node:string_decoder");
 const { makeRegistry, pinAlias } = require("../../core/registry.js");
 const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
 const { providerEnabled, disabledMessage } = require("../../core/provider.js");
@@ -1473,7 +1474,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const payload = signing.checkPayload(state, check, pending[check], materialHash);
     const result = signing.verify(state, payload, args);
     if (result.error) return result;
-    const attestation = { evidence: pending[check], signature: result.signature, materialHash };
+    const attestation = { evidence: pending[check], signature: result.signature, materialHash, planVersion: payload.planVersion, planHash: payload.planHash };
     delete pending[check];
     return { ...await updateEvidence(sid, { ...state, pendingCheckEvidence: pending,
       checkAttestations: { ...state.checkAttestations, [check]: attestation } }), attestation };
@@ -1501,16 +1502,23 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       loopStore.put(sid, next);
       return { sessionId: sid, status: next.status, round: next.round, ...recorded, ...qualify(next) };
     }
+    const wasConverged = next.status === "converged";
     let report;
-    if (next.status === "converged") ({ next, report } = await finishLineage(sid, next));
+    if (wasConverged) ({ next, report } = await finishLineage(sid, next));
     else report = finalizeStep(sid, next);
+    if (wasConverged && next.status === "unresolved" && next.stopReason === "material-changed") {
+      next = { ...next, convergedOnEarlierMaterial: true };
+    }
+    const invalidated = next.convergedOnEarlierMaterial ? { status: next.status, stopReason: next.stopReason,
+      converged: false, convergedOnEarlierMaterial: true, verdict: null, confidence: report.confidence } : {};
     const reply = { ...next.terminalReply, ...terminalFields(next, report), status: next.status,
-      converged: next.status === "converged", finalReport: report.finalReport, carry: report.carry };
+      converged: next.status === "converged", ...invalidated,
+      ...(next.convergedOnEarlierMaterial ? stepMetrics(next) : {}), finalReport: report.finalReport, carry: report.carry };
     if (reply.persisted && persistEnabled()) {
       try {
         const saved = sessions.readSession(reply.sessionId, { dir: sessionsDir });
         if (!saved || saved.id !== reply.sessionId) throw new Error("Missing session");
-        sessions.writeSession({ ...saved, status: next.status, converged: reply.converged, signedOff: report.signedOff, missing: report.missing, checks: report.checks }, { dir: sessionsDir, ...sessionsCfg() });
+        sessions.writeSession({ ...saved, status: next.status, converged: reply.converged, ...invalidated, signedOff: report.signedOff, missing: report.missing, checks: report.checks }, { dir: sessionsDir, ...sessionsCfg() });
       } catch {
         reply.persisted = false;
         reply.persistError = "write_failed";
@@ -2579,9 +2587,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
  * @returns {(chunk: string|Buffer) => Promise<void>}
  */
 function makeLineReader(srv, out) {
+  const decoder = new StringDecoder("utf8");
   let buffer = "";
   return async (chunk) => {
-    buffer += chunk.toString();
+    buffer += typeof chunk === "string" ? chunk : decoder.write(chunk);
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
     /** @type {any[]} */ const msgs = [];

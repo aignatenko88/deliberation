@@ -107,7 +107,8 @@ The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
 It reopens outstanding blockers, conditions, risks and needs with their original ids and reviewers at init.
 `core/checks.js` reads engine commands from the reviewed remote default
-branch and compares material snapshots around each execution.
+branch and compares material snapshots around each execution. Both engine and
+manual evidence bind the material hash, plan version and exact plan text hash.
 `core/signing.js` builds scope, check evidence, claim acceptance and receipt payloads.
 It resolves the committed signer list from the reviewed remote default branch
 or, if absent, the plugin's remote upstream. The driver prints commands for
@@ -123,8 +124,9 @@ receipt. New findings reopen adjudication on the same loop. Reading a sign-off r
 `core/sessions.js` marks it as restored for qualification.
 At agreement the loop can request a separate discovery review with `await_fresh`.
 The driver uses the pinned fresh provider without orientation or history. Fresh
-objections extend the panel and require renewed approvals. Discovery and the
-joined reviewer's deciding reply keep separate plan and material bindings. `core/lineage.js`
+objections extend the panel and require renewed approvals. After the joined
+panel approves, a second history-free discovery call must approve the final plan.
+A second objection ends the run unresolved. `core/lineage.js`
 checkpoints open findings in each project-scoped lineage before returning them. It locks all those registries in sorted
 order to avoid deadlocks, merges attempts by session and writes the terminal
 result to every registry before releasing the locks. Imported findings reopen adjudication before finalization.

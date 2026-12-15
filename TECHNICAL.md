@@ -133,6 +133,9 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   A refusal, cutoff, invalid reply, workspace mutation or provider error leaves
   that voice without a frame. The engine still requests its review and does
   not retry the frame pass. A failed pass alone does not block convergence.
+  `missingIndependentFrames` lists the source and identity of each final panel
+  approver without a matching frame. This includes a reviewer who joined after
+  round 1 without framing. Include that reviewer from the start in a new run.
 - Every sign-off terminal reply includes `signedOff`, `missing` and `checks`. The report and saved session
   use the same result from `core/qualify.js`. The outcome line reads
   `CONVERGED (signed off)` or `CONVERGED (not signed off: <comma-separated missing facts>)`.
@@ -149,11 +152,11 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `coverage` | A complete checklist with no approving voice reporting `could-not-check`, even if another checked that item. |
   | `frame` | The request, decision, bar and required checks are complete. |
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
-  | `independent-frame` | At least one current approving voice has a valid round-1 frame from this run with the same source and known normalized identity. |
+  | `independent-frame` | Every final panel approver has a valid round-1 frame from this run with the same source and known normalized identity. A fresh reviewer that joined after a reopen is exempt once its history-free pass on the final version approved. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
   | `lineage` | This attempt registered in every lineage it visited and the final locked reconciliation found no new open findings to import. |
   | `inline-delivery` | Every current approving voice, including the fresh reviewer, received every final file inline with the matching SHA-256 in its approval round. |
-  | `checks-evidence` | Every required check has a passing latest engine run or verified manual evidence for the current material hash. |
+  | `checks-evidence` | Every required check has a passing latest engine run or verified manual evidence for the current material hash, plan version and plan hash. |
   | `scope-signature` | An enrolled key signed the current scope for this run. |
   | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
   | `resumed-from-disk` (reported on restore) | The loop has stayed in memory since init. |
@@ -245,7 +248,8 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   vendor and slash (including `models/`), `openai.` or a Bedrock region and vendor
   such as `us.anthropic.`. It removes a trailing `-vN:M` or `:N` version and then
   a `-YYYY-MM-DD` or `-YYYYMMDD` date. Matching aliases count once for independence.
-  A new identity cannot clear an earlier voice's objection.
+  A new identity cannot clear an earlier voice's objection. A transport failure
+  goes into `failures` and blocks that round without creating a new objection.
 - `voiceStates[]` records each voice's `openObjection` and its last effective approval
   as `lastApproval: {round, planVersion, materialHash}`. Even without bullets, a request
   for changes, rejection, invalid reply or unmet need blocks agreement until that voice
@@ -253,8 +257,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - Every selected voice must give a valid answer in the deciding round. Errors and
   invalid replies at closing end with `voice-failed`. A circuit breaker drop ends
   with `voice-dropped`. The report lists failures and exclusions even after recovery.
-  In both modes the OpenAI-compatible bridge treats streamed and ordinary completions
-  with `finish_reason: "length"` as `truncated` errors.
+  In sign-off, refusals and cutoffs invalidate both deciding and fresh reviews,
+  even when the reply contains a complete approval. OpenAI-compatible providers
+  (including the Gemini API) must return `finish_reason: "stop"` in JSON and streams.
+  Advisory calls still report `finish_reason: "length"` as a `truncated` error.
 - The [material snapshots](#files-under-review-consensus-step) bind the review to file
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
@@ -298,7 +304,7 @@ material, including after convergence. A concurrent dispatch returns
   The engine snapshots material before and after each command. A changed
   hash fails that run with `material-changed`. The reply includes `results`
   and `needsAttestation`. The live loop appends each result to `checkRuns` as
-  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, materialHash, checksSource, ranAt}`.
+  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, planVersion, planHash, materialHash, checksSource, ranAt}`.
   The digest is SHA-256 of the combined output before redaction. The tail
   retains up to 4,000 characters after best-effort secret scrubbing.
   `checksSource` records `<repo>@<ref> <commit>`. The latest run per id wins.
@@ -307,15 +313,20 @@ material, including after convergence. A concurrent dispatch returns
   `{payloadPath, digest, command}`. The user inspects and signs the payload
   in their own terminal. Call again with `check`, `signaturePath` and
   `principal`. The engine reconstructs the payload from the pending text,
-  session id, check, current material hash and lineage id. Verification uses
+  session id, check, plan version, plan hash, material hash and lineage id. Verification uses
   the same signers as scope. Success records `checkAttestations[check]` as
-  `{evidence, signature, materialHash}`. An engine entry returns `engine-check`.
+  `{evidence, signature, planVersion, planHash, materialHash}`. An engine entry returns `engine-check`.
 
 Qualification returns `checks` in frame order with `check`, `kind` (`engine`
 or `manual`), `status` and a plain-language `detail`. Engine statuses are
 `not-run`, `passed` and `failed`. Manual statuses are `needs-attestation` and
 `attested`. Either kind becomes `stale` when the material hash changes.
-Rerun checks and obtain new signatures for the revised material. A failed
+With unchanged material, either becomes `stale-plan` if `planVersion` or
+`planHash` (SHA-256 of the exact UTF-8 plan text) differs or is missing.
+Rerun checks and obtain new evidence signatures after a revision. If a
+post-convergence evidence update detects changed material, the result becomes
+`unresolved` with `converged: false`, `convergedOnEarlierMaterial: true` and
+`stopReason: "material-changed"`. Start a new review of the current material. A failed
 rerun can remove sign-off. The report lists only outstanding checks at the end.
 
 ### Sign-off signatures and receipts
@@ -428,8 +439,10 @@ the first and last 600 characters of the reply (the whole text if shorter)
 or the error diagnostic when there is no reply text.
 
 The discovery reply stays in `freshPass` with its original round, plan version,
-material hash, verdict and evidence. If that reviewer joins the panel, the deciding
-approval appears separately in `freshApproval` and supplies the final binding.
+material hash, verdict and evidence. If that reviewer joins the panel, agreement
+returns `await_fresh` again. Only a separate history-free approval of the final
+plan supplies `freshApproval`. A second objection ends the run unresolved with
+`fresh-reopened-twice`. The second failed review appears in `freshFailure`.
 Terminal `conditions` and progress lines include conditions from the entire active
 ledger, including closing rounds before a reopen.
 
@@ -636,7 +649,7 @@ can change it.
   `estimate.voices` includes its samples once, even if it also sits on the panel.
   The low estimate includes framing, one main round and the separate fresh pass.
   The high estimate allows discovery after round one and includes the joined panel
-  for all remaining rounds, up to `maxRounds + 2` in `estimate.rounds`. The initial
+  for all remaining rounds, up to `maxRounds + 2` in `estimate.rounds`, plus a second fresh pass. The initial
   `maxRounds` stays unchanged. Framing and fresh discovery contribute to samples,
   reviewer time, tokens and price without incrementing `spent.rounds`.
   `roundMs` and `runMs` are `null` until every
@@ -781,7 +794,7 @@ Version 2 also requires these fields, with no extra keys.
   a whole nonblank line. Whitespace changes can alter meaning. In `.diff` and
   `.patch` files only context and added lines qualify. A short whole line can omit
   its diff marker. A match establishes presence only. Dispatch and terminal replies list `unverified`
-  items as `{text, source, reason}`, deduplicated by case and whitespace. These include
+  items as `{text, source, reason}`, deduplicated only when all three fields match exactly, including case and whitespace. These include
   every premise, current critical assumptions without a match and each failed quote.
 - `challenge` is a nonblank string up to 2,000 characters. Every round asks
   “What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.”
@@ -2887,7 +2900,7 @@ and isolated walkers report `walkerRoot: "snapshot"`. A missing delivery hash is
 `null`. Terminal replies and saved sessions record `deliveries[]` by source,
 identity and round, with the same rows in `files`. Qualification matches these
 records to current approvals. A fresh reviewer that joins the panel must deliver
-the final files in its deciding panel call. A path list alone cannot set
+the final files in both its deciding panel call and the final history-free pass. A path list alone cannot set
 `sawFiles` in sign-off. A failed or workspace-mutating voice also has `sawFiles: false`.
 
 The terminal `material` contains `files: [{path, sha256}]`, `gitHead` and, when used,

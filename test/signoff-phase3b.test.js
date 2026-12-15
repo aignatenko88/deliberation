@@ -161,7 +161,8 @@ test("fresh blockers reopen even at the cap, require rulings and join the decidi
   await s.revise();
   const d = await s.dispatch();
   assert.deepEqual(d.opinions.map(r => r.source), ["codex", "claude"]);
-  const end = await s.rule();
+  assert.equal((await s.rule()).status, "await_fresh");
+  const end = await s.fresh();
   assert.equal(end.status, "converged");
   assert.ok(!end.missing.includes("fresh-pass"));
   assert.match(end.finalReport, /Fresh pass[\s\S]*Missing rollback/);
@@ -386,7 +387,8 @@ test("fresh assumptions, risk dispositions and needs cannot be lost on approval"
   await other.rule([], [{ id: "R1-k1", action: "noted", reason: "within SLA" }]);
   await other.revise("plan", [{ id: "R1-n1", how: "supplied", reason: "documented" }]);
   await other.dispatch();
-  assert.equal((await other.rule()).status, "converged");
+  assert.equal((await other.rule()).status, "await_fresh");
+  assert.equal((await other.fresh()).status, "converged");
 });
 
 test("fresh reviews cannot settle a main panel ruling", async () => {
@@ -576,16 +578,18 @@ test("fresh discovery and joined approval keep separate evidence and earlier con
   await s.rule([{ id: "R1-2", action: "accept" }]);
   await s.revise();
   await s.dispatch();
-  const end = await s.rule();
+  assert.equal((await s.rule()).status, "await_fresh");
+  const end = await s.fresh();
   assert.equal(end.status, "converged");
   assert.deepEqual(end.freshPass, opened.freshPass);
   assert.equal(end.freshPass.approved, false);
   assert.equal(end.freshPass.planVersion, 1);
+  assert.equal(end.freshApproval.source, "fresh:claude");
   assert.equal(end.freshApproval.approved, true);
   assert.equal(end.freshApproval.verdict, "APPROVE");
   assert.equal(end.freshApproval.round, 2);
   assert.equal(end.freshApproval.planVersion, 2);
-  assert.equal(end.freshApproval.challenge, answer.challenge);
+  assert.equal(end.freshApproval.challenge, approve.challenge);
   assert.deepEqual(end.freshApproval.assumptions, []);
   assert.deepEqual(end.unverified, []);
   assert.deepEqual(end.conditions.map(c => c.id), ["R1-1"]);
@@ -679,4 +683,53 @@ test("R1-12: a second finding from the same unfinished attempt still reopens rev
   const more = await b.rule();
   assert.equal(more.status, "await_adjudication");
   assert.deepEqual(more.ledger.map(e => e.description), ["Missing rollback", "Missing timeout"]);
+});
+
+test("R1-8: joined approval requires clean discovery and a second objection ends review", async () => {
+  const ack = agree("R1-1");
+  const s = await start({ codex: [{}, ack], claude: [dissent, ack, dissent] });
+  await s.ready();
+  await s.fresh();
+  await s.rule([{ id: "R1-1", action: "accept" }]);
+  await s.revise("final proposal");
+  const waiting = await s.ready();
+  assert.equal(waiting.freshApproval, undefined);
+  const end = await s.fresh();
+  assert.match(s.calls.claude[1].prompt, /Missing rollback/);
+  assert.match(s.calls.claude[2].prompt, /final proposal/);
+  assert.doesNotMatch(s.calls.claude[2].prompt, /R1-1|Missing rollback|Earlier rounds|Engine .* diff/);
+  assert.equal(end.status, "unresolved");
+  assert.equal(end.stopReason, "fresh-reopened-twice");
+  assert.equal(end.freshApproval, undefined);
+  assert.equal(end.freshFailure.planVersion, 2);
+  assert.ok(end.missing.includes("fresh-pass"));
+  assert.ok(end.openBlockers.some(e => e.id === "R2-1"));
+  assert.equal((await s.fresh()).error, "session-expired");
+});
+
+test("R1-8: a clean second fresh pass after a reopen converges without demanding a round-1 frame from the fresh reviewer", async () => {
+  const ack = agree("R1-1");
+  const s = await start({ codex: [{}, ack], claude: [dissent, ack, {}] });
+  await s.ready();
+  await s.fresh();
+  await s.rule([{ id: "R1-1", action: "accept" }]);
+  await s.revise("final proposal");
+  await s.ready();
+  const end = await s.fresh();
+  assert.equal(end.status, "converged");
+  assert.equal(end.freshApproval.planVersion, 2);
+  assert.ok(!end.missing.includes("fresh-pass"));
+  assert.ok(!end.missing.includes("independent-frame"), end.missing.join(","));
+});
+
+test("R1-11: a timeout before a known identity approves leaves no phantom dissent", async () => {
+  const s = await start({ codex: [{ isError: true, errorKind: "timeout", message: "timeout" }, {}] }, {}, { maxRounds: 2 });
+  await s.dispatch();
+  assert.equal((await s.rule()).status, "await_revision");
+  await s.revise();
+  await s.ready();
+  const end = await s.fresh();
+  assert.deepEqual(end.voiceStates.map(v => v.identity), ["codex-model"]);
+  assert.ok(end.failures.some(f => f.reason === "timeout"));
+  assert.ok(!end.missing.includes("dissent"));
 });

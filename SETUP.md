@@ -557,6 +557,7 @@ stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when
 Budget one extra call per initial reviewer on each sign-off run. After round 1,
 compare their independent decision lines with the host's question. The report
 shows the full comparison and any failed passes under **Independent framing**.
+Every final panel approver needs a valid round-1 frame for sign-off, except a fresh reviewer whose history-free pass on the final version approved.
 Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
 (default and minimum 1). Only the config file sets this threshold. Model aliases count once.
 
@@ -586,8 +587,10 @@ This includes interrupted attempts. Evidence updates can reopen adjudication.
 On follow-ups with `carry`, include the original providers and models to confirm
 rulings and answers. Check for conditions, risks and needs even after rewording
 the decision. Pass a token across projects only to share findings deliberately.
+After the joined panel approves, repeat `dispatch_fresh` on `await_fresh`.
+A second objection ends the run unresolved.
 If the call fails or the reply is invalid, the run ends unresolved. Read
-`freshPass.excerpt` for the reply or error diagnostic.
+`freshPass.excerpt` or `freshFailure.excerpt` for the reply or error diagnostic.
 
 For example, start a review with the following `consensus-step` arguments.
 
@@ -610,7 +613,8 @@ for [commands defined on the remote default branch](TECHNICAL.md#required-checks
 Run them only in a trusted checkout. For each manual check above, supply evidence
 through `attest_check`, inspect and sign the payload in your own terminal, then
 have the host repeat `attest_check` with the check, signature path and principal.
-Check `signedOff`, `checks` and `missing` on the latest result.
+Renew both kinds of evidence after a plan revision. Start a new review if
+the material changes after convergence. Check `signedOff`, `checks` and `missing` on the latest result.
 Use `unknown: <why>` for an unknown check. This limits
 confidence to low, as does any checklist item no approving voice checked.
 Sign-off defaults to `signoff-reviewer`. Include that key if you restrict a model's
@@ -857,7 +861,7 @@ unavailable. A follow-up skips it if the earlier run already had one.
 
 After `init`, the command names the models and prints the estimated review time and cost.
 Sign-off includes framing and, when available, the fresh pass. The upper estimate
-allows two extra rounds if review reopens.
+allows two extra rounds and a second fresh pass if review reopens.
 Each round shows who is checking the plan, which problems need a decision and what
 Claude will fix. The time line separates review time from Claude's time and shows
 the estimated time left when available. The final report includes tokens per model.

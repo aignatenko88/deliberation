@@ -242,12 +242,12 @@ test("premises persist, deduplicate and cannot be removed by host assertions", a
   const s = await start({ codex: [{ assumptions: [{ ...claim, evidence: [] }] }, {}] }, { premises, unverified: [] });
   assert.deepEqual(s.initial.frame.premises, premises);
   const d = await s.dispatch();
-  assert.deepEqual(d.unverified.map(u => u.text), [premises[0], claim.text]);
+  assert.deepEqual(d.unverified.map(u => u.text), [...premises, claim.text]);
   assert.match(s.calls.codex[0].prompt, /Backup is safe/);
   await s.rule(reviseVote);
   await s.revise();
   const next = await s.dispatch();
-  assert.deepEqual(next.unverified, [{ text: premises[0], source: "frame", reason: "premise" }]);
+  assert.deepEqual(next.unverified, premises.map(text => ({ text, source: "frame", reason: "premise" })));
   const end = await s.rule({ unverified: [] });
   assert.deepEqual(end.unverified, next.unverified);
   assert.ok(end.missing.includes("unverified-claims"));
@@ -264,7 +264,7 @@ test("evidence checks snapshot text, whitespace, exact paths and every unmatched
   const s = await start({ codex: [{ assumptions }, { assumptions: [claim] }] }, { files: files("app") });
   const d = await s.dispatch();
   assert.deepEqual(d.opinions[0].assumptions.flatMap(a => a.evidence.map(e => e.matched)), [true, false, false, false]);
-  assert.deepEqual(d.unverified.map(x => x.text), ["quote not found in app", "other claim", "quote not found in other", "quote not found in unreviewed"]);
+  assert.deepEqual(d.unverified.map(x => x.text), ["quote not found in app", "other claim", "quote not found in other", " OTHER  CLAIM", "quote not found in unreviewed"]);
   assert.ok(d.unverified.every(x => x.source === "codex" && x.reason));
   await s.rule(reviseVote);
   await s.revise();
@@ -537,4 +537,14 @@ test("R1-15: the original model must confirm transferred needs and risks", async
   const refused = await follow.rule();
   assert.deepEqual(refused.unacknowledged.sort(), ["R1-k1", "R1-n1"]);
   assert.equal(readCarry(refused.carry).needs.length, 1);
+});
+
+test("R1-10: only identical claims from the same source and reason collapse", async () => {
+  const texts = ["Deploy to TenantA", "Deploy to tenanta", "Deploy  to TenantA"];
+  const assumptions = [...texts, texts[0]].map(text => ({ text, critical: true, evidence: [] }));
+  const s = await start({ codex: [{ assumptions }], gemini: [{ assumptions: assumptions.slice(0, 1) }] });
+  const result = await s.dispatch();
+  assert.deepEqual(result.unverified.map(u => [u.source, u.text]), [
+    ...texts.map(text => ["codex", text]), ["gemini", texts[0]],
+  ]);
 });

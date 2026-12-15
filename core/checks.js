@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { defaultBranch, repository } = require("./signing.js");
+const { defaultBranch, repository, planBinding } = require("./signing.js");
 const { binding, SignoffError } = require("./signoff.js");
 const { snapshot } = require("./review-material.js");
 const { scrubSecrets } = require("./sessions.js");
@@ -159,9 +159,10 @@ function execute(cwd, { argv, timeoutSec }) {
   });
 }
 
-/** @param {Workspace} state @param {Check} check */
+/** @param {Workspace & Parameters<typeof planBinding>[0]} state @param {Check} check */
 async function run(state, check) {
   const { id, argv, passPatterns, failPatterns, minMatches, checksSource } = check;
+  const plan = planBinding(state);
   const materialHash = snapshotHash(state);
   const start = Date.now();
   const { exitCode, signal, timedOut, failure, output } = await execute(state.reviewRoot, check);
@@ -172,7 +173,7 @@ async function run(state, check) {
   if (!reason && failPatterns.some(pattern => pattern.test(text))) reason = "fail-pattern";
   if (!reason && !passPatterns.every(pattern => enoughMatches(pattern, text, minMatches))) reason = "pass-pattern-missing";
   return { id, argv, exitCode, signal, timedOut, durationMs, outputDigest: createHash("sha256").update(output).digest("hex"),
-    tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, materialHash, checksSource, ranAt: new Date(start).toISOString() };
+    tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, ...plan, materialHash, checksSource, ranAt: new Date(start).toISOString() };
 }
 
 module.exports = { resolveChecks, run, snapshotHash };

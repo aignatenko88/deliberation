@@ -204,6 +204,7 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [extraRounds]
  * @property {import("./signoff.js").FreshPass} [freshPass]
  * @property {import("./signoff.js").FreshPass} [freshApproval]
+ * @property {import("./signoff.js").FreshPass} [freshFailure]
  * @property {FramePass[]} [independentFrames]
  * @property {string} [loopSessionId]
  * @property {string} [initialMaterialHash]
@@ -214,7 +215,7 @@ const STALL_FROM_ROUND = 3;
  * @property {import("./signing.js").Signature} [unverifiedAccepted]
  * @property {import("./checks.js").CheckRun[]} [checkRuns]
  * @property {Record<string,string>} [pendingCheckEvidence]
- * @property {Record<string,{evidence:string, signature:import("./signing.js").Signature, materialHash:string}>} [checkAttestations]
+ * @property {Record<string,{evidence:string, signature:import("./signing.js").Signature, materialHash:string, planVersion:number, planHash:string}>} [checkAttestations]
  * @property {string[]} [signedPaths]
  * @property {string[]} [lineageIds]
  * @property {string} [carrySessionId]
@@ -956,11 +957,13 @@ function finishFresh(state, review) {
   const clean = approved(review, true) && !review.criticalIssues.length && !review.needs?.length
     && !review.riskNotes?.length && !review.residualRisks?.length;
   const freshPass = freshRecord(state, review, clean, error);
-  const next = { ...state, freshPass,
+  const record = !state.freshJoined ? { freshPass } : clean ? { freshApproval: freshPass } : { freshFailure: freshPass };
+  const next = { ...state, ...record,
     unverified: signoff.unverifiedClaims(/** @type {Frame} */ (state.frame), [...(state.results || []), review]) };
   if (error) return { ...next, status: "unresolved", stopReason: "fresh-invalid", failures: [...(state.failures || []),
     { round: state.round, source: review.source, reason: review.errorKind || error }] };
   if (clean) return { ...next, status: "converged" };
+  if (state.freshJoined) return { ...next, status: "unresolved", stopReason: "fresh-reopened-twice" };
   const source = /** @type {string} */ (state.freshVoice);
   const initialPeerNames = [...new Set([...(state.initialPeerNames || []), source])];
   const results = [{ ...review, source }];
@@ -1050,12 +1053,8 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   if (state.mode === "signoff" && state.closing && signoff.unacknowledged(next).length) {
     return signoff.limitLedger({ ...next, status: "unresolved", stopReason: "unacknowledged" });
   }
-  if (state.mode === "signoff" && converged && state.freshVoice) {
-    if (state.freshJoined && state.freshPass) {
-      const joined = state.results?.find(r => r.source === state.freshVoice);
-      if (joined) return signoff.limitLedger({ ...next, status: "converged", freshApproval: freshRecord(next, joined, true) });
-    }
-    if (!signoff.freshApproved(state)) return signoff.limitLedger({ ...next, status: "await_fresh" });
+  if (state.mode === "signoff" && converged && state.freshVoice && !signoff.freshApproved(state)) {
+    return signoff.limitLedger({ ...next, status: "await_fresh" });
   }
   const failed = state.mode === "signoff" && state.closing && !allAnswered(state);
   return signoff.limitLedger({ ...next, ...(failed ? { stopReason: "voice-failed" } : {}),
@@ -1335,7 +1334,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),

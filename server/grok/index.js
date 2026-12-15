@@ -324,6 +324,12 @@ function turnsToInput(turns) {
   return input;
 }
 
+function invalidCompletion(item) {
+  return item?.refusal || item?.type === "refusal" || item?.error || item?.incomplete_details
+    || (item?.status !== undefined && item.status !== "completed")
+    || (item?.finish_reason !== undefined && item.finish_reason !== "stop");
+}
+
 // Extract the assistant text from a /v1/responses body. Throws `.code="parse"`
 // on a malformed shape. Tolerates the convenience `output_text` field and the
 // nested output[].content[].text shape.
@@ -828,7 +834,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   }
 
   const review = !!response_format || consensus;
-  const framePass = response_format?.json_schema?.name === "frame_v1";
+  const signoff = ["frame_v1", "review_v2"].includes(response_format?.json_schema?.name);
   let data, text;
   if (streamed) {
     if (streamed.failure) {
@@ -844,7 +850,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // vocabulary ever changes, every call would fail. Retry once without streaming so a
     // contract drift degrades to the old behavior instead of taking Grok offline (and,
     // inside /consensus, silently getting it dropped by the circuit breaker).
-    if (!framePass && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
+    if (!signoff && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
       return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }
@@ -871,8 +877,9 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     }
     text = parseResponsesOutput(data, review);
   }
-  if (framePass && ((streamed && (streamed.incomplete || !streamed.final)) || (data.status && data.status !== "completed")
-    || data.incomplete_details || data.output?.some(item => item?.status === "incomplete" || item?.content?.some(p => p?.type === "refusal")))) text = "";
+  if (signoff && ((streamed && (streamed.incomplete || !streamed.final)) || invalidCompletion(data)
+    || !Array.isArray(data.output) || data.output.some(item => invalidCompletion(item)
+      || (Array.isArray(item?.content) && item.content.some(invalidCompletion))))) text = "";
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {
     const e = new Error(`Grok returned a stub, not an answer (${stub}): ${truncate(text.trim(), 200)}`);

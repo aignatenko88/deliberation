@@ -108,8 +108,6 @@ function initialize(input, limit, expert = DEFAULT_EXPERT) {
 
 /** @typedef {{text:string, source:string, reason:string}} Unverified */
 /** @typedef {import("./consensus-loop.js").ReviewResult} ReviewResult */
-/** @param {string} text */
-const collapse = text => text.replace(/\s+/g, " ").trim();
 
 /** @param {{path:string,text:string}} file */
 function evidenceSource(file) {
@@ -181,12 +179,13 @@ function recordDelivery(state, reviews) {
 /** @param {Frame} frame @param {ReviewResult[]} results @param {State} [state] */
 function unverifiedClaims(frame, results, state) {
   const reviews = results.filter(r => !r.isError && !r.invalidReply);
-  const fresh = state?.freshPass && freshApproved(state) && !state.freshJoined ? [state.freshPass] : [];
+  const pass = state?.freshJoined ? state.freshApproval : state?.freshPass;
+  const fresh = state && pass && freshApproved(state) ? [pass] : [];
   /** @type {Map<string, Unverified>} */
   const items = new Map();
   /** @param {string} text @param {string} source @param {string} reason */
   function add(text, source, reason) {
-    const key = collapse(text).toLowerCase();
+    const key = JSON.stringify([text, source, reason]);
     if (!items.has(key)) items.set(key, { text, source, reason });
   }
   for (const premise of frame.premises || []) add(premise, "frame", "premise");
@@ -212,11 +211,12 @@ function binding(state) {
   return { planVersion: state.planVersion ?? 1, materialHash: sha256(JSON.stringify(state.material ?? null)) };
 }
 
-/** @param {ReviewState & Pick<State,"freshPass"|"freshJoined"|"freshApproval">} state */
+/** @param {ReviewState & Pick<State,"freshPass"|"freshJoined"|"freshApproval"|"freshVoice">} state */
 function freshApproved(state) {
   const { planVersion, materialHash } = binding(state);
   const pass = state.freshJoined ? state.freshApproval : state.freshPass;
-  return pass?.approved && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
+  return pass?.approved && pass.source === "fresh:" + state.freshVoice
+    && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
 }
 
 /** @param {ReviewState} state @param {string} [source] */
@@ -434,7 +434,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"checkAttestations"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"signedPaths"|"scopeSignature"|"checkAttestations"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -448,7 +448,7 @@ function reportFields(state, approved) {
       .map(e => ({ id: e.id, source: e.source, text: e.description })),
     signerHardware: signerHardware(state),
     scopeSignature: state.scopeSignature, signedPaths: state.signedPaths, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
-    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass, freshApproval: state.freshApproval,
+    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass, freshApproval: state.freshApproval, freshFailure: state.freshFailure,
     lineageId: state.lineageId, lineageIds: state.lineageIds, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
@@ -467,7 +467,7 @@ function renderSignatures(state, missing) {
   /** @param {import("./signing.js").Signature | undefined} signature @param {string} fact @param {string} [command] */
   function status(signature, fact, command) {
     if (signature && !missing.includes(fact)) {
-      const key = signature.hardware ? "hardware key" : "software key (passphrase)";
+      const key = signature.hardware ? "hardware key" : "software key";
       return `signed by ${signature.principal} ${signature.keyFingerprint}, signed with a ${key}, signers from ${signature.signersSource}`;
     }
     return "not signed" + (command ? "\n\n    " + command + "\n" : "");
@@ -481,6 +481,7 @@ function renderSignatures(state, missing) {
     ...[...signed].filter(path => !current.has(path)).map(path => "Removed from signed scope: " + path),
     "Unverified acceptance: " + (state.unverified?.length
       ? status(state.unverifiedAccepted, "unverified-claims", state.unverifiedAcceptance?.command) : "not needed"),
+    "Software key passphrase protection is an unverified owner premise.",
     "Any process running as your user can move local Git refs, so local verification is advisory against a hostile local process.",
     "The CI gate using the base branch from GitHub is authoritative. It currently checks maintainer comments only.",
   ].join("\n");
@@ -504,7 +505,7 @@ function renderFraming({ frame, independentFrames }) {
   return ["**Independent framing**", rows.join("\n"), failures.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReturnType<typeof reportFields> & {checks:import("./qualify.js").CheckStatus[]}} fields */
+/** @param {ReturnType<typeof reportFields> & ReturnType<typeof import("./qualify.js").qualify>} fields */
 function renderReport(fields) {
   const { frame, frameConfirmation, coverage, notChecked, acknowledgements, unacknowledged } = fields;
   const pass = fields.freshPass, approval = fields.freshApproval;
@@ -516,7 +517,8 @@ function renderReport(fields) {
     pass?.excerpt && pass.excerpt !== pass.error && pass.excerpt,
     pass && "Blockers: " + (pass.blockers.map(b => b.id + " " + b.description).join("\n") || "none"),
     pass?.challenge && "Challenge: " + pass.challenge,
-    approval && `Joined approval in R${approval.round} (plan v${approval.planVersion}, ${approval.identity || "unknown"}): ${approval.verdict}`,
+    fields.freshFailure && "Final fresh pass failed. " + (fields.freshFailure.excerpt || fields.freshFailure.verdict),
+    approval && `History-free approval in R${approval.round} (plan v${approval.planVersion}, ${approval.identity || "unknown"}): ${approval.verdict}`,
     approval?.challenge && "Final challenge: " + approval.challenge,
   ].filter(Boolean).join("\n");
   const table = ["| Reviewer | Item | Status | Detail |", "|---|---|---|---|"];
@@ -534,6 +536,7 @@ function renderReport(fields) {
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
     renderFraming(fields),
+    ...fields.missingIndependentFrames.map(v => "Missing independent frame for " + v.source + " (" + (v.identity || "unknown") + ")"),
     fresh,
     fields.workspaceMutated.length && "**Workspace changed during review** — approvals excluded for " + fields.workspaceMutated.join(", "),
     fields.workspaceScanCapped && "Workspace fingerprinting reached the 5,000-path limit.",
