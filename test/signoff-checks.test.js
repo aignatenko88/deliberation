@@ -280,7 +280,7 @@ test("check actions refuse advisory mode and in-flight dispatch", async () => {
   } finally { release(); await dispatch; }
 });
 
-test("a converged review signs off only with current checks and a failed rerun revokes it", async () => {
+test("R1-17: a converged review signs off only with current checks and a failed rerun revokes it", async () => {
   enroll();
   const target = publish(config(command("print(require('fs').existsSync('fail') ? 'FAIL' : 'DONE')")));
   write("app", "updated");
@@ -313,8 +313,25 @@ test("a converged review signs off only with current checks and a failed rerun r
   assert.deepEqual(rerun.missing, ["checks-evidence"]);
   assert.match(rerun.finalReport, /failed: fail-pattern/);
   assert.ok(!rerun.receipt);
+  assert.equal(fs.existsSync(complete.receipt.payloadPath), false);
   assert.equal(saved().signedOff, false);
   assert.equal(fs.readdirSync(sessionsDir).length, 1);
+});
+
+test("R1-17: stale manual evidence removes the receipt and updates the saved qualification", async () => {
+  enroll();
+  publish();
+  const s = await start([manual], { diff: { target: "origin/main", head: "HEAD" } });
+  await s.step("confirm_scope", sign(s.initial.scope));
+  await s.converge();
+  const request = await s.step("attest_check", { check: manual, evidence: "Restored backup" });
+  const complete = await s.step("attest_check", { check: manual, ...sign(request) });
+  assert.ok(fs.existsSync(complete.receipt.payloadPath));
+  write("app", "changed");
+  const stale = await s.step("attest_check", { check: manual, evidence: "Retry" });
+  assert.equal(stale.error, "material-changed");
+  assert.equal(fs.existsSync(complete.receipt.payloadPath), false);
+  assert.equal(readSession(complete.sessionId, { dir: sessionsDir }).signedOff, false);
 });
 
 test("run_checks uses literal arguments in order and continues after a launch failure", async () => {

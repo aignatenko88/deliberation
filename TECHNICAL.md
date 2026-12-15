@@ -386,13 +386,20 @@ The user writes each signature beside the payload with an added `.sig` suffix.
 
 Only a signed-off run with an engine-built `diff` writes a local receipt and
 returns `receipt: {payloadPath, digest}`. It binds the origin's `owner/name`
-(or repository directory name), merge base, head commit, diff SHA-256, frame
+(or repository directory name), loop `sessionId`, target branch `targetRef`,
+target commit `targetSha`, merge base, head commit, diff SHA-256, frame
 hash, converged outcome, sign-off flag, empty missing list, condition ids and
 lineage id. The receipt and terminal reply include `signerHardware`, true
 only for a hardware-signed scope with no software signatures.
 `recordDigest` hashes the canonical object with `ledger` (including
 carried entries), `risks`, `needs`, `unverified`, `voiceStates` including identities,
 `freshPass`, `attempts` and any `freshApproval`, `checkRuns` and `checkAttestations`.
+The engine stores the current receipt digest in `qualification.sha256` (0600)
+in the loop directory independently of optional session logging. Starting a
+check rerun or losing qualification removes both files. A new qualifying
+result replaces them. Prepare and publish check the local session digest
+and canonical receipt, including immediately before posting. A copy of an
+obsolete receipt or signed proposal cannot establish current qualification.
 The engine leaves publication to the maintainer.
 
 ### Pull request certifications
@@ -408,15 +415,27 @@ receipt and attestation, then the armored SSH signature.
 Preparation, publication and verification all require `outcome: "converged"`,
 `signedOff: true` and `missing: []` on the receipt. These checks precede signature verification.
 
-Before posting, the publisher records the SHA-256 of the exact comment body
-in the description of `consensus-cert-<n>` on the head and sets
-`consensus-cert` pending. The informational workflow checks every registration
-on that head against visible OWNER, MEMBER or COLLABORATOR comments and
-checks the chain across the PR. The latest certification must be registered
-on the current head. CI verifies its signature against the base commit's
-signers without fallback, checks the signed-off receipt and recomputes its
-merge base and diff hash with the engine. It rereads registrations before
-reporting success. GitHub's final status read and write are separate requests.
+Each certified head must have a submitted PR review so its commit remains
+discoverable after pushes, including force pushes. When needed, the publisher
+submits a COMMENT review. It registers the exact comment SHA-256 in the
+description of `consensus-cert-pr-<pr>-<seq>` on the head and sets
+`consensus-cert-pr-<pr>` pending. GitHub commit statuses are shared by all
+PRs on a commit. Only the context for the matching PR applies.
+
+Prepare, publish and CI read registrations on the current head and all
+submitted review commits for this PR. Each registration must match a visible
+OWNER, MEMBER or COLLABORATOR comment on its original head. An incomplete
+publication can retry the exact registered body. Missing history blocks
+the chain. CI checks the latest registered certification against the current
+head and target branch. It verifies the signature with the signer
+list at the current base commit and recomputes the merge base and diff hash. Retargeting
+requires fresh approval even if the diff is unchanged. Base pushes rerun
+verification against the new base's signer list; the certification stays
+valid while the target branch, merge base and diff are unchanged. CI rereads registrations and the live head and base
+before reporting success. The final status write is a separate API request.
+Local verification checks qualification when the loop directory exists.
+CI sees published evidence only. A later local rerun cannot revoke a published
+comment remotely. A newer registration supersedes it for verification.
 The required `consensus-review` check remains independent.
 
 ### Fresh pass

@@ -159,15 +159,40 @@ function receiptPayload(state, report) {
     ...(state.checkAttestations ? { checkAttestations: state.checkAttestations } : {}),
     ...(state.freshApproval ? { freshApproval: state.freshApproval } : {}), attempts: state.attempts || [],
   };
-  return { kind: "receipt", version: 1, repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
+  const targetRef = diff.target.replace(/^(?:refs\/heads\/|(?:refs\/remotes\/)?origin\/)/, "");
+  return { kind: "receipt", version: 1, sessionId: state.loopSessionId, targetRef, targetSha: diff.targetSha,
+    repo: repository(diff.repoRoot), base: diff.base, head: diff.head, diffHash: diff.sha256,
     frameHash: state.frameConfirmation?.frameHash, outcome: state.status, signedOff: true, signerHardware: signerHardware(state), missing: [],
     conditions: (report.conditions || []).map(c => c.id), recordDigest: hash(record), lineageId: state.lineageId };
 }
 
-/** @param {State} state @param {ReturnType<typeof import("./consensus-loop.js").finalize>} report */
-function writeReceipt(state, report) {
-  const payload = receiptPayload(state, report);
-  if (payload && state.loopSessionId) return writePayload(state.loopSessionId, payload);
+/** @param {string} sessionId */
+function invalidateReceipt(sessionId) {
+  const dir = path.join(resolveSignoffDir(), sessionId);
+  fs.rmSync(path.join(dir, "qualification.sha256"), { force: true });
+  fs.rmSync(path.join(dir, "receipt.json"), { force: true });
 }
 
-module.exports = { SIGNERS_PATH, defaultBranch, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };
+/** @param {State} state @param {ReturnType<typeof import("./consensus-loop.js").finalize>} report */
+function writeReceipt(state, report) {
+  const sessionId = state.loopSessionId;
+  if (!sessionId) return;
+  invalidateReceipt(sessionId);
+  const payload = receiptPayload(state, report);
+  if (!payload) return;
+  const receipt = writePayload(sessionId, payload);
+  fs.writeFileSync(path.join(resolveSignoffDir(), sessionId, "qualification.sha256"), receipt.digest, { flag: "wx", mode: 0o600 });
+  return receipt;
+}
+
+/** @param {{sessionId:string}} receipt */
+function currentReceipt(receipt) {
+  const { sessionId } = receipt;
+  if (typeof sessionId !== "string" || !/^[a-f0-9-]{36}$/.test(sessionId)) return false;
+  const dir = path.join(resolveSignoffDir(), sessionId);
+  if (!fs.existsSync(dir)) return undefined;
+  return readText(path.join(dir, "qualification.sha256")) === attest.digest(receipt)
+    && readText(path.join(dir, "receipt.json")) === attest.canonical(receipt);
+}
+
+module.exports = { SIGNERS_PATH, defaultBranch, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };
