@@ -63,7 +63,9 @@ pass the plugin directory instead: `bash <plugin-root>/scripts/commands/setup.sh
 
 After it runs, report the printed status to the user. The `Surface` line says which tools
 this install lists. `Short names` lines name command files of turned-off commands that setup
-removed, moved to a backup folder or left in place: pass them on as printed.
+removed, moved to a backup folder or left in place: pass them on as printed. Do the same with
+the line that names rule files kept in `~/.claude/deliberation-off/rules`. On a `CRITICAL` line
+the script exits 1: say what failed and do not call setup complete.
 
 ### Optional provider tuning (no extra setup calls needed)
 
@@ -117,8 +119,10 @@ If the output contains a `LEGACY_ANALYZE:` line, an older setup installed that a
 user the path and that deleting it removes the collision - do NOT delete it yourself, since a
 file at that path may be their own.
 
+On a `FAILED:` line the script exits 1: tell the user which short names were not installed.
 If `COLLISIONS` is `none`, done. If it lists names, ask with `AskUserQuestion` (own turn, no Bash):
-"These alias file(s) already exist:[list]. Overwrite with the bundled versions?" Options (default
+"These alias file(s) already exist:[list]. Replace them with the bundled versions? A file that
+differs is first copied to ~/.claude/deliberation-off/commands." Options (default
 first = overwrite): "Yes, overwrite (recommended)" / "No, keep existing".
 
 **Only if "Yes, overwrite"**, run this as ONE isolated Bash call (collided names only):
@@ -126,6 +130,9 @@ first = overwrite): "Yes, overwrite (recommended)" / "No, keep existing".
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/commands/setup-overwrite-commands.sh" <collided names>
 ```
+
+Report each line it prints. It exits 1 when a file could not be copied or replaced, and leaves
+that file as it was.
 
 **If no**, skip - the namespaced commands still work.
 

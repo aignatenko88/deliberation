@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Overwrite the user-scope copies of the commands named as arguments.
+# Overwrite the user-scope copies of the commands named as arguments. A file that differs from
+# the bundled one is first kept in ~/.claude/deliberation-off/commands.
 #
 # Was a template in the setup prompt (`for c in <collided names>`), which meant the agent
 # hand-built a shell loop every run and no linter could ever see it. The names are
@@ -21,6 +22,25 @@ PLUGIN_ROOT="$(resolve_plugin_root)" || {
   exit 1
 }
 
+BACKUP="$HOME/.claude/deliberation-off/commands"
+failed=0
+mkdir -p "$HOME/.claude/commands" || exit 1
 for c in "$@"; do
-  cp -f "$(bundled_command "$PLUGIN_ROOT" "$c")" "$HOME/.claude/commands/$c.md" && echo "overwrote /$c"
+  src="$(bundled_command "$PLUGIN_ROOT" "$c")"
+  case "$c" in */*) src="" ;; esac
+  if [ ! -f "$src" ]; then
+    echo "Error: no bundled command named $c" >&2
+    failed=1
+    continue
+  fi
+  dest="$HOME/.claude/commands/$c.md"
+  kept=""
+  if [ -e "$dest" ] && ! cmp -s "$src" "$dest"; then kept=" (the previous file is in $BACKUP)"; fi
+  if install_file "$src" "$dest" "$BACKUP"; then
+    echo "overwrote /$c$kept"
+  else
+    echo "Error: could not overwrite $dest. If it is a broken link, remove it and try again." >&2
+    failed=1
+  fi
 done
+exit "$failed"

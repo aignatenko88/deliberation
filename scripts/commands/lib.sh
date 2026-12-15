@@ -43,6 +43,41 @@ bundled_command() {
   else printf '%s' "$1/extras/commands/$2.md"; fi
 }
 
+# Copy the .md file $1 into folder $2 under a name that is free, so no earlier copy is lost.
+# noclobber claims the name atomically: another run may be picking one at the same time, and
+# only a file this run created may be removed. It lets devices and pipes through, so the name
+# is checked first.
+keep_copy() {
+  local name to n=0
+  name="$(basename "$1" .md)"
+  mkdir -p "$2" || return 1
+  while :; do
+    if [ "$n" -eq 0 ]; then to="$2/$name.md"; else to="$2/$name.$n.md"; fi
+    if [ ! -e "$to" ] && [ ! -L "$to" ] && (umask 077; set -C; : >"$to") 2>/dev/null; then
+      cat "$1" >"$to" && return 0
+      rm -f "$to"
+      return 1
+    fi
+    [ -e "$to" ] || [ -L "$to" ] || return 1
+    if [ -f "$to" ] && [ ! -L "$to" ] && [ ! "$1" -ef "$to" ] && cmp -s "$1" "$to"; then return 0; fi
+    n=$((n + 1))
+  done
+}
+
+# Install $1 as $2. A different file already there is first kept in folder $3. The rename
+# replaces a symlink itself, where a plain cp would write into the file it points to.
+install_file() {
+  local tmp="$2.tmp.$$"
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    [ -f "$2" ] || return 1
+    cmp -s "$1" "$2" && return 0
+    keep_copy "$2" "$3" || return 1
+  fi
+  if cp "$1" "$tmp" && mv -f "$tmp" "$2"; then return 0; fi
+  rm -f "$tmp"
+  return 1
+}
+
 # The report's three line prefixes, used by setup and uninstall (same tags as the doctor report).
 ok() { printf '[OK]   %s\n' "$1"; }
 warn() { printf '[WARN] %s\n' "$1"; }
