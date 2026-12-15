@@ -567,7 +567,9 @@ branch. If the file is absent, it checks the plugin's remote upstream.
 Set `consensus.signingKey` if your key is elsewhere than
 `~/.deliberation-signing/deliberation_sk`. Keep software keys outside `~/.ssh`
 and out of SSH agents. Inspect each payload and run the printed command in
-your own terminal. Never share the passphrase with the host. The host submits
+your own terminal. You can also start the [signing window](docs/dev/signing.md#signing-window)
+yourself with `node scripts/attest.js watch`. Pass `--key <path>` for a custom key.
+Never share the passphrase with the host. The host submits
 your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
 Check the original request, decision class and sorted paths when signing scope.
 Sign again if you agree to a changed path list or lineage.

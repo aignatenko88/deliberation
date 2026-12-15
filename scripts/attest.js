@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const { digest, sign, verify, verifySignersChange } = require("../core/attest.js");
 
 const commands = {
+  watch: [],
   sign: ["kind", "payload", "key"],
   verify: ["payload", "sig", "signers", "principal"],
   digest: ["payload"],
@@ -15,11 +16,15 @@ function parse(command, args) {
   if (!Object.hasOwn(commands, command)) throw new Error("Expected a command");
   const required = commands[command];
   const options = Object.create(null);
-  for (let i = 0; i < args.length; i += 2) {
-    const flag = args[i], name = flag.slice(2), value = args[i + 1];
-    if (!flag.startsWith("--") || !(required.includes(name) || (command === "sign" && name === "out"))) {
-      throw new Error("Unknown argument " + flag);
+  const allowed = command === "watch" ? ["dir", "key", "askpass"] : command === "sign" ? [...required, "out"] : required;
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i], name = flag.slice(2);
+    if (command === "watch" && flag === "--popup" && !options.popup) {
+      options.popup = true;
+      continue;
     }
+    if (!flag.startsWith("--") || !allowed.includes(name)) throw new Error("Unknown argument " + flag);
+    const value = args[++i];
     if (name in options || !value?.trim() || value.startsWith("--")) throw new Error("Expected one value for " + flag);
     options[name] = value;
   }
@@ -42,6 +47,10 @@ function readBase(file) {
 
 function main(command, ...args) {
   const options = parse(command, args);
+  if (command === "watch") {
+    require("./attest-watch.js").watch(options);
+    return 0;
+  }
   const payload = options.payload && JSON.parse(read(options.payload));
   if (command === "digest") {
     fs.writeFileSync(1, digest(payload) + "\n");
@@ -65,6 +74,6 @@ try {
   process.exitCode = main(...process.argv.slice(2));
 } catch (error) {
   console.error(error.message);
-  console.error("Usage: node scripts/attest.js <sign|verify|digest|verify-signers-change> [options]");
+  console.error("Usage: node scripts/attest.js <watch|sign|verify|digest|verify-signers-change> [options]");
   process.exitCode = 2;
 }

@@ -100,13 +100,18 @@ function withTempDir(run) {
   }
 }
 
-/** @param {{payload:unknown, keyPath:string, sshKeygen?:string}} args */
-function sign({ payload, keyPath, sshKeygen = "ssh-keygen" }) {
+/** @param {{payload:unknown, keyPath:string, askpass?:string|null, sshKeygen?:string}} args */
+function sign({ payload, keyPath, askpass, sshKeygen = "ssh-keygen" }) {
   return withTempDir(directory => {
     const file = join(directory, "payload");
     fs.writeFileSync(file, canonical(payload));
     const env = { ...process.env };
     delete env.SSH_AUTH_SOCK;
+    if (askpass !== undefined) {
+      env.SSH_ASKPASS_REQUIRE = askpass ? "force" : "never";
+      if (askpass) env.SSH_ASKPASS = askpass;
+      else delete env.SSH_ASKPASS;
+    }
     const info = spawnSync(sshKeygen, ["-lf", keyPath], { env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
     if (info.error) throw info.error;
     if (info.status !== 0) throw new Error(info.stderr.trim() || "Cannot identify signing key");

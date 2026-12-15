@@ -13,6 +13,9 @@ const reviewMaterial = require("../../core/review-material.js");
 const { dataBlock, deliveryOf } = require("../../core/review-data.js");
 const signoff = require("../../core/signoff.js");
 const lineage = require("../../core/lineage.js");
+const fs = require("node:fs");
+const path = require("node:path");
+const { resolveSignoffDir } = require("../../core/paths.js");
 const signing = require("../../core/signing.js");
 const checks = require("../../core/checks.js");
 const { digest } = require("../../core/attest.js");
@@ -1382,6 +1385,33 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     return { progress, progressLines, progressLine: progressLines.join(" "), ...(includeSpent ? { spent } : {}) };
   }
 
+  /** @param {any} state @param {any} reply @param {string} [phase] @param {Provider[]} [panel] */
+  function publishProgress(state, reply, phase, panel) {
+    if (state?.mode !== "signoff") return;
+    try {
+      const { loopSessionId: sessionId, status, round, maxRounds, closing, progressClock } = state;
+      if (state.dispatching && !phase) {
+        phase = progressClock.step;
+        panel = progressClock.panel;
+      }
+      progressClock.panel = panel;
+      const step = phase || status;
+      const updatedAt = new Date().toISOString();
+      if (step !== progressClock.step || round !== progressClock.round) {
+        Object.assign(progressClock, { step, round, started: updatedAt });
+      }
+      const metrics = stepMetrics(panel ? { ...state, results: [], pinnedProviders: panel } : state);
+      const expectedMs = panel ? estimateFor(panel, maxRounds).roundMs : null;
+      const dir = path.join(resolveSignoffDir(), sessionId);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      signing.writePrivate(path.join(dir, "progress.json"), JSON.stringify({
+        sessionId, decision: state.frame.decision.slice(0, 200), status, step, round, maxRounds, closing: !!closing,
+        reviewer: metrics.progress.reviewer, stepStartedAt: progressClock.started, ...(expectedMs ? { expectedMs } : {}),
+        progressLines: reply?.progressLines ?? state.terminalReply?.progressLines ?? metrics.progressLines, updatedAt,
+      }));
+    } catch { /* Progress is best effort. */ }
+  }
+
   /** @param {string} sid @param {any} state */
   async function finishLineage(sid, state) {
     busyLoops.add(sid);
@@ -1706,7 +1736,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         if (mode === "signoff") {
           entered.state.loopSessionId = sid;
           entered.state.initialMaterialHash = signoff.binding(state).materialHash;
-          entered.state = updateScope(sid, { ...entered.state, startedAt, config: cfg });
+          entered.state = updateScope(sid, { ...entered.state, startedAt, config: cfg, progressClock: {} });
         }
         seedSamples();
         const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing, mode === "signoff", entered.state.freshProvider), budgetMs: wallBudgetMs(cfg) };
@@ -1924,9 +1954,23 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           trace: { journal: cur.journaled ? journal : NULL_JOURNAL, runId: sid, role: /** @type {const} */ ("peer"), round: cur.round, provenance: cur.provenance } };
         /** @type {import("../../core/types.js").DelegationResult[]} */
         let frameResults = [];
+        /** @param {DelegationRequest} request @param {string[]} [prompts] */
+        async function review(request, prompts) {
+          const req = withPersona(request, ex);
+          const opts = { ...options, peerPrompts: prompts };
+          if (!full) return askAll(selected, req, opts);
+          const phase = request.framePass ? "framing" : discovery ? "fresh" : "reviewing";
+          const pending = new Set(/** @type {Provider[]} */ (selected));
+          publishProgress(dispatch, null, phase, selected);
+          return askAll(selected, req, { ...opts, onSettled(provider) {
+            pending.delete(provider);
+            if (pending.size) publishProgress(dispatch, null, phase, [...pending]);
+            else publishProgress(dispatch, null, "processing");
+          } });
+        }
         let peerPrompts;
         if (framing) {
-          frameResults = await askAll(selected, withPersona({ ...peerReq, framePass: true }, ex), options);
+          frameResults = await review({ ...peerReq, framePass: true });
           const passes = frameResults.map((r, i) => loop.framePassResult(r, selected[i]));
           dispatch.independentFrames = passes;
           dispatch.dataToken = loop.roundBoundary(dispatch, blindFiles || [], "", dispatch.dataToken);
@@ -1938,7 +1982,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           full && !discovery && signoff.reviewNote(dispatch, p.name),
         ].filter(Boolean).join("\n")]));
         if (!discovery && (full || firstLook.voices.length)) peerReq.voiceNotes = voiceNotes;
-        const reviews = await askAll(selected, withPersona(peerReq, ex), { ...options, peerPrompts });
+        const reviews = await review(peerReq, peerPrompts);
         const peerResults = reviews.map((r, i) => frameResults[i]?.workspaceMutated ? { ...r, workspaceMutated: true } : r);
         const calls = [...frameResults, ...peerResults];
         if (full && calls.some(r => r.workspaceScanCapped)) dispatch.workspaceScanCapped = true;
@@ -2395,7 +2439,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     if (name === "consensus-step") {
       // Client-driven, host-arbitrated loop. State lives in the ephemeral loop
       // store by sessionId; the host model drives one action per call.
-      return jsonResult(await runConsensusStep(args, expert, toolStartedAt));
+      const reply = await runConsensusStep(args, expert, toolStartedAt);
+      const sid = args.action === "init" ? reply.loopSessionId ?? reply.sessionId : args.sessionId;
+      const state = sid && loopStore.get(sid);
+      if (state) publishProgress(state, reply);
+      return jsonResult(reply);
     }
     if (name === "session-get") {
       if (!persistEnabled()) return disabledMsg();

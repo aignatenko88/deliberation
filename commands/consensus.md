@@ -200,6 +200,8 @@ the command in their own terminal window. If a revision or dispatch returns a ne
 `scope`, show the changed scope and repeat this signing step. Report any paths
 outside or removed from the signed scope.
 Users can sign with a hardware key or a passphrase-protected Ed25519 software key, and **you must never run the signing command or see the passphrase**.
+If the user runs the signing window (`node scripts/attest.js watch`), tell them the request is waiting there instead of asking them to copy the command; still print the command as a fallback.
+Never start the signing window for the user.
 After they sign, call `confirm_scope`
 with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig`
 and their enrolled `principal`.
@@ -424,13 +426,16 @@ For each outstanding manual check in `needsAttestation`, obtain the user's
 completion evidence. Call `attest_check` with the original loop id, the exact
 `check` string and `evidence`. Print the returned `command` for the user to
 inspect and run in their own terminal window. **Never run it yourself** or ask
-for the passphrase. After the user signs, call `attest_check` again with the
+for the passphrase.
+If the user runs the signing window (`node scripts/attest.js watch`), tell them the request is waiting there instead of asking them to copy the command; still print the command as a fallback.
+After the user signs, call `attest_check` again with the
 same loop id and `check`, their enrolled `principal` and `signaturePath` set to
 `payloadPath` plus `.sig`. Use the latest qualification and report.
 
 On convergence with `unverifiedAcceptance` and `unverified-claims` still missing,
 show the list and repeat the user-only signing step with `unverifiedAcceptance.command`
 and `accept_unverified`. Use its payload path plus `.sig` and the original loop id.
+If the user runs the signing window (`node scripts/attest.js watch`), tell them the request is waiting there instead of asking them to copy the command; still print the command as a fallback.
 Report the updated result, including Signatures.
 
 Keep terminal `carry` unchanged for follow-ups. Preserve the advisory notice as the

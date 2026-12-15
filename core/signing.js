@@ -13,6 +13,7 @@ const { resolveSignoffDir } = require("./paths.js");
 /** @typedef {{principal:string, keyFingerprint:string, digest:string, keyType:string, hardware:boolean, signersSource:string}} Signature */
 /** @typedef {{signingKey?:string}} Config */
 
+const DEFAULT_KEY = "~/.deliberation-signing/deliberation_sk";
 const SIGNERS_PATH = ".github/consensus/allowed_signers";
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
 
@@ -108,11 +109,21 @@ function writePayload(sessionId, payload) {
   const digest = attest.digest(payload);
   const suffix = payload.kind === "check-evidence" ? "-" + digest : "";
   const payloadPath = path.join(dir, payload.kind + suffix + ".json");
-  const tmp = payloadPath + "." + randomUUID();
-  fs.writeFileSync(tmp, attest.canonical(payload), { flag: "wx", mode: 0o600 });
-  try { fs.renameSync(tmp, payloadPath); }
-  catch (error) { fs.unlinkSync(tmp); throw error; }
+  const text = attest.canonical(payload);
+  const signature = payloadPath + ".sig";
+  const stale = (payload.kind === "scope" || payload.kind === "unverified-acceptance")
+    && fs.lstatSync(signature, { throwIfNoEntry: false })?.isFile() && readText(payloadPath) !== text;
+  writePrivate(payloadPath, text);
+  if (stale) fs.renameSync(signature, signature + "." + randomUUID());
   return { payloadPath, digest };
+}
+
+/** @param {string} file @param {string} text */
+function writePrivate(file, text) {
+  const tmp = file + "." + randomUUID();
+  fs.writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
+  try { fs.renameSync(tmp, file); }
+  catch (error) { fs.unlinkSync(tmp); throw error; }
 }
 
 /** @param {string} value */
@@ -122,7 +133,7 @@ function quote(value) {
 }
 
 /** @param {string} sessionId @param {{kind:string}} payload @param {Config} config */
-function request(sessionId, payload, { signingKey = "~/.deliberation-signing/deliberation_sk" }) {
+function request(sessionId, payload, { signingKey = DEFAULT_KEY }) {
   const key = signingKey.startsWith("~/") ? path.join(homedir(), signingKey.slice(2)) : signingKey;
   const script = path.resolve(__dirname, "../scripts/attest.js");
   const { payloadPath, digest } = writePayload(sessionId, payload);
@@ -165,4 +176,4 @@ function writeReceipt(state, report) {
   if (payload && state.loopSessionId) return writePayload(state.loopSessionId, payload);
 }
 
-module.exports = { SIGNERS_PATH, defaultBranch, repository, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };
+module.exports = { DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, repository, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt };
