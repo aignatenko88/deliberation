@@ -1302,7 +1302,8 @@ function finalizeDecision(state) {
       renderEvidence(evidence, true),
       signoff.renderReport(details),
       signoff.renderSignatures(state, details.missing),
-      diff && (details.signedOff ? "The receipt is local." : "No receipt was issued.") + " Receipts are not yet published or checked by CI.",
+      diff && (details.signedOff ? "The receipt is local. See docs/dev/signing.md to certify the pull request."
+        : "No receipt was issued. At this stage of the review, receipts are not yet published or checked by CI."),
       state.history.filter(h => h.diffSummary).map(h => `R${h.round} ${signoff.revisionSummary(h)}`).join("\n"),
       material?.files.length ? "**Material (engine-verified SHA-256)**\n" + material.files.map(f => `- ${f.path} ${f.sha256 || "unavailable"}`).join("\n") : "**Material**: plan text only",
       material?.gitHead && "Git HEAD (engine-verified): " + material.gitHead,

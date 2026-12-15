@@ -566,6 +566,9 @@ Set `consensus.signingKey` if your key is elsewhere than
 and out of SSH agents. Inspect each payload and run the printed command in
 your own terminal. Never share the passphrase with the host. The host submits
 your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
+For [pull request certification](docs/dev/signing.md#certify-a-pull-request),
+authenticate `gh` as a maintainer and enrol the key on the PR's base branch.
+Only the maintainer signs and publishes a certification.
 
 Set `"freshVoice": "gemini"` inside `consensus` to choose the final reviewer.
 Omit it or use `null` to prefer a different vendor from the main panel.
