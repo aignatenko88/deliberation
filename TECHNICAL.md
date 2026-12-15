@@ -3506,8 +3506,8 @@ plus `ws` when it is 12 hex chars,
 the size and ceiling fields only finite numbers or null, `ceilingSource` only its four
 values. The nested `progress` fields are rebuilt key by key. `signCommand` has the home folder
 written as `~`, is exempt from redaction, and is left out when a path needs shell quotes or
-holds anything redaction would mask. A request is listed only for the plan, files and policy it
-was made for, until a reply accepts its signature. A `progress` event can follow `run_end`:
+holds anything redaction would mask. A request is listed only for the plan and files it
+was made for, while the policy is current and until the engine has accepted its signature. A `progress` event can follow `run_end`:
 after agreement a sign-off still asks for signatures, and a late finding can reopen it. The run
 index therefore reports `progressAt` and `live` (the server may still hold the loop) for these
 runs; the page shows no owed signature once `live` is false.

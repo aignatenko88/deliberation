@@ -363,3 +363,18 @@ test("RR16: ?project= matches every workspace of the group, ?ws= one workspace a
   assert.deepEqual(index.list({ ws: b.ws }).map((r) => r.runId), ["r-b"]);
   assert.deepEqual(index.list({ project: "unknown", ws: a.ws }).map((r) => r.runId), ["r-a"]);
 });
+
+test("RR17: a running check outlives the idle limit while its server is alive, any other step does not", () => {
+  const runsDir = tmpDir();
+  const at = 1_000_000;
+  for (const step of ["checking", "converged"]) {
+    writeRun(runsDir, step, [runStart({ tool: "consensus-step", workflow: "consensus-step", at }),
+      { kind: "run_end", seq: 1, at, status: "converged" }, { kind: "progress", seq: 2, at, step }]);
+  }
+  let alive = true;
+  const index = createRunIndex({ runsDir, isAlive: () => alive, now: () => at + 31 * 60_000 });
+  const live = () => Object.fromEntries(index.list().map((r) => [r.runId, r.live]));
+  assert.deepEqual(live(), { checking: true, converged: false });
+  alive = false;
+  assert.deepEqual(live(), { checking: false, converged: false });
+});

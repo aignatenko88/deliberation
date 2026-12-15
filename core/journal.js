@@ -334,11 +334,14 @@ function createJournal(opts) {
     let n = seqByRun.get(runId);
     if (n === undefined) {
       // A run whose counter was released (a signature asked for after run_end) goes on from its file.
+      /** @type {string[]} */
+      let lines = [];
       try {
-        const last = JSON.parse(/** @type {string} */ (fs.readFileSync(file, "utf8").trimEnd().split("\n").pop())).seq;
+        lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+        const last = JSON.parse(lines[lines.length - 1]).seq;
         if (Number.isInteger(last)) return last + 1;
-      } catch { /* a new run */ }
-      n = 0;
+      } catch { /* a new run, or a last line that was cut off */ }
+      n = lines.length;
     }
     seqByRun.set(runId, n + 1);
     return n;

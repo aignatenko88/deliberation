@@ -1440,31 +1440,34 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
 
   /**
-   * The signatures a sign-off waits for. A request counts only for the plan, files and policy
-   * it was made for, and until a reply accepts its signature.
+   * The signatures a sign-off waits for. Whether one is still owed is read from what the engine
+   * stored; only the request texts are kept here, with the plan and files they were made for.
    * @param {any} state @param {any} reply @param {any} args  the call that led to `reply`
    */
   function owedSignatures(state, reply, args) {
     const clock = state.progressClock;
-    const bound = JSON.stringify([signoff.binding(state), state.policy?.commit]);
-    const owed = new Map((clock.owed || []).filter((/** @type {any} */ o) => o.bound === bound).map((/** @type {any} */ o) => [o.id, o]));
-    if (args?.signaturePath && !reply?.error) for (const o of owed.values()) if (args.signaturePath === o.payloadPath + ".sig") owed.delete(o.id);
-    const add = (/** @type {any} */ r, /** @type {unknown} */ check) => {
-      for (const w of signRequest(r)) owed.set(w.kind + ":" + (check ?? ""), { ...w, id: w.kind + ":" + (check ?? ""), bound });
+    const bound = JSON.stringify(signoff.binding(state));
+    const asked = new Map((clock.asked || []).filter((/** @type {any} */ a) => a.bound === bound).map((/** @type {any} */ a) => [a.id, a]));
+    for (const { request, check } of [{ request: reply?.unverifiedAcceptance }, { request: reply, check: args?.check }]) {
+      for (const w of signRequest(request)) asked.set(w.kind + ":" + (check ?? ""), { ...w, id: w.kind + ":" + (check ?? ""), check, digest: request.digest, bound });
+    }
+    clock.asked = [...asked.values()];
+    if (state.status === "unresolved" || state.status === "stopped" || !signing.currentPolicy(state)) return [];
+    const agreed = state.status === "converged";
+    /** @type {Record<string, (a: any) => boolean>} */
+    const owed = {
+      "check-evidence": (a) => Object.hasOwn(state.pendingCheckEvidence || {}, a.check),
+      "check-run": () => agreed && !!state.pendingRun,
+      "unverified-acceptance": (a) => agreed && state.unverifiedAccepted?.digest !== a.digest,
     };
-    add(reply?.unverifiedAcceptance, undefined);
-    add(reply, args?.check);
-    if (!state.pendingRun) owed.delete("check-run:");
-    clock.owed = [...owed.values()];
-    // Without a policy no signature can be accepted.
-    if (!state.policy || state.status === "unresolved" || state.status === "stopped") return [];
     return [...(state.scopeSignature?.digest === state.scope?.digest ? [] : signRequest(state.scope)),
-      ...clock.owed.filter((/** @type {any} */ o) => o.kind === "check-evidence" || state.status === "converged")]
+      ...clock.asked.filter((/** @type {any} */ a) => owed[a.kind]?.(a))]
       .map(({ kind, signCommand }) => ({ kind, signCommand }));
   }
 
   /**
-   * Journal what the dashboard's review panel shows. Identical facts are written once.
+   * Journal what the dashboard's review panel shows. Identical facts are written again after a
+   * minute, because each call renews the loop and the dashboard counts its age from the file.
    * @param {any} state @param {any} reply  its openBlockers decide what an ended run left open
    * @param {{step:string, reviewer?:string, expectedMs?:any}} now @param {any} [args]
    */
@@ -1487,14 +1490,16 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       reasons: reply?.notSignedOff ?? state.terminalReply?.notSignedOff ?? [],
     };
     const text = JSON.stringify(fields);
-    if (text === state.progressClock.journaled) return;
-    state.progressClock.journaled = text;
+    const { journaled } = state.progressClock;
+    if (text === journaled?.text && Date.now() - journaled.at < 60_000) return;
+    state.progressClock.journaled = { text, at: Date.now() };
     journal.emit(state.journalId, "progress", fields);
   }
 
   /** @param {any} state @param {any} reply @param {string} [phase] @param {Provider[]} [panel] @param {any} [args] */
   function publishProgress(state, reply, phase, panel, args) {
     if (state?.mode !== "signoff" && !state?.journaled) return;
+    if (reply?.error === "dispatch-in-flight") return;
     try {
       const { loopSessionId: sessionId, status, round, maxRounds, closing, progressClock } = state;
       if (state.dispatching && !phase) {

@@ -538,7 +538,9 @@ function createRunIndex(opts) {
     const progress = /** @type {any} */ (events.filter((e) => e?.kind === "progress").pop());
     if (!progress) return {};
     const open = events.filter((e) => e?.kind !== "run_end");
-    return { progressAt: numOr(progress.at) ?? 0, live: deriveStatus(open, now(), aliveCheck).status === "running" };
+    const at = numOr(progress.at) ?? 0;
+    // A check can run longer than an idle loop lives and journals nothing meanwhile.
+    return { progressAt: at, live: deriveStatus(open, progress.step === "checking" ? at : now(), aliveCheck).status === "running" };
   }
 
   /**

@@ -946,6 +946,56 @@ test("the dashboard journal shows each owed signature until it is given, also af
   assert.ok(all.findIndex(e => e.kind === "run_end") < all.length - 1);
 });
 
+test("the dashboard journal drops an accepted signature wherever its file is, and every request once the policy moved", async () => {
+  enroll();
+  publish();
+  const s = await journaled([manual], { premises: ["Backups available"] });
+  const end = await s.converge();
+  assert.deepEqual(s.owed(), ["scope", "unverified-acceptance"]);
+  await s.step("accept_unverified", sign(end.unverifiedAcceptance));
+  assert.deepEqual(s.owed(), ["scope"], "the reply still carries the accepted request");
+  const request = await s.step("attest_check", { check: manual, evidence: "done" });
+  assert.deepEqual(s.owed(), ["scope", "check-evidence"]);
+  const { signaturePath } = sign(request), copy = path.join(root, "copy.sig");
+  fs.copyFileSync(signaturePath, copy);
+  await s.step("attest_check", { check: manual, principal, signaturePath: copy });
+  assert.deepEqual(s.owed(), ["scope"]);
+  write("policy-change", "x");
+  publish();
+  assert.equal((await s.step("confirm_scope", sign(s.initial.scope))).error, "stale-policy");
+  assert.deepEqual(s.owed(), []);
+});
+
+test("the dashboard journal repeats unchanged facts after a minute, so a renewed loop does not look expired", async (t) => {
+  enroll();
+  publish();
+  const s = await journaled([manual]);
+  await s.converge();
+  const refused = () => s.step("confirm_scope", { principal, signaturePath: path.join(root, "none") });
+  await refused();
+  const before = s.steps().length, start = Date.now();
+  t.mock.method(Date, "now", () => start + 30_000);
+  await refused();
+  assert.equal(s.steps().length, before);
+  t.mock.method(Date, "now", () => start + 25 * 60_000);
+  await refused();
+  assert.equal(s.steps().length, before + 1);
+});
+
+test("the dashboard journal keeps showing a running check when another call is refused", async () => {
+  enroll();
+  publish();
+  const s = await journaled([engine]);
+  await s.converge();
+  const request = await s.step("run_checks");
+  const running = s.step("run_checks", sign(request));
+  while (s.last().step !== "checking") await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal((await s.step("run_checks")).error, "dispatch-in-flight");
+  assert.equal(s.last().step, "checking");
+  await running;
+  assert.equal(s.last().step, "converged");
+});
+
 test("the dashboard journal drops a signing request that the plan has outgrown", async () => {
   enroll();
   publish();

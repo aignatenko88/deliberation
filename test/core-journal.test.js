@@ -274,6 +274,9 @@ test("J-seq: run_end releases the run's seq counter (the map cannot grow for the
   fs.rmSync(path.join(dir, "run-r.jsonl"));
   j.emit("run-r", "state", { state: "b" });
   assert.deepEqual(readLines(dir, "run-r").map((e) => e.seq), [0], "no counter is held after run_end");
+  fs.writeFileSync(path.join(dir, "run-torn.jsonl"), '{"seq":0}\n{"seq":1}\n{"se\n');
+  j.emit("run-torn", "state", { state: "a" });
+  assert.match(fs.readFileSync(path.join(dir, "run-torn.jsonl"), "utf8"), /"seq":3,[^\n]*\n$/);
   fs.writeFileSync(path.join(dir, "run-gap.jsonl"), '{"seq":0}\n{"seq":3}\n');
   j.emit("run-gap", "state", { state: "late" });
   assert.equal(readLines(dir, "run-gap").at(-1).seq, 4, "the last seq counts, not the number of lines");
