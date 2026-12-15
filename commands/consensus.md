@@ -16,7 +16,7 @@ Send one `action` per call. Only `dispatch_peers` calls external reviewers.
 Pass the `sessionId` from `init` on every subsequent call. Follow the returned `status`,
 `round` and `closing`. The engine owns the prompts, rounds, cap (`consensus.maxRounds`,
 default 5), history, blocker ledger, convergence, confidence and final report.
-You cannot self-approve. Consensus requires a quorum and every responding peer's approval.
+You cannot self-approve. Consensus requires a quorum and every responding peer's approval, as counted after the stop rule.
 
 ## Input
 

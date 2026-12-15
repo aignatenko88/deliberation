@@ -82,7 +82,7 @@ Fan-out and single-provider:
   `decision` the engine asks whether the plan is safe and complete enough to start its
   first step. Each reviewer separates blockers (`criticalIssues[]`, each with an `id` such
   as `R2-1`) from `notes[]`, which never block; an APPROVE that still lists a blocker
-  carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
+  after the stop rule carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.

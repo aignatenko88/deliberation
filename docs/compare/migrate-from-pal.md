@@ -174,7 +174,7 @@ Claude Code goes through `/deliberation:setup`.
 - **Consensus.** PAL's `consensus` gives each model a stance and your agent combines the
   answers. Deliberation's `/consensus` has your agent record its own verdict before it sees the
   panel. A round converges only when at least `consensus.quorumFloor` models answer (default 2,
-  capped at the panel size), every one of them approves, no accepted critical issue is left, and
+  capped at the panel size), every one of them approves (as counted after the stop rule), no accepted critical issue is left, and
   the agent approves too. The agent cannot approve a plan on its own vote. For every issue the
   agent dismisses, the final report includes a written reason. The loop stops at `consensus.maxRounds` (default 5).
 - **Disagreement stays visible.** `ask-all` returns each model's answer separately, and the

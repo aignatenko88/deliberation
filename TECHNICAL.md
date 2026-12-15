@@ -180,8 +180,8 @@ mismatch counts as a response and blocks agreement.
   The `consensus` tool leaves this flag unset, so its converged runs are at most `medium`. `evidence` is
   `{rounds, approvals, unstructured, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
   {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound,
-  blind}`. `approvals` counts the replies that count as APPROVE (in decision mode an
-  APPROVE that lists a blocker does not) in the last round that got replies: a loop
+  blind}`, plus `strict: {fromRound, demoted}` in a framed run with the stop rule on. `approvals` counts the replies that count as APPROVE (in decision mode an
+  APPROVE that lists a blocker the stop rule keeps does not) in the last round that got replies: a loop
   stopped after a revision takes them from the round before. `conditions` is the number of
   conditions of approval, so it is 0 unless the loop converged. `unmetNeeds` counts the
   `NEEDS:` lines of the last reviewed round, also those of a reply without a verdict.
@@ -348,7 +348,8 @@ It rejects fences, surrounding prose, blank blocker text, more than 20 blockers,
 or 10 needs, and text longer than 2,000 characters per entry. After validation, it trims
 entries and bounds notes and needs to 500 and 300 characters respectively, like the text
 reader. A true `condition` adds the existing `CONDITION:` prefix. Only the closing round
-of `consensus-step` can treat it as a condition. An ordinary blocker overrides APPROVE.
+of `consensus-step` can treat it as a condition. An ordinary blocker that the stop rule keeps
+overrides APPROVE.
 
 Every peer opinion carries `structured`. On a schema mismatch it has `structured: true`,
 `invalidReply: true`, `isError: false`, `verdict: null`, no issues and a short message.

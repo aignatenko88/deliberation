@@ -45,7 +45,7 @@ stars, MIT, latest release v1.2.0 (published 2026-07-04), last push 2026-11-16.
   Security Analyst, Debugger, Plan Reviewer, Scope Analyst, Architect, Researcher and Writing
   Editor.
 - **A loop that ends in a verdict on the artifact.** `/consensus` repeats review, adjudication
-  and revision until every responding model approves (at least two by default), no accepted
+  and revision until every responding model approves (as counted after the stop rule; at least two by default), no accepted
   critical issue is left and the orchestrating agent approves, with a round cap. The orchestrating agent
   records its verdict before it sees the panel and cannot pass a round on its own vote; every
   dismissed issue has a written reason.

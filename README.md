@@ -110,7 +110,7 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 | `gpt-6.2-sol` | The work is routine |
 | Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
 
-Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve, at the round limit (five by default), or at 30 minutes.
+Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve (from round 3, only correctness and security points still block), at the round limit (five by default), or at 30 minutes.
 
 Each run signs off one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
 
@@ -217,7 +217,7 @@ on their own:
   OpenAI-compatible model through OpenRouter (400+ more, including Qwen, Kimi, and DeepSeek)
   review the same input. The arbiter is your host agent or any configured provider. For either
   arbiter, a round converges only when at least `consensus.quorumFloor` external reviewers
-  answered (default 2, or the whole panel if it is smaller) and every one that answered approves.
+  answered (default 2, or the whole panel if it is smaller) and every one that answered approves (in `/consensus`, as counted after the stop rule).
 - A blind first verdict. In `/consensus` your agent records its own verdict before it sees the
   panel, so it cannot reshape its opinion to match the others.
 - Disagreement that stays visible. Every dismissed issue keeps a written reason in the report,

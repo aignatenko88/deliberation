@@ -25,6 +25,8 @@ test('identity canonicalizes keys, preserves ordered routing, excludes credentia
  assert.notEqual(configId(snapshot(a)),configId(snapshot(config('two'),{codex:resolveSettings('codex',config('two'))})));
  const models=[{alias:'a',model:'x',experts:['a','b']},{alias:'b',model:'y'}];
  assert.notEqual(configId(snapshot({...a,openrouter:{models}})),configId(snapshot({...a,openrouter:{models:[...models].reverse()}})));
+ assert.notEqual(configId(snapshot({...a,consensus:{strictFromRound:0}})),configId(snapshot({...a,consensus:{strictFromRound:3}})));
+ assert.ok(validSnapshot(snapshot({...a,consensus:{strictFromRound:3}})));
  const safe=snapshot(a,{codex:{model:'one',apiKey:'secret',source:{apiKey:'secret'}}});
  assert.ok(!JSON.stringify(safe).includes('secret'));assert.ok(validSnapshot(safe));
  assert.equal(validSnapshot({...safe,privateKey:'secret'}),false);

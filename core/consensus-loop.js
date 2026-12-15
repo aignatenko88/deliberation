@@ -607,7 +607,7 @@ function addOpinions(state, results) {
 }
 
 /**
- * Decision mode: give every blocker of a responding peer a ledger id, mark the closing
+ * Decision mode: apply the stop rule, give every remaining blocker of a responding peer a ledger id, mark the closing
  * round's `CONDITION:` lines, and keep the notes.
  * @param {LoopState} state
  * @param {ReviewResult[]} owned  already copied by addOpinions
