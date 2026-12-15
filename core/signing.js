@@ -49,7 +49,7 @@ function acceptancePayload(state) {
 /** @param {string} cwd @param {string[]} args */
 function git(cwd, ...args) {
   try {
-    return execFileSync("git", ["--no-replace-objects", "-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
+    return execFileSync("git", ["--no-replace-objects", "-C", cwd, ...args], { env: localGitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000, windowsHide: true });
   } catch { return null; }
 }
 
@@ -65,7 +65,7 @@ function readText(file) {
   } catch { return ""; }
 }
 
-/** @param {string} cwd @param {string|string[]|null} [configured] */
+/** @param {string} cwd @param {string|string[]|null} [configured] @returns {{error:string, detail:string, remotes?:string[], policy?:undefined, policyUrlHash?:undefined}|{policy:Policy, policyUrlHash:string, error?:undefined}} */
 function defaultBranch(cwd, configured) {
   const remotes = git(cwd, "remote")?.trim().split(/\r?\n/).filter(Boolean) || [];
   const names = configured == null ? [] : Array.isArray(configured) ? configured : [configured];
@@ -74,7 +74,7 @@ function defaultBranch(cwd, configured) {
   }
   const selected = names.find(name => remotes.includes(name));
   if (!selected && remotes.length > 1) {
-    return { error: "policy-remote-ambiguous", detail: "Remotes: " + remotes.join(", ") + ". Configured consensus.policyRemote: " + (names.join(", ") || "none") + ". Choose a trusted remote in config" };
+    return { error: "policy-remote-ambiguous", remotes, detail: "Remotes: " + remotes.join(", ") + ". Configured consensus.policyRemote: " + (names.join(", ") || "none") + ". Choose a trusted remote in config" };
   }
   return remoteHead(cwd, selected ?? remotes[0]);
 }
@@ -247,4 +247,8 @@ function currentReceipt(receipt) {
     && readText(path.join(dir, "receipt.json")) === attest.canonical(receipt);
 }
 
-module.exports = { DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };
+function localGitEnv() {
+  return { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0" };
+}
+
+module.exports = { localGitEnv, DEFAULT_KEY, writePrivate, SIGNERS_PATH, defaultBranch, pinSigners, currentPolicy, signerList, repository, planBinding, checkPayload, quote, scopePayload, acceptancePayload, verify, request, signerHardware, receiptPayload, writeReceipt, invalidateReceipt, currentReceipt };

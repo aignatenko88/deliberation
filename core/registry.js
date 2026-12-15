@@ -256,12 +256,19 @@ function makeRegistry(providers) {
     },
 
     // Uncapped: healthy built-ins + per-alias OR consensus delegates.
-    /** @param {{config: RegistryConfig, expert: string, unhealthy?: Map<string,string>}} args */
-    selectForConsensus({ config, expert, unhealthy }) {
+    /** @param {{config: RegistryConfig, expert: string, unhealthy?: Map<string,string>, signoff?:boolean}} args */
+    selectForConsensus({ config, expert, unhealthy, signoff }) {
       const or = (config && config.openrouter) || {};
       const b = builtinsFor(config, unhealthy);
       const pinned = pinDelegates(consensusDelegates(or, expert), or.defaults, config, unhealthy);
-      return { providers: [...b.providers, ...pinned.providers], unavailable: [...b.unavailable, ...pinned.unavailable] };
+      const providers = [...b.providers, ...pinned.providers];
+      if (signoff) {
+        for (const name of ["claude", "openai"]) {
+          const p = byName.get(name);
+          if (p && enabled(config, name) && !unhealthy?.has(name) && !providers.some(v => v.name === name)) providers.push(p);
+        }
+      }
+      return { providers, unavailable: [...b.unavailable, ...pinned.unavailable] };
     },
   };
 }

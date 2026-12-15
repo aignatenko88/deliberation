@@ -103,6 +103,24 @@ function withTempDir(run) {
   }
 }
 
+/** @param {string} keyPath @param {string} [sshKeygen] */
+function probeKey(keyPath, sshKeygen = "ssh-keygen") {
+  /** @type {NodeJS.ProcessEnv} */ const env = { ...process.env, SSH_ASKPASS_REQUIRE: "never", LC_ALL: "C" };
+  delete env.SSH_AUTH_SOCK;
+  const info = spawnSync(sshKeygen, ["-lf", keyPath], { env, timeout: 5000, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+  if (info.error) throw info.error;
+  if (info.status !== 0) throw new Error(info.stderr.trim() || "Cannot identify signing key");
+  const hardware = /^.*\((?:ED25519|ECDSA)-SK\)$/.test(info.stdout.trim());
+  if (!hardware) {
+    const probe = spawnSync(sshKeygen, ["-y", "-P", "", "-f", keyPath], { env, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", timeout: 5000 });
+    if (probe.error) throw probe.error;
+    if (probe.signal) throw new Error("Signing key passphrase check interrupted");
+    if (probe.status === 0) throw new Error("the signing key has no passphrase; set one with ssh-keygen -p -f " + keyPath);
+    if (probe.stderr && !/incorrect passphrase/i.test(probe.stderr)) throw new Error("Cannot verify key protection");
+  }
+  return { hardware, fingerprint: info.stdout.split(/\s+/)[1] };
+}
+
 /** @param {{payload:unknown, keyPath:string, askpass?:string|null, sshKeygen?:string}} args */
 function sign({ payload, keyPath, askpass, sshKeygen = "ssh-keygen" }) {
   return withTempDir(directory => {
@@ -115,15 +133,7 @@ function sign({ payload, keyPath, askpass, sshKeygen = "ssh-keygen" }) {
       if (askpass) env.SSH_ASKPASS = askpass;
       else delete env.SSH_ASKPASS;
     }
-    const info = spawnSync(sshKeygen, ["-lf", keyPath], { env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
-    if (info.error) throw info.error;
-    if (info.status !== 0) throw new Error(info.stderr.trim() || "Cannot identify signing key");
-    if (!/^.*\((?:ED25519|ECDSA)-SK\)$/.test(info.stdout.trim())) {
-      const probe = spawnSync(sshKeygen, ["-y", "-P", "", "-f", keyPath], { env, stdio: "ignore" });
-      if (probe.error) throw probe.error;
-      if (probe.signal) throw new Error("Signing key passphrase check interrupted");
-      if (probe.status === 0) throw new Error("the signing key has no passphrase; set one with ssh-keygen -p -f " + keyPath);
-    }
+    probeKey(keyPath, sshKeygen);
     const result = spawnSync(sshKeygen, ["-Y", "sign", "-f", keyPath, "-n", NAMESPACE, file], { env, stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error("ssh-keygen signing failed");
@@ -206,4 +216,4 @@ function verifySignersChange({ baseSignersText, newSignersText, signature, princ
   }
 }
 
-module.exports = { NAMESPACE, canonical, digest, parseAllowedSigners, sign, verify, verifySignersChange };
+module.exports = { NAMESPACE, canonical, digest, parseAllowedSigners, probeKey, sign, verify, verifySignersChange };

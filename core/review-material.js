@@ -153,7 +153,7 @@ function projectIdentity(root) {
   return ["root", fs.realpathSync.native(root)];
 }
 
-/** @param {Material} material @param {string} decision @param {ReturnType<typeof projectIdentity>} project */
+/** @param {Material} material @param {string} decision @param {ReturnType<typeof projectIdentity>|undefined} project */
 function lineageId({ diff, files }, decision, project) {
   if (diff) {
     const tree = git(diff.repoRoot, "rev-parse", "--verify", diff.head + "^{tree}").toString().trim();

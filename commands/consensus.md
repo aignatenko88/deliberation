@@ -106,10 +106,14 @@ $ARGUMENTS
    /consensus: out of scope = [outOfScope or "nothing"]
    ```
 
-6. **Follow-ups.** For another version of the same material in this conversation,
-   pass the earlier terminal `carry` unchanged on `init`, even after convergence,
-   interruption or an unresolved run. Otherwise omit it. Say what changed in `prompt`.
-   Sign-off requires the local `carry:<id>` token. Free text works only in advisory mode.
+6. **Follow-ups.** Say what changed in `prompt`. For sign-off, if the user said
+   "fresh", omit `carry` and set `continue: false`. Otherwise pass a known earlier
+   `carry` unchanged for the same review or omit it to check for a match.
+   Show any `followUpNotice`. When `followUpOf` is present and the user did not
+   say "fresh", call `init` again with the same arguments and `continue: true`
+   before showing the estimate or signing command. Use the new session only.
+   If only a notice appears, check the original report before proceeding.
+   Advisory follow-ups still use the earlier text `carry`.
    On a follow-up print
    `/consensus: follow-up of the earlier run ([n] earlier blockers carried over)`.
 
@@ -471,6 +475,10 @@ by source. Synthesize findings. Keep conditions from every round in the reviewer
 List every approver in `missingIndependentFrames`. Each needs a valid round-1 frame.
 After reopening, distinguish discovery (`freshPass`) from the final history-free
 approval (`freshApproval`). Use `raisedRound` for when a blocker first appeared.
+
+Print the latest **Not signed off because** section from `finalReport` verbatim,
+including check details. Do not paraphrase codes. Give the user `summaryPath` in
+the final message when present.
 
 For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. Include the Required checks section and end with the outstanding checks
