@@ -8,6 +8,7 @@ const path = require("node:path");
 const {
   writeSession, readSession, listSessions, pruneSessions, annotateSession,
   scrubSecrets, stripPII, isSafeId, newSessionId, SCHEMA_VERSION, MAX_TEXT_BYTES,
+  sanitizeRecord,
 } = require("../core/sessions.js");
 
 test("PII1: stripPII redacts emails, leaves plain text / numbers / code alone", () => {
@@ -645,4 +646,12 @@ test("S18e: tmp reap only matches the writer's exact temp shape", () => {
   pruneSessions({ dir, maxAgeDays: 3650, maxRecords: 100 });
   assert.equal(fs.existsSync(ours), false);  // reaped
   assert.equal(fs.existsSync(theirs), true); // left alone
+});
+
+test("SS-DEM: a session opinion keeps a valid demotedFrom and drops any other value", () => {
+  const out = /** @type {any} */ (sanitizeRecord(/** @type {any} */ ({ question: "q", opinions: [
+    { provider: "codex", model: "m", verdict: "APPROVE", demotedFrom: "REQUEST_CHANGES" },
+    { provider: "codex", model: "m", verdict: "APPROVE", demotedFrom: "sk-secret-text" },
+  ] })));
+  assert.deepEqual(out.opinions.map((/** @type {any} */ o) => o.demotedFrom), ["REQUEST_CHANGES", undefined]);
 });

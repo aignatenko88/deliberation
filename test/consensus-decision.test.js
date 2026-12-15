@@ -893,7 +893,8 @@ test("SR6: dispatch_peers shows the voice's original verdict word when the stop 
   const replies = [json("no rollback in deploy.sh"), json("the log level in deploy.sh")];
   let n = 0;
   const cfg = config(5);
-  const srv = buildServer({ providers: [{ ...peer("codex", () => replies[n++]), structuredReplies: true }], getConfig: () => ({ ...cfg, consensus: { ...cfg.consensus, strictFromRound: 2 } }) });
+  const dir = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "sr6-"));
+  const srv = buildServer({ providers: [{ ...peer("codex", () => replies[n++]), structuredReplies: true }], getConfig: () => ({ ...cfg, sessions: { persist: true }, consensus: { ...cfg.consensus, strictFromRound: 2 } }), sessionsDir: dir });
   const init = await step(srv, { action: "init", prompt: "PLAN", decision: "d", bar: "b" });
   const sid = init.sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "VERDICT: APPROVE" });
@@ -907,6 +908,8 @@ test("SR6: dispatch_peers shows the voice's original verdict word when the stop 
   const done = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
   assert.equal(done.converged, true, JSON.stringify(done).slice(0, 400));
   assert.deepEqual(done.evidence.strict, { fromRound: 2, demoted: 1 });
+  const rec = /** @type {any} */ (require("../core/sessions.js").readSession(done.sessionId, { dir }));
+  assert.deepEqual(rec.opinions.map((/** @type {any} */ o) => [o.verdict, o.demotedFrom]).at(-1), ["APPROVE", "REQUEST_CHANGES"], JSON.stringify(rec.opinions));
 });
 
 test("SR7: a returning reviewer's correctness blocker keeps blocking, and so does a blocker that names any blocker id, however it is written", () => {

@@ -824,7 +824,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         model: r && r.model,
         text: r && r.isError === false && typeof r.text === "string" ? r.text : undefined,
       };
-      if(r)for(const k of ['cached','provenance','ms','reasoningEffort','structured','invalidReply'])if(r[k]!==undefined)o[k]=r[k];
+      if(r)for(const k of ['cached','provenance','ms','reasoningEffort','structured','invalidReply','demotedFrom'])if(r[k]!==undefined)o[k]=r[k];
       if (r && r.verdict !== undefined) o.verdict = r.verdict;
       if (r && Array.isArray(r.criticalIssues)) o.criticalIssues = r.criticalIssues;
       return o;

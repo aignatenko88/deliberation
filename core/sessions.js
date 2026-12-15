@@ -286,6 +286,7 @@ function sanitizeRecord(record) {
       if (typeof o.structured === "boolean") so.structured = o.structured;
       if (o.invalidReply === true) so.invalidReply = true;
       if (o.verdict !== undefined) so.verdict = isVerdict(o.verdict) ? o.verdict : null;
+      if (isVerdict(/** @type {any} */ (o).demotedFrom)) /** @type {any} */ (so).demotedFrom = /** @type {any} */ (o).demotedFrom;
       if (Array.isArray(o.criticalIssues)) {
         so.criticalIssues = o.criticalIssues.map((ci) => ({
           category: capText(String(ci && ci.category != null ? ci.category : "")),

@@ -1003,7 +1003,8 @@ in two lenses that are **never joined** (the debug log and the session store sha
   counting errors as latency reported the timeout ceiling as model speed (and a `0` p95
   would have made an all-error model the fastest-peer baseline).
 - **Lens B - agreement** (sessions): `aggregateAgreement` -> per model, the share of its
-  review verdicts that matched the run's FINAL verdict. Only consensus-loop records (which
+  review verdicts that matched the run's FINAL verdict. A verdict the stop rule counted as an
+  approval is compared as the model gave it (`demotedFrom`). Only consensus-loop records (which
   carry a final verdict) contribute votes; ask-all opinions are abstentions. This is the
   "uniqueness" proxy (a model that rarely dissents adds little), without reading opinion text
   or an LLM pass.

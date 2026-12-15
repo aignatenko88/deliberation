@@ -574,3 +574,11 @@ test("A4c: cachedShare is cached / prompt tokens, a call without a cached count 
   assert.equal(by.grok.cachedShare, null);
   assert.equal(by.codex.cachedShare, null);
 });
+
+test("A5b: aggregateAgreement compares a stop-rule approval as the verdict the model gave", () => {
+  /** @type {any[]} */
+  const records = [{ tool: "consensus-step", verdict: "APPROVE", opinions: [{ provider: "codex", model: "m", verdict: "APPROVE", demotedFrom: "REQUEST_CHANGES" }] }];
+  const codex = aggregateAgreement(records).find((a) => a.provider === "codex");
+  assert.ok(codex);
+  assert.deepEqual([codex.votes, codex.agreed], [1, 0]);
+});

@@ -356,7 +356,9 @@ function aggregateAgreement(records) {
         g = { provider, model, votes: 0, agreed: 0, abstained: 0 };
         groups.set(key, g);
       }
-      const opVerdict = typeof op.verdict === "string" ? op.verdict : null;
+      // Agreement is about the verdict the model gave, before the stop rule counted it as an approval.
+      const given = /** @type {any} */ (op).demotedFrom ?? op.verdict;
+      const opVerdict = typeof given === "string" ? given : null;
       if (finalVerdict && opVerdict) {
         g.votes += 1;
         if (opVerdict === finalVerdict) g.agreed += 1;
