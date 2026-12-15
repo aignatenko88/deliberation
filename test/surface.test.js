@@ -117,7 +117,8 @@ const BRIDGES = [
 
 for (const [rel, tool] of BRIDGES) {
   test(`SF6: ${tool} bridge lists nothing and refuses calls under the consensus surface`, async () => {
-    const env = { DELIBERATION_CONFIG: tmpConfig({ version: 1 }), DELIBERATION_SURFACE: "consensus" };
+    const env = { DELIBERATION_CONFIG: tmpConfig({ version: 1 }), DELIBERATION_SURFACE: "consensus",
+      PATH: path.dirname(process.execPath), GEMINI_API_KEY: "", GOOGLE_API_KEY: "" };
     const replies = await bridgeSession(rel, env, [
       { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
       { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: { prompt: "hi" } } },
@@ -128,7 +129,8 @@ for (const [rel, tool] of BRIDGES) {
   });
 
   test(`SF7: ${tool} bridge lists its tools when the config says surface all`, async () => {
-    const env = { DELIBERATION_CONFIG: tmpConfig({ version: 1, surface: "all" }), DELIBERATION_SURFACE: "consensus" };
+    const env = { DELIBERATION_CONFIG: tmpConfig({ version: 1, surface: "all" }), DELIBERATION_SURFACE: "consensus",
+      PATH: path.dirname(process.execPath), GEMINI_API_KEY: "test" };
     const replies = await bridgeSession(rel, env, [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }]);
     assert.ok(replies[0].result.tools.some((/** @type {any} */ t) => t.name === tool));
   });
