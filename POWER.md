@@ -219,9 +219,10 @@ Fan-out and single-provider:
   evidence (which approving voices had the material under review, conditions, material not
   given), not the number of rounds: `high` takes two approving voices that had the material.
   Only when the user asks for a fresh reader, a host that can start a subagent without this
-  conversation lets one on its own model review the plan or diff before `init`, with the frame
-  and without the host's verdict. The host fixes what it can reproduce, or lists it as open when
-  the change is not the host's to edit. Skip it in a follow-up run whose earlier run had one.
+  conversation lets one review the plan or diff before `init`, with the frame and without the
+  host's verdict. It runs on the model the host's own command names, otherwise on the host's
+  model. The host fixes what it can reproduce, or lists it as open when the change is not the
+  host's to edit. Skip it in a follow-up run whose earlier run had one.
   That reader is not a vote and never another vendor's model.
   A voice that cannot read the repo judges only the plan text and the `files` you pass.
   When it lacks material, its opinion carries `needs[]`: attach it by passing the whole

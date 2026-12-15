@@ -422,7 +422,8 @@ test("M1e: a --model pin agy rejects is retried without the pin, then omitted fo
   send(child, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   send(child, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "gemini", arguments: { prompt: "hi", model: "auto-gemini-3" } } });
   const deadline = setTimeout(() => child.kill("SIGKILL"), 20000);
-  child.once("close", () => clearTimeout(deadline));
+  let exit;
+  child.once("close", (code, signal) => { clearTimeout(deadline); exit = { code, signal }; });
   readline.createInterface({ input: child.stdout }).on("line", (line) => {
     const { id } = JSON.parse(line);
     if (id === 2) send(child, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "gemini", arguments: { prompt: "again", model: "auto-gemini-3" } } });
@@ -436,6 +437,7 @@ test("M1e: a --model pin agy rejects is retried without the pin, then omitted fo
   assert.equal(r2.result.pinDropped, true, "the response says the run did not use the pinned model");
   assert.ok(r3 && !r3.result.isError, "second call succeeds: " + JSON.stringify(r3 && r3.result));
   assert.equal(r3.result.pinDropped, true, "omitted up front still reports the dropped pin");
+  assert.deepEqual(exit, { code: 0, signal: null }, "the bridge exits by itself when stdin closes");
   // readArgv splits on "\n" and the advisory guard puts newlines inside the -p prompt
   // element, so one agy run parses as several chunks; the flags live in the first chunk,
   // which is the only one carrying --sandbox.
