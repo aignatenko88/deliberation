@@ -71,6 +71,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | What | Default | Where | Turned on by |
 |------|---------|-------|--------------|
 | Config file | Created by setup | `~/.config/deliberation/config.json`, or `DELIBERATION_CONFIG` | `/deliberation:setup`, or you create it |
+| Sign-off follow-ups | On for every terminal sign-off reply | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
@@ -85,6 +86,10 @@ What each one holds:
   review, even with session persistence off. Later rounds send changes against the
   previous snapshot to reviewers, including removed text. Snapshots remain until you
   delete them. Clear the snapshots directory between runs. Advisory runs skip this store.
+- **Sign-off follow-ups** store the decision, full blocker descriptions, impact,
+  rulings, reasons and run metadata even with sessions off. The local key authenticates
+  these plaintext records. Anyone with the key can forge them. Deleting a record
+  invalidates its token. Deleting the key invalidates all prior tokens.
 - **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. With
   `sessions.captureText: true` it also keeps each provider's response text. Before

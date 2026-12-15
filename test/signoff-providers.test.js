@@ -10,7 +10,7 @@ const { askOne } = require("../core/orchestrate.js");
 const bridge = require("../server/openrouter/index.js");
 const coverage = Object.fromEntries(["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"]
   .map(key => [key, { status: "checked", detail: "examined " + key }]));
-const valid = { verdict: "APPROVE", notes: [], needs: [], residualRisks: [], challenge: "None found after checking the plan.", blockers: [],
+const valid = { assumptions: [], verdict: "APPROVE", notes: [], needs: [], residualRisks: [], challenge: "None found after checking the plan.", blockers: [],
   coverage, settled: [], frame: { ok: true, reason: "checks sufficient" } };
 
 test("strict signoff schema rejects hidden blockers, malformed notes and missing fields", () => {

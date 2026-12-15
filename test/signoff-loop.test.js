@@ -6,14 +6,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
+const { readCarry } = require("../core/carry.js");
 const { buildServer } = require("../server/mcp/index.js");
 
 const coverage = Object.fromEntries(["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"]
   .map(key => [key, { status: "checked", detail: "examined " + key }]));
-const approve = { verdict: "APPROVE", notes: [], blockers: [], needs: [], residualRisks: [], challenge: "None found after checking the plan.",
+const approve = { assumptions: [], verdict: "APPROVE", notes: [], blockers: [], needs: [], residualRisks: [], challenge: "None found after checking the plan.",
   coverage, settled: [], frame: { ok: true, reason: "checks sufficient" } };
 const settled = (...ids) => ({ ...approve, settled: ids.map(id => ({ id, agree: true, reason: "verified" })) });
-const blocker = (text, category = "correctness") => ({ text, category, condition: false });
+const blocker = (text, category = "correctness") => ({ text, category, condition: false, impact: { security: false, dataLoss: false, irreversible: false } });
 const dissent = (...blockers) => ({ ...approve, verdict: "REQUEST_CHANGES", blockers });
 const accept = id => ({ id, action: "accept" });
 const dismiss = (id, evidence) => ({ id, action: "dismiss", reason: "covered", evidence });
@@ -122,7 +123,7 @@ test("the entire ledger and more than forty suggestions survive later prompts an
   await s.revise();
   await s.dispatch();
   const result = await s.rule();
-  for (const output of [reviewers[0].calls[1].prompt, result.finalReport, result.carry]) {
+  for (const output of [reviewers[0].calls[1].prompt, result.finalReport, readCarry(result.carry).entries.map(e => e.description).join("\n")]) {
     assert.doesNotMatch(output, /earlier blockers are not shown/);
     for (const text of entries) assert.ok(output.includes(text));
   }
@@ -165,7 +166,7 @@ test("the stop rule preserves the full blocker in the report and carry", async (
   const end = await s.dispatch();
   assert.equal(end.status, "stopped");
   assert.deepEqual(end.risks, []);
-  for (const output of [end.finalReport, end.carry]) assert.ok(output.includes(text));
+  for (const output of [end.finalReport, readCarry(end.carry).entries.map(e => e.description).join("\n")]) assert.ok(output.includes(text));
 });
 
 test("an open need outlives its round and remains blocking until answered", async () => {

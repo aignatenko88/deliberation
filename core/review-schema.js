@@ -55,17 +55,36 @@ const frame = {
 /** @typedef {Record<string, {status:"checked"|"not-applicable"|"could-not-check", detail:string}>} Coverage */
 /** @typedef {{id:string, agree:boolean, reason:string}} Settlement */
 /** @typedef {{challenge:string, coverage:Coverage, settled:Settlement[], frame:{ok:boolean, reason:string}}} Assessment */
+/** @typedef {{security:boolean, dataLoss:boolean, irreversible:boolean}} Impact */
+/** @typedef {{text:string, critical:boolean, evidence:{path:string, quote:string, matched?:boolean}[]}} Assumption */
+const impact = {
+  type: "object", additionalProperties: false, required: ["security", "dataLoss", "irreversible"],
+  properties: { security: { type: "boolean" }, dataLoss: { type: "boolean" }, irreversible: { type: "boolean" } },
+};
+const shortText = { type: "string", maxLength: 500 };
+const reference = {
+  type: "object", additionalProperties: false, required: ["path", "quote"],
+  properties: { path: { type: "string" }, quote: shortText },
+};
+const assumption = {
+  type: "object", additionalProperties: false, required: ["text", "critical", "evidence"],
+  properties: { text: shortText, critical: { type: "boolean" }, evidence: { type: "array", maxItems: 5, items: reference } },
+};
 const SIGNOFF_REVIEW_SCHEMA = {
   ...REVIEW_SCHEMA, $id: "urn:deliberation:review:v2", title: "Deliberation review v2",
-  required: [...REVIEW_SCHEMA.required, "residualRisks", "coverage", "settled", "frame", "challenge"],
+  required: [...REVIEW_SCHEMA.required, "residualRisks", "coverage", "settled", "frame", "challenge", "assumptions"],
   properties: {
     ...REVIEW_SCHEMA.properties,
+    blockers: { ...REVIEW_SCHEMA.properties.blockers, items: {
+      ...blocker, required: [...blocker.required, "impact"], properties: { ...blocker.properties, impact },
+    } },
     notes: { ...REVIEW_SCHEMA.properties.notes, items: note },
     residualRisks: { type: "array", maxItems: 20, items: { ...textItem, minLength: 1 } },
     coverage: { type: "object", additionalProperties: false, required: CHECKLIST,
       properties: Object.fromEntries(CHECKLIST.map(key => [key, assessment])) },
     settled: { type: "array", items: settlement },
     frame, challenge: detail,
+    assumptions: { type: "array", maxItems: 20, items: assumption },
   },
 };
 
@@ -152,6 +171,22 @@ function repeatsKey(text) {
 /** @param {unknown} text */
 const nonempty = text => validText(text) && !!text.trim();
 
+/** @param {unknown} value */
+const validShortText = value => validText(value) && [...value].length <= shortText.maxLength;
+
+/** @param {Assumption[]} values */
+function validAssumptions(values) {
+  if (!Array.isArray(values) || values.length > SIGNOFF_REVIEW_SCHEMA.properties.assumptions.maxItems) return false;
+  for (const a of values) {
+    if (!exactKeys(a, assumption.required) || !validShortText(a.text) || typeof a.critical !== "boolean"
+      || !Array.isArray(a.evidence) || a.evidence.length > assumption.properties.evidence.maxItems) return false;
+    for (const ref of a.evidence) {
+      if (!exactKeys(ref, reference.required) || typeof ref.path !== "string" || !validShortText(ref.quote)) return false;
+    }
+  }
+  return true;
+}
+
 /** @param {Assessment} review */
 function validAssessment(review) {
   if (!nonempty(review.challenge) || !exactKeys(review.frame, frame.required) || typeof review.frame.ok !== "boolean" || !nonempty(review.frame.reason)
@@ -171,7 +206,7 @@ function validAssessment(review) {
 /**
  * @param {string} text
  * @param {"advisory"|"signoff"} [mode]
- * @returns {(Required<import("./provider.js").ParsedReview> & Partial<Assessment> & {riskNotes?:string[], residualRisks?:string[]}) | null}
+ * @returns {(Required<import("./provider.js").ParsedReview> & Partial<Assessment> & {assumptions?:Assumption[], riskNotes?:string[], residualRisks?:string[]}) | null}
  */
 function parseStructuredReview(text, mode) {
   if (typeof text !== "string") return null;
@@ -184,15 +219,18 @@ function parseStructuredReview(text, mode) {
     || !Array.isArray(review.blockers) || review.blockers.length > fields.blockers.maxItems) return null;
   const criticalIssues = [];
   for (const b of review.blockers) {
-    if (!exactKeys(b, blocker.required) || !REVIEW_CATEGORIES.includes(b.category)
+    if (!exactKeys(b, fields.blockers.items.required)
+      || (mode === "signoff" && (!exactKeys(b.impact, impact.required) || Object.values(b.impact).some(v => typeof v !== "boolean")))
+      || !REVIEW_CATEGORIES.includes(b.category)
       || !validText(b.text) || !b.text.trim() || typeof b.condition !== "boolean"
       || (!b.condition && /^\s*CONDITION\s*[:\-]/i.test(b.text))) return null;
     const text = b.condition ? b.text.replace(/^\s*CONDITION\s*[:\-]\s*/i, "").trim() : b.text.trim();
     if (!text) return null;
-    criticalIssues.push({ category: b.category, description: (b.condition ? "CONDITION: " : "") + text });
+    criticalIssues.push({ category: b.category, description: (b.condition ? "CONDITION: " : "") + text,
+      ...(mode === "signoff" ? { impact: b.impact } : {}) });
   }
   if (mode === "signoff") {
-    if (!validAssessment(review) || !Array.isArray(review.notes) || review.notes.length > fields.notes.maxItems) return null;
+    if (!validAssessment(review) || !validAssumptions(review.assumptions) || !Array.isArray(review.notes) || review.notes.length > fields.notes.maxItems) return null;
     /** @type {string[]} */ const notes = [];
     /** @type {string[]} */ const riskNotes = [];
     for (const n of review.notes) {
@@ -204,7 +242,7 @@ function parseStructuredReview(text, mode) {
     const needs = items(review.needs, fields.needs.maxItems, Infinity);
     if (!needs || !residualRisks || residualRisks.length !== review.residualRisks.length) return null;
     return { verdict: review.verdict, criticalIssues, notes, needs, riskNotes, residualRisks,
-      challenge: review.challenge, frame: review.frame, coverage: review.coverage, settled: review.settled };
+      assumptions: review.assumptions, challenge: review.challenge, frame: review.frame, coverage: review.coverage, settled: review.settled };
   }
   const notes = items(review.notes, fields.notes.maxItems, 500);
   const needs = items(review.needs, fields.needs.maxItems, 300);

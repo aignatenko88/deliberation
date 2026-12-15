@@ -756,6 +756,12 @@ function resolveConsensus(rawConsensus, models) {
     }
   }
 
+  const qualification = {};
+  if (block.qualifyQuorum !== undefined) {
+    if (Number.isInteger(block.qualifyQuorum)) qualification.qualifyQuorum = Math.max(1, block.qualifyQuorum);
+    else warnings.push("consensus.qualifyQuorum must be an integer, using 1");
+  }
+
   // First round for advisory demotion or a signoff stop. Round 1 always collects
   // every blocker. Zero disables both forms of the rule.
   let strictFromRound = DEFAULT_CONSENSUS_STRICT_FROM_ROUND;
@@ -771,9 +777,8 @@ function resolveConsensus(rawConsensus, models) {
   // server can pick host (under Claude Code) vs auto (elsewhere). An explicit but
   // invalid arbiter degrades to auto with arbiterDefaulted=false (the user did choose).
   const wrap = (/** @type {any} */ arbiter, /** @type {boolean} */ arbiterDefaulted) => ({
-    consensus: maxRounds === undefined
-      ? { arbiter, arbiterDefaulted, blindVote, maxWallMs, quorumFloor, strictFromRound }
-      : { arbiter, arbiterDefaulted, blindVote, maxRounds, maxWallMs, quorumFloor, strictFromRound },
+    consensus: { arbiter, arbiterDefaulted, blindVote, ...(maxRounds === undefined ? {} : { maxRounds }),
+      maxWallMs, quorumFloor, strictFromRound, ...qualification },
     warnings,
   });
 

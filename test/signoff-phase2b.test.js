@@ -13,10 +13,10 @@ const { askOne, peerOpinion } = require("../core/orchestrate.js");
 const { makeGrokProvider } = require("../core/providers/grok.js");
 const grok = require("../server/grok/index.js");
 
-const future = ["scope-signature", "independence", "lineage", "inline-delivery", "checks-evidence", "unverified-claims"];
+const future = ["scope-signature", "independence", "lineage", "inline-delivery", "checks-evidence"];
 const question = "What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.";
 const coverage = Object.fromEntries(CHECKLIST.map(k => [k, { status: "checked", detail: "checked " + k }]));
-const approval = { verdict: "APPROVE", blockers: [], notes: [], needs: [], residualRisks: [], settled: [],
+const approval = { assumptions: [], verdict: "APPROVE", blockers: [], notes: [], needs: [], residualRisks: [], settled: [],
   challenge: "None found after tracing failures.", frame: { ok: true, reason: "adequate" }, coverage };
 const ops = { category: "ops", text: "Restart may stall", condition: false };
 const request = { verdict: "REQUEST_CHANGES", blockers: [ops] };
@@ -44,7 +44,9 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
         const reply = replies[calls[name].length];
         calls[name].push(req);
         const base = init.mode === "advisory" ? { verdict: "APPROVE", blockers: [], notes: [], needs: [] } : approval;
-        return { provider: name, ms: 1, isError: false, text: JSON.stringify({ ...base, ...reply }) };
+        const fixture = { ...base, ...reply };
+        if (init.mode !== "advisory") fixture.blockers = fixture.blockers.map(b => ({ ...b, impact: { security: false, dataLoss: false, irreversible: false } }));
+        return { provider: name, ms: 1, isError: false, text: JSON.stringify(fixture) };
       } };
   });
   const server = buildServer({ providers, sessionsDir, getConfig: () => ({
