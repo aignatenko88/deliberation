@@ -1,6 +1,6 @@
 "use strict";
 /** @typedef {import("../types.js").Provider} Provider */
-const { isStructuredReview, structuredReplies, REVIEW_RESPONSE_FORMAT } = require("../review-schema.js");
+const { isStructuredReview, structuredReplies, reviewResponseFormat } = require("../review-schema.js");
 const { toErrorResult } = require("../provider.js");
 
 /**
@@ -40,7 +40,7 @@ function makeGrokProvider(opts = {}) {
       // opts.reasoningEffort / consensusReasoningEffort carry providers.grok config
       // from the composition root; an explicit request wins. Core never reads config itself.
       const isConsensus = req && req.context === "consensus";
-      const format = isStructuredReview(req) ? { response_format: REVIEW_RESPONSE_FORMAT } : {};
+      const format = isStructuredReview(req) ? { response_format: reviewResponseFormat(req) } : {};
       const defaultEffort = isConsensus
         ? (opts.consensusReasoningEffort ?? opts.reasoningEffort)
         : opts.reasoningEffort;

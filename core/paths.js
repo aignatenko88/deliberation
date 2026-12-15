@@ -242,7 +242,14 @@ function resolveDashboardStatePath(opts) {
   return path.join(canonicalCacheDir(home, env, platform), "dashboard.json");
 }
 
+/** @param {ResolveOptions} [opts] */
+function resolveSnapshotsDir(opts) {
+  const { home, env, platform } = resolveInjection(opts);
+  return path.join(canonicalCacheDir(home, env, platform), "snapshots");
+}
+
 module.exports = {
+  resolveSnapshotsDir,
   resolveConfigPath,
   resolveGrokCachePath,
   resolveSessionsDir,

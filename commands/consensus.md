@@ -16,6 +16,9 @@ Send one `action` per call. Only `dispatch_peers` calls external reviewers.
 Pass the `sessionId` from `init` on every subsequent call. Follow the returned `status`,
 `round` and `closing`. The engine owns the prompts, rounds, cap (`consensus.maxRounds`,
 default 5), history, blocker ledger, convergence, confidence and final report.
+Use `mode: "signoff"` on init by default. Use `mode: "advisory"` only for a quick or
+exploratory run the user requests. Sign-off needs valid structured JSON from every
+selected voice in the deciding round. Tell the user if a selected voice is text-only.
 You cannot self-approve. Consensus requires a quorum and every responding peer's approval, as counted after the stop rule.
 
 ## Input
@@ -150,7 +153,11 @@ facts, sources and as-of dates in `prompt`.
   modules and any diff as `files: [{path}]` on `init`. Use up to 20 UTF-8 text files
   relative to and inside `cwd`, at most 256 KiB each and 1 MiB total.
   Unreadable or invalid files fail before dispatch (`review-file-invalid`).
-- Write a diff once per head inside the repo, e.g.
+- For sign-off with known Git refs, pass `diff: { target, head }` on init. The engine
+  generates a virtual `review.diff` from the merge base. Read it in the blind prompt.
+  The server caches reviewed bytes by SHA-256 even with session persistence off.
+- For advisory runs, split diffs or a repository gate requiring named files, write a diff
+  once per head inside the repo, e.g.
   `git diff master...HEAD > .review/pr-$(git rev-parse --short HEAD).diff`.
   Use gitignored `.review/`, never `.git/` (advisory Gemini cannot read it or run git).
   Never rewrite during dispatch. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
@@ -161,9 +168,11 @@ facts, sources and as-of dates in `prompt`.
 
 ### Init
 
-Call `consensus-step` with `action: "init"`, `host: "Claude <your own model name>"`,
+Call `consensus-step` with `action: "init"`, `mode` as above, `host: "Claude <your own model name>"`,
 `prompt` (the input with the additions above), `expert`, `cwd`, `decision`, `bar` and, as applicable,
-`outOfScope`, `voices`, `files` and `carry`.
+`outOfScope`, `voices`, `files`, `diff` and `carry`.
+
+If init ends unresolved, go straight to Final output.
 
 **Print every entry of `estimateLines` word for word, one per line, as your first text
 after every successful `init`. Do this before reading files or writing the blind verdict.**
@@ -182,19 +191,18 @@ Report any `consensus-step` `error` and stop the run. Recovery after `session-ex
 
 Use only `blindPrompt` and its files. Open and read every listed file first. Judge the
 framed decision by its bar. **Before calling `record_blind`, publish your blind verdict
-in a message of its own.** Choose one verdict and leave the issue list empty if none.
+in a message of its own.** Use exactly one verdict line, then one line per blocker.
+Choose APPROVE, REQUEST_CHANGES or REJECT. Omit the bullets if there are no blockers.
 
 ```
-**Verdict**: APPROVE | REQUEST CHANGES | REJECT
-**Critical issues** (blockers by the frame's bar; empty = none):
-  - `[category]` issue
-**One-line bottom line**: [single sentence]
+VERDICT: REQUEST_CHANGES
+- [correctness] The second step discards the first step's output.
 ```
 
 Categories are `security`, `correctness`, `scope`, `ambiguity`, `performance` and `ops`.
 Also print `Claude's own reading first (before seeing <reviewer>): approve | request changes | reject, N problems`.
 
-In the **next message**, call `record_blind` with the full text as `blindVerdict`.
+In the **next message**, call `record_blind` with only that verdict and list as `blindVerdict`.
 Never edit it after seeing the panel.
 
 ### `await_peers` → `dispatch_peers`
@@ -208,9 +216,11 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
   call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
-For `opinions[]`, exclude `isError: true` from the vote. A voice with `invalidReply: true`
+In sign-off, any failed or invalid voice blocks agreement. A closing failure ends
+`voice-failed`. A circuit breaker drop ends `voice-dropped`. An oversized ledger ends
+`ledger-too-large`. In advisory mode exclude `isError: true` from the vote. A voice with `invalidReply: true`
 responded and blocks agreement. Show its message. Add "(text)" after a voice's verdict
-when `structured: false`. A text approval counts and makes confidence low.
+when `structured: false`. Only advisory runs count text approvals and assign low confidence.
 
 - If `opinions[]` has more than three voices in round 1, print
   `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`
@@ -227,7 +237,7 @@ when `structured: false`. A text approval counts and makes confidence low.
   certification. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
   respondents without confirmed file coverage. See `fileNotes` for delivery gaps.
 
-**Single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
+**Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
 names it, report and stop. Otherwise switch **once** to a different voice from
 `providers` by step 4, another GPT (exclude all codex voices for missing login),
 then Gemini. Print `Switching to <name>: <first voice> did not answer.`
@@ -249,9 +259,16 @@ for useful suggestions and leave them out of adjudication.
   plan or explain in the blocker decision why it is unnecessary. Never substitute a
   description of an undelivered file.
 
-Send `decisions: [{ id, source, category, description, action, reason }]` with a one-line
-reason for **each** ruling. Use this round's exact blocker IDs (numbering continues
-after `carry`). Omit `id` only for your own points. No silent dismissal. Record each
+Send `decisions: [{ id, source, category, description, action, reason, evidence? }]` with a one-line
+reason for **each** ruling. In sign-off, take every current-round entry from
+`ledger[]`, including source `host`. Supply exactly one ruling per id. For `dismiss`
+and `defer` also give `evidence` in the form `checked <path>:<line>` or
+`ran <command> -> <result>`. Only `defer` allows `unchecked: <why>`.
+For every entry in `risks[]`, include a `riskDecisions` entry
+`{id, action: "blocker"|"noted", reason, evidence?}`. A blocker is accepted for revision.
+Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
+Use this round's exact blocker IDs (numbering continues
+after `carry`). Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
 retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs fail the call.
 
 - `accept` only when the bar is met and proceeding without a fix would be wrong or unsafe.
@@ -273,12 +290,10 @@ material" and name the follow-up. A voice with `firstLook: true` has no late blo
 even in closing or if nobody answered round 1. Follow-ups have no `firstLook`.
 
 **Stop rule.** From round `consensus.strictFromRound` (default 3), in a reviewer's structured
-(JSON) replies, only `correctness` and `security` blockers block. The engine moves any other
-blocker to the notes, so you never rule on it; a request for changes that held only such
-blockers counts as an approval. A closing condition, a blocker that names an earlier blocker
-id, every blocker of a free-text reply, and every blocker of a voice giving its first verdict
-still block. A moved blocker shows in that
-voice's `notes`, and `demotedFrom` marks a request for changes counted as an approval. Use the notes the way you use any other note.
+(JSON) replies, only `correctness` and `security` blockers block. A closing condition, a blocker naming an earlier blocker id and every blocker
+of a first verdict keep blocking. Other demoted blockers become risks requiring a ruling
+in sign-off and notes in advisory mode. A request for changes whose blockers were all
+demoted counts as an approval marked `demotedFrom`. Advisory text replies keep all blockers.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
@@ -303,6 +318,9 @@ Say what you deliberately left unchanged. Print revised plans only for material 
 
 Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
 `answers: [{ id, change }]`, one line per accepted blocker.
+- In sign-off, an accepted blocker requires changed plan text or material. Resolve open
+  `needs[]` with `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
+  Unanswered needs block later rounds too. On a terminal reply go to Final output.
 - For new material (fix, new diff, cited file or requested attachment), write it to
   disk and send the **whole** `files` list. It replaces the list for future rounds.
   Include `cwd` when introducing files for the first time. Edits in place need no new list.
@@ -313,10 +331,12 @@ Return to `await_blind` with the new round and closing flag.
 
 ## Final output
 
-Keep terminal `carry` unchanged for follow-ups. Lead with the outcome line from
+Keep terminal `carry` unchanged for follow-ups. Preserve the advisory notice as the
+first line when present. For sign-off include the full ledger, risks, suggestions, needs,
+failed or excluded voices, material hashes and Git references. Lead with the outcome from
 `finalReport`. Use its evidence verbatim and preserve the returned `confidence`
 (including `none` for unresolved runs). Keep the frame, plan and any `unmetNeeds[]`
-by source. Synthesize findings. Only quote reviewers verbatim for conditions.
+by source. Synthesize findings. Keep conditions in the reviewer’s words.
 
 - **CONVERGED** means agreement.
 - **CONVERGED WITH CONDITIONS** holds only if every listed condition is met before
@@ -328,14 +348,14 @@ by source. Synthesize findings. Only quote reviewers verbatim for conditions.
 
 ```
 [Outcome first, then finalReport as above, folding rulings and useful notes into the lists below]
-**Mode**: arbiter-mediated consensus
+**Mode**: [mode from the terminal reply]
 **Total time**: [spent.wallMs]
 **Reviewer cost**: [each spent.voices entry's model, tokens and costUsd or unpriced reason, total when given]
 **Round history**: [round | blind verdict | each voice's verdict or ERR | adjudicated verdict | changes]
 **Dismissed / deferred issues** (all rounds, including your own):
 - [round] [source] [issue] → [dismissed or deferred to step] — [reason]
-**Notes worth acting on**:
-- [source] [only notes you would take]
+**Suggestions**:
+- [source] [full suggestions for sign-off, selected notes for advisory]
 ```
 
 Use only `spent` figures as given. Exclude host tokens and say so. If any voice has

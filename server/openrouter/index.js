@@ -43,6 +43,7 @@ function classifyError(status, code) {
     case "unknown-thread": return { errorKind: "unknown-thread", retryable: false };
     case "timeout": return { errorKind: "timeout", retryable: true };
     case "network": return { errorKind: "network", retryable: true };
+    case "truncated": return { errorKind: "truncated", retryable: false };
     case "parse": return { errorKind: "parse", retryable: false };
     case "config": return { errorKind: "config", retryable: false };
     case "model-not-allowed": return { errorKind: "model-not-allowed", retryable: false };
@@ -85,7 +86,7 @@ async function readChatStream(body, signal, label, signed) {
     }
     const choice = chunk?.choices?.[0];
     content += contentText(choice?.delta?.content) ?? "";
-    finish_reason = choice?.finish_reason ?? finish_reason;
+    if (finish_reason !== "length") finish_reason = choice?.finish_reason ?? finish_reason;
     usage = chunk?.usage ?? usage;
   }, signal);
   return { choices: [{ message: { content }, finish_reason }], usage };
@@ -98,13 +99,18 @@ function parseCompletion(data, structured = false) {
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   const content = choice && choice.message && choice.message.content;
   const text = contentText(content);
+  if (choice?.finish_reason === "length") {
+    const error = fail("output limit reached (finish_reason: length) - raise models.<id>.maxTokens");
+    error.kind = "truncated";
+    if (structured || text?.trim()) error.code = error.kind;
+    throw error;
+  }
   // Empty structured replies must reach the validator so the voice keeps blocking.
   if (structured && choice?.message) return text ?? "";
   if (typeof text === "string" && text.trim()) return text;
   const finish = choice && typeof choice.finish_reason === "string" ? choice.finish_reason : "";
   const why = text === null ? "no assistant message content in choices[0]" : "empty assistant content";
-  const hint = finish === "length" ? " - the output limit ran out (raise models.<id>.maxTokens)" : "";
-  throw fail(`${why}${finish ? ` (finish_reason: ${finish})` : ""}${hint}`);
+  throw fail(`${why}${finish ? ` (finish_reason: ${finish})` : ""}`);
 }
 
 // One chat/completions call. Returns { text }. Errors carry .status and/or .code.
@@ -244,7 +250,7 @@ function pick(callArg, modelOverride, defaultsVal) {
 }
 
 function errorResult(id, e, tool, startedAt) {
-  const { errorKind, retryable } = classifyError(e && e.status, e && e.code);
+  const { errorKind, retryable } = classifyError(e?.status, e?.kind ?? e?.code);
   logCall(id, tool, errorKind, Date.now() - startedAt);
   return { content: [{ type: "text", text: `Error: ${(e && e.message) || String(e)}` }], isError: true, errorKind, retryable };
 }

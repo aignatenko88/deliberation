@@ -263,7 +263,11 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   if (typeof voiceNote === "string" && voiceNote) req = { ...req, prompt: `${voiceNote}\n\n${req.prompt}` };
   // Prepended so the prompt's closing verdict-format instruction stays last.
   if (!walker && typeof fileBlindNote === "string" && fileBlindNote) req = { ...req, prompt: `${fileBlindNote}\n\n${req.prompt}` };
-  if (walker && Array.isArray(blindFiles) && blindFiles.length) req = { ...req, prompt: `${loop.reviewFilesNote(blindFiles.map((b) => b.path), false)}\n\n${req.prompt}` };
+  if (walker && Array.isArray(blindFiles) && blindFiles.length) {
+    const paths = blindFiles.filter(b => b.real).map(b => b.path);
+    const virtual = blindFiles.filter(b => !b.real).map(b => `Virtual file ${b.path}\n${b.text}`);
+    req = { ...req, prompt: [paths.length ? loop.reviewFilesNote(paths, false) : "", ...virtual, req.prompt].filter(Boolean).join("\n\n") };
+  }
   else if (review.length) req = { ...req, prompt: `${loop.reviewFilesNote(review.map((b) => b.path), true)}\n\n${req.prompt}` };
   if (callerFiles) return req;
   // realpath(3) on both sides: it canonicalizes case (macOS, Windows) and every symlink, so any
@@ -708,8 +712,8 @@ function okText(/** @type {any} */ res) {
  * }} PeerOpinion
  */
 
-/** @param {DelegationResult} r @param {Provider} voice @returns {PeerOpinion} */
-function peerOpinion(r, voice) {
+/** @param {DelegationResult} r @param {Provider} voice @param {"signoff"|"advisory"} [mode] @returns {PeerOpinion} */
+function peerOpinion(r, voice, mode) {
   const structured = voice.structuredReplies;
   const base = { source: r.provider, structured, model: r.model, reasoningEffort: r.reasoningEffort ?? null,
     provenance: r.provenance, cached: r.cached, ms: r.ms, ...(r.workspaceMutated ? { workspaceMutated: true } : {}) };
@@ -717,7 +721,7 @@ function peerOpinion(r, voice) {
     ...base, isError: true, verdict: null, criticalIssues: [], errorKind: r.errorKind, message: plainMessage(r.message),
   };
   const text = typeof r.text === "string" ? r.text : "";
-  const parsed = structured ? parseStructuredReview(text) : parseReview(text, { notes: true });
+  const parsed = structured ? parseStructuredReview(text, mode) : mode === "signoff" ? null : parseReview(text, { notes: true });
   if (!parsed) return {
     ...base, isError: false, invalidReply: true, verdict: null, criticalIssues: [],
     message: "The review reply did not match the JSON schema.",

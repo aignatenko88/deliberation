@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-11-17
+Last updated: 2026-12-15
 
 Deliberation is an open-source MCP server and plugin that runs on your own machine. It
 asks AI providers that you configure for a second opinion. This page lists what it sends,
@@ -68,6 +68,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | What | Default | Where | Turned on by |
 |------|---------|-------|--------------|
 | Config file | Created by setup | `~/.config/deliberation/config.json`, or `DELIBERATION_CONFIG` | `/deliberation:setup`, or you create it |
+| Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
 | Run journal (dashboard) | Off | `<cache>/runs/<runId>.jsonl`, or `DELIBERATION_RUNS` | `dashboard.enabled: true` |
@@ -77,7 +78,11 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 
 What each one holds:
 
-- **Session store**: the question, the paths of attached files, each provider's verdict,
+- **Sign-off snapshots** keep unredacted copies of the files and generated diffs under
+  review, even with session persistence off. Later rounds send changes against the
+  previous snapshot to reviewers, including removed text. Snapshots remain until you
+  delete them. Clear the snapshots directory between runs. Advisory runs skip this store.
+- **Session store**: the question, the paths of attached files, sign-off hashes and Git refs, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,

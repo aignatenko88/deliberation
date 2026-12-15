@@ -517,6 +517,11 @@ concrete id if you have one:** the alias routes server-side and agy's catalog al
 GPT-OSS entries, so a routed call can seat a non-Gemini model in the Gemini slot and
 quietly cost you the cross-model independence that `/ask-all` and `/consensus` rely on.
 
+The Claude command requests sign-off by default. Choose reviewers that support structured JSON.
+Ask for a quick or exploratory run for advisory feedback. Direct `consensus-step` calls
+default to advisory. To request sign-off, pass `mode: "signoff"` on `init`. The server
+stores [reviewed file bytes](PRIVACY.md) locally even when sessions are off.
+
 For structured consensus reviews, use a Codex CLI whose `codex exec --help` lists
 `--output-schema`. The server checks once per process. If the flag is missing, `doctor`
 reports that Codex uses text. Restart the server after updating the CLI.
@@ -527,7 +532,7 @@ Ollama and Bedrock, first check that the model accepts a strict JSON schema. Set
 that provider. The default is `false`. A model record can override either value, for example
 `{ "provider": "ollama", "model": "local-reviewer", "consensus": true, "structuredReplies": true }`
 under `models.reviewer`. A malformed structured reply blocks agreement. A text approval
-can converge with low confidence.
+can converge with low confidence in advisory mode only.
 
 Codex takes `providers.codex.model` and `providers.codex.reasoningEffort`
 (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`). They become `codex exec --model <id>` and
@@ -743,7 +748,7 @@ counts wall time from its start; `/consensus` (`consensus-step`) counts only the
 reviewers take, not the time Claude spends between rounds. `consensus.strictFromRound`
 (integer, default `3`) is the stop rule of `/consensus`: from that round on, in a reviewer's
 second and later structured (JSON) replies of the run, only correctness and security blockers
-block, and any other blocker is recorded as a note; a request for changes left with no blocker
+block. Other blockers become risks requiring rulings in sign-off and notes in advisory mode. A request for changes left with no blocker
 counts as an approval. A reviewer's first verdict, a closing condition, a blocker that names
 an earlier blocker id, and every blocker of a free-text reply keep blocking. `0` turns
 it off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.

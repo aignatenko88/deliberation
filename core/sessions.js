@@ -104,6 +104,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {boolean} [converged]  consensus loop: did the loop converge
  * @property {string} [confidence]  consensus loop: final confidence (none|low|medium|high)
  * @property {number} [rounds]  consensus loop: number of rounds the loop ran
+ * @property {(import("./review-material.js").Material & {action:string,round:number})[]} [snapshots]
  * @property {{root:string, paths:string[]}} [reviewFiles]  consensus-step: the files under review
  *   (metadata only; session-revisit never re-attaches them)
  */
@@ -320,6 +321,15 @@ function sanitizeRecord(record) {
     } else {
       delete out.reviewFiles;
     }
+  }
+  if (Array.isArray(record.snapshots)) {
+    out.snapshots = record.snapshots.map(({ action, round, gitHead, files, diff }) => ({
+      action, round, gitHead, files: files.map(f => ({ path: scrubSecrets(f.path), sha256: f.sha256 })),
+      ...(diff ? { diff: {
+        repoRoot: scrubSecrets(diff.repoRoot), target: scrubSecrets(diff.target), headRef: scrubSecrets(diff.headRef),
+        targetSha: diff.targetSha, base: diff.base, head: diff.head, sha256: diff.sha256,
+      } } : {}),
+    }));
   }
   // warnings come from config/provider error channels and can echo a key in an
   // error string; scrub them too (they would otherwise ride the spread untouched).
