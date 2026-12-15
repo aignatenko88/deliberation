@@ -64,7 +64,8 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until a terminal status. State is held server-side by `sessionId` (ephemeral).
   Raw `init` defaults to `mode: "advisory"`. Its terminal notice reads “Advisory run: not a sign-off.”
-  For sign-off, only when the user asks for it by name, pass `mode: "signoff"`, `decision`, `bar`
+  Use sign-off only when the user asks for it by name or the run continues an earlier sign-off.
+  For sign-off pass `mode: "signoff"`, `decision`, `bar`
   and `requiredChecks` (a nonempty array of checks to execute, or `unknown: <why>`).
   Include `userRequest`, the user's unedited message asking for the decision (up to
   8,000 characters). Reviewers see it and answer a fixed `challenge` every round.
