@@ -414,37 +414,28 @@ test("MJ30: an advisory run journals each step, the findings and their rulings; 
     assert.equal(ruled.action, "accept");
     assert.equal(ruled.description, capture === "content" ? blocker.text : undefined);
     assert.equal(ruled.reason, capture === "content" ? "It does" : undefined);
+    assert.deepEqual(progress.map((e) => e.findings.filter((/** @type {any} */ f) => f.open).length), [0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0], "open until the next round sees the fix");
     assert.equal(JSON.stringify(all).includes("SENTINEL"), capture === "content");
   }
 });
 
-test("MJ31: a sign-off journals the owed signature without the home folder, and why it is not signed off", async (t) => {
+test("MJ31: an advisory run that ends without agreement keeps its accepted finding open", async () => {
   const { journal, events } = setup();
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "delib-mj21-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [key, value] of Object.entries({ HOME: root, XDG_CACHE_HOME: path.join(root, "cache"), XDG_CONFIG_HOME: path.join(root, "config") })) {
-    const old = process.env[key];
-    process.env[key] = value;
-    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
-  }
-  fs.mkdirSync(path.join(root, "work"));
-  const srv = buildServer({ providers: [reviewer([{}, {}])], getConfig: () => config, journal });
-  const step = (/** @type {string} */ action, /** @type {any} */ args = {}) => callTool(srv, "consensus-step", { action, sessionId: sid, ...args });
-  /** @type {string|undefined} */ let sid;
-  const init = await step("init", { mode: "signoff", prompt: "plan", cwd: path.join(root, "work"), userRequest: "Review it", decision: "Ship?", bar: "No data loss", requiredChecks: ["restore test"] });
-  sid = init.sessionId;
-  const last = () => events().filter((e) => e.kind === "progress").at(-1);
-  assert.deepEqual(last().waiting.map((/** @type {any} */ w) => w.kind), ["scope"]);
-  assert.equal(last().waiting[0].signCommand.replaceAll("~/", root + "/"), init.scope.command);
-  assert.ok(!last().waiting[0].signCommand.includes(root));
-  await step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
-  await step("dispatch_peers");
-  await step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
-  assert.equal((await step("dispatch_fresh")).status, "converged");
-  const steps = events().filter((e) => e.kind === "progress").map((e) => e.step);
-  assert.ok(steps.includes("framing") && steps.includes("fresh"), steps.join());
-  assert.ok(last().reasons.some((/** @type {any} */ r) => /scope lacks a valid signature/.test(r.what)));
-  const all = events();
-  assert.equal(all.filter((e) => e.kind === "progress").at(-1).step, "converged");
-  assert.deepEqual(all.map((e) => e.seq), all.map((_, i) => i));
+  const blocker = { category: "correctness", condition: false, text: "Breaks the parser" };
+  const srv = buildServer({ providers: [reviewer([{ verdict: "REQUEST_CHANGES", blockers: [blocker] }])], getConfig: () => ({ ...config, consensus: { maxRounds: 1 } }), journal });
+  const { sessionId } = await callTool(srv, "consensus-step", { action: "init", prompt: "plan" });
+  await callTool(srv, "consensus-step", { action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+  const [issue] = (await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId })).opinions[0].criticalIssues;
+  const end = await callTool(srv, "consensus-step", { action: "submit_adjudication", sessionId, verdict: "REQUEST_CHANGES", decisions: [{ ...issue, source: "codex", action: "accept", reason: "It does" }] });
+  assert.equal(end.status, "unresolved");
+  const last = events().filter((e) => e.kind === "progress").at(-1);
+  assert.deepEqual([last.step, last.findings.map((/** @type {any} */ f) => [f.id, f.action, f.open])], ["unresolved", [["R1-1", "accept", true]]]);
+});
+
+test("MJ32: identical facts are journaled once", async () => {
+  const { journal, events } = setup();
+  const srv = buildServer({ providers: [reviewer([{}])], getConfig: () => config, journal });
+  const { sessionId } = await callTool(srv, "consensus-step", { action: "init", prompt: "plan" });
+  for (let i = 0; i < 3; i++) await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId });
+  assert.equal(events().filter((e) => e.kind === "progress").length, 1);
 });

@@ -50,6 +50,8 @@ const { DEFAULT_TTL_MS: STEP_TTL_MS } = require("../../core/loop-store.js");
  * @property {boolean} legacy
  * @property {(string|null)} stopReason
  * @property {string[]} [undispatched]  a quiet fan-out's listed providers that were never called
+ * @property {number} [progressAt]  consensus-step: time of the last `progress` event, which can follow run_end
+ * @property {boolean} [live]  consensus-step: the server may still hold the loop, so it can take a signature
  * @property {(import("../../core/project.js").ProjectRef|null)} [project]  where the run was called from (run_start), null when unknown
  */
 
@@ -524,7 +526,19 @@ function createRunIndex(opts) {
    */
   function journalSummary(entry) {
     if (!entry.base) return null;
-    return { ...entry.base, ...(entry.fixed || deriveStatus(entry.events, now(), aliveCheck)) };
+    return { ...entry.base, ...(entry.fixed || deriveStatus(entry.events, now(), aliveCheck)), ...liveness(entry.events) };
+  }
+
+  /**
+   * An ended sign-off still waits for signatures while its server holds the loop, and a late
+   * finding can reopen it, so run_end alone does not say whether the panel is current.
+   * @param {Record<string, unknown>[]} events
+   */
+  function liveness(events) {
+    const progress = /** @type {any} */ (events.filter((e) => e?.kind === "progress").pop());
+    if (!progress) return {};
+    const open = events.filter((e) => e?.kind !== "run_end");
+    return { progressAt: numOr(progress.at) ?? 0, live: deriveStatus(open, now(), aliveCheck).status === "running" };
   }
 
   /**

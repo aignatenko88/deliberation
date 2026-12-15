@@ -901,30 +901,108 @@ test("doctor fails on invalid signers and check definitions", async () => {
   assert.equal(rows.checks.status, "fail");
 });
 
-test("the dashboard journal shows each owed signature until it is given, also after the run ended", async () => {
-  enroll();
-  publish();
+/** A run whose dashboard journal can be read back. */
+async function journaled(requiredChecks, init, inspect, consensus) {
   const dir = path.join(root, "runs");
   const { createJournal } = require("../core/journal.js");
   const settings = { enabled: true, capture: "metadata", showPII: false, port: 0, maxRuns: -1, maxAgeDays: -1 };
-  const s = await start([engine, manual], {}, undefined, {}, createJournal({ dir, getSettings: () => settings }));
+  const s = await start(requiredChecks, init, inspect, consensus, createJournal({ dir, getSettings: () => settings }));
   const events = () => fs.readFileSync(path.join(dir, s.initial.sessionId + ".jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-  const last = () => events().filter(e => e.kind === "progress").at(-1);
-  const owed = () => last().waiting.map(w => w.kind);
+  const steps = () => events().filter(e => e.kind === "progress");
+  const last = () => steps().at(-1);
+  return { ...s, events, steps, last, owed: () => last().waiting.map(w => w.kind) };
+}
+
+test("the dashboard journal shows each owed signature until it is given, also after the run ended", async () => {
+  enroll();
+  publish();
+  const second = "Read the log";
+  const s = await journaled([engine, manual, second]);
+  assert.deepEqual(s.owed(), ["scope"]);
+  const home = os.homedir() + "/", shown = s.last().waiting[0].signCommand;
+  // A checkout under a folder that redaction masks (a 12-digit name) shows no command at all.
+  const maskable = /\[/.test(require("../core/redact.js").redactString(__dirname));
+  assert.equal(maskable ? undefined : shown.replaceAll("~/", home), maskable ? shown : s.initial.scope.command);
+  if (!maskable) assert.ok(!shown.includes(home));
   await s.converge();
-  assert.deepEqual(owed(), ["scope"]);
-  const attest = await s.step("attest_check", { check: manual, evidence: "done" });
-  assert.deepEqual(owed(), ["scope", "check-evidence"]);
+  assert.ok(s.steps().some(e => e.step === "framing") && s.steps().some(e => e.step === "fresh"));
+  assert.ok(s.last().reasons.some(r => /scope lacks a valid signature/.test(r.what)));
+  const first = await s.step("attest_check", { check: manual, evidence: "done" });
+  const other = await s.step("attest_check", { check: second, evidence: "done" });
+  assert.deepEqual(s.owed(), ["scope", "check-evidence", "check-evidence"], "both manual checks are owed");
+  await s.step("attest_check", { check: second, ...sign(other) });
+  assert.deepEqual([s.owed(), s.last().waiting[1].signCommand?.split(" ")[6]], [["scope", "check-evidence"], maskable ? undefined : first.payloadPath], "the signed one is gone, the other stays");
+  assert.ok((await s.step("confirm_scope", { principal, signaturePath: other.payloadPath + ".sig" })).error);
+  assert.deepEqual(s.owed(), ["scope", "check-evidence"], "a refused signature changes nothing");
   await s.step("confirm_scope", sign(s.initial.scope));
-  assert.deepEqual(owed(), ["check-evidence"], "an owed signature survives another reply");
-  await s.step("attest_check", { check: manual, ...sign(attest) });
-  assert.deepEqual(owed(), []);
+  await s.step("attest_check", { check: manual, ...sign(first) });
+  assert.deepEqual(s.owed(), []);
   const run = await s.step("run_checks");
-  assert.deepEqual(owed(), ["check-run"]);
-  assert.match(last().waiting[0].signCommand, /--kind check-run /);
+  assert.deepEqual(s.owed(), ["check-run"]);
   assert.equal((await s.step("run_checks", sign(run))).signedOff, true);
-  assert.deepEqual([owed(), last().reasons], [[], []]);
-  const all = events();
+  assert.deepEqual(s.steps().slice(-2).map(e => [e.step, e.waiting.length, e.reasons.length]), [["checking", 0, 1], ["converged", 0, 0]], "a running check asks for nothing");
+  const all = s.events();
   assert.deepEqual(all.map(e => e.seq), all.map((_, i) => i));
   assert.ok(all.findIndex(e => e.kind === "run_end") < all.length - 1);
+});
+
+test("the dashboard journal drops a signing request that the plan has outgrown", async () => {
+  enroll();
+  publish();
+  let n = 0;
+  const s = await journaled([manual], {}, async () => n++ ? undefined
+    : { ...approval, verdict: "REQUEST_CHANGES", blockers: [{ category: "ops", condition: false, text: "Missing rollback", impact: { security: false, dataLoss: false, irreversible: false } }] });
+  await s.dispatch();
+  const stale = await s.step("attest_check", { check: manual, evidence: "done" });
+  assert.deepEqual(s.owed(), ["scope", "check-evidence"]);
+  await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", action: "accept", reason: "real" }] });
+  await s.step("submit_revision", { revisedPlan: "with a rollback" });
+  assert.deepEqual(s.owed(), ["scope"]);
+  assert.deepEqual(s.last().findings.map(f => [f.action, f.unconfirmed, f.open]), [["accept", true, true]]);
+  assert.ok((await s.step("attest_check", { check: manual, ...sign(stale) })).error, "the engine refuses the old request too");
+});
+
+test("the dashboard journal asks for no signature once a sign-off ended without agreement", async () => {
+  enroll();
+  publish();
+  const s = await journaled([manual], {}, async () => ({ ...approval, verdict: "REQUEST_CHANGES",
+    blockers: [{ category: "ops", condition: false, text: "Missing rollback", impact: { security: false, dataLoss: false, irreversible: false } }] }), { maxRounds: 1 });
+  await s.dispatch();
+  assert.deepEqual(s.owed(), ["scope"]);
+  assert.equal((await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", action: "accept", reason: "real" }] })).status, "unresolved");
+  assert.deepEqual([s.last().step, s.owed(), s.last().findings[0].open], ["unresolved", [], true]);
+});
+
+test("the dashboard journal leaves out a command it cannot show exactly, and asks for none without a policy", async t => {
+  enroll();
+  publish();
+  const odd = path.join(root, "it's here");
+  fs.mkdirSync(odd);
+  process.env.XDG_CACHE_HOME = odd;
+  assert.deepEqual((await journaled()).last().waiting, [{ kind: "scope" }], "a quoted path");
+  // A home path that is not the current HOME, as when HOME is a symlink.
+  process.env.XDG_CACHE_HOME = path.join(root, os.homedir(), "cache");
+  env(t, "HOME", path.join(root, "elsewhere"));
+  const home = (await journaled()).last().waiting[0];
+  assert.deepEqual(home, { kind: "scope" }, "a path that redaction would still change");
+  process.env.XDG_CACHE_HOME = root;
+  git("remote", "remove", "origin");
+  assert.deepEqual((await journaled([manual])).last().waiting, [], "no policy, so no signature can count");
+});
+
+test("the dashboard journal follows a review that a late finding reopened", async () => {
+  enroll();
+  publish();
+  const s = await journaled([engine]);
+  await s.converge();
+  const other = await start([engine]);
+  await other.step("record_blind", { blindVerdict: "VERDICT: REQUEST_CHANGES\n- [ops] Missing rollback" });
+  await other.step("dispatch_peers");
+  assert.equal((await s.step("confirm_scope", sign(s.initial.scope))).status, "await_adjudication");
+  const { createRunIndex } = require("../server/dashboard/runs.js");
+  const index = alive => createRunIndex({ runsDir: path.join(root, "runs"), isAlive: () => alive });
+  assert.deepEqual([s.last().step, s.last().findings.map(f => f.open)], ["await_adjudication", [true]]);
+  const [summary] = index(true).list();
+  assert.deepEqual([summary.status, summary.live, summary.progressAt], ["converged", true, s.last().at]);
+  assert.equal(index(false).list()[0].live, false);
 });

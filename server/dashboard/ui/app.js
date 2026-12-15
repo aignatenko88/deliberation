@@ -19,7 +19,7 @@ export function emptyRun(runId) {
     startedAt: 0, endedAt: null, lastAt: 0, seq: -1, rounds: 0, tokens: 0, errors: 0,
     prompt: undefined, stopReason: null, finalReport: undefined, dropped: [], undispatched: [], ended: false,
     states: [], calls: {}, callOrder: [], arbiter: [], events: [], erroredByKey: {},
-    loaded: false, legacy: null, project: null, progress: null,
+    loaded: false, legacy: null, project: null, progress: null, live: undefined,
   };
 }
 
@@ -167,6 +167,7 @@ export function applySummary(runs, sum) {
       undispatched: strings(sum.undispatched),
       lastAt: Math.max(r.lastAt, sum.endedAt || sum.startedAt || 0),
       status,
+      live: sum.live,
       rounds: Math.max(r.rounds, sum.rounds || 0),
       tokens: r.loaded ? r.tokens : sum.tokens || 0,
       tokenCoverage:sum.tokenCoverage||0,
@@ -202,7 +203,7 @@ export function staleAfterReconnect(runs, onScreenIds) {
 /**
  * Compare the index poll with the loaded runs: a summary whose status differs from the
  * local one, or that is ahead of it (a later end time or more rounds), means events were
- * missed. A run that saw its own run_end is final and skipped. Call it BEFORE applySummary,
+ * missed. A run that saw its own run_end is skipped unless a later `progress` event is missing. Call it BEFORE applySummary,
  * which overwrites the local status. Pure.
  * @param {Record<string, any>} runs
  * @param {any[]} list  RunSummary[]
@@ -215,9 +216,12 @@ export function staleFromIndex(runs, list, onScreenIds) {
   const refetch = [];
   for (const s of list) {
     const r = s && runs[s.runId];
-    if (!r || !r.loaded || r.legacy || r.ended) continue;
+    if (!r || !r.loaded || r.legacy) continue;
+    // Signatures and late findings can follow run_end; nothing else does.
+    const missedProgress = (num(s.progressAt) || 0) > (num(r.progress?.at) || 0);
+    if (r.ended && !missedProgress) continue;
     const ahead = (num(s.endedAt) || 0) > r.lastAt || (num(s.rounds) || 0) > r.rounds;
-    if (s.status === r.status && !ahead) continue;
+    if (s.status === r.status && !ahead && !missedProgress) continue;
     out[r.runId] = { ...r, loaded: false };
     if (shown.has(r.runId)) refetch.push(r.runId);
   }

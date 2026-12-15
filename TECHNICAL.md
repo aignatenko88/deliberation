@@ -3496,7 +3496,7 @@ debug log, whose `ALLOWED_KEYS` whitelist is unchanged and still excludes all co
 | `call_start` | `callId`, `provider`, `model`, `role` (`peer` \| `arbiter` \| `blind` \| `single`), `round`, `timeoutMs`, `reasoningEffort`, `promptChars`, `fileCount`, `orientationFiles`, `reviewFiles`, `fileBytes`, `grantedMs`, `hostCapMs`, `ceilingSource` (`own` \| `shared` \| `outer` \| `host`), `sharedBy[]`, `sharedLimitMs` | `request` |
 | `call_end` | `callId`, `provider`, `model`, `ms`, `usage`, `isError`, `errorKind`, `errorCode`, `verdict`, `criticalIssues[].category` | `response`, `message` (the error text of a failed call), `criticalIssues[].description` |
 | `arbiter` | `action` (`record_blind` \| `submit_adjudication` \| `submit_revision`), `round`, `verdict`, `decisions[]` (`{source, category, action}`, consensus-step adjudication only) | `text`, `decisions[].description`, `decisions[].reason` |
-| `progress` | `consensus-step` only: `step`, `mode`, `round`, `maxRounds`, `closing`, `reviewer`, `stepStartedAt`, `usualMs` (`{low, high}` from earlier calls), `lines[]`, `findings[]` (`{id, source, category, action, round, unconfirmed}`), `waiting[]` (`{kind, signCommand?}`: signatures the user owes), `reasons[]` (`{what, next}`: why a sign-off run is not signed off) | `findings[].description`, `findings[].reason` |
+| `progress` | `consensus-step` only: `step`, `mode`, `round`, `maxRounds`, `host`, `reviewer`, `stepStartedAt`, `usualMs` (`{low, high}` from earlier calls), `findings[]` (`{id, source, category, action, round, open, unconfirmed}`), `waiting[]` (`{kind, signCommand?}`: signatures the user owes), `reasons[]` (`{what, next}`: why a sign-off run is not signed off) | `findings[].description`, `findings[].reason` |
 | `run_end` | `status` (`converged` \| `stopped` \| `unresolved` \| `done` \| `error`), `stopReason`, `rounds`, `droppedProviders[]` | `finalReport` |
 
 Keys outside this whitelist are dropped at write. Content fields pass `scrubSecrets` and
@@ -3505,8 +3505,12 @@ analyzer fields are also shape-checked at write: `project` keeps only its three 
 plus `ws` when it is 12 hex chars,
 the size and ceiling fields only finite numbers or null, `ceilingSource` only its four
 values. The nested `progress` fields are rebuilt key by key. `signCommand` has the home folder
-written as `~` and is left out when a path needs shell quotes. A `progress` event can follow
-`run_end`: after agreement a sign-off still asks for signatures.
+written as `~`, is exempt from redaction, and is left out when a path needs shell quotes or
+holds anything redaction would mask. A request is listed only for the plan, files and policy it
+was made for, until a reply accepts its signature. A `progress` event can follow `run_end`:
+after agreement a sign-off still asks for signatures, and a late finding can reopen it. The run
+index therefore reports `progressAt` and `live` (the server may still hold the loop) for these
+runs; the page shows no owed signature once `live` is false.
 
 **`project`** is `core/project.js` `resolveProject` of the tool call's `cwd` argument, or
 the server's own cwd when the call passes none. It walks up to the nearest `.git` (the

@@ -45,8 +45,8 @@ const ACCOUNT_ID_RE = /(?<!\d)\d{12}(?!\d)/g;
 
 // Structural ids the UI routes and joins on. A UUID whose last group is all digits
 // would otherwise match ACCOUNT_ID_RE and break every lookup by that id.
-// A signing command holds such an id in its path and must stay exact; its writer already
-// replaced the home folder (server/mcp/index.js signRequest).
+// A signing command must stay exact; its writer leaves out one that holds anything else to mask
+// (server/mcp/index.js signRequest).
 const ID_KEYS = new Set(["runId", "callId", "sessionId", "loopSessionId", "id", "signCommand"]);
 
 /** @param {string} s */

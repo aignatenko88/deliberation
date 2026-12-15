@@ -269,6 +269,32 @@ test("J-seq: run_end releases the run's seq counter (the map cannot grow for the
   j.emit("run-s", "state", { state: "later" });
   createJournal({ dir, getSettings: () => settings() }).emit("run-s", "state", { state: "after a restart" });
   assert.deepEqual(readLines(dir, "run-s").map((e) => e.seq), [0, 1, 2, 3, 4]);
+  j.emit("run-r", "state", { state: "a" });
+  j.emit("run-r", "run_end", { status: "done" });
+  fs.rmSync(path.join(dir, "run-r.jsonl"));
+  j.emit("run-r", "state", { state: "b" });
+  assert.deepEqual(readLines(dir, "run-r").map((e) => e.seq), [0], "no counter is held after run_end");
+  fs.writeFileSync(path.join(dir, "run-gap.jsonl"), '{"seq":0}\n{"seq":3}\n');
+  j.emit("run-gap", "state", { state: "late" });
+  assert.equal(readLines(dir, "run-gap").at(-1).seq, 4, "the last seq counts, not the number of lines");
+});
+
+test("progress: nested fields are rebuilt, finding texts are scrubbed and kept only under content", () => {
+  const finding = { id: "R1-1", source: "codex", category: "ops", action: "accept", round: 1, open: true, unconfirmed: false, extra: "EXTRA",
+    description: "key sk-ant-api03-" + "a".repeat(40), reason: "why" };
+  const emit = (/** @type {"metadata"|"content"} */ capture) => {
+    const dir = tmpDir();
+    createJournal({ dir, getSettings: () => settings({ capture }) }).emit("r-prog", "progress", { step: "reviewing", plan: "EXTRA", usualMs: { low: 5, high: 1 },
+      waiting: [{ kind: "scope", signCommand: "node x", payloadPath: "/EXTRA" }], reasons: [{ what: "a", next: "b", extra: "EXTRA" }], findings: [finding, null, "x"] });
+    return readLines(dir, "r-prog")[0];
+  };
+  const meta = emit("metadata");
+  assert.ok(!JSON.stringify([meta, emit("content")]).includes("EXTRA"));
+  assert.deepEqual([meta.usualMs, meta.waiting, meta.reasons], [undefined, [{ kind: "scope", signCommand: "node x" }], [{ what: "a", next: "b" }]]);
+  assert.deepEqual(meta.findings, [{ id: "R1-1", source: "codex", category: "ops", action: "accept", round: 1, open: true, unconfirmed: false }]);
+  const [full] = emit("content").findings;
+  assert.equal(full.reason, "why");
+  assert.ok(!full.description.includes("a".repeat(40)), full.description);
 });
 
 test("arbiter: decisions keep source/category/action as metadata; description/reason only under content", () => {

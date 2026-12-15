@@ -83,7 +83,7 @@ const JOURNAL_KEYS = Object.freeze({
     content: Object.freeze(["text", "decisions[].description", "decisions[].reason"]),
   }),
   progress: Object.freeze({
-    meta: Object.freeze(["step", "mode", "round", "maxRounds", "closing", "reviewer", "stepStartedAt", "usualMs", "lines", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].round", "findings[].unconfirmed"]),
+    meta: Object.freeze(["step", "mode", "round", "maxRounds", "host", "reviewer", "stepStartedAt", "usualMs", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].round", "findings[].open", "findings[].unconfirmed"]),
     content: Object.freeze(["findings[].description", "findings[].reason"]),
   }),
   run_end: Object.freeze({
@@ -241,12 +241,11 @@ function progressShapes(out, src, isContent) {
   const { low, high } = src.usualMs || {};
   if (Number.isFinite(low) && Number.isFinite(high) && low >= 0 && high >= low) out.usualMs = { low, high };
   else delete out.usualMs;
-  out.lines = Array.isArray(src.lines) ? src.lines.filter((/** @type {unknown} */ v) => typeof v === "string") : [];
   out.waiting = list(src.waiting).map((w) => ({ kind: str(w.kind), ...(w.signCommand ? { signCommand: str(w.signCommand) } : {}) }));
   out.reasons = list(src.reasons).map((r) => ({ what: str(r.what), next: str(r.next) }));
   out.findings = list(src.findings).map((f) => ({
     id: str(f.id), source: str(f.source), category: str(f.category), action: str(f.action) || null,
-    round: Number.isInteger(f.round) ? f.round : null, unconfirmed: f.unconfirmed === true,
+    round: Number.isInteger(f.round) ? f.round : null, open: f.open === true, unconfirmed: f.unconfirmed === true,
     ...(isContent ? { description: capText(scrubSecrets(str(f.description))), reason: capText(scrubSecrets(str(f.reason))) } : {}),
   }));
 }
@@ -334,10 +333,12 @@ function createJournal(opts) {
   function nextSeq(runId, file) {
     let n = seqByRun.get(runId);
     if (n === undefined) {
-      n = 0;
       // A run whose counter was released (a signature asked for after run_end) goes on from its file.
-      try { for (const b of fs.readFileSync(file)) if (b === 10) n++; } catch { /* a new run */ }
-      if (n > 0) return n;
+      try {
+        const last = JSON.parse(/** @type {string} */ (fs.readFileSync(file, "utf8").trimEnd().split("\n").pop())).seq;
+        if (Number.isInteger(last)) return last + 1;
+      } catch { /* a new run */ }
+      n = 0;
     }
     seqByRun.set(runId, n + 1);
     return n;

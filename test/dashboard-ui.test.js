@@ -530,12 +530,12 @@ test("UI-PRJ2: project options are a repo -> workspace tree; a stored bare id st
 test("UI20: the review panel's facts: step and usual time, owed signature, open findings first, reasons", async () => {
   const { reduce } = await load("app.js");
   const { reviewFacts } = await load("review.js");
-  const finding = (/** @type {any} */ f) => ({ source: "codex", category: "ops", action: null, round: 1, unconfirmed: false, ...f });
+  const finding = (/** @type {any} */ f) => ({ source: "codex", category: "ops", action: null, round: 1, open: false, unconfirmed: false, ...f });
   const progress = (/** @type {any} */ p) => ({ kind: "progress", mode: "advisory", step: "reviewing", reviewer: "GPT", round: 2, maxRounds: 5, stepStartedAt: 1000,
-    usualMs: { low: 31000, high: 231000 }, lines: [], waiting: [], reasons: [], findings: [], ...p });
+    usualMs: { low: 31000, high: 231000 }, waiting: [], reasons: [], findings: [], ...p });
   let runs = reduce({}, ev(0, { kind: "run_start", tool: "consensus-step", workflow: "consensus-step", providers: ["codex"] }));
   assert.equal(reviewFacts(runs["fan-1"], 5000), null, "an older run has no panel");
-  runs = reduce(runs, ev(1, progress({ findings: [finding({ id: "R1-1", action: "dismiss" }), finding({ id: "R1-2" }), finding({ id: "R1-3", action: "accept", unconfirmed: true })] })));
+  runs = reduce(runs, ev(1, progress({ findings: [finding({ id: "R1-1", action: "dismiss" }), finding({ id: "R1-2", open: true }), finding({ id: "R1-3", action: "accept", open: true, unconfirmed: true })] })));
   const at = (/** @type {number} */ now, run = /** @type {any} */ (runs)["fan-1"]) => /** @type {any} */ (reviewFacts(run, now));
   let f = at(61000);
   assert.deepEqual([f.title, f.step, f.round, f.elapsed, f.usual, f.slow], ["Current review", "GPT is reviewing", "Round 2 of 5", 60000, "usually 31s to 3m 51s", false]);
@@ -558,4 +558,25 @@ test("UI20: the review panel's facts: step and usual time, owed signature, open 
   runs = reduce(runs, ev(5, progress({ step: "converged", waiting: [{ kind: "check-run", signCommand: "c" }] })));
   assert.equal(/** @type {any} */ (runs)["fan-1"].status, "unresolved");
   assert.equal(at(1).waiting.length, 1, "a signature after the end still shows");
+  const ended = /** @type {any} */ (runs)["fan-1"];
+  f = at(1, { ...ended, live: false });
+  assert.deepEqual([f.step, f.waiting.length], ["Agreed", 0], "once the server has dropped the run no signature can be given");
+
+  runs = reduce(runs, ev(6, progress({ step: "await_adjudication", host: "Claude Opus 5.5", stepStartedAt: 2000, usualMs: undefined })));
+  f = at(5000, { .../** @type {any} */ (runs)["fan-1"], live: true });
+  assert.deepEqual([f.title, f.step, f.elapsed], ["Current review", "Claude Opus 5.5 is ruling on the findings", 3000], "a late finding reopens an ended run");
+  runs = reduce(runs, ev(7, progress({ step: "unresolved", findings: [finding({ id: "R1-1", action: "accept", open: true }), finding({ id: "R1-2", action: "accept" })] })));
+  f = at(1);
+  assert.deepEqual([f.openCount, f.findings.map((/** @type {any} */ x) => x.ruling)], [1, ["accepted, not resolved", "accepted"]]);
+});
+
+test("UI21: an ended run is fetched again when the index knows a later progress event", async () => {
+  const { reduce, staleFromIndex, applySummary } = await load("app.js");
+  let runs = reduce({}, ev(0, { kind: "run_start", tool: "consensus-step", workflow: "consensus-step" }));
+  runs = reduce(runs, ev(1, { kind: "progress", step: "converged", waiting: [] }));
+  runs = reduce(runs, ev(2, { kind: "run_end", status: "converged" }));
+  const sum = { runId: "fan-1", status: "converged", endedAt: 1200, progressAt: 1100, live: true };
+  assert.deepEqual(staleFromIndex(runs, [sum], ["fan-1"]).refetch, []);
+  assert.deepEqual(staleFromIndex(runs, [{ ...sum, progressAt: 1300 }], ["fan-1"]).refetch, ["fan-1"]);
+  assert.equal(/** @type {any} */ (applySummary(runs, sum))["fan-1"].live, true);
 });
