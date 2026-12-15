@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { resolveLineageDir } = require("./paths.js");
+const { readCarry, writeCarry } = require("./carry.js");
 const { lineageId } = require("./review-material.js");
 const { idRound } = require("./consensus-loop.js");
 const { binding, freshApproved, unacknowledged, reopen, SignoffError } = require("./signoff.js");
@@ -18,13 +19,46 @@ function append(dir, row) {
   fs.appendFileSync(path.join(dir, "attempts.jsonl"), JSON.stringify(row) + "\n", { mode: 0o600 });
 }
 
-/** @param {string} session @param {number} startedAt @param {import("./review-material.js").Material} material @param {string} decision @param {ReturnType<typeof import("./review-material.js").projectIdentity>} project @param {string[]} [previous] */
-function register(session, startedAt, material, decision, project, previous = []) {
+/** @param {string} id @returns {{followUpNotice?:string, followUpOf?:{sessionId:string, endedAt:number, outcome:string, openFindings:number, carry:string}}} */
+function followUp(id) {
+  const file = path.join(resolveLineageDir(), id, "attempts.jsonl");
+  if (!fs.existsSync(file)) return {};
+  const legacy = { followUpNotice: "An earlier review has no usable local token. Check its original report before continuing." };
+  try {
+    const attempts = new Map();
+    let skipped = false;
+    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+      if (!line) continue;
+      let row;
+      try { row = JSON.parse(line); }
+      catch { skipped = true; continue; }
+      if (!row?.session) { skipped = true; continue; }
+      if (!row.status && row.startedAt != null) continue;
+      if (!["converged", "stopped", "unresolved"].includes(row.status) || !Number.isFinite(row.endedAt) || !Array.isArray(row.open)) {
+        skipped = true;
+        continue;
+      }
+      if (!Object.hasOwn(row, "carry")) skipped = true;
+      attempts.set(row.session, row);
+    }
+    const candidates = [...attempts.values()].filter(r => r.carry || r.open.length).sort((a, b) => b.endedAt - a.endedAt);
+    if (!candidates.length) return skipped ? legacy : {};
+    const { session: sessionId, endedAt, status: outcome, open, carry } = candidates[0];
+    if (candidates[1]?.endedAt === endedAt) return { followUpNotice: "Two earlier reviews ended together. Choose the earlier report to continue and pass its carry token." };
+    const record = readCarry(carry);
+    if (record.sessionId !== sessionId) return legacy;
+    return { followUpOf: { sessionId, endedAt, outcome, openFindings: open.length, carry },
+      followUpNotice: `Earlier review ${sessionId} ended ${outcome} with ${open.length} open findings. Use continue: true to bring its findings forward or continue: false to start fresh.` };
+  } catch { return legacy; }
+}
+
+/** @param {string} session @param {number} startedAt @param {import("./review-material.js").Material} material @param {string} decision @param {ReturnType<typeof import("./review-material.js").projectIdentity>} project @param {string[]} [previous] @param {boolean} [freshStart] */
+function register(session, startedAt, material, decision, project, previous = [], freshStart = false) {
   const id = lineageId(material, decision, project);
   if (previous.includes(id)) return { lineageId: id, lineageIds: previous };
   const dir = path.join(resolveLineageDir(), id);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  append(dir, { session, startedAt, materialHash: binding({ material }).materialHash });
+  append(dir, { session, startedAt, ...(freshStart ? { continue: false } : {}), materialHash: binding({ material }).materialHash });
   return { lineageId: id, lineageIds: [...previous, id] };
 }
 
@@ -187,7 +221,11 @@ async function finish(session, state, verify, onResult, refresh = false) {
         const ledger = state.ledger?.map(e => e.source.startsWith("fresh:") ? { ...e, action: null } : e);
         state = { ...state, ledger };
       }
-      const row = { session, endedAt: Date.now(), status: state.status, open: openFindings(state) };
+      const open = openFindings(state);
+      const carry = writeCarry(session, state);
+      state = { ...state, terminalCarry: carry };
+      const findings = open.length || state.ledger?.length || state.carriedLedger?.length;
+      const row = { session, endedAt: Date.now(), status: state.status, open, carry: findings ? carry : null };
       for (const dir of dirs) {
         append(dir, row);
         fs.rmSync(checkpointPath(dir, session), { force: true });
@@ -198,4 +236,4 @@ async function finish(session, state, verify, onResult, refresh = false) {
   });
 }
 
-module.exports = { register, checkpoint, finish };
+module.exports = { followUp, register, checkpoint, finish };

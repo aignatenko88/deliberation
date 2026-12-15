@@ -299,6 +299,7 @@ async function checkProviders(providers, config, ctx, out) {
     const n = local.filter((/** @type {any} */ m) => m.provider === name).length;
     if (n) out.push({ check: `provider:${name}`, status: "info", message: `${name}: ${n} model record(s) configured; the local endpoint is not probed (doctor makes no network calls)` });
   }
+  return { unhealthy, needsLogin };
 }
 
 /**
@@ -342,6 +343,8 @@ function checkShadowing(home, out) {
  * Run every check. Never throws for a bad config or a failing probe.
  * @param {Object} o
  * @param {Provider[]} o.providers
+ * @param {string} [o.cwd]
+ * @param {any} [o.liveConfig]
  * @param {string} o.configPath
  * @param {string} o.sessionsDir
  * @param {string} [o.shellSessionsDir]  the dir a shell resolved; enables the drift check
@@ -364,8 +367,9 @@ async function runDoctor(o) {
   findings.push(resolveSurface(config, env) === "consensus"
     ? { check: "surface", status: "info", message: "surface: consensus (only the consensus tools are listed)", fix: 'set "surface": "all" in the config and restart the MCP servers to list every tool' }
     : { check: "surface", status: "info", message: "surface: all (every tool is listed)" });
+  let health;
   try {
-    await checkProviders(o.providers, config, { env, home }, findings);
+    health = await checkProviders(o.providers, config, { env, home }, findings);
   } catch (e) {
     findings.push({ check: "providers", status: "fail", message: `provider probes failed: ${/** @type {any} */ (e).message || e}` });
   }
@@ -377,7 +381,8 @@ async function runDoctor(o) {
   if (plugin) checkShadowing(home, findings);
   /** @type {Record<Status, number>} */ const summary = { ok: 0, warn: 0, fail: 0, info: 0 };
   for (const f of findings) summary[f.status] += 1;
-  return { findings, summary, paths: { config: o.configPath, sessions: o.sessionsDir } };
+  const signoff = require("./doctor-signoff.js").preflight(o.cwd ?? process.cwd(), o.liveConfig ?? config, home, env, o.providers, health, findings);
+  return { findings, summary, signoff, paths: { config: o.configPath, sessions: o.sessionsDir } };
 }
 
 module.exports = { runDoctor, geminiUsesAgy, codexCatalog, AGY_TERMS_WARNING };
