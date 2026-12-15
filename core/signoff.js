@@ -124,7 +124,16 @@ function checkEvidence(results, files) {
   }
 }
 
-/** @typedef {Pick<ReviewResult,"source"|"verdict"|"challenge"|"coverage"|"assumptions"> & ReturnType<typeof binding> & {identity:string|null, blockers:ReviewResult["criticalIssues"], error?:string, round:number, approved:boolean}} FreshPass */
+/** @typedef {{source:string,identity:string|null,round:number,walkerRoot?:"snapshot",files:{path:string,sha256:string|null,delivered:boolean}[]}} Delivery */
+
+/** @param {State} state @param {ReviewResult[]} reviews */
+function recordDelivery(state, reviews) {
+  const rows = reviews.map(r => ({ source: r.source, identity: r.identity ?? null, round: state.round, walkerRoot: r.walkerRoot,
+    files: (r.fileDelivery || []).map(f => ({ ...f })) }));
+  return { ...state, deliveries: [...(state.deliveries || []), ...rows] };
+}
+
+/** @typedef {Pick<ReviewResult,"source"|"fileDelivery"|"walkerRoot"|"errorKind"|"verdict"|"challenge"|"coverage"|"assumptions"> & ReturnType<typeof binding> & {identity:string|null, blockers:ReviewResult["criticalIssues"], error?:string, round:number, approved:boolean}} FreshPass */
 
 /** @param {Frame} frame @param {ReviewResult[]} results @param {State} [state] */
 function unverifiedClaims(frame, results, state) {
@@ -358,7 +367,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -366,9 +375,12 @@ function reportFields(state, approved) {
   }));
   const notChecked = CHECKLIST.filter(key => !coverage.some(r => r.approving && r.coverage?.[key]?.status === "checked"));
   return {
+    deliveries: state.deliveries || [],
+    securityFindings: [...(state.carriedLedger || []), ...(state.ledger || [])].filter(e => e.category === "security")
+      .map(e => ({ id: e.id, source: e.source, text: e.description })),
     signerHardware: signerHardware(state),
     scopeSignature: state.scopeSignature, unverifiedAccepted: state.unverifiedAccepted, unverifiedAcceptance: state.unverifiedAcceptance,
-    freshVoice: state.freshVoice, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
+    freshVoice: state.freshVoice, freshJoined: state.freshJoined, freshSameVendor: state.freshSameVendor, freshPass: state.freshPass,
     lineageId: state.lineageId, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
@@ -430,6 +442,12 @@ function renderReport(fields) {
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
     fresh,
+    "**Delivery**\n" + (fields.deliveries.map(d => {
+      const count = d.files.filter(f => f.delivered).length;
+      return `- R${d.round} ${d.source} — files delivered inline: ${count}/${d.files.length}` +
+        (d.walkerRoot ? ", ran in an isolated snapshot directory" : "");
+    }).join("\n") || "none"),
+    fields.securityFindings.length && "**Security findings**\n" + fields.securityFindings.map(f => `- ${f.id} ${f.source} — ${f.text}`).join("\n"),
     fields.lineageId && ["Lineage " + fields.lineageId.slice(0, 12) + ": " + (fields.attempts.length + 1) + " attempts",
       ...fields.attempts.map(a => "- " + a.session + ": " + a.status)].join("\n"),
     fields.followUpOnChangedMaterial && "follow-up on changed material",
@@ -445,5 +463,5 @@ function renderReport(fields) {
   ].filter(Boolean).join("\n\n");
 }
 
-module.exports = { freshApproved, selectFresh, reopen, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, renderSignatures, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
+module.exports = { recordDelivery, freshApproved, selectFresh, reopen, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, renderSignatures, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
   ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };

@@ -48,7 +48,7 @@ async function start(scripts = { codex: [], claude: [] }, init = {}, config = {}
         const base = { provider: name, model: "stub", ms: 1, identity: name + "-model" };
         if (patch.isError) return { ...base, ...patch };
         return { ...base, isError: false, text: JSON.stringify({ ...approve, ...patch }),
-          fileDelivery: req.files?.map(f => ({ id: f.id, channel: f.channel, delivered: true })) };
+          fileDelivery: req.files?.map(f => ({ id: f.id, channel: f.channel, path: f.path, sha256: hash(f.text), delivered: true })) };
       } };
   });
   const srv = buildServer({ providers, getConfig: () => ({ providers: { claude: { enabled: true } }, sessions: { persist: false },
@@ -347,7 +347,7 @@ test("an imported finding that changes the plan requires another fresh approval"
   await next.ready();
   const end = await next.fresh();
   assert.equal(end.status, "converged");
-  assert.deepEqual(end.missing, ["scope-signature", "inline-delivery", "checks-evidence"]);
+  assert.deepEqual(end.missing, ["scope-signature", "checks-evidence"]);
   assert.equal(next.calls.claude.length, 2);
   for (const req of next.calls.claude) assert.doesNotMatch(req.prompt, /Retain backups|Raised in earlier runs|R1-1|R2-1/);
 });

@@ -185,7 +185,7 @@ test("only config sets the independence threshold and normalized aliases count o
   }
   const s = await start({ codex: [{ identity: "one" }] }, { qualifyQuorum: 2 });
   await s.dispatch();
-  assert.deepEqual((await s.rule()).missing, ["scope-signature", "inline-delivery", "checks-evidence"]);
+  assert.deepEqual((await s.rule()).missing, ["scope-signature", "checks-evidence"]);
 });
 
 test("a normalized identity keeps its voice across aliases and survives session storage", async () => {

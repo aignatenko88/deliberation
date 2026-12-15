@@ -133,7 +133,7 @@ test("scope uses initial material and the user's key, and confirmation survives 
   fs.writeFileSync(path.join(cwd, "app"), "updated");
   const end = await s.converge();
   assert.notEqual(end.materialHash, hash(JSON.stringify(material)));
-  assert.deepEqual(end.missing, ["inline-delivery", "checks-evidence"]);
+  assert.deepEqual(end.missing, ["checks-evidence"]);
   assert.deepEqual(end.scopeSignature, confirmed.scopeSignature);
   assert.equal(end.signerHardware, false);
   assert.match(end.finalReport, /signed with a software key \(passphrase\)/);
@@ -253,7 +253,7 @@ test("both signatures after convergence update one terminal record without repea
   const { unverifiedAcceptance, loopSessionId, unverified } = end;
   assert.equal(end.freshPass.approved, true);
   assert.equal(end.voiceStates[0].identity, "known");
-  assert.deepEqual(end.missing, ["scope-signature", "inline-delivery", "checks-evidence", "unverified-claims"]);
+  assert.deepEqual(end.missing, ["scope-signature", "checks-evidence", "unverified-claims"]);
   assert.match(end.finalReport, /Signatures[\s\S]*Unverified acceptance: not signed/);
   const file = unverifiedAcceptance.payloadPath;
   assert.equal(unverifiedAcceptance.command, `node ${script} sign --kind unverified-acceptance --payload ${file} --key ${key} --out ${file}.sig`);
@@ -265,7 +265,7 @@ test("both signatures after convergence update one terminal record without repea
   fs.writeFileSync(older, attest.canonical({ ...current, unverifiedDigest: digest(unverified.slice(1)), items: premises.slice(1) }));
   assert.equal((await s.step("accept_unverified", sign(older))).error, "signature-invalid");
   const confirmed = await s.step("confirm_scope", sign(s.initial.scope.payloadPath));
-  assert.deepEqual(confirmed.missing, ["inline-delivery", "checks-evidence", "unverified-claims"]);
+  assert.deepEqual(confirmed.missing, ["checks-evidence", "unverified-claims"]);
   assert.deepEqual(confirmed.unverifiedAcceptance, unverifiedAcceptance);
   assert.ok(confirmed.finalReport.includes("Scope: signed by " + principal + " " + confirmed.scopeSignature.keyFingerprint));
   const accepted = await s.step("accept_unverified", sign(file));
@@ -277,7 +277,7 @@ test("both signatures after convergence update one terminal record without repea
   assert.match(accepted.finalReport, /Unverified acceptance: .*signed with a software key \(passphrase\)/);
   assert.ok(!accepted.finalReport.includes(unverifiedAcceptance.command));
   assert.deepEqual(accepted.unverifiedAcceptance, unverifiedAcceptance);
-  assert.deepEqual(accepted.missing, ["inline-delivery", "checks-evidence"]);
+  assert.deepEqual(accepted.missing, ["checks-evidence"]);
   assert.equal(accepted.signedOff, false);
   assert.match(accepted.finalReport, /not yet published or checked by CI/);
   assert.ok(!accepted.receipt && !fs.existsSync(path.join(path.dirname(file), "receipt.json")));

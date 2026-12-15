@@ -33,7 +33,7 @@ function voice(name, replies = [], structuredReplies = true, walker = false) {
       const base = { provider: name, model: "test", ms: 1 };
       if (reply.isError) return { ...base, ...reply };
       return { ...base, isError: false, text: typeof reply === "string" ? reply : JSON.stringify(reply),
-        fileDelivery: req.files?.map(f => ({ id: f.id, channel: f.channel, delivered: true })) };
+        fileDelivery: req.files?.map(f => ({ id: f.id, channel: f.channel, path: f.path, sha256: hash(f.text), delivered: true })) };
     },
   };
 }

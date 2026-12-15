@@ -173,7 +173,7 @@ facts, sources and as-of dates in `prompt`.
   Use gitignored `.review/`, never `.git/` (advisory Gemini cannot read it or run git).
   Never rewrite during dispatch. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
   and pass every part covering the whole diff. If it cannot fit, report and stop.
-- Each dispatch rereads the list. Codex and `agy`-backed Gemini get paths to open.
+- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory. In advisory runs Codex and `agy`-backed Gemini get paths to open.
   File-blind reviewers (including API-key Gemini) depend on the prompt and attachments.
   Optional `orientation.enabled` context comes last and drops first under size limits.
 

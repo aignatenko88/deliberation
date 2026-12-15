@@ -315,7 +315,7 @@ function turnsToInput(turns) {
         // input_file references are treated as searchable attachments and may not
         // be fully expanded into the model's working context.
         const name = ref.inline_filename || "file";
-        content.push({ type: "input_text", text: `=== ${name} ===\n${ref.inline_text}` });
+        content.push({ type: "input_text", text: ref.fenced ? ref.inline_text : `=== ${name} ===\n${ref.inline_text}` });
       } else if (ref.file_id) content.push({ type: "input_file", file_id: ref.file_id });
       else if (ref.file_url) content.push({ type: "input_file", file_url: ref.file_url });
     }
@@ -717,7 +717,11 @@ async function resolveFiles(files, opts) {
     else if (entry.path && typeof entry.text === "string" && entry[require("../../core/review-files.js").REVIEW_BLOCK] === true) {
       const bytes = Buffer.byteLength(entry.text);
       if (bytes > resolveInlineMaxBytes()) row(entry, entry.path, false, `skipped (${bytes} bytes > inline cap ${resolveInlineMaxBytes()})`);
-      else { refs.push({ inline_text: entry.text, inline_filename: entry.path, sourcePath: null, sourceRoot: null }); row(entry, entry.path, true); }
+      else if (entry.dataToken) {
+        const { block, sha256 } = require("../../core/review-data.js").dataBlock(entry.dataToken, entry.path, entry.text);
+        refs.push({ inline_text: block, fenced: true, sourcePath: null, sourceRoot: null });
+        fileDelivery.push({ id: entry.id, path: entry.path, channel: "review", delivered: true, sha256 });
+      } else { refs.push({ inline_text: entry.text, inline_filename: entry.path, sourcePath: null, sourceRoot: null }); row(entry, entry.path, true); }
     } else if (entry.path && entry.channel === "orientation") {
       try { await handlePath(entry); row(entry, entry.path, true); } catch (e) { row(entry, entry.path, false, `skipped (${(e && e.message) || e})`); }
     } else if (entry.path) { await handlePath(entry); row(entry, entry.path, true); }

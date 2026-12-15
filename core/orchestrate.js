@@ -12,6 +12,8 @@ const { safeCallProvenance } = require("./config-history.js");
 const { fitToHostBudget, remainingHostBudgetMs, hostBudgetMs, HOST_BUDGET_MIN_MS } = require("./host-budget.js");
 const fs = require("node:fs");
 const { REVIEW_BLOCK } = require("./review-files.js");
+const { walkerSnapshot } = require("./walker-snapshot.js");
+const { boundary, dataBlock } = require("./review-data.js");
 const path = require("node:path");
 
 /** @typedef {import("./debug-log.js").Logger} Logger */
@@ -249,7 +251,9 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   const walker = !!(caps && caps.walksFilesystem === true);
   const blind = !!(caps && caps.walksFilesystem === false);
   const callerFiles = Array.isArray(req.files) && req.files.length > 0;
-  const review = Array.isArray(blindFiles) && !walker && !callerFiles ? blindFiles : [];
+  const full = req.reviewMode === "signoff";
+  const review = Array.isArray(blindFiles) && (full || !walker) && !callerFiles ? blindFiles : [];
+  if (full && !req.dataToken) req = { ...req, dataToken: boundary([req.prompt, ...review.flatMap(f => [f.path, f.text])]) };
   if (req.structuredPrompt !== undefined) {
     const { structuredPrompt, ...rest } = req;
     req = req.context === "consensus" && req.mode !== "implement" && provider.structuredReplies === true
@@ -263,12 +267,12 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   if (typeof voiceNote === "string" && voiceNote) req = { ...req, prompt: `${voiceNote}\n\n${req.prompt}` };
   // Prepended so the prompt's closing verdict-format instruction stays last.
   if (!walker && typeof fileBlindNote === "string" && fileBlindNote) req = { ...req, prompt: `${fileBlindNote}\n\n${req.prompt}` };
-  if (walker && Array.isArray(blindFiles) && blindFiles.length) {
+  if (!full && walker && Array.isArray(blindFiles) && blindFiles.length) {
     const paths = blindFiles.filter(b => b.real).map(b => b.path);
     const virtual = blindFiles.filter(b => !b.real).map(b => `Virtual file ${b.path}\n${b.text}`);
     req = { ...req, prompt: [paths.length ? loop.reviewFilesNote(paths, false) : "", ...virtual, req.prompt].filter(Boolean).join("\n\n") };
   }
-  else if (review.length) req = { ...req, prompt: `${loop.reviewFilesNote(review.map((b) => b.path), true)}\n\n${req.prompt}` };
+  else if (!full && review.length) req = { ...req, prompt: `${loop.reviewFilesNote(review.map((b) => b.path), true)}\n\n${req.prompt}` };
   if (callerFiles) return req;
   // realpath(3) on both sides: it canonicalizes case (macOS, Windows) and every symlink, so any
   // spelling of the same file compares equal.
@@ -276,8 +280,8 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   const reviewReals = new Set(review.map((b) => realOf(b.real)));
   /** @type {import("./types.js").FileRef[]} */
   const files = [
-    ...review.map((b) => ({ path: b.path, text: b.text, id: b.id, channel: /** @type {const} */ ("review"), [REVIEW_BLOCK]: true })),
-    ...(blind && Array.isArray(orientationFiles) ? orientationFiles : [])
+    ...review.map((b) => ({ path: b.path, text: b.text, id: b.id, ...(full ? { dataToken: req.dataToken } : {}), channel: /** @type {const} */ ("review"), [REVIEW_BLOCK]: true })),
+    ...(!full && blind && Array.isArray(orientationFiles) ? orientationFiles : [])
       .filter((f) => { const r = reviewReals.size ? realOf(f && f.path) : ""; return !(r && reviewReals.has(r)); })
       .map((f) => ({ ...f, channel: /** @type {const} */ ("orientation") })),
   ];
@@ -362,7 +366,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   const size = trace && trace.journal ? requestSize(req) : {};
   // File-bearing requests skip the cache: file CONTENT can change under the same
   // path, and the key only fingerprints the reference, not the bytes. Review files too.
-  const useCache = cache && !req.threadId && !(Array.isArray(req.files) && req.files.length) && !(Array.isArray(blindFiles) && blindFiles.length);
+  const useCache = cache && req.reviewMode !== "signoff" && !req.threadId && !(Array.isArray(req.files) && req.files.length) && !(Array.isArray(blindFiles) && blindFiles.length);
   if (useCache) {
     const hit = cache.get(provider.name, req);
     if (hit) {
@@ -394,17 +398,31 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
     const callId = traceCallStart(trace, provider.name, attemptReq, { ...size, ...ceiling });
     /** @type {DelegationResult} */
     let res;
+    const isolate = req.reviewMode === "signoff" && provider.capabilities?.walksFilesystem === true;
+    let snapshot;
     try {
-      res = await boundedAsk(provider,attemptReq);
+      if (isolate) {
+        const files = blindFiles || [];
+        snapshot = walkerSnapshot(req.cwd || process.cwd(), req.snapshotHead, files);
+        const token = /** @type {string} */ (req.dataToken);
+        const inline = files.map(f => dataBlock(token, f.path, f.text));
+        const prompt = [attemptReq.prompt, ...inline.map(f => f.block)].join("\n\n");
+        res = await boundedAsk(provider, { ...attemptReq, prompt, cwd: snapshot.root });
+        if (!res.isError) res = { ...res, fileDelivery: files.map(({ id, path }, i) =>
+          ({ id, path, channel: "review", sha256: inline[i].sha256, delivered: true })) };
+      } else res = await boundedAsk(provider, attemptReq);
     } catch (e) {
       // A provider that REJECTS (rather than returning an error envelope) must not
       // break the call OR vanish from the log. Synthesize + log a uniform error -
       // `unknown` matches askAll's existing allSettled-rejection fallback vocabulary.
       res = {
-        provider: provider.name, model: "unknown", isError: true, errorKind: "unknown",
+        provider: provider.name, model: "unknown", isError: true, errorKind: isolate && !snapshot ? "isolation" : "unknown",
         retryable: false, message: String((e && /** @type {any} */ (e).message) || e), ms: Date.now() - attemptStarted,
       };
+    } finally {
+      snapshot?.remove();
     }
+    if (snapshot) res = { ...res, walkerRoot: "snapshot", ...(snapshot.mutated() ? { workspaceMutated: true } : {}) };
     res={...res,provenance:{...req.provenance,callId,attemptId:require('node:crypto').randomUUID()}};
     traceCallEnd(trace, callId, res);
     return res;

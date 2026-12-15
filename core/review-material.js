@@ -13,6 +13,22 @@ const { unifiedDiff } = require("./review-diff.js");
 /** @param {string} text */
 const digest = text => createHash("sha256").update(text).digest("hex");
 
+const tooLarge = Object.freeze({ error: "material-too-large", message: "Review material exceeds the inline limits. Split the decision into smaller reviews." });
+
+/** @param {{error:string,reason?:string}} failure */
+function inputError(failure) {
+  return failure.reason?.startsWith("over the ") ? tooLarge : failure;
+}
+
+/** @param {import("./review-files.js").ReviewBlock[]} files @param {string[]} voices */
+function fitsInline(files, voices) {
+  const cap = (/** @type {string} */ key) => Number(process.env[key]) > 0 ? Math.floor(Number(process.env[key])) : Infinity;
+  const grok = voices.some(v => v.split(":")[0] === "grok");
+  const other = voices.some(v => v.split(":")[0] !== "grok");
+  const each = Math.min(grok ? cap("GROK_INLINE_MAX_BYTES") : Infinity, other ? cap("OPENROUTER_INLINE_MAX_BYTES") : Infinity);
+  return files.every(f => f.bytes <= each) && (!other || files.reduce((n, f) => n + f.bytes, 0) <= cap("OPENROUTER_INLINE_MAX_TOTAL_BYTES"));
+}
+
 /** @param {string} hash */
 function readBlob(hash) {
   const file = path.join(resolveSnapshotsDir(), hash);
@@ -75,7 +91,7 @@ function snapshot(root, paths, diff, adjudicating = false) {
   for (const name of paths) {
     const snap = snapshotReviewFiles(root, [name]);
     if ("error" in snap || snap.files[0].bytes > left) {
-      if (!adjudicating) return "error" in snap ? snap : { error: "review-file-invalid", path: name, reason: "over total byte limit" };
+      if (!adjudicating) return "error" in snap ? inputError(snap) : tooLarge;
       material.files.push({ path: name, sha256: null });
       continue;
     }
@@ -88,10 +104,14 @@ function snapshot(root, paths, diff, adjudicating = false) {
     }
     try {
       const { refs, block } = gitDiff(root, diff);
-      if (block.bytes > left) throw new Error("over total byte limit");
+      if (block.bytes > left) {
+        if (!adjudicating) return tooLarge;
+        throw new Error("over total byte limit");
+      }
       material.diff = refs;
       files.push(block);
-    } catch {
+    } catch (error) {
+      if (!adjudicating && /** @type {NodeJS.ErrnoException} */ (error).code === "ENOBUFS") return tooLarge;
       if (!adjudicating) return { error: "diff-invalid", detail: "Cannot resolve Git refs or generate a UTF-8 diff within the review file limits" };
       material.files.push({ path: "review.diff", sha256: null });
     }
@@ -124,4 +144,4 @@ function lineageId({ diff, files }, decision) {
   return digest(decision.toLowerCase().trim().replace(/\s+/g, " ") + "\n" + files.map(f => f.path).sort().join("\n"));
 }
 
-module.exports = { snapshot, changes, materialDiff, lineageId };
+module.exports = { tooLarge, inputError, fitsInline, snapshot, changes, materialDiff, lineageId };

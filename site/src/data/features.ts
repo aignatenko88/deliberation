@@ -101,7 +101,7 @@ ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it
 <p>Sign-off starts with the original ${c('userRequest')}, a decision, a blocking criterion and the checks you still need to execute. Reviewers answer a challenge each round. Agreement can converge in every decision class. To confirm scope or accept unverified claims after convergence, inspect the payload and run the printed command in your own terminal with a hardware key or passphrase-protected Ed25519 key. Keep the passphrase out of chat. The host submits your signature for verification. Full sign-off still lacks required evidence, so the report shows ${c('signedOff: false')} and lists the missing facts.</p>
 <p>The default ${c('signoff-reviewer')} and any expert you choose report coverage of correctness, security, data loss, rollback, failure modes and operability. Every voice must agree to the rulings on blockers and noted risks against the final plan and files. Disagreement reopens the issue.</p>
 <p>Sign-off requires evidence for dismissals and deferrals, rulings on risks and answers to requests for material. It caches reviewed files by SHA-256, including a Git diff generated from ${c('diff: {target, head}')}. If a file changes during a round, the review ends unresolved.</p>
-<p>Pass the files under review as ${c('files')} on ${c('init')}: each round the server reads them again and attaches the same text to every reviewer that cannot read your repo, while Codex and Gemini on ${c('agy')} read them from disk. Each opinion says whether it ${c('sawFiles')}, and ${c('fileBlind')} lists the reviewers that did not.</p>`,
+<p>Pass the files under review as ${c('files')} on ${c('init')}. In sign-off each reviewer gets the file snapshots inline every round. Codex and Gemini on ${c('agy')} also run in isolated snapshot directories. In advisory mode they get paths to open and the other reviewers get inline attachments. Each opinion says whether it ${c('sawFiles')}, and ${c('fileBlind')} lists the reviewers that did not.</p>`,
     },
     {
       id: 'providers',
@@ -209,7 +209,7 @@ ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Me
   [c('debug.enabled'), 'off', 'No latency and token log.'],
   [c('dashboard.enabled'), onOff('dashboard.enabled'), 'No run journal, no local page.'],
   [c('dashboard.capture'), d('dashboard.capture'), 'With the dashboard on, prompts and responses are still not journaled.'],
-  [c('orientation.enabled'), onOff('orientation.enabled'), `Up to ${raw('orientation.maxFiles')} repo files and ${raw('orientation.maxBytes')} bytes (one of ${c('AGENTS.md')} or ${c('CLAUDE.md')}, manifests, ${c('README.md')}) are added to requests for file-blind providers including Claude, Grok and OpenRouter. Set it to ${c('false')} to stop this.`],
+  [c('orientation.enabled'), onOff('orientation.enabled'), `Up to ${raw('orientation.maxFiles')} repo files and ${raw('orientation.maxBytes')} bytes (one of ${c('AGENTS.md')} or ${c('CLAUDE.md')}, manifests, ${c('README.md')}) are added to requests for file-blind providers including Claude, Grok and OpenRouter outside sign-off runs. Set it to ${c('false')} to stop this.`],
 ])}
 <p>Each vendor's own terms apply to what it receives. The ${c('codex')} and ${c('agy')} CLIs run in the current directory and can read files there.</p>`,
     },
