@@ -107,6 +107,15 @@ gate still checks maintainer comments separately.
    `accept_unverified` with the same loop id, principal and the new signature
    path. The payload binds the full ordered list, including sources and reasons.
    A changed list needs a new signature. The report keeps the claims visible.
+4. After convergence, the host calls `run_checks` for the required engine
+   checks. For each manual check, give the host your completion evidence
+   (1–8,000 characters). The host calls `attest_check` with the exact check
+   and evidence. Inspect `check-evidence-<digest>.json` and run the printed
+   command yourself in your own terminal. The host repeats `attest_check`
+   with the original loop id, check, principal and signature path. The
+   signature binds your evidence to that session, material and lineage.
+   Changed material needs new evidence. An engine check cannot be signed
+   manually.
 
 The engine checks the signature against live state and returns
 `signature-invalid` on failure. Keep the same server running. A saved record
@@ -120,8 +129,7 @@ repository, commits, diff, frame, outcome, review record digest and lineage.
 The report names the key type for each signature. The receipt and terminal
 reply include a boolean `signerHardware`. It is true for a hardware-signed
 scope with no software signature, and false for a software or mixed set of
-signatures or an unsigned scope. Even with both signatures,
-`inline-delivery` and `checks-evidence` still prevent full sign-off today.
+signatures or an unsigned scope. This includes signatures on manual checks.
 
 ## Certify a pull request
 
@@ -209,6 +217,7 @@ and nonempty strings for the other scalar fields.
 | Kind | Required fields |
 | --- | --- |
 | `scope` | `userRequest`, `decisionClass`, `paths[]`, `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
+| `check-evidence` | `sessionId`, `check`, `evidence`, `materialHash`, `lineageId` |
 | `unverified-acceptance` | `sessionId`, `unverifiedDigest`, `items[]` |
 | `receipt` | `repo`, `base`, `head`, `diffHash`, `frameHash`, `outcome`, `signedOff`, `missing[]`, `conditions[]`, `recordDigest`, `lineageId` |
 | `attestation` | `repo`, `pr`, `head`, `receiptDigest` |

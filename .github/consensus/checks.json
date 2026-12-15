@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "checks": {
+    "npm-check": {
+      "description": "Full test suite, typecheck and generated-file checks",
+      "argv": ["npm", "run", "check"],
+      "timeoutSec": 1800,
+      "passPatterns": ["^ℹ fail 0$"],
+      "failPatterns": ["^ℹ fail [1-9]", "^not ok "],
+      "minMatches": 1
+    }
+  }
+}

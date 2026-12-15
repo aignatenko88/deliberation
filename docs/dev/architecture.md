@@ -106,7 +106,9 @@ the affected voices in loop state and excludes their approvals for the run.
 The loop checks evidence against dispatch text. The driver uses `core/carry.js`
 to authenticate and store sign-off ledgers independently of session persistence.
 It reopens outstanding carried blockers under their original ids at init.
-`core/signing.js` builds the scope, claim acceptance and receipt payloads.
+`core/checks.js` reads engine commands from the reviewed remote default
+branch and compares material snapshots around each execution.
+`core/signing.js` builds scope, check evidence, claim acceptance and receipt payloads.
 It resolves the committed signer list from the reviewed remote default branch
 or, if absent, the plugin's remote upstream. The driver prints commands for
 the user and verifies the returned signatures through `core/attest.js`, which
@@ -115,7 +117,7 @@ identifies the key type and checks user presence for hardware keys.
 certification chain and base signer checks in `scripts/certification.js`.
 The separate `consensus-cert` workflow runs the verifier from the base commit
 and calls the engine's `gitDiff` in `core/review-material.js` on fetched objects.
-Only the two signature actions can use a converged sign-off loop until expiry.
+Signing and check actions can use a converged sign-off loop until expiry.
 They update the report and saved qualification without
 repeating the terminal transition. Reading a sign-off record through
 `core/sessions.js` marks it as restored for qualification.

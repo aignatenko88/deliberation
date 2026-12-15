@@ -603,8 +603,13 @@ Pass the user's own message unedited as `userRequest` (up to 8,000 characters).
 For infrastructure, security and data decisions, show the owner the decision, bar,
 exclusions and checks first. Set `frameConfirmed` to true only for explicit confirmation.
 The engine records this as host-reported. Agreement can converge in every class.
-Check `missing` on the result. Full sign-off still lacks required evidence, so
-`signedOff` is always false. Use `unknown: <why>` for an unknown check. This limits
+After convergence, call `run_checks` with the original loop id. Use `check:<id>`
+for [commands defined on the remote default branch](TECHNICAL.md#required-checks-and-completion-evidence).
+Run them only in a trusted checkout. For each manual check above, supply evidence
+through `attest_check`, inspect and sign the payload in your own terminal, then
+have the host repeat `attest_check` with the check, signature path and principal.
+Check `signedOff`, `checks` and `missing` on the latest result.
+Use `unknown: <why>` for an unknown check. This limits
 confidence to low, as does any checklist item no approving voice checked.
 Sign-off defaults to `signoff-reviewer`. Include that key if you restrict a model's
 `experts` list and want it on the default panel. Each reviewer must acknowledge
