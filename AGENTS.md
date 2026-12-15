@@ -123,66 +123,52 @@ Then build the site (`cd site && npm test && npm run build`) and look at the pag
 touched. Commit the site edit as `docs(site):` in the same PR as the feature; the feature
 commit keeps its own type.
 
-## Cross-model review gate (REQUIRED)
+## Review before merge (REQUIRED)
 
-A converged consensus review of the pull request's current head commit is required before
-EACH of these actions:
+Pick the level from the change before you open the pull request. Count only files edited by
+hand, not generated copies. If two levels fit, take the higher one.
 
-- opening a pull request
-- pushing commits to an open pull request, including commits pushed to a contributor's branch
-- approving or merging a pull request
+1. **Routine change with tests:** run `npm run check`. No reviewer.
+2. **Larger change** (over about 300 lines or 5 files, or logic that tests do not cover well):
+   level 1, then one fresh reviewer that has not seen the conversation. Give it the diff and the
+   goal, not your opinion, and have it run the code to try to break it. Reproduce each finding
+   before you act on it.
+3. **Security, release or data change:** level 2, then offer the maintainer one advisory
+   consensus review and say why in one line. Run it only if they say yes. Do not merge before
+   they answer: no answer is not a no. This level covers signing and sign-off rules,
+   credentials, reviewer isolation, GitHub workflows, this section, and anything that can delete
+   or overwrite a user's files.
+4. **Signed sign-off:** on top of the level above, only when the maintainer asks for it by name.
+   Follow [docs/dev/signing.md](docs/dev/signing.md).
 
-Nothing waives the gate. A request such as "finish it", "push to completion", "merge it" or
-"ship it" does not waive it, and neither do cost, time pressure, an already open pull request
-or green CI. The only exemptions are the release pull request that `automated-release.yml`
-opens (for the exact commit it pushed from master) and a doc-only typo fix that a maintainer
-exempts with a comment whose first line is `consensus-exempt: <full-head-sha> <reason>`.
-Agents never post that comment, never push to `release/next`, never post a
-`consensus-review` status by hand, and never bypass, disable or edit the ruleset or this gate
-to get a merge through.
+Write the result in the pull request body: the level and why, the reviewed head commit, each
+finding with its outcome, and the check results. After a fix, run `npm run check` again. A fix
+that adds logic beyond the finding needs a new review. The release pull request that
+`automated-release.yml` opens from master needs no level.
 
-How to run it. Run `npm run check` first, so the panel reviews green code. Then run a
-consensus code review (expert `code-reviewer`) of `git diff master...HEAD` plus the goal,
-asking for correctness, regressions, missing tests and doc drift. Write the full diff, named
-by the head it certifies, with `git diff master...HEAD > .review/pr-$(git rev-parse --short HEAD).diff`
-(gitignored; not under `.git/`, which Gemini cannot read, see `commands/consensus.md`).
-Write it once per new head and never during a dispatch. The `init` `files` are exactly the
-diff: that one file, or, when it is over 256 KiB, parts split by path (`git diff
-master...HEAD -- <paths> > .review/pr-<sha>-N.diff`) that together cover the whole diff. Pass no other files, so
-every review byte goes to the diff. If it cannot fit (a single path's diff over 256 KiB,
-more than 20 parts, or over 1 MiB in total), stop: the gate cannot be certified, so tell
-the maintainer. Use `consensus-step` (the `/consensus` command in Claude Code), which
-reports `sawFiles` and `fileBlind`. Your host needs this
-checkout's MCP server (`node server/mcp/index.js`) and at least one working provider (a
-logged-in `codex` or `agy` CLI, or `XAI_API_KEY` / `OPENROUTER_API_KEY`):
+Cost, time pressure, an already open pull request, green CI or a request such as "merge it" do
+not lower the level. Merge only when the maintainer asked for it, `Validate` passed on the exact
+head commit, and the level's steps are done. If a reviewer cannot run or a confirmed problem
+stays open, stop and tell the maintainer.
 
-- Claude Code: `/consensus` (you arbitrate, driven by `commands/consensus.md`).
-- Any other host: call the `consensus-step` MCP tool and arbitrate per
-  `commands/consensus.md`.
+Agents never post a commit status by hand or a `consensus-exempt:` comment, never push to
+`release/next`, never bypass or disable a ruleset, and change this section only when the
+maintainer asks.
 
-Fix every accepted critical issue, commit, run `npm run check` again, and review again until
-it converges on the exact commit you will push.
+### Record a consensus review
 
-Record it. Post a pull request comment whose first line is exactly this, with the full
-40-character head SHA (`git rev-parse HEAD`) and the session id the review returned:
+The `consensus-review` status (`.github/workflows/consensus-gate.yml`) shows whether a consensus
+review was recorded for the head commit. It is informational: it stays red on levels 1 and 2,
+and that does not block a merge. If you ran one, review exactly the diff of the head commit:
+write it with `git diff master...HEAD > .review/pr-$(git rev-parse --short HEAD).diff`
+(gitignored; split by path over 256 KiB) and pass only that as `files` with the `code-reviewer`
+expert. When it converges, post a pull request comment with this first line, and list every
+dismissed or deferred finding with its reason below it:
 
     consensus-review: <full-head-sha> <sessionId> converged
 
-Below that line, list every dismissed or deferred issue with its reason. The converging round
-certifies only if (a) its `reviewFiles` echo lists exactly the diff part(s) for the head being
-certified, (b) its `workspaceMutated` list is empty, (c) at least one APPROVE came from a
-voice with `sawFiles: true` (for a file-blind voice every diff part was delivered; for Codex or
-agy-backed Gemini the paths were listed and the voice can read them, not proof that it did),
-and (d) at least one APPROVE came from a voice with `structured: true`.
-Judge the quorum on untainted votes. Name any voice in that round's `fileBlind` list below the
-line too. The
-`consensus-review` status check (`.github/workflows/consensus-gate.yml`) reads these comments,
-and the `master` ruleset requires it: a pull request merges only with a maintainer's comment
-for its current head commit. Every new push makes the old comment stale.
-
-If you cannot run the review (no provider answers) or it does not converge, stop. Do not push,
-approve or merge. Tell the user what blocked it. When you ask the user to approve or merge,
-state the review result first; a merge question that does not name it breaks this rule.
+Do not record a run that did not converge, changed the workspace (`workspaceMutated`), or has no
+structured approval from a voice with `sawFiles: true`. A new push needs a new record.
 
 ## What stays out of this repo
 

@@ -104,8 +104,8 @@ jobs:
           set -euo pipefail
           # The release PR is exempt from the consensus review, but only for the exact commit
           # this job pushed from master: consensus-gate.yml never grants release/next itself, so
-          # any other commit on that branch (a hand push) has no consensus-review status and
-          # cannot merge. The job runs on master only (see its `if`).
+          # any other commit on that branch (a hand push) has no consensus-review
+          # status. The job runs on master only (see its `if`).
           GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/$(git rev-parse HEAD)" \
             -f state=success -f context=consensus-review \
             -f description="Release commit pushed by automated-release.yml: exempt" >/dev/null

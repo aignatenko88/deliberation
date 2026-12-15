@@ -1,19 +1,18 @@
 name: Consensus gate
 
-# Sets the `consensus-review` commit status on a pull request's head commit. The `master`
-# ruleset requires that status, so a pull request cannot merge until a maintainer posts a
-# comment whose FIRST line records a converged consensus review of its CURRENT head commit,
-# by its full 40-character SHA:
+# Sets the informational `consensus-review` commit status on a pull request's head commit. It
+# succeeds once a maintainer posts a comment whose FIRST line records a converged consensus
+# review of its CURRENT head commit, by its full 40-character SHA:
 #
 #   consensus-review: <full-head-sha> <sessionId> converged
 #
-# Any push changes the head commit and turns the status back to failure. See AGENTS.md
-# "Cross-model review gate (REQUIRED)".
+# Any push changes the head commit and turns the status back to failure. AGENTS.md "Review
+# before merge (REQUIRED)" says which changes need which review.
 #
 # Exemptions, and nothing else:
 # - The release PR. automated-release.yml posts the status itself, on the exact commit it
 #   pushed to release/next from master. This job never grants release/next, so any other
-#   commit on that branch has no status and cannot merge.
+#   commit on that branch has no status.
 # - A doc-only typo fix a maintainer exempts with a comment whose first line names the
 #   exact commit (agents never post it):
 #
@@ -81,7 +80,7 @@ jobs:
           post() {
             gh api -X POST "repos/$REPO/statuses/$head_sha" \
               -f state="$1" -f context="consensus-review" -f description="$2" \
-              -f target_url="https://github.com/$REPO/blob/master/AGENTS.md#cross-model-review-gate-required" >/dev/null
+              -f target_url="https://github.com/$REPO/blob/master/AGENTS.md#record-a-consensus-review" >/dev/null
           }
           # From here on, any failure posts `error`, so a failed re-check never leaves an older
           # success standing.
