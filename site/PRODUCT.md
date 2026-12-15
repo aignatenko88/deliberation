@@ -64,7 +64,7 @@ Three rules of the `/consensus` loop that a single-vendor review cannot offer, a
 
 - Blind verdict first. The host agent records its own verdict before the panel is revealed.
 - No self-approval. A round converges only when enough reviewers answered (default quorum 2),
-  every reviewer that answered approves, none rejects, no accepted issue is left open, and the
+  every reviewer that answered approves (in `/consensus`, as counted after the stop rule), none rejects, no accepted issue is left open, and the
   host approves. The host's own vote cannot close a round.
 - No silent dismissal. Every dismissed or deferred issue needs a written reason, and the
   engine refuses the adjudication without one.

@@ -727,12 +727,14 @@ function peerOpinion(r, voice) {
 
 /** @param {import("./consensus-loop.js").ReviewResult} r */
 function journalVerdict(r) {
+  // The journal keeps the review as the reviewer gave it; countsAs carries what the stop rule made of it.
+  const given = /** @type {any} */ (r).demotedFrom ?? r.verdict;
   return {
-    provider: r.source, verdict: r.verdict,
+    provider: r.source, verdict: given,
     ...(r.structured !== undefined ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
-    ...(loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}),
-    categories: r.criticalIssues.map((ci) => ci.category),
+    ...(loop.effectiveVerdict(r) !== given ? { countsAs: loop.effectiveVerdict(r) } : {}),
+    categories: r.criticalIssues.map((ci) => ci.category).concat(/** @type {any} */ (r).demotedCategories || []),
   };
 }
 

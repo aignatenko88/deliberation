@@ -48,7 +48,7 @@ As of 2026-11-17, from the GitHub API and PAL's README:
   - The agent records its verdict before the panel answers, and the engine holds the panel back
     until it does.
   - A round converges only when at least `consensus.quorumFloor` models answer (default 2, capped
-    at the panel size), every one of them approves, no accepted critical issue is left, and the
+    at the panel size), every one of them approves (as counted after the stop rule), no accepted critical issue is left, and the
     agent approves too.
   - Every dismissed issue needs a written reason, and the engine rejects a dismissal without one.
 

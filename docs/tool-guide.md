@@ -56,6 +56,10 @@ Fan-out and single-provider:
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
   needs a reason) -> `submit_revision` (your revised plan), looping until converged
   or the round cap. State is held server-side by `sessionId` (ephemeral).
+  From round `consensus.strictFromRound` (default 3; `0` off), in a reviewer's second and
+  later structured replies, a blocker outside correctness and security becomes a note unless
+  it is a closing condition or names an earlier blocker id; a request for changes left with
+  no blocker counts as an approval and carries `demotedFrom`. Free-text replies keep every blocker.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
@@ -78,7 +82,7 @@ Fan-out and single-provider:
   `decision` the engine asks whether the plan is safe and complete enough to start its
   first step. Each reviewer separates blockers (`criticalIssues[]`, each with an `id` such
   as `R2-1`) from `notes[]`, which never block; an APPROVE that still lists a blocker
-  carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
+  after the stop rule carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.

@@ -16,7 +16,7 @@ Send one `action` per call. Only `dispatch_peers` calls external reviewers.
 Pass the `sessionId` from `init` on every subsequent call. Follow the returned `status`,
 `round` and `closing`. The engine owns the prompts, rounds, cap (`consensus.maxRounds`,
 default 5), history, blocker ledger, convergence, confidence and final report.
-You cannot self-approve. Consensus requires a quorum and every responding peer's approval.
+You cannot self-approve. Consensus requires a quorum and every responding peer's approval, as counted after the stop rule.
 
 ## Input
 
@@ -271,6 +271,14 @@ it names would be costly, and otherwise `defer` it to the step where it can be c
 since the prior round or run, or show a concrete failure. Otherwise `defer` with "raised late on unchanged
 material" and name the follow-up. A voice with `firstLook: true` has no late blockers,
 even in closing or if nobody answered round 1. Follow-ups have no `firstLook`.
+
+**Stop rule.** From round `consensus.strictFromRound` (default 3), in a reviewer's structured
+(JSON) replies, only `correctness` and `security` blockers block. The engine moves any other
+blocker to the notes, so you never rule on it; a request for changes that held only such
+blockers counts as an approval. A closing condition, a blocker that names an earlier blocker
+id, every blocker of a free-text reply, and every blocker of a voice giving its first verdict
+still block. A moved blocker shows in that
+voice's `notes`, and `demotedFrom` marks a request for changes counted as an approval. Use the notes the way you use any other note.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone

@@ -49,6 +49,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @typedef {Object} SessionOpinion
  * @property {boolean} [structured]
  * @property {boolean} [invalidReply]
+ * @property {string} [demotedFrom]
  * @property {string} provider
  * @property {string} [model]
  * @property {string} [text]
@@ -286,6 +287,7 @@ function sanitizeRecord(record) {
       if (typeof o.structured === "boolean") so.structured = o.structured;
       if (o.invalidReply === true) so.invalidReply = true;
       if (o.verdict !== undefined) so.verdict = isVerdict(o.verdict) ? o.verdict : null;
+      if (isVerdict(o.demotedFrom)) so.demotedFrom = o.demotedFrom;
       if (Array.isArray(o.criticalIssues)) {
         so.criticalIssues = o.criticalIssues.map((ci) => ({
           category: capText(String(ci && ci.category != null ? ci.category : "")),

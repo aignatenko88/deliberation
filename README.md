@@ -110,7 +110,7 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 | `gpt-6.2-sol` | The work is routine |
 | Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
 
-Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve, at the round limit (five by default), or at 30 minutes.
+Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve (from round 3, a returning reviewer's structured points outside correctness and security become notes, except a closing condition or one that names a blocker id), at the round limit (five by default), or at 30 minutes.
 
 Each run signs off one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
 
@@ -217,7 +217,7 @@ on their own:
   OpenAI-compatible model through OpenRouter (400+ more, including Qwen, Kimi, and DeepSeek)
   review the same input. The arbiter is your host agent or any configured provider. For either
   arbiter, a round converges only when at least `consensus.quorumFloor` external reviewers
-  answered (default 2, or the whole panel if it is smaller) and every one that answered approves.
+  answered (default 2, or the whole panel if it is smaller) and every one that answered approves (in `/consensus`, as counted after the stop rule).
 - A blind first verdict. In `/consensus` your agent records its own verdict before it sees the
   panel, so it cannot reshape its opinion to match the others.
 - Disagreement that stays visible. Every dismissed issue keeps a written reason in the report,
@@ -583,7 +583,7 @@ The four guards:
 
 - **Blind verdict.** Claude posts its own verdict (APPROVE / REQUEST CHANGES / REJECT) in a message sent *before* the one that calls the panel. The pre-commitment sits in the transcript, so Claude cannot reshape its opinion after seeing the others. The engine enforces this: the panel is not revealed until the blind verdict is recorded.
 - **Peer review.** Each external model reviews the plan independently and returns a verdict plus categorized critical issues; Claude weighs them as the arbiter. The models vote, Claude adjudicates.
-- **No self-approval.** A round converges only when every responding external approves and at least `consensus.quorumFloor` externals actually answered (default 2; a panel smaller than that needs every member to answer). Claude's own approval never carries a round by itself. A provider that errors (an unconfigured Grok returning `missing-auth`, for example) drops out of the count instead of jamming the loop.
+- **No self-approval.** A round converges only when every responding external approves (in `/consensus`, from round `consensus.strictFromRound` the [stop rule](TECHNICAL.md#consensus-flow-details) moves blockers outside correctness and security to the notes in a returning reviewer's structured reply, unless the blocker is a closing condition or names an earlier blocker id; a request for changes left with no blocker counts as an approval, and a reviewer's first verdict and free-text replies keep every blocker) and at least `consensus.quorumFloor` externals actually answered (default 2; a panel smaller than that needs every member to answer). Claude's own approval never carries a round by itself. A provider that errors (an unconfigured Grok returning `missing-auth`, for example) drops out of the count instead of jamming the loop.
 - **No silent dismissal.** Every critical issue that gets dismissed or deferred ships with a one-line reason in the final report, including the times Claude walks back one of its own blind objections. The engine rejects an adjudication that dismisses an issue without a reason.
 
 On request ("with a fresh reader"), a fresh Claude Opus 5.5 reader checks a plan against the files it cites or tries to reproduce problems in a diff before round 1. It sees the decision without the conversation. Claude verifies the evidence before acting on it. This usually takes 1–3 minutes and adds no vote; ask for Fable to use Claude Fable 5.2 instead (5–10 minutes). If the requested model is unavailable, the command names the host model it uses instead. It is off by default. On 27 past infrastructure changes, a fresh Opus reader caught as many known bugs as GPT (20 of 22) and almost everything else it raised was real; GPT raised many more problems, about half of which could not be confirmed. A follow-up that already had a fresh read skips it.
@@ -603,7 +603,7 @@ When the review is about files (a document, a diff, the modules a plan touches),
 2. **Panel review.** GPT, Gemini, Grok (and any configured OpenRouter delegates) review the plan in parallel and emit APPROVE / REQUEST CHANGES / REJECT plus categorized critical issues. The server validates JSON replies against a [review schema](TECHNICAL.md#structured-replies) and reads verdict lines for text voices. Invalid JSON blocks agreement and keeps the voice on the panel.
 3. **Arbiter adjudication + revision.** Claude reconciles the panel verdicts and its own blind verdict; for each critical issue it picks accept, dismiss (reason required), or defer, then revises the plan for the next round.
 
-The loop converges when at least `consensus.quorumFloor` externals respond (default 2, capped at the panel size), every one of them approves, none reject, zero critical issues remain accepted, and Claude adjudicates APPROVE - so Claude cannot self-approve. In `/consensus` the round at `consensus.maxRounds` (default 5, configurable) is a closing round: the reviewer may approve with conditions, and a run that still does not converge ends as `unresolved` with its open points listed ([details](TECHNICAL.md#consensus-flow-details)).
+The loop converges when at least `consensus.quorumFloor` externals respond (default 2, capped at the panel size), every one of them approves (as counted after the stop rule of `/consensus`), none reject, zero critical issues remain accepted, and Claude adjudicates APPROVE - so Claude cannot self-approve. In `/consensus` the round at `consensus.maxRounds` (default 5, configurable) is a closing round: the reviewer may approve with conditions, and a run that still does not converge ends as `unresolved` with its open points listed ([details](TECHNICAL.md#consensus-flow-details)).
 
 The confidence label of a converged run says how much stands behind it, not how fast it settled: `low` when any approval came from free text, the approval is on conditions, a reviewer still asked for material, or no approving reviewer had the material; otherwise `high` when two or more approving reviewers had the material under review, and `medium` with one (or when the tool does not record what its reviewers saw, as `consensus` does not). The final report lists the evidence: the approvals, the reviewer's blockers by outcome and per round, and in how many rounds Claude's blind verdict was APPROVE before it accepted a reviewer blocker.
 

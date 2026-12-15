@@ -97,7 +97,8 @@ mismatch counts as a response and blocks agreement.
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
   (`effectiveVerdict`), whatever the arbiter decides about that blocker.
-- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`;
+- **Ledger.** `addOpinions` gives every blocker of a responding peer that is still a blocker
+  after the stop rule an id (`R<round>-<n>`;
   in a follow-up run the round part counts on, see Follow-up runs).
   `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
@@ -112,7 +113,8 @@ mismatch counts as a response and blocks agreement.
   blocker only when the point concerns something that changed since the previous round,
   or states the concrete failure it causes; every other new point goes under `NOTES:`.
   This is an instruction to the reviewer, not a filter: the engine records whatever
-  blockers the reply lists, and the arbiter rules on them. A fresh run of one round gets
+  blockers the reply lists, except those the stop rule moves to the notes, and the arbiter
+  rules on them. A fresh run of one round gets
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
   that is not the closing round still asks for every blocker. A closing round never
@@ -178,8 +180,8 @@ mismatch counts as a response and blocks agreement.
   The `consensus` tool leaves this flag unset, so its converged runs are at most `medium`. `evidence` is
   `{rounds, approvals, unstructured, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
   {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound,
-  blind}`. `approvals` counts the replies that count as APPROVE (in decision mode an
-  APPROVE that lists a blocker does not) in the last round that got replies: a loop
+  blind}`, plus `strict: {fromRound, demoted}` in a framed run with the stop rule on. `approvals` counts the replies that count as APPROVE (in decision mode an
+  APPROVE that lists a blocker the stop rule keeps does not) in the last round that got replies: a loop
   stopped after a revision takes them from the round before. `conditions` is the number of
   conditions of approval, so it is 0 unless the loop converged. `unmetNeeds` counts the
   `NEEDS:` lines of the last reviewed round, also those of a reply without a verdict.
@@ -240,6 +242,24 @@ mismatch counts as a response and blocks agreement.
   rounds, including the current one until dispatch,
   capped at the remaining reviewer budget. An early closing round is the last one.
   With no time samples for a voice or no rounds left, `leftMs` is `null`.
+- **Stop rule.** From round `consensus.strictFromRound` on (default 3; `0` turns it off,
+  `1` is refused so round 1 always collects), only `correctness` and `security` blockers
+  block in a structured reply of a `consensus-step` run. Unlike the late-blocker
+  sentence this is a filter: `addOpinions` records a blocker in any other category as a
+  note marked with its category, gives it no ledger id, and counts it in `demoted`. A
+  `REQUEST_CHANGES` whose every blocker was moved counts as `APPROVE` and carries
+  `demotedFrom`; a `REJECT` stays a rejection. A closing-round `CONDITION:` line and a
+  blocker that names any blocker id anywhere in its text (`R1-2: still open ...`, an id from
+  this run or a carried one) keep blocking whatever their category, and so does every blocker
+  of a voice giving its first verdict in the run. Only a structured reply (`structured:
+  true`) is filtered: the free-text parser drops what stands before a category tag (an id, a
+  `CONDITION:` marker) and files untagged and qualified points as `ambiguity`, so a free-text
+  reply keeps every blocker. The sentence goes only into the structured prompt, once a voice
+  has answered, and names these exceptions. A
+  moved blocker is added to that opinion's `notes`, and `dispatch_peers` shows
+  `demotedFrom` on an opinion whose verdict was turned into an approval.
+  `evidence.strict` (`{ fromRound, demoted }`) says how many blockers were moved, and the
+  final report has a line for it when at least one was. The `consensus` tool does not apply the rule.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -328,7 +348,8 @@ It rejects fences, surrounding prose, blank blocker text, more than 20 blockers,
 or 10 needs, and text longer than 2,000 characters per entry. After validation, it trims
 entries and bounds notes and needs to 500 and 300 characters respectively, like the text
 reader. A true `condition` adds the existing `CONDITION:` prefix. Only the closing round
-of `consensus-step` can treat it as a condition. An ordinary blocker overrides APPROVE.
+of `consensus-step` can treat it as a condition. An ordinary blocker that the stop rule keeps
+overrides APPROVE.
 
 Every peer opinion carries `structured`. On a schema mismatch it has `structured: true`,
 `invalidReply: true`, `isError: false`, `verdict: null`, no issues and a short message.
@@ -982,7 +1003,8 @@ in two lenses that are **never joined** (the debug log and the session store sha
   counting errors as latency reported the timeout ceiling as model speed (and a `0` p95
   would have made an all-error model the fastest-peer baseline).
 - **Lens B - agreement** (sessions): `aggregateAgreement` -> per model, the share of its
-  review verdicts that matched the run's FINAL verdict. Only consensus-loop records (which
+  review verdicts that matched the run's FINAL verdict. A verdict the stop rule counted as an
+  approval is compared as the model gave it (`demotedFrom`). Only consensus-loop records (which
   carry a final verdict) contribute votes; ask-all opinions are abstentions. This is the
   "uniqueness" proxy (a model that rarely dissents adds little), without reading opinion text
   or an LLM pass.
@@ -2505,7 +2527,7 @@ surfaces.
   tool: "consensus"|"ask-all", question, expert|null,
   files: [{ path|dir|file_id|file_url, mode? }]|null,   // attachment REFS, never bodies
   opinions: [{ provider, model, text?,                  // text = RESPONSE body, present ONLY when sessions.captureText is on
-               verdict?, structured?, invalidReply?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
+               verdict?, structured?, invalidReply?, demotedFrom?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
   blindVerdict|null, verdict|null,                      // verdict = loop enum (null in synthesize mode)
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
@@ -2673,7 +2695,7 @@ debug log, whose `ALLOWED_KEYS` whitelist is unchanged and still excludes all co
 | Kind | Metadata fields | Content fields (`capture: "content"` only) |
 |------|-----------------|---------------------------------------------|
 | `run_start` | `tool`, `pid`, `procStartedAt`, `expert`, `workflow` (`single` \| `fanout` \| `consensus-step` \| `consensus`), `providers[]`, `project` (`{id, name, root, ws}`) | `prompt` |
-| `state` | `state`, `round`, `status`, `verdicts[]` (`{provider, verdict, categories[]}`, on adjudicate) | none |
+| `state` | `state`, `round`, `status`, `verdicts[]` (`{provider, verdict, countsAs?, categories[]}`, on adjudicate: `verdict` and `categories` as the reviewer gave them, including blockers the stop rule moved; `countsAs` what the loop counted) | none |
 | `call_start` | `callId`, `provider`, `model`, `role` (`peer` \| `arbiter` \| `blind` \| `single`), `round`, `timeoutMs`, `reasoningEffort`, `promptChars`, `fileCount`, `orientationFiles`, `reviewFiles`, `fileBytes`, `grantedMs`, `hostCapMs`, `ceilingSource` (`own` \| `shared` \| `outer` \| `host`), `sharedBy[]`, `sharedLimitMs` | `request` |
 | `call_end` | `callId`, `provider`, `model`, `ms`, `usage`, `isError`, `errorKind`, `errorCode`, `verdict`, `criticalIssues[].category` | `response`, `message` (the error text of a failed call), `criticalIssues[].description` |
 | `arbiter` | `action` (`record_blind` \| `submit_adjudication` \| `submit_revision`), `round`, `verdict`, `decisions[]` (`{source, category, action}`, consensus-step adjudication only) | `text`, `decisions[].description`, `decisions[].reason` |

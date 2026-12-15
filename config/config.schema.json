@@ -168,6 +168,13 @@
           "default": 5,
           "description": "Maximum rounds for the server-side convergence loop (consensus-auto / consensus-step) before returning UNRESOLVED. Positive integer 1-50 (values above 50 are clamped to 50); defaults to 5 when unset or invalid."
         },
+        "strictFromRound": {
+          "type": "integer",
+          "minimum": 0,
+          "not": { "const": 1 },
+          "default": 3,
+          "description": "Stop rule for /consensus (consensus-step): from this round on, in a reviewer's second and later structured (JSON) replies of the run, only correctness and security blockers block, and a blocker in another category is recorded as a note; a request for changes left with no blocker counts as an approval. A reviewer's first verdict, a condition of the closing round, a blocker that names an earlier blocker id, and every blocker of a free-text reply still block. 0 turns the rule off; 1 is not allowed (round 1 collects every blocker). Default 3."
+        },
         "maxWallMs": {
           "type": "integer",
           "minimum": 1,
