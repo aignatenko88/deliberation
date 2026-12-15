@@ -4,17 +4,18 @@ const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createHash } = require("node:crypto");
-const { defaultBranch, repository, planBinding } = require("./signing.js");
+const { createHash, randomUUID } = require("node:crypto");
+const { exportTree } = require("./walker-snapshot.js");
+const { readReviewFile, PER_FILE_CAP } = require("./review-files.js");
+const { planBinding } = require("./signing.js");
 const { binding, SignoffError } = require("./signoff.js");
 const { snapshot } = require("./review-material.js");
 const { scrubSecrets } = require("./sessions.js");
 
 const CHECKS_PATH = ".github/consensus/checks.json";
-const SECRET = /(_KEY|_TOKEN|_SECRET|PASSWORD|CREDENTIAL)S?$|^(AWS_|GH_|GITHUB_|OPENAI|ANTHROPIC|GEMINI|GOOGLE|XAI|OPENROUTER)/i;
-
+/** @typedef {import("./signing.js").Policy} Policy */
 /** @typedef {{id:string, argv:string[], timeoutSec:number, passPatterns:RegExp[], failPatterns:RegExp[], minMatches:number, checksSource:string}} Check */
-/** @typedef {{reviewRoot:string, reviewFiles:string[], diff?:import("./review-material.js").DiffRefs}} Workspace */
+/** @typedef {{reviewRoot:string, reviewFiles:string[], material:import("./review-material.js").Material, dispatchMaterial?:import("./review-material.js").Material, planVersion?:number, diff?:import("./review-material.js").DiffRefs}} Workspace */
 /** @typedef {Awaited<ReturnType<typeof run>>} CheckRun */
 
 /** @param {unknown} value @param {string} name @param {string[]} [allowed] @returns {Record<string, unknown>} */
@@ -62,33 +63,31 @@ function parse(input, checksSource) {
   return checks;
 }
 
-/** @param {string} root */
-function load(root) {
-  const source = defaultBranch(root);
-  if (!source) return;
+/** @param {string} root @param {Policy} source */
+function load(root, source) {
   let blob;
   try {
-    blob = execFileSync("git", ["-C", root, "cat-file", "blob", source.commit + ":" + CHECKS_PATH],
+    blob = execFileSync("git", ["--no-replace-objects", "-C", root, "cat-file", "blob", source.commit + ":" + CHECKS_PATH],
       { stdio: ["ignore", "pipe", "ignore"], timeout: 10000, maxBuffer: 64 * 1024, windowsHide: true });
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === "ENOBUFS") throw new Error("exceeds 64 KiB");
     return;
   }
   const input = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(blob));
-  return parse(input, repository(root) + "@" + source.ref + " " + source.commit);
+  return parse(input, source.repository + "@" + source.ref + " " + source.commit);
 }
 
-/** @param {string} root @param {string[]} required */
-function resolveChecks(root, required) {
+/** @param {string} root @param {string[]} required @param {Policy} source */
+function resolveChecks(root, required, source) {
   const ids = required.filter(check => check.startsWith("check:")).map(check => check.slice(6));
   if (!ids.length) return [];
   let checks;
-  try { checks = load(root); }
+  try { checks = load(root, source); }
   catch (error) {
     const problem = error instanceof Error ? error.message : String(error);
-    throw new SignoffError("unknown-check", ids.join(", ") + ": invalid " + CHECKS_PATH + ": " + problem + ". No checks available", ids);
+    throw new SignoffError("unknown-check", ids.join(", ") + ": invalid " + CHECKS_PATH + " at " + source.ref + ": " + problem + ". No checks available", ids);
   }
-  if (!checks) throw new SignoffError("unknown-check", ids.join(", ") + ": the repo has no checks file on the remote default branch", ids);
+  if (!checks) throw new SignoffError("unknown-check", ids.join(", ") + ": no checks file at " + source.ref, ids);
   const selected = [], missing = [];
   for (const id of ids) {
     const check = checks.get(id);
@@ -97,7 +96,7 @@ function resolveChecks(root, required) {
   }
   if (missing.length) {
     const available = [...checks.keys()].join(", ") || "none";
-    throw new SignoffError("unknown-check", missing.join(", ") + ": available ids: " + available, missing);
+    throw new SignoffError("unknown-check", missing.join(", ") + " at " + source.ref + ": available ids: " + available, missing);
   }
   return selected;
 }
@@ -118,12 +117,77 @@ function enoughMatches(pattern, text, min) {
   return false;
 }
 
+/** @param {Workspace} state @param {string} dir */
+function prepare(state, dir) {
+  const { reviewRoot, material } = state;
+  const head = material.diff?.head ?? material.gitHead;
+  if (binding({ material: state.dispatchMaterial }).materialHash !== binding(state).materialHash) throw new Error("Material differs from agreement");
+  if (!head) throw new Error("No reviewed commit");
+  const snap = snapshot(reviewRoot, state.reviewFiles, state.diff);
+  if ("error" in snap || binding(snap).materialHash !== binding(state).materialHash) throw new Error("Reviewed material changed");
+  const root = path.join(dir, "tree");
+  fs.mkdirSync(root);
+  const objects = path.join(dir, "objects");
+  fs.mkdirSync(objects);
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, "index"), GIT_NO_REPLACE_OBJECTS: "1" };
+  /** @param {string[]} args */
+  const git = args => execFileSync("git", ["-c", "core.hooksPath=" + dir, "-c", "core.fsmonitor=false", ...args],
+    { cwd: reviewRoot, env, encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trimEnd();
+  const prefix = git(["rev-parse", "--show-prefix"]);
+  if (prefix && !path.resolve(root, prefix).startsWith(root + path.sep)) throw new Error("Invalid review root");
+  const alternate = git(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+  Object.assign(env, { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(alternate) });
+  git(["read-tree", head]);
+  for (const file of snap.files) {
+    const name = prefix + file.path.split(path.sep).join("/");
+    const mode = git(["--literal-pathspecs", "ls-files", "-s", "--", file.path]).startsWith("100755 ") ? "100755" : "100644";
+    const overlay = path.join(dir, "overlay");
+    fs.writeFileSync(overlay, file.text);
+    const blob = git(["hash-object", "--no-filters", "-w", overlay]);
+    git(["update-index", "--add", "--cacheinfo", mode, blob, name]);
+  }
+  const tree = git(["write-tree"]);
+  exportTree(reviewRoot, tree, root, env);
+  const cwd = path.resolve(root, prefix);
+  if (fs.realpathSync.native(cwd) !== cwd) throw new Error("Invalid execution directory");
+  const modules = path.join(reviewRoot, "node_modules");
+  const dependencies = fs.existsSync(modules) ? fs.realpathSync.native(modules) : null;
+  if (dependencies) fs.symlinkSync(dependencies, path.join(cwd, "node_modules"), "junction");
+  const matches = () => material.files.every(file => {
+    try {
+      const { text } = readReviewFile(cwd, file.path, PER_FILE_CAP);
+      return createHash("sha256").update(text).digest("hex") === file.sha256;
+    } catch { return false; }
+  });
+  if (!matches()) throw new Error("Reviewed file hash mismatch");
+  return { cwd, tree, prefix, dependencies, matches };
+}
+
+/** @param {Workspace} state */
+function prepareCheck(state) {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "deliberation-check-"));
+  const remove = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  try { return { ...prepare(state, dir), home: path.join(dir, "home"), remove }; }
+  catch (error) {
+    remove();
+    throw new SignoffError("checks-tree-mismatch", error instanceof Error ? error.message : "Cannot export reviewed tree");
+  }
+}
+
+/** @param {Pick<Workspace,"material"> & Parameters<typeof planBinding>[0] & {loopSessionId:string, policy:Policy}} state @param {Pick<Check,"id"|"argv">} check @param {{tree:string, prefix:string, dependencies:string|null}} context @param {string} [nonce] */
+function runPayload(state, check, { tree, prefix, dependencies }, nonce = randomUUID()) {
+  return { kind: "check-run", version: 1, sessionId: state.loopSessionId, policyCommit: state.policy.commit,
+    check: check.id, argv: check.argv, tree, prefix, dependencies, head: state.material.diff?.head ?? state.material.gitHead,
+    policy: state.policy, materialHash: binding(state).materialHash, ...planBinding(state), nonce };
+}
+
 /** @typedef {{exitCode:number|null, signal:string|null, timedOut:boolean, output:Buffer, failure:string|null}} Execution */
-/** @param {string} cwd @param {Check} check @returns {Promise<Execution>} */
-function execute(cwd, { argv, timeoutSec }) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "deliberation-check-"));
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !SECRET.test(name))),
+/** @param {string} cwd @param {string} home @param {Check} check @returns {Promise<Execution>} */
+function execute(cwd, home, { argv, timeoutSec }) {
+  const env = { HOME: home,
+    ...Object.fromEntries(["PATH", "LANG", "LC_ALL", "TERM", "TZ"].map(name => [name, process.env[name]])),
     ...Object.fromEntries(["CONFIG", "CACHE", "DATA", "STATE"].map(kind => ["XDG_" + kind + "_HOME", path.join(home, kind.toLowerCase())])) };
+  for (const kind of ["config", "cache", "data", "state"]) fs.mkdirSync(path.join(home, kind), { recursive: true, mode: 0o700 });
   const group = process.platform !== "win32";
   return new Promise(resolve => {
     /** @type {Buffer[]} */
@@ -149,7 +213,6 @@ function execute(cwd, { argv, timeoutSec }) {
       done = true;
       clearTimeout(timer);
       if (group && child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch { /* group already gone */ } }
-      fs.rmSync(home, { recursive: true, force: true });
       const failure = timedOut ? "timeout" : overflow ? "output-limit" : error
         ? error : exitCode === 0 ? null : exitCode !== null ? "exit-code-" + exitCode : signal || "execution-error";
       resolve({ exitCode, signal, timedOut, failure, output: Buffer.concat(chunks) });
@@ -159,21 +222,21 @@ function execute(cwd, { argv, timeoutSec }) {
   });
 }
 
-/** @param {Workspace & Parameters<typeof planBinding>[0]} state @param {Check} check */
-async function run(state, check) {
+/** @param {Workspace} state @param {Check} check @param {ReturnType<typeof prepareCheck>} prepared @param {ReturnType<typeof runPayload>} payload @param {import("./signing.js").Signature} signature */
+async function run(state, check, prepared, payload, signature) {
   const { id, argv, passPatterns, failPatterns, minMatches, checksSource } = check;
-  const plan = planBinding(state);
-  const materialHash = snapshotHash(state);
+  const { materialHash, planVersion, planHash, tree, prefix, dependencies, nonce, policyCommit } = payload;
   const start = Date.now();
-  const { exitCode, signal, timedOut, failure, output } = await execute(state.reviewRoot, check);
+  const { exitCode, signal, timedOut, failure, output } = await execute(prepared.cwd, prepared.home, check);
   const durationMs = Date.now() - start;
-  const changed = snapshotHash(state) !== materialHash;
+  const changed = !prepared.matches() || snapshotHash(state) !== materialHash;
   const text = output.toString("utf8");
   let reason = changed ? "material-changed" : failure;
   if (!reason && failPatterns.some(pattern => pattern.test(text))) reason = "fail-pattern";
   if (!reason && !passPatterns.every(pattern => enoughMatches(pattern, text, minMatches))) reason = "pass-pattern-missing";
-  return { id, argv, exitCode, signal, timedOut, durationMs, outputDigest: createHash("sha256").update(output).digest("hex"),
-    tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, ...plan, materialHash, checksSource, ranAt: new Date(start).toISOString() };
+  return { id, argv, tree, prefix, dependencies, nonce, planVersion, planHash, policyCommit, signature, exitCode, signal, timedOut, durationMs,
+    outputDigest: createHash("sha256").update(output).digest("hex"),
+    tail: scrubSecrets(text).slice(-4000), passed: reason === null, reason, materialHash, checksSource, ranAt: new Date(start).toISOString() };
 }
 
-module.exports = { resolveChecks, run, snapshotHash };
+module.exports = { resolveChecks, prepareCheck, runPayload, run, snapshotHash };

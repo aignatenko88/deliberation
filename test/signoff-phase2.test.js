@@ -63,7 +63,7 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
       params: { name: "consensus-step", arguments: { action, sessionId, ...args } } });
     return JSON.parse(res.result.content[0].text);
   }
-  const initial = await step("init", { mode: "signoff", userRequest: "Review v1", prompt: "v1", ...frame, ...init });
+  const initial = await step("init", { cwd: process.env.XDG_CACHE_HOME, mode: "signoff", userRequest: "Review v1", prompt: "v1", ...frame, ...init });
   sessionId = initial.sessionId;
   async function dispatch(blindVerdict = "VERDICT: APPROVE") {
     assert.equal((await step("record_blind", { blindVerdict })).status, "await_peers");

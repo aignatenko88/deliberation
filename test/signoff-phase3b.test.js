@@ -656,13 +656,15 @@ test("R1-14: unrelated roots never exchange findings automatically", async () =>
 });
 
 test("R1-14: equivalent SSH and HTTPS remotes share project identity", async () => {
-  git("init", "-q");
+  git("init", "-q", "-b", "main");
+  git("commit", "--allow-empty", "-qm", "policy");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   git("remote", "add", "origin", "git@EXAMPLE.org:owner/repo.git");
   const a = await start();
   const root = path.join(cwd, "clone");
-  fs.mkdirSync(root);
-  git("-C", root, "init", "-q");
-  git("-C", root, "remote", "add", "origin", "https://user:secret@example.org/owner/repo/");
+  git("clone", "-q", ".", root);
+  git("-C", root, "remote", "set-url", "origin", "https://user:secret@example.org/owner/repo/");
   assert.equal((await start(undefined, { cwd: root })).initial.lineageId, a.initial.lineageId);
   git("-C", root, "remote", "set-url", "origin", "https://example.org/owner/another");
   assert.notEqual((await start(undefined, { cwd: root })).initial.lineageId, a.initial.lineageId);

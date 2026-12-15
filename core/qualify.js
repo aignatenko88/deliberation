@@ -1,7 +1,9 @@
 "use strict";
 
-const { digest } = require("./attest.js");
-const { scopePayload, acceptancePayload, checkPayload, planBinding } = require("./signing.js");
+const { createHash } = require("node:crypto");
+const { resolveChecks, runPayload } = require("./checks.js");
+const { digest, parseAllowedSigners } = require("./attest.js");
+const { scopePayload, acceptancePayload, checkPayload, currentPolicy, signerList, planBinding } = require("./signing.js");
 const { CHECKLIST, validFrame } = require("./review-schema.js");
 const { binding, freshApproved, unacknowledged } = require("./signoff.js");
 
@@ -85,11 +87,33 @@ function inlineDelivered(state) {
   });
 }
 
-/** @typedef {{check:string, kind:"engine"|"manual", status:"passed"|"failed"|"not-run"|"stale"|"stale-plan"|"attested"|"needs-attestation", detail:string}} CheckStatus */
+/** @typedef {{check:string, kind:"engine"|"manual", status:"passed"|"failed"|"not-run"|"stale"|"stale-policy"|"stale-plan"|"attested"|"needs-attestation", detail:string}} CheckStatus */
 
-/** @param {State} state @returns {CheckStatus[]} */
-function checkStatuses(state) {
-  const { materialHash } = binding(state);
+/** @param {State} state */
+function evidencePolicy(state) {
+  if (!state.reviewRoot || !state.policy || state.resumedFromDisk) return;
+  if (!state.scopeSignature && !state.unverifiedAccepted && !state.checkRuns?.length && !state.checkAttestations) return;
+  try {
+    const policy = currentPolicy(state);
+    if (!policy) return;
+    const signers = state.signersPolicy ?? policy;
+    const entries = parseAllowedSigners(signerList(state.signersRoot ?? state.reviewRoot, signers));
+    const fingerprints = new Set(entries.map(entry => "SHA256:" + createHash("sha256")
+      .update(Buffer.from(entry.key, "base64")).digest("base64").replace(/=+$/, "")));
+    const definitions = resolveChecks(state.reviewRoot, state.frame?.requiredChecks || [], policy);
+    return { commit: policy.commit, signersCommit: signers.commit, definitions, fingerprints };
+  } catch { return; }
+}
+
+/** @param {import("./signing.js").Signature|undefined} signature @param {ReturnType<typeof evidencePolicy>} policy */
+function authorized(signature, policy) {
+  return !!policy && signature?.policyCommit === policy.signersCommit && policy.fingerprints.has(signature.keyFingerprint);
+}
+
+/** @param {State} state @param {ReturnType<typeof evidencePolicy>} policy @returns {CheckStatus[]} */
+function checkStatuses(state, policy) {
+  const { materialHash, planVersion } = binding(state);
+  const stale = { status: /** @type {const} */ ("stale-policy"), detail: "policy changed or unavailable, restart sign-off" };
   const plan = typeof state.currentPlan === "string" ? planBinding(state) : undefined;
   /** @param {ReturnType<typeof planBinding>} entry */
   const stalePlan = entry => !plan || entry.planVersion !== plan.planVersion || entry.planHash !== plan.planHash;
@@ -99,16 +123,26 @@ function checkStatuses(state) {
       const kind = "engine";
       const run = latest.get(check.slice(6));
       if (!run) return { check, kind, status: "not-run", detail: "not run" };
+      if (!policy || run.policyCommit !== policy.commit || !authorized(run.signature, policy)
+        || !policy.definitions.some(d => d.id === run.id && d.checksSource === run.checksSource && JSON.stringify(d.argv) === JSON.stringify(run.argv))) {
+        return { check, kind, ...stale };
+      }
       if (!state.material || run.materialHash !== materialHash) {
         return { check, kind, status: "stale", detail: "out of date: the material changed after it ran" };
       }
       if (stalePlan(run)) return { check, kind, status: "stale-plan", detail: "out of date: the plan changed after it ran" };
+      const { material, loopSessionId, policy: pinned } = state;
+      if (!pinned || !loopSessionId || !run.nonce || run.signature.digest !== digest(runPayload(
+        { material, loopSessionId, policy: pinned, planVersion, currentPlan: state.currentPlan }, run, run, run.nonce))) {
+        return { check, kind, status: "stale", detail: "execution authorization no longer matches" };
+      }
       if (run.passed !== true) return { check, kind, status: "failed", detail: "failed: " + run.reason };
       return { check, kind, status: "passed", detail: "passed (run by the engine, " + run.durationMs + " ms, " + run.checksSource + ")" };
     }
     const kind = "manual";
     const entry = state.checkAttestations?.[check];
     if (entry?.signature && state.material && state.loopSessionId && state.lineageId) {
+      if (!policy || entry.policyCommit !== policy.commit || !authorized(entry.signature, policy)) return { check, kind, ...stale };
       if (entry.materialHash !== materialHash) return { check, kind, status: "stale", detail: "out of date: the material changed after it was attested" };
       if (stalePlan(entry)) return { check, kind, status: "stale-plan", detail: "out of date: the plan changed after it was attested" };
       const { signature, evidence } = entry;
@@ -146,7 +180,8 @@ function qualify(state) {
   if (state.status === "stopped") missing.push("stopped-by-stop-rule");
 
   if (state.resumedFromDisk) missing.push("resumed-from-disk");
-  if (!state.scopeSignature || !material || !frame?.decisionClass || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
+  const policy = evidencePolicy(state);
+  if (!state.scopeSignature || !authorized(state.scopeSignature, policy) || !material || !frame?.decisionClass || missing.includes("frame") || !state.initialMaterialHash || !state.lineageId || !state.loopSessionId
     || state.scopeSignature.digest !== digest(scopePayload(state))) missing.push("scope-signature");
   const voters = currentVoices(state).filter(v => !v.openObjection);
   const identities = new Set(voters.map(v => normalizeIdentity(v.identity)).filter(Boolean));
@@ -160,9 +195,9 @@ function qualify(state) {
   if (!freshApproved(state)) missing.push("fresh-pass");
   if (!state.lineageId || !state.lineageReconciled) missing.push("lineage");
   if (!inlineDelivered(state)) missing.push("inline-delivery");
-  const checks = checkStatuses(state);
+  const checks = checkStatuses(state, policy);
   if (!checks.length || checks.some(c => c.status !== "passed" && c.status !== "attested")) missing.push("checks-evidence");
-  if (state.unverified?.length && (!state.loopSessionId || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
+  if (state.unverified?.length && (!state.loopSessionId || !authorized(state.unverifiedAccepted, policy) || state.unverifiedAccepted?.digest !== digest(acceptancePayload(state)))) {
     missing.push("unverified-claims");
   }
   return { signedOff: state.status === "converged" && !missing.length, missing, checks, missingIndependentFrames };

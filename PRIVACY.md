@@ -75,8 +75,10 @@ above, and to the local dashboard on `127.0.0.1` when you start it. If your host
 Deliberation with `npx`, npm downloads the package from the npm registry; that is npm's
 connection, not Deliberation's.
 
-Sign-off engine checks run commands from the reviewed repository's remote
-default branch in your checkout. These programs can access local files and the
+After convergence, sign-off engine checks require your signature for each
+command and reviewed tree. The selected policy remote supplies the commands.
+They run in a temporary export linked to your local `node_modules` when present.
+These programs can access local files and the
 network. Deliberation [filters environment variables](TECHNICAL.md#required-checks-and-completion-evidence)
 and returns up to 4,000 characters of output with best-effort secret redaction.
 Use a trusted checkout and keep secrets out of check definitions and evidence.
@@ -105,7 +107,8 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 What each one holds:
 
 - **Sign-off payloads** keep the unredacted request, decision class, reviewed
-  paths, decision, bar, exclusions, checks, manual evidence, premises, hashes and any claims
+  paths, decision, bar, exclusions, checks, command arguments, dependency path,
+  policy commit, manual evidence, premises, hashes and any claims
   offered for acceptance. User-created signatures
   and any local receipt share the directory. Files remain until you delete them,
   even with session persistence off. The report can show the signing principal,

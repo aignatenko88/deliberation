@@ -52,7 +52,21 @@ function workspace(t) {
   return root;
 }
 
-beforeEach(t => { workspace(t); });
+function gitIn(cwd) {
+  return (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+let reviewRoot;
+beforeEach(t => {
+  reviewRoot = path.join(workspace(t), "repo");
+  fs.mkdirSync(reviewRoot);
+  const git = gitIn(reviewRoot);
+  git("init", "-q", "-b", "main");
+  git("commit", "--allow-empty", "-qm", "initial");
+  git("remote", "add", "origin", "https://example.invalid/owner/project.git");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+});
 
 async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
   const srv = buildServer({ providers, sessionsDir, getConfig: () => ({
@@ -65,7 +79,7 @@ async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
       params: { name: "consensus-step", arguments: { action, sessionId, ...args } } });
     return JSON.parse(res.result.content[0].text);
   }
-  const initial = await step("init", { prompt: "original", mode: "signoff",
+  const initial = await step("init", { cwd: reviewRoot, prompt: "original", mode: "signoff",
     ...(!Object.hasOwn(init, "mode") ? { userRequest: "Check the plan", decision: "Proceed?", bar: "unsafe", requiredChecks: ["tests"] } : {}), ...init });
   sessionId = initial.sessionId;
   async function dispatch(blindVerdict = "VERDICT: APPROVE") {
@@ -273,7 +287,7 @@ test("revision may change files alone and the next prompt compares successive di
 
 test("git merge base produces a virtual review.diff alongside files for both transports", async t => {
   const cwd = workspace(t);
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const git = gitIn(cwd);
   const commit = value => {
     fs.writeFileSync(path.join(cwd, "code"), value);
     git("add", "code"); git("commit", "-qm", "test");

@@ -15,18 +15,31 @@ function isInstruction(rel) {
   return parts.some(p => instructions.has(p)) || parts.join("/").endsWith(".github/copilot-instructions.md");
 }
 
-/** @param {string} cwd @param {string} head @param {string} root */
-function exportTree(cwd, head, root) {
-  const entries = git(cwd, "ls-tree", "-rz", "--full-tree", head).split("\0");
+/** @param {string} cwd @param {string} head @param {string} root @param {NodeJS.ProcessEnv} [checkEnv] */
+function exportTree(cwd, head, root, checkEnv) {
+  const entries = checkEnv ? execFileSync("git", ["ls-tree", "-rz", "--full-tree", head],
+    { cwd, env: checkEnv, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024, timeout: 30000, windowsHide: true })
+    : git(cwd, "ls-tree", "-rz", "--full-tree", head);
+  const listing = typeof entries === "string" ? entries : new TextDecoder("utf8", { fatal: true }).decode(entries);
+  const links = [];
   const files = [];
-  for (const entry of entries) {
+  for (const entry of listing.split("\0")) {
+    if (checkEnv && entry.startsWith("120000 blob ")) {
+      const [info, ...parts] = entry.split("\t");
+      const target = path.resolve(root, parts.join("\t"));
+      if (!target.startsWith(root + path.sep)) throw new Error("Invalid link path");
+      const link = execFileSync("git", ["cat-file", "blob", info.split(" ")[2]], { cwd, env: checkEnv, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 10000 });
+      links.push({ target, link });
+      continue;
+    }
     const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
-    if (!match || isInstruction(match[3])) continue;
+    if (checkEnv && entry && !match) throw new Error("Unsupported Git tree entry");
+    if (!match || (!checkEnv && isInstruction(match[3]))) continue;
     const target = path.resolve(root, match[3]);
     if (!target.startsWith(root + path.sep)) throw new Error("Invalid tree path");
     files.push({ target, hash: match[2], mode: match[1] === "100755" ? 0o700 : 0o600 });
   }
-  if (!files.length) return;
+  if (!files.length && !links.length) return;
   const batch = path.join(path.dirname(root), "blobs");
   const ids = path.join(path.dirname(root), "ids");
   fs.writeFileSync(ids, files.map(f => f.hash + "\n").join(""), { mode: 0o600 });
@@ -35,7 +48,7 @@ function exportTree(cwd, head, root) {
     const input = fs.openSync(ids, "r");
     try {
       execFileSync("git", ["cat-file", "--batch=%(objectsize)"], {
-        cwd, stdio: [input, fd, "ignore"], timeout: 30000, windowsHide: true,
+        cwd, env: checkEnv, stdio: [input, fd, "ignore"], timeout: 30000, windowsHide: true,
       });
     } finally { fs.closeSync(input); }
     fs.unlinkSync(ids);
@@ -62,6 +75,10 @@ function exportTree(cwd, head, root) {
     }
   } finally { fs.closeSync(fd); }
   fs.unlinkSync(batch);
+  for (const { target, link } of links) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.symlinkSync(link, target);
+  }
 }
 
 /** @param {string} cwd @param {string[]} args */
@@ -131,4 +148,4 @@ function walkerSnapshot(cwd, head, files) {
   }
 }
 
-module.exports = { walkerSnapshot };
+module.exports = { walkerSnapshot, exportTree };

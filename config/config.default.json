@@ -96,6 +96,8 @@
     "quorumFloor": 2,
     "qualifyQuorum": 1,
     "freshVoice": null,
+    "policyRemote": null,
+    "signersFallback": null,
     "signingKey": "~/.deliberation-signing/deliberation_sk",
     "strictFromRound": 3
   },
