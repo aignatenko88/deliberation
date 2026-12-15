@@ -228,8 +228,10 @@ print every entry of `progressLines` word for word, one per line, even on termin
 Never rebuild either set of lines.
 
 Report any `consensus-step` `error` and stop the run. Recovery after `session-expired`
-(timeout or server restart) requires a new `init` in the same mode. For sign-off follow step 6
-so the earlier findings carry over. The one setup retry is for
+(timeout or server restart) requires a new `init` in the same mode. For sign-off repeat the
+same `decision`, `carry` and `files` or `diff`. An expired run gives no `followUpOf`, but its open
+findings come back for a ruling when the new run converges. If the decision or material changed,
+list those findings in `prompt`. The one setup retry is for
 `voices-unavailable`. Report it, reselect from `available` by step 4 and retry `init` once.
 
 ## Round loop
