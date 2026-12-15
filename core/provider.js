@@ -681,16 +681,17 @@ function resolveIssues(lines, decision) {
  * explicit `providers.<name>.enabled: false` disables it. The one rule every tool uses
  * (fan-out selection, ask-*, the standalone bridges). For OpenRouter this is the explicit
  * opt-out only; "no block and no key" is a missing credential, not a disabled provider.
+ * Claude is the exception: it runs only with an explicit `enabled: true`.
  * @param {any} config  resolved config (anything with a `providers` map)
- * @param {string} name provider name (codex, gemini, grok, openrouter, ollama, lmstudio, bedrock)
+ * @param {string} name provider name (claude, codex, gemini, grok, openrouter, ollama, lmstudio, bedrock)
  * @returns {boolean}
  */
 function providerEnabled(config, name) {
   const p = config && config.providers && config.providers[name];
-  return !p || p.enabled !== false;
+  return name === "claude" ? p?.enabled === true : !p || p.enabled !== false;
 }
 
-const PROVIDER_LABELS = /** @type {Record<string,string>} */ ({ codex: "GPT (Codex)", gemini: "Gemini", grok: "Grok", openrouter: "OpenRouter", ollama: "Ollama", lmstudio: "LM Studio", bedrock: "Bedrock" });
+const PROVIDER_LABELS = /** @type {Record<string,string>} */ ({ claude: "Claude", codex: "GPT (Codex)", gemini: "Gemini", grok: "Grok", openrouter: "OpenRouter", ollama: "Ollama", lmstudio: "LM Studio", bedrock: "Bedrock" });
 
 /**
  * The message a tool returns, instead of calling the provider, when it is disabled in config.
@@ -701,7 +702,7 @@ const PROVIDER_LABELS = /** @type {Record<string,string>} */ ({ codex: "GPT (Cod
  */
 function disabledMessage(name, configPath) {
   const label = PROVIDER_LABELS[name] || name;
-  return `${label} is disabled in config (providers.${name}.enabled: false${configPath ? ` in ${configPath}` : ""}). Set providers.${name}.enabled to true, or remove it, to turn ${label} back on.`;
+  return `${label} is disabled in config (providers.${name}.enabled: false${configPath ? ` in ${configPath}` : ""}). Set providers.${name}.enabled to true${name === "claude" ? "" : ", or remove it,"} to turn ${label} back on.`;
 }
 
 module.exports = {

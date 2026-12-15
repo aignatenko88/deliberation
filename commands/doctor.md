@@ -24,6 +24,9 @@ Two steps in order:
    path drift (from the dir step 1 printed) and stale MCP registrations. The same tool
    serves any MCP host that runs only the npx server.
 
+For an enabled Claude reviewer, report its model and effort or the missing executable.
+This check does not test the Claude Code login.
+
 Render a `flutter doctor`-style report: one line per finding, tagged `[OK]`, `[WARN]`,
 `[FAIL]` or `[INFO]` from its `status`, and its `fix` on an indented line under anything
 that is not OK. End with a one-line summary. If everything passes, say so in one line - do

@@ -435,7 +435,7 @@ function rowKey(/** @type {string} */ provider, /** @type {any} */ model) {
 /**
  * Map a debug-log provider name to where its tuning lever lives.
  * @param {string} provider
- * @returns {{kind:"openrouter"|"local"|"codex"|"external"|"grok"|"unknown", alias?:string}}
+ * @returns {{kind:"openrouter"|"local"|"codex"|"claude"|"external"|"grok"|"unknown", alias?:string}}
  */
 function leverFor(provider) {
   // Guard the prefix before slicing: a bare "openrouter" provider string would otherwise
@@ -455,6 +455,7 @@ function leverFor(provider) {
   if (provider.startsWith("codex:") && provider.length > "codex:".length) {
     return { kind: "local", alias: provider.slice("codex:".length) };
   }
+  if (provider === "claude") return { kind: "claude" };
   if (provider === "codex") return { kind: "codex" };
   if (provider === "gemini") return { kind: "external" };
   if (provider === "grok") return { kind: "grok" };
@@ -535,6 +536,7 @@ function excludeReason(provider, levers, model) {
     return "not in config";
   }
   const block = levers.providers[provider];
+  if (provider === "claude" && block?.enabled !== true) return "provider disabled";
   if (block && typeof block === "object" && block.enabled === false) return "provider disabled";
   // Absent `providers` map means enabled, matching resolveProviders' own semantics.
   return null;
@@ -600,6 +602,8 @@ function recommend(stats, agreement, config) {
       if (!entry || entry.askAll !== false) {
         out.push({ target: "deliberation", subject: o.provider, configKey: `models.${alias}.askAll`, action: `set models.${alias}.askAll=false to drop it from /ask-all fan-out`, rationale: `In parallel fan-out, wall-time is the slowest model (${o.detail}).${valueNote}` });
       }
+    } else if (lever.kind === "claude") {
+      out.push({ target: "deliberation", subject: o.provider, configKey: "providers.claude.effort", action: "lower providers.claude.effort", rationale: `Slowest in the panel (${o.detail}).${valueNote}` });
     } else if (lever.kind === "codex") {
       out.push({ target: "deliberation", subject: o.provider, configKey: "providers.codex.reasoningEffort", action: "lower providers.codex.reasoningEffort (or model_reasoning_effort in ~/.codex/config.toml when unset)", rationale: `Slowest in the panel (${o.detail}).${valueNote}` });
     } else if (lever.kind === "external") {

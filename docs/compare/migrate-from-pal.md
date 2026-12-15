@@ -101,7 +101,7 @@ It never overwrites an existing file. In Claude Code, run `/deliberation:setup` 
 | `DEFAULT_THINKING_MODE_THINKDEEP` | `reasoningEffort` per provider or per model record. |
 | `DISABLED_TOOLS` | No equivalent. The tool set is fixed. |
 | `CONVERSATION_TIMEOUT_HOURS`, `MAX_CONVERSATION_TURNS` | No equivalent for threads. For a record of past runs, turn on `sessions.persist` (with `maxRecords` and `maxAgeDays`). |
-| `CUSTOM_CONNECT_TIMEOUT`, `CUSTOM_READ_TIMEOUT` | `providers.defaults.timeout` for every provider, `providers.<name>.timeout` for one, `models.<id>.timeout` for one record. Values are in milliseconds. |
+| `CUSTOM_CONNECT_TIMEOUT`, `CUSTOM_READ_TIMEOUT` | `providers.claude.timeoutMs` for the Claude reviewer. Other providers use `providers.defaults.timeout`, `providers.<name>.timeout` for one provider or `models.<id>.timeout` for one record. Values are in milliseconds. |
 
 ### Model aliases
 

@@ -35,6 +35,7 @@ export function featureSections(): FeatureSection[] {
 
   const providers = [
     ['GPT', 'Codex CLI on your machine', c('codex login')],
+    ['Claude reviewer', 'Claude Code CLI in an empty temporary directory', 'Claude Code login'],
     ['Gemini', `Gemini API (default), or the Antigravity CLI ${c('agy')} (opt-in)`, c('GEMINI_API_KEY')],
     ['Grok', 'xAI API', c(String(raw('providers.grok.apiKeyEnv')))],
     ['OpenRouter models', 'OpenRouter API. One key gives a built-in panel of three models from three vendors, all through one router', c(String(raw('providers.openrouter.apiKeyEnv')))],
@@ -87,11 +88,11 @@ ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it
   [c('arbiter'), d('consensus.arbiter'), `Who rules on the issues: the host agent, a provider, ${c('openrouter:&lt;alias&gt;')}, or a model record by id.`],
   [c('maxWallMs'), `${d('consensus.maxWallMs')} (${wallMin} min)`, `Time budget of a loop. It stops before the next round with ${c('stopReason')} ${c('budget-exhausted')}; a call still running when the budget ends is cut and reported as a timeout. ${c('consensus-step')} counts the reviewers' time only, not the host's time between rounds.`],
 ])}
-<p>${c('init')} returns an estimate of the reviewers' time and cost before any provider is called, taken from the earlier calls of the same reviewers. The command names the models and shows who is checking the plan, what they found and what Claude will fix. When timing data is available, it shows time spent and how much longer the review could take. ${c('dispatch_peers')} and the reply that ends the run return what was spent: wall time split into reviewer and host time, and tokens per reviewer. A price appears for a model listed under ${c('pricing')} (default ${d('pricing')}), in USD per million tokens. The host agent's own tokens are not counted.</p>
+<p>${c('init')} returns an estimate of the reviewers' time and cost before any provider is called, taken from the earlier calls of the same reviewers. The command names the models and shows who is checking the plan, what they found and what Claude will fix. When timing data is available, it shows time spent and how much longer the review could take. ${c('dispatch_peers')} and the reply that ends the run return what was spent: wall time split into reviewer and host time, and tokens per reviewer. A price appears for a model listed under ${c('pricing')} (default ${d('pricing')}), in USD per million tokens. Claude Code can also report the review cost directly. The host agent's own tokens are not counted.</p>
 <p>Round 1 asks for all blockers. Later rounds ask for new blockers on changed material or with a concrete failure. Pass terminal ${c('carry')} unchanged on follow-up. Advisory accepts text. Sign-off stores the decision and blocker ledger locally and returns an authenticated ${c('carry:&lt;id&gt;')} token. Changed material starts discovery again.</p>
 <p>Sign-off reports reviewer identities and blocker impact. Removed files and unverified claims prevent sign-off. The engine lists premises, critical assumptions without matching evidence and unmatched quotes.</p>
 <p>On request, before round 1, ${c('/consensus')} asks a fresh Claude Opus 5.5 reader (or Claude Fable 5.2, when asked) to check a plan against its sources or reproduce problems in a diff. It uses the host model if the requested one is unavailable. The reader sees no conversation and has no vote. Claude checks the evidence before acting. It is off by default, and a follow-up that already had a fresh read skips it.</p>
-<p>Codex uses JSON when its CLI supports ${c('--output-schema')}. Gemini uses JSON on the API and text on ${c('agy')}. For Grok, OpenRouter, LM Studio, Ollama and Bedrock, set ${c('structuredReplies')} on the provider or model when it supports strict JSON Schema. The default is ${d('providers.grok.structuredReplies')}. The model setting takes precedence. An invalid JSON review blocks agreement and keeps the reviewer on the panel.</p>
+<p>Claude always uses the review JSON schema. Codex uses JSON when its CLI supports ${c('--output-schema')}. Gemini uses JSON on the API and text on ${c('agy')}. For Grok, OpenRouter, LM Studio, Ollama and Bedrock, set ${c('structuredReplies')} on the provider or model when it supports strict JSON Schema. The default is ${d('providers.grok.structuredReplies')}. The model setting takes precedence. An invalid JSON review blocks agreement and keeps the reviewer on the panel.</p>
 <p>A reviewer that fails two rounds running is dropped from the panel and reported once under ${c('droppedProviders')}. A drop ends sign-off unresolved. Sign-off confidence is at most low with a plan alone, an unknown required check or a checklist item no approving voice checked. The confidence label follows the evidence, not the speed: low when any approval came from free text, the approval is on conditions, a reviewer still asked for material, or no approving reviewer had the material; otherwise high when two or more approving reviewers had the material under review, and medium with one. The report lists that evidence.</p>
 <p>Two entry points share the engine. ${c('consensus-step')} lets the host agent drive the loop as arbiter, one action per call: ${c('init')}, ${c('record_blind')}, ${c('dispatch_peers')}, ${c('submit_adjudication')}, ${c('submit_revision')}. ${c('consensus')} runs the whole loop server-side with a provider as arbiter.</p>
 <p>Sign-off starts with the original ${c('userRequest')}, a decision, a blocking criterion and the checks you still need to execute. Reviewers answer a challenge each round. Agreement can converge in every decision class. The engine records owner confirmation as host-reported. Full sign-off still lacks required evidence, so the report shows ${c('signedOff: false')} and lists the missing facts.</p>
@@ -102,10 +103,13 @@ ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it
     {
       id: 'providers',
       title: 'Providers and models',
-      brief: 'GPT, Gemini, Grok, OpenRouter and local models. Any subset works; one OpenRouter key gives a three-vendor panel.',
+      brief: 'Choose from GPT, Claude, Gemini, Grok, OpenRouter, Bedrock and local models.',
       html: `
 <p>You need at least one provider. Any subset works. Every provider advises; only Gemini can also implement, through the Antigravity CLI in the Claude Code plugin.</p>
 ${tbl('Providers', ['Provider', 'How it connects', 'You need'], providers)}
+<h3 id="claude-reviewer">Claude reviewer</h3>
+<p>Set ${c('providers.claude.enabled')} to ${c('true')} (default ${d('providers.claude.enabled')}) to add a file-blind reviewer. Calls count against your Claude usage. The CLI receives files inline and runs without tools, MCP servers or session persistence.</p>
+<p>Under ${c('providers.claude')}, ${c('model')} defaults to ${d('providers.claude.model')}, ${c('effort')} to ${d('providers.claude.effort')}, ${c('bin')} to ${d('providers.claude.bin')} and ${c('timeoutMs')} to ${d('providers.claude.timeoutMs')}. Restart the server after changing these four settings.</p>
 <h3 id="openrouter">OpenRouter built-in panel</h3>
 <p>With ${c('OPENROUTER_API_KEY')} set and no model records of your own, three built-in records join ${c('ask-all')} and ${c('consensus')}: ${c('z-ai/glm-5.3-flashx')}, ${c('openai/gpt-6.1-sol')} and ${c('google/gemini-3.8-flash')}. All three calls go through one router. Declare your own records under ${c('models')} and they replace the built-in panel.</p>
 <pre><code>${esc(JSON.stringify({ models: { [exampleId]: exampleRecord } }, null, 2))}</code></pre>
@@ -119,7 +123,7 @@ ${tbl('Providers', ['Provider', 'How it connects', 'You need'], providers)}
 ${tbl('Routing and timeouts', ['Key', 'Default', 'What it controls'], [
   [c('routing.maxFanout'), d('routing.maxFanout'), `How many OpenRouter models ${c('ask-all')} calls.`],
   [c('routing.timeoutPolicy'), d('routing.timeoutPolicy'), `Parallel reviewers share the longest selected limit. ${c('"per-provider"')} keeps each limit.`],
-  [c('providers.defaults.timeout'), `${d('providers.defaults.timeout')} in the default config`, 'Per-call ceiling in ms for every provider at once.'],
+  [c('providers.defaults.timeout'), `${d('providers.defaults.timeout')} in the default config`, 'Shared ceiling in ms for providers other than Claude.'],
   [c('providers.&lt;name&gt;.timeout'), 'unset', `Overrides the default for one provider. A model record's own ${c('timeout')} still wins.`],
   [c('providers.&lt;name&gt;.stream'), `Gemini API and OpenRouter ${d('providers.gemini.stream')}, Bedrock, Ollama and LM Studio ${d('providers.bedrock.stream')}`, `Streaming delivers partial text and usage to the bridge. Long timeouts work with streaming on or off. The endpoint must accept ${c('stream_options.include_usage')} to stream. A model record's ${c('stream')} overrides the provider.`],
   [c('providers.&lt;name&gt;.enabled'), `${d('providers.grok.enabled')}; OpenRouter ${d('providers.openrouter.enabled')} until a key is set up`, `${c('false')} turns the provider off. Fan-outs skip it and direct calls return ${c('errorKind')} ${c('"disabled"')}. Read per call, no restart.`],
@@ -202,7 +206,7 @@ ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Me
   [c('debug.enabled'), 'off', 'No latency and token log.'],
   [c('dashboard.enabled'), onOff('dashboard.enabled'), 'No run journal, no local page.'],
   [c('dashboard.capture'), d('dashboard.capture'), 'With the dashboard on, prompts and responses are still not journaled.'],
-  [c('orientation.enabled'), onOff('orientation.enabled'), `Up to ${raw('orientation.maxFiles')} repo files and ${raw('orientation.maxBytes')} bytes (one of ${c('AGENTS.md')} or ${c('CLAUDE.md')}, manifests, ${c('README.md')}) are added to requests for Grok and OpenRouter, which cannot read your files. Set it to ${c('false')} to stop this.`],
+  [c('orientation.enabled'), onOff('orientation.enabled'), `Up to ${raw('orientation.maxFiles')} repo files and ${raw('orientation.maxBytes')} bytes (one of ${c('AGENTS.md')} or ${c('CLAUDE.md')}, manifests, ${c('README.md')}) are added to requests for file-blind providers including Claude, Grok and OpenRouter. Set it to ${c('false')} to stop this.`],
 ])}
 <p>Each vendor's own terms apply to what it receives. The ${c('codex')} and ${c('agy')} CLIs run in the current directory and can read files there.</p>`,
     },
