@@ -43,6 +43,36 @@ bundled_command() {
   else printf '%s' "$1/extras/commands/$2.md"; fi
 }
 
+# Copy the .md file $1 into folder $2 under a name that is free, so no earlier copy is lost.
+keep_copy() {
+  local name to n=0
+  name="$(basename "$1" .md)"
+  to="$2/$name.md"
+  mkdir -p "$2" || return 1
+  while [ -e "$to" ] || [ -L "$to" ]; do
+    cmp -s "$1" "$to" && return 0
+    n=$((n + 1))
+    to="$2/$name.$n.md"
+  done
+  if cp "$1" "$to" && cmp -s "$1" "$to"; then return 0; fi
+  rm -f "$to"
+  return 1
+}
+
+# Install $1 as $2. A different file already there is first kept in folder $3. The rename
+# replaces a symlink itself, where a plain cp would write into the file it points to.
+install_file() {
+  local tmp="$2.tmp.$$"
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    cmp -s "$1" "$2" && return 0
+    [ -f "$2" ] || return 1
+    keep_copy "$2" "$3" || return 1
+  fi
+  if cp "$1" "$tmp" && mv -f "$tmp" "$2"; then return 0; fi
+  rm -f "$tmp"
+  return 1
+}
+
 # The report's three line prefixes, used by setup and uninstall (same tags as the doctor report).
 ok() { printf '[OK]   %s\n' "$1"; }
 warn() { printf '[WARN] %s\n' "$1"; }

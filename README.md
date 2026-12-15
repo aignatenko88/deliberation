@@ -210,7 +210,7 @@ bash ~/deliberation/scripts/commands/setup.sh
 bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh consensus
 ```
 
-The setup script installs the current rule file. It also removes what an older version left behind: the four long rule files and the `/ask-*` short names. A short name that you edited moves to `~/.claude/deliberation-off/commands/`.
+The setup script installs the current rule file. It also removes what an older version left behind: the four long rule files and the `/ask-*` short names. A short name or rule file that differs from the bundled one is first copied to `~/.claude/deliberation-off/`. Earlier copies there are never replaced. Files that other tools or you added stay where they are.
 
 An earlier version of this guide suggested a `/consensus` line for `~/.claude/CLAUDE.md`. Remove that line if you want reviews only on request.
 

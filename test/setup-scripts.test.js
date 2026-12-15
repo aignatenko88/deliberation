@@ -1,0 +1,174 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const root = path.join(__dirname, "..");
+const read = (/** @type {string} */ file) => fs.readFileSync(file, "utf8");
+const bundled = read(path.join(root, "commands/consensus.md"));
+const posix = { skip: process.platform === "win32" && "POSIX shell scripts" };
+const locked = { skip: posix.skip || (process.getuid?.() === 0 && "root ignores file modes") };
+
+/** @param {import("node:test").TestContext} t @param {"consensus"|"all"} [surface] */
+function home(t, surface = "consensus") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-setup-"));
+  const at = (/** @type {string[]} */ ...parts) => path.join(dir, ".claude", ...parts);
+  t.after(() => {
+    for (const sub of [at("rules/deliberation"), at("commands"), at("deliberation-off")]) {
+      if (fs.existsSync(sub)) fs.chmodSync(sub, 0o700);
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(dir, "bin"));
+  for (const cli of ["claude", "codex", "agy"]) {
+    fs.writeFileSync(path.join(dir, "bin", cli), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  fs.mkdirSync(at("commands"), { recursive: true });
+  fs.mkdirSync(at("rules/deliberation"), { recursive: true });
+  const config = path.join(dir, "config.json");
+  fs.writeFileSync(config, JSON.stringify({ surface }));
+  const env = { HOME: dir, PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, DELIBERATION_CONFIG: config };
+  const run = (/** @type {string} */ script, /** @type {string[]} */ ...args) => {
+    const r = spawnSync("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, encoding: "utf8" });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  return { dir, at, run };
+}
+
+test("overwrite keeps every different earlier file and installs the bundled command", posix, (t) => {
+  const { at, run } = home(t);
+  const dest = at("commands/consensus.md");
+  for (const text of ["mine 1", "mine 2", "mine 1"]) {
+    fs.writeFileSync(dest, text);
+    const r = run("setup-overwrite-commands.sh", "consensus");
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /overwrote \/consensus \(the previous file is in /);
+    assert.equal(read(dest), bundled);
+  }
+  const off = at("deliberation-off/commands");
+  assert.deepEqual(fs.readdirSync(off).sort(), ["consensus.1.md", "consensus.md"]);
+  assert.equal(read(path.join(off, "consensus.md")), "mine 1");
+  assert.equal(read(path.join(off, "consensus.1.md")), "mine 2");
+  assert.deepEqual(fs.readdirSync(at("commands")), ["consensus.md"]);
+});
+
+test("overwrite of an identical file makes no copy", posix, (t) => {
+  const { at, run } = home(t);
+  fs.writeFileSync(at("commands/consensus.md"), bundled);
+  assert.equal(run("setup-overwrite-commands.sh", "consensus").status, 0);
+  assert.equal(fs.existsSync(at("deliberation-off")), false);
+});
+
+test("overwrite replaces a symlink and leaves the file it points to alone", posix, (t) => {
+  const { dir, at, run } = home(t);
+  const own = path.join(dir, "dotfiles.md");
+  fs.writeFileSync(own, "mine");
+  fs.symlinkSync(own, at("commands/consensus.md"));
+  assert.equal(run("setup-overwrite-commands.sh", "consensus").status, 0);
+  assert.equal(read(own), "mine");
+  assert.equal(fs.lstatSync(at("commands/consensus.md")).isSymbolicLink(), false);
+  assert.equal(read(at("commands/consensus.md")), bundled);
+});
+
+test("overwrite leaves the file alone and fails when no copy can be kept", locked, (t) => {
+  const { at, run } = home(t);
+  fs.writeFileSync(at("commands/consensus.md"), "mine");
+  fs.mkdirSync(at("deliberation-off"), { mode: 0o500 });
+  const r = run("setup-overwrite-commands.sh", "consensus");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /could not overwrite \/consensus/);
+  assert.equal(read(at("commands/consensus.md")), "mine");
+});
+
+test("overwrite refuses a name that is not a bundled command and still does the rest", posix, (t) => {
+  const { dir, at, run } = home(t);
+  const r = run("setup-overwrite-commands.sh", "../README", "nope", "consensus");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /no bundled command named \.\.\/README/);
+  assert.match(r.out, /no bundled command named nope/);
+  assert.equal(fs.existsSync(path.join(dir, ".claude/README.md")), false);
+  assert.equal(read(at("commands/consensus.md")), bundled);
+});
+
+test("install reports an existing file or broken link, installs a missing one, and exits 0", posix, (t) => {
+  const { dir, at, run } = home(t);
+  const dest = at("commands/consensus.md");
+  let r = run("setup-install-commands.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /installed \/consensus\nCOLLISIONS: none/);
+  fs.writeFileSync(dest, "mine");
+  r = run("setup-install-commands.sh");
+  assert.match(r.out, /COLLISIONS: consensus/);
+  assert.equal(read(dest), "mine");
+  fs.rmSync(dest);
+  fs.symlinkSync(path.join(dir, "gone.md"), dest);
+  assert.match(run("setup-install-commands.sh").out, /COLLISIONS: consensus/);
+  assert.equal(fs.existsSync(path.join(dir, "gone.md")), false);
+});
+
+test("install fails loudly when the folder cannot be written", locked, (t) => {
+  const { at, run } = home(t);
+  fs.chmodSync(at("commands"), 0o500);
+  const r = run("setup-install-commands.sh");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /FAILED: consensus/);
+});
+
+test("setup keeps edited rules of both surfaces, drops unedited old ones and leaves other files", posix, (t) => {
+  const { at, run } = home(t);
+  const rules = at("rules/deliberation");
+  fs.writeFileSync(path.join(rules, "consensus.md"), "my rule");
+  fs.writeFileSync(path.join(rules, "triggers.md"), "my triggers");
+  fs.copyFileSync(path.join(root, "extras/rules/orchestration.md"), path.join(rules, "orchestration.md"));
+  fs.writeFileSync(path.join(rules, "own.md"), "own");
+  const r = run("setup.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(fs.readdirSync(rules).sort(), ["consensus.md", "own.md"]);
+  assert.equal(read(path.join(rules, "consensus.md")), read(path.join(root, "rules/consensus.md")));
+  const off = at("deliberation-off/rules");
+  assert.deepEqual(fs.readdirSync(off).sort(), ["consensus.md", "triggers.md"]);
+  assert.equal(read(path.join(off, "consensus.md")), "my rule");
+  assert.equal(read(path.join(off, "triggers.md")), "my triggers");
+  assert.match(r.out, /older or edited copies kept in .*: triggers\.md consensus\.md/);
+  const again = run("setup.sh");
+  assert.equal(again.status, 0);
+  assert.doesNotMatch(again.out, /copies kept in/);
+});
+
+test("setup installs every rule of the full surface", posix, (t) => {
+  const { at, run } = home(t, "all");
+  assert.equal(run("setup.sh").status, 0);
+  assert.deepEqual(fs.readdirSync(at("rules/deliberation")).sort(), fs.readdirSync(path.join(root, "extras/rules")).sort());
+});
+
+test("setup reports rules it could not install and exits 1", locked, (t) => {
+  const { at, run } = home(t);
+  const rule = at("rules/deliberation/consensus.md");
+  fs.writeFileSync(rule, "my rule");
+  fs.chmodSync(at("rules/deliberation"), 0o500);
+  const r = run("setup.sh");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /CRITICAL - could not install or remove: consensus\.md/);
+  assert.doesNotMatch(r.out, /copies kept in/);
+  assert.equal(read(rule), "my rule");
+});
+
+test("setup moves an edited short name without replacing an earlier copy", posix, (t) => {
+  const { at, run } = home(t);
+  const off = at("deliberation-off/commands");
+  fs.mkdirSync(off, { recursive: true });
+  fs.writeFileSync(path.join(off, "ask-gpt.md"), "first copy");
+  const edited = "---\nname: ask-gpt\n---\nmcp__deliberation edited";
+  fs.writeFileSync(at("commands/ask-gpt.md"), edited);
+  fs.writeFileSync(at("commands/ask-all.md"), "unrelated");
+  const r = run("setup.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(read(path.join(off, "ask-gpt.md")), "first copy");
+  assert.equal(read(path.join(off, "ask-gpt.1.md")), edited);
+  assert.deepEqual(fs.readdirSync(at("commands")), ["ask-all.md"]);
+  assert.match(r.out, /moved \/ask-gpt to /);
+});
