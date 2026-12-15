@@ -15,7 +15,7 @@ Repeat the second command after a change with a different output filename. Hold 
 
 Each run gets a fresh detached worktree in the OS temporary directory. When a case has a base, the runner attaches the full base-to-head diff first, then the listed files. It calls `consensus-step` in process with `init`, a neutral `record_blind` and one `dispatch_peers`. It removes the worktree after the call, including on errors. There is no Claude arbiter, adjudication, revision or later round.
 
-The table shows the reviewer's verdict, known bugs caught, unmatched blocker count, wall time in milliseconds and total tokens. The JSON array defaults to `bench/consensus/results/<timestamp>.json` and is updated after each successful run. It includes the case revisions, voice, model, parsed critical issues and notes, provider time (`ms`), server wall time (`wallMs`), token breakdown and score. Missing usage is `null` and displays as a dash. Check `sawFiles` and `workspaceMutated` before comparing results. Runner errors exit nonzero. Missed bugs and rejections do not.
+The table shows the reviewer's verdict, known bugs caught, unmatched blocker count, wall time in milliseconds and total tokens. The JSON array defaults to `bench/consensus/results/<timestamp>.json` and is updated after each run. It includes the case revisions, voice, model, parsed critical issues and notes, provider time (`ms`), server wall time (`wallMs`), token breakdown and score. Missing usage is `null` and displays as a dash. Check `sawFiles` and `workspaceMutated` before comparing results. A run whose reviewer gives no answer (an error or a timeout) is saved with an `error` field and no score, and the benchmark goes on with the next run; it is listed under the table and makes the command exit nonzero. Any other runner error stops the benchmark. Missed bugs and rejections do not change the exit code.
 
 ## Interpret the scores
 
@@ -40,6 +40,16 @@ node bench/consensus/score.js --case subsecond --findings findings.json
 ```
 
 This prints `caught`, `missed` and `other` without calling a model.
+
+## Run a private case list
+
+Cases from another repository, or ones that must not be published, can live in a JSON file outside this repository. Pass it with `--cases-file` and the repository its commits come from with `--repo`:
+
+```sh
+node bench/consensus/run.js --cases-file ~/bench/infra-cases.json --repo ~/src/infra --out ~/bench/results/gpt.json
+```
+
+The file is an array of cases in the same shape as `cases.json`. A known bug without `patterns` is not scored automatically: the table shows it as `+N by hand` and the result lists it under `unscored`, so compare those blockers with the bug's summary yourself. Keep the output file outside this repository too: it contains the reviewer's text about the private code.
 
 ## Add a case
 

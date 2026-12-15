@@ -6,9 +6,11 @@ const { scrubSecrets } = require("../../core/sessions.js");
 const cases = require("./cases.json");
 
 function score(caseDef, blockers) {
-  const bugs = caseDef.known.map(({ id, patterns }) => ({
-    id, patterns: patterns.map(pattern => new RegExp(pattern, "is")),
+  const all = caseDef.known.map(({ id, patterns }) => ({
+    id, patterns: (patterns ?? []).map(pattern => new RegExp(pattern, "is")),
   }));
+  const bugs = all.filter(bug => bug.patterns.length);
+  const unscored = all.filter(bug => !bug.patterns.length).map(bug => bug.id);
   const hits = new Set();
   const other = [];
   for (const { description } of blockers) {
@@ -18,7 +20,7 @@ function score(caseDef, blockers) {
     if (!matches.length) other.push(description);
   }
   const ids = bugs.map(bug => bug.id);
-  return { caught: ids.filter(id => hits.has(id)), missed: ids.filter(id => !hits.has(id)), other };
+  return { caught: ids.filter(id => hits.has(id)), missed: ids.filter(id => !hits.has(id)), other, ...(unscored.length ? { unscored } : {}) };
 }
 
 if (require.main === module) {
