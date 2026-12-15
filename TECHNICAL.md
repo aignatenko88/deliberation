@@ -506,7 +506,7 @@ before reporting success. The final status write is a separate API request.
 Local verification checks qualification when the loop directory exists.
 CI sees published evidence only. A later local rerun cannot revoke a published
 comment remotely. A newer registration supersedes it for verification.
-The required `consensus-review` check remains independent.
+The informational `consensus-review` check remains independent.
 
 ### Fresh pass
 

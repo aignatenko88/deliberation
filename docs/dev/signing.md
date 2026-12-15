@@ -120,8 +120,8 @@ even for an unrelated change. Restart the review on `stale-policy`.
 Any process running as your user can move local
 Git refs, so local verification is advisory against a hostile local process.
 For pull request certifications, CI verifies the signature with the signer
-list from GitHub at the exact base commit. The required `consensus-review`
-gate still checks maintainer comments separately.
+list from GitHub at the exact base commit. The informational
+`consensus-review` check reads maintainer comments separately.
 
 ### Confirm scope and accept claims
 
@@ -184,8 +184,8 @@ Start with a signed-off run on an engine-built Git diff. You need the actual
 `receipt.json` from that run, an enrolled key, and an authenticated GitHub CLI
 (`gh`) with permission to read the repository, post comments, submit reviews
 and set statuses.
-Use a trusted checkout for the scripts. Follow the existing
-[review gate](../../AGENTS.md#cross-model-review-gate-required) before pushing.
+Use a trusted checkout for the scripts. Follow the
+[review levels](../../AGENTS.md#review-before-merge-required) before merging.
 
 Review against the named base branch (for example, `origin/main`). A bare
 commit ID alone cannot identify the intended branch. Retargeting requires
@@ -238,8 +238,7 @@ certification. A local rerun cannot notify GitHub about an earlier publication.
 A successful check shows that a maintainer's enrolled key approved the local
 engine's receipt for this exact head and diff. It cannot establish that the
 engine ran unmodified on that machine or that the decision was correct.
-**The `consensus-cert` workflow is informational until the gate switch.** Keep following
-the required `consensus-review` process.
+**The `consensus-cert` workflow is informational.** It does not block a merge.
 
 To repeat CI's verification locally, fetch both commit histories into the
 trusted checkout and supply the full commit IDs and base branch name.
