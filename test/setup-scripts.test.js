@@ -221,3 +221,18 @@ test("setup exits 1 when an old MCP registration stays", posix, (t) => {
   assert.match(r.out, /CRITICAL - user-scope entries shadow the manifest:deliberation-gemini/);
   assert.equal(r.status, 1);
 });
+
+test("overlapping setup runs keep every edited file and report no failure", posix, async (t) => {
+  const { at, start } = home(t);
+  for (let i = 0; i < 10; i++) {
+    fs.rmSync(at("deliberation-off"), { recursive: true, force: true });
+    fs.writeFileSync(at("rules/deliberation/consensus.md"), "rule " + i);
+    fs.writeFileSync(at("rules/deliberation/triggers.md"), "triggers " + i);
+    const alias = `---\nname: ask-gpt\n---\nmcp__deliberation ${i}`;
+    fs.writeFileSync(at("commands/ask-gpt.md"), alias);
+    assert.deepEqual(await Promise.all([start("setup.sh"), start("setup.sh"), start("setup.sh")]), [0, 0, 0]);
+    const rules = texts(at("deliberation-off/rules"));
+    assert.ok(rules.includes("rule " + i) && rules.includes("triggers " + i));
+    assert.ok(texts(at("deliberation-off/commands")).includes(alias));
+  }
+});

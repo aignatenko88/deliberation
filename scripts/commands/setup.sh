@@ -146,8 +146,9 @@ for f in "$RULES_OFF"/*.md; do
   [ -e "$dest" ] || continue
   differs=""
   cmp -s "$f" "$dest" || differs=1
-  if [ -n "$differs" ] && ! keep_copy "$dest" "$RULES_BACKUP"; then RULES_FAILED="$RULES_FAILED $r"
-  elif ! rm -f "$dest"; then RULES_FAILED="$RULES_FAILED $r"
+  if { [ -n "$differs" ] && ! keep_copy "$dest" "$RULES_BACKUP"; } || ! rm -f "$dest"; then
+    # A file that is gone by now was moved by another setup run.
+    [ ! -e "$dest" ] || RULES_FAILED="$RULES_FAILED $r"
   elif [ -n "$differs" ]; then RULES_REPLACED="$RULES_REPLACED $r"; fi
 done
 for f in "$RULES_ON"/*.md; do
@@ -176,7 +177,7 @@ if [ "$SURFACE" != "all" ]; then
       else ALIASES_FAILED="$ALIASES_FAILED /$c"; fi
     elif grep -q "^name: $c\$" "$dest" 2>/dev/null && grep -q "mcp__deliberation" "$dest" 2>/dev/null; then
       if keep_copy "$dest" "$ALIAS_BACKUP" && rm -f "$dest"; then ALIASES_MOVED="$ALIASES_MOVED /$c"
-      else ALIASES_FAILED="$ALIASES_FAILED /$c"; fi
+      elif [ -e "$dest" ]; then ALIASES_FAILED="$ALIASES_FAILED /$c"; fi
     else
       ALIASES_KEPT="$ALIASES_KEPT /$c"
     fi
