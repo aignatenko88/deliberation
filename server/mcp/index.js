@@ -2104,6 +2104,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           if (!req.model) req.model = matched.model;
           if (!req.preset && matched.preset) req.preset = matched.preset;
           if (!req.reasoningEffort && matched.reasoning_effort) req.reasoningEffort = matched.reasoning_effort;
+          req.stream ??= matched.stream;
           if (req.maxTokens === undefined && matched.maxTokens !== undefined) req.maxTokens = matched.maxTokens;
         }
         if (!req.preset) {
@@ -2302,6 +2303,7 @@ function makeRuntime({ getServer = () => null } = {}) {
       api: makeGeminiApiProvider({
         bridge: require("../openrouter/index.js"),
         model: geminiCfg.apiModel,
+        stream: geminiCfg.stream,
         timeoutMs: providerTimeout("gemini"),
       }),
       transport: geminiCfg.transport,
@@ -2338,6 +2340,7 @@ function makeRuntime({ getServer = () => null } = {}) {
         return (matched && matched.preset) || or.preset || (or.defaults && or.defaults.preset);
       },
       bridge: require("../openrouter/index.js"),
+      stream: initialProviders.openrouter?.stream,
       timeoutMs: providerTimeout("openrouter"),
     }),
     makeOpenAICompatibleProvider({
@@ -2346,6 +2349,7 @@ function makeRuntime({ getServer = () => null } = {}) {
       apiKeyEnv: (initialProviders.ollama && initialProviders.ollama.apiKeyEnv) || "",
       resolveModel: (req) => req.model || "",
       bridge: require("../openrouter/index.js"),
+      stream: initialProviders.ollama?.stream,
       timeoutMs: providerTimeout("ollama"),
     }),
     makeOpenAICompatibleProvider({
@@ -2354,6 +2358,7 @@ function makeRuntime({ getServer = () => null } = {}) {
       apiKeyEnv: (initialProviders.lmstudio && initialProviders.lmstudio.apiKeyEnv) || "",
       resolveModel: (req) => req.model || "",
       bridge: require("../openrouter/index.js"),
+      stream: initialProviders.lmstudio?.stream,
       timeoutMs: providerTimeout("lmstudio"),
     }),
     // Bedrock's OpenAI-compatible endpoint rejects OpenRouter's `reasoning` object.
@@ -2369,6 +2374,7 @@ function makeRuntime({ getServer = () => null } = {}) {
       reasoningParam: "reasoning_effort",
       resolveModel: (req) => req.model || "",
       bridge: bedrockBridge(require("../openrouter/index.js")),
+      stream: initialProviders.bedrock?.stream,
       timeoutMs: providerTimeout("bedrock"),
     }),
   ];

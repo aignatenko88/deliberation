@@ -20,7 +20,7 @@ Two steps in order:
 1. **One Bash call** - prints the session store dir your shell resolves. The server cannot
    see your shell's env, so this is the only check that runs outside it.
 2. **One `doctor` tool call** - every other check, run by the unified server: config,
-   provider CLIs and keys, sessions/debug flags, the host tool-call cap, the session store,
+   provider CLIs and keys, streaming settings, sessions/debug flags, the host tool-call cap, the session store,
    path drift (from the dir step 1 printed) and stale MCP registrations. The same tool
    serves any MCP host that runs only the npx server.
 

@@ -14,6 +14,7 @@ const { codexEffort } = require("./codex-shape.js");
  * @property {boolean} [askAll]
  * @property {boolean} [consensus]
  * @property {boolean} [structuredReplies]
+ * @property {boolean} [stream]
  * @property {(string[]|null)} [experts]
  * @property {string}  [reasoning_effort]
  * @property {string}  [consensus_reasoning_effort]
@@ -38,6 +39,7 @@ const { codexEffort } = require("./codex-shape.js");
  * @typedef {Object} ProviderFlag
  * @property {boolean} [enabled]
  * @property {boolean} [structuredReplies]
+ * @property {boolean} [stream]
  * @property {number}  [timeout]
  * @property {string}  [apiBase]
  * @property {string}  [apiKeyEnv]
@@ -144,7 +146,7 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
       const cfg = {
         openrouter: { models: [delegate], defaults, preset: defaults?.preset },
         providers: {
-          [prov]: { timeout: base?.timeoutMs ?? configuredTimeout, preset: delegate.preset || defaults?.preset,
+          [prov]: { stream: base?.stream ?? config?.providers?.[prov]?.stream, timeout: base?.timeoutMs ?? configuredTimeout, preset: delegate.preset || defaults?.preset,
             reasoningEffort: codexPin.reasoningEffort, consensusReasoningEffort: codexPin.consensusReasoningEffort },
         },
       };
@@ -153,8 +155,7 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
     async ask(req) {
       // Forward the delegate's configured params with ARG-WINS precedence (an
       // explicit caller value beats the model default), mapping config/wire field
-      // names to the DelegationRequest fields openai-compatible.js reads. NOTE: only
-      // reasoningEffort/temperature/timeout flow here; per-model apiBase and apiKeyEnv
+      // names to the DelegationRequest fields openai-compatible.js reads. Per-model apiBase and apiKeyEnv
       // apply on the standalone /ask-openrouter bridge path.
       const isConsensus = req.context === "consensus";
       const defaultEffort = isConsensus
@@ -170,6 +171,7 @@ function pinAlias(baseProvider, delegate, orDefaults, config) {
         reasoningEffort: req.reasoningEffort ?? /** @type {("low"|"medium"|"high"|"none"|undefined)} */ (defaultEffort),
         temperature: req.temperature ?? delegate.temperature ?? (defaults && defaults.temperature),
         maxTokens: req.maxTokens ?? delegate.maxTokens,
+        stream: req.stream ?? delegate.stream ?? config?.providers?.[prov]?.stream,
         timeoutMs: req.timeoutMs ?? configuredTimeout,
       });
       return { ...r, provider: name };

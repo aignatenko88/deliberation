@@ -9,10 +9,14 @@ const { toErrorResult, PROVIDER_LABELS } = require("../provider.js");
 // conversation history. Oldest (insertion-order) entry is evicted past the cap.
 const MAX_SESSIONS = 100;
 
+/** @type {Readonly<Record<string, boolean | undefined>>} */
+const STREAM_DEFAULTS = Object.freeze({ gemini: true, openrouter: true, bedrock: false, ollama: false, lmstudio: false });
+
 /**
  * @param {Object} opts
  * @param {string} [opts.name]
  * @param {boolean} [opts.structuredReplies]
+ * @param {boolean} [opts.stream]
  * @param {string} opts.apiBase
  * @param {string} opts.apiKeyEnv
  * @param {(req:DelegationRequest)=>string} opts.resolveModel
@@ -78,6 +82,7 @@ function makeOpenAICompatibleProvider(opts) {
         const { text, usage } = await bridge.callOpenRouter({
           apiBase, apiKey: auth ? undefined : (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), sign: auth ? auth.sign : undefined, model, preset,
           messages: bridge.buildMessages(turns),
+          stream: req.stream ?? opts.stream ?? STREAM_DEFAULTS[name] ?? false,
           ...(isStructuredReview(req) ? { response_format: REVIEW_RESPONSE_FORMAT } : {}),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,
@@ -105,4 +110,4 @@ function makeOpenAICompatibleProvider(opts) {
   });
 }
 
-module.exports = { makeOpenAICompatibleProvider, MAX_SESSIONS };
+module.exports = { makeOpenAICompatibleProvider, MAX_SESSIONS, STREAM_DEFAULTS };

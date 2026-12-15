@@ -511,7 +511,8 @@ function apiSelected() {
 }
 function apiProvider() {
   if (!_apiProvider) {
-    _apiProvider = geminiCore.makeGeminiApiProvider({ bridge: require("../openrouter/index.js"), model: geminiConfig().apiModel });
+    const { apiModel, stream } = geminiConfig();
+    _apiProvider = geminiCore.makeGeminiApiProvider({ bridge: require("../openrouter/index.js"), model: apiModel, stream });
   }
   return _apiProvider;
 }

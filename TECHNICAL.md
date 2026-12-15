@@ -404,7 +404,8 @@ the API path; asking for `workspace-write` on such a thread is an invalid-params
 With the API path selected, the standalone bridge starts even when `agy` is missing (a
 stderr warning; `workspace-write` calls then fail). The per-call `model` argument of the
 standalone `gemini` tool is an agy id, so the API path ignores it and uses
-`providers.gemini.apiModel`.
+`providers.gemini.apiModel`. The API streams replies by default. Set `providers.gemini.stream`
+to `false` to disable it (see [Timeouts](#timeouts)).
 
 **Antigravity terms.** The [Antigravity terms](https://antigravity.google/terms), section 6,
 list "Using third party software, tools, or services to access the Service (e.g. using
@@ -612,7 +613,7 @@ This is the single source of truth for the bridge environment variables.
 | `GROK_REASONING_EFFORT` | Grok | `high` | `low`/`medium`/`high`; `none` or `off` omits the field. Overridden by `providers.grok.reasoningEffort` (`providers.grok.consensusReasoningEffort` during consensus) |
 | `GROK_FILE_TTL_SECONDS` | Grok | `604800` (7 days) | Upload lifetime, clamped 1h..30d |
 | `GROK_UPLOAD_TIMEOUT_MS` | Grok | `120000` | Ceiling for one Files API upload (separate from the answer timeout). `0` disables it |
-| `GROK_STREAM` | Grok | unset (streaming on) | `0` forces the legacy non-streaming request, which reinstates undici's 300s transport ceiling (see [Grok streaming](#grok-streaming)) |
+| `GROK_STREAM` | Grok | unset (streaming on) | `0` disables streaming. Grok always uses `fetch`, so a non-streaming reply can hit its 300s header limit. See [Grok streaming](#grok-streaming) |
 | `GROK_MIN_ANSWER_CHARS` | Grok | `1` | Minimum trimmed answer length; shorter text, or a reply under 400 chars that only announces intent ("I'll verify the cited files..."), fails as `empty` (see [Answer floor](#answer-floor-gemini-grok)). `0` disables both checks |
 | `DELIBERATION_SESSIONS` | sessions | `<XDG cache>/deliberation/sessions` | Override the session store directory (see [Session persistence](#session-persistence)) |
 | `CODEX_BIN` | Codex | `codex` | Override the path to the `codex` binary (see [Windows CLI resolution](#windows-cli-resolution)) |
@@ -651,7 +652,7 @@ and `timeout` in the request, and the provider uses a per-call `model` over its 
 after the same closed-shape check. A record's efforts fall back to `providers.codex`, then
 `providers.defaults`, then the CLI. `validateConfig` drops a codex record with a malformed
 `model` or effort, or with a `preset`, into `invalidModels`, and warns about `temperature`,
-`maxTokens`, `apiBase` and `apiKeyEnv`, which `codex exec` cannot take. Health and login
+`maxTokens`, `stream`, `apiBase` and `apiKeyEnv`, which `codex exec` cannot take. Health and login
 are the codex provider's: an unhealthy codex moves every record to `unavailable` with the
 same reason, and `panel.needsLogin` lists the records with it. `core/codex-panel.js` holds
 the panel that `init`, the setup guidance and `config/config.default.json` share.
@@ -946,6 +947,7 @@ command adds one shell step: it prints the session dir the shell resolves and pa
 | `server` | this server's location and `server/mcp/package.json` version | `ok` (plugin root or standalone) |
 | `config` | reads the config path, `JSON.parse`, then `validateConfig` (the runtime validator `config.schema.json` is tested against); unknown top-level keys are compared with the schema's `properties`; `consensusWarnings` and `invalidModels` | `warn` missing file, `fail` unreadable / bad JSON / rejected, `warn` per unknown key or warning |
 | `sessions.persist`, `debug.enabled` | resolved config | `warn` when off (Lens B / Lens A of `analyze`) |
+| `stream` | Active provider streaming settings and explicit model overrides | `info` for the chat bridge, without probing endpoint support |
 | `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000 or not a number |
 | `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version`, the `codex exec --help` schema check and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
 | `gemini-agy-terms` | Gemini enabled, this server runs it through the Antigravity CLI (no key at start, or `transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
@@ -1424,6 +1426,7 @@ are not globalized):
 | `enabled` | boolean | `true` | Whether OpenRouter participates. With no `providers.openrouter` block, on only when the key env var is set |
 | `apiKeyEnv` | string | `OPENROUTER_API_KEY` | Env var holding the API key |
 | `apiBase` | string | `https://openrouter.ai/api/v1` | OpenAI-compatible base URL. Read once at startup |
+| `stream` | boolean | `true` | Request streamed replies with usage. See [Timeouts](#timeouts) |
 | `allowRawModel` | boolean | `false` | Allow raw slugs (not just configured records) |
 | `defaultModel` | string | absent | Slug for the bare `/ask-openrouter` call |
 | `defaults` | object | `{}` | Per-call defaults: `reasoningEffort`, `consensusReasoningEffort`, `temperature`, `timeout` |
@@ -1435,6 +1438,7 @@ are not globalized):
 | `enabled` | boolean | `true` | Whether Ollama participates |
 | `apiBase` | string | `http://localhost:11434/v1` | Ollama OpenAI-compatible base URL. Read once at startup |
 | `apiKeyEnv` | string | absent (keyless) | Env var holding the API key if required |
+| `stream` | boolean | `false` | Enable if the endpoint supports streaming with usage |
 | `timeout` | number (ms) | from `providers.defaults.timeout` | Per-call wall-time ceiling in ms |
 
 **`providers.lmstudio` fields** (connection only; OpenAI-compatible local endpoint):
@@ -1444,6 +1448,7 @@ are not globalized):
 | `enabled` | boolean | `true` | Whether LM Studio participates |
 | `apiBase` | string | `http://localhost:1234/v1` | LM Studio OpenAI-compatible base URL. Read once at startup |
 | `apiKeyEnv` | string | absent (keyless) | Env var holding the API key if required |
+| `stream` | boolean | `false` | Enable if the endpoint supports streaming with usage |
 | `timeout` | number (ms) | from `providers.defaults.timeout` | Per-call wall-time ceiling in ms |
 
 **`providers.bedrock` fields** (connection only; Bedrock's OpenAI-compatible endpoint):
@@ -1456,6 +1461,7 @@ are not globalized):
 | `region` | string | from the environment | AWS Region of the endpoint and of the signature. With a custom `apiBase` on an AWS host, the Region in the host name signs. Read once at startup |
 | `profile` | string | absent | With `auth: "aws"`: the AWS CLI profile to take credentials from. Read once at startup |
 | `apiKeyEnv` | string | `AWS_BEARER_TOKEN_BEDROCK` | Env var holding the Bedrock API key, sent as a Bearer token. Not used with `auth: "aws"` |
+| `stream` | boolean | `false` | Enable if the endpoint supports streaming with usage |
 | `timeout` | number (ms) | from `providers.defaults.timeout` | Per-call wall-time ceiling in ms |
 
 With `auth: "aws"` the provider needs no AWS SDK (`core/aws-auth.js`). Credentials are the
@@ -1510,6 +1516,7 @@ the reserved `openrouter-default`):
 | `consensusReasoningEffort` | string | from `defaults` | Per-record override for consensus calls |
 | `timeout` | number (ms) | from `defaults` | Per-record override |
 | `temperature` | number | from `defaults` | Per-record override. Ignored on a `codex` record |
+| `stream` | boolean | from provider | Override streaming for this model. Ignored on a `codex` record |
 | `maxTokens` | positive integer | absent (endpoint default) | Output limit: `max_tokens` on OpenRouter, Ollama and LM Studio, `max_completion_tokens` on Bedrock. A bad value rejects only this record. Ignored on a `codex` record |
 | `apiBase` | string | from `provider` | Standalone bridge only; ignored by unified server |
 | `apiKeyEnv` | string | from `provider` | Standalone bridge only; ignored by unified server |
@@ -1706,7 +1713,7 @@ resolved record and on `defaults`. `temperature` and `timeout` pass through unch
 
 **Which params apply on which path:** the unified `/ask-all`, `/consensus`, and the
 `{ model: <id> }` arbiter path apply a record's per-model `reasoningEffort`, `temperature`,
-`maxTokens` and `timeout` (forwarded with arg-wins precedence by `pinAlias` in
+`maxTokens`, `stream` and `timeout` (forwarded with arg-wins precedence by `pinAlias` in
 `core/registry.js`). The `providers.openrouter.defaults` block (preset, efforts, temperature)
 and a caller's `preset` apply to `provider: "openrouter"` records only; an Ollama, LM Studio or
 Bedrock record uses its own fields. A record's per-model `apiBase` applies only on the
@@ -1750,7 +1757,7 @@ to the record id, so selection and the wire stay stable):
 
 ```jsonc
 {
-  "delegates": [ { "alias", "model", "experts", "askAll", "consensus", "default", "builtin", "reasoning_effort" } ],
+  "delegates": [ { "alias", "model", "experts", "askAll", "consensus", "default", "builtin", "stream", "reasoning_effort" } ],
   "defaultModelSet": true,
   "maxFanout": 3,
   "maxFanoutHigh": false,
@@ -1760,6 +1767,7 @@ to the record id, so selection and the wire stay stable):
 }
 ```
 
+- `stream` is the effective boolean after applying any model override.
 - `builtin` is `true` on the records of the built-in panel (see
   [Built-in panel](#built-in-panel-key-only)) and `false` on records from `config.json`.
 - `delegates` (and `selected`/`omitted`) list only `provider: "openrouter"` records; the
@@ -2013,16 +2021,35 @@ now means an install older than that manifest (the CTF container seed pinned v3.
 before v3.14.9 shipped, which is how "still 60s" was reported after the clamp landed) or a host
 with no per-server timeout; `/deliberation:doctor` says so. Garbage or zero reads as "no cap".
 
-**The transport has its own ceiling.** Node's `fetch` (undici) gives up after 300s
-waiting for response headers (`headersTimeout`) and after 300s between body chunks
-(`bodyTimeout`), and there is no public API to raise either. A configured timeout above
-300s is therefore only reachable while bytes are actually flowing - which is why the
-Grok bridge streams (see [Grok streaming](#grok-streaming)) and why OpenRouter survives
-past 300s (its API emits processing keepalives). Both ceilings arrive as a bare
-`TypeError: fetch failed` and are classified `timeout` (never retried) with
-`transportCode` `UND_ERR_HEADERS_TIMEOUT` / `UND_ERR_BODY_TIMEOUT`; before that they
-read as `network`, so a provider that merely thought for over five minutes was retried
-into a second five-minute wait and still failed.
+**Long chat calls use the configured deadline even when headers arrive late.**
+After applying the host cap, the OpenAI-compatible bridge uses Node's built-in
+`fetch` for timeouts up to 290 seconds. Above 290 seconds it uses `core/long-fetch.js`,
+which sends a direct `node:http` or `node:https` request with no header or idle
+timeout. The caller's `AbortSignal` enforces the deadline through the last body
+chunk, with streaming on or off. Neither path configures a proxy.
+
+Built-in `fetch` (undici) allows 300 seconds for headers and 300 seconds between
+body chunks. An `AbortController` cannot extend either limit. Streaming alone
+cannot help when an endpoint waits until reasoning finishes to send headers.
+With `stream: true` and a 900000 ms timeout, a Gemini API call through `fetch`
+failed after 300.8 seconds with `UND_ERR_HEADERS_TIMEOUT`. Deliberation treats
+both `UND_ERR_HEADERS_TIMEOUT` and `UND_ERR_BODY_TIMEOUT` as non-retryable timeouts.
+
+The Gemini API and OpenRouter stream by default. Set `providers.gemini.stream` or
+`providers.openrouter.stream` to `false` to turn it off. The Gemini setting has no
+effect on `agy`. Bedrock, Ollama and LM Studio default to `false`. Enable streaming
+only on endpoints that accept `stream_options.include_usage`. A boolean
+`models.<id>.stream` overrides the provider. Restart the unified server after
+changing a provider setting. Grok has its [own streaming switch](#grok-streaming).
+
+With streaming enabled, the chat bridge requests `stream: true` and
+`stream_options: { include_usage: true }`. It reads each SSE `data:` line as a JSON
+chunk until `[DONE]` or EOF, ignoring comments. It joins the first choice's content
+deltas, keeps its last non-null finish reason and picks up usage even in a final
+chunk with no choices. The usual completion parser and usage normalizer then
+produce one tool reply. An error chunk interrupts the reply and its numeric code
+determines the error category. A successful `application/json` response uses the
+ordinary JSON parser. HTTP error responses still supply diagnostic text.
 
 An abort reaches the classifier in two shapes and both must count as `timeout`: the
 `AbortError` itself, and the WRAPPED form undici produces when the controller fires
@@ -2039,10 +2066,10 @@ composition root; the standalone bridges that `/ask-grok`, `/ask-gemini`, and
 bridges, the `pick` chain in the OpenRouter bridge). Wiring only the unified server would
 leave those three commands pinned to their built-ins.
 
-Two things the ceiling covers that are easy to get wrong:
+The deadline also covers these cases.
 
 - **The response body, not just the headers.** Both HTTP bridges keep the `AbortController`
-  armed until `res.text()` resolves. A slow body is a timeout, not a `network` error. A
+  armed until the response body finishes or the stream ends. A slow body is a timeout, not a `network` error. A
   *non-abort* body failure on an OK status (a mid-stream socket drop, `TypeError:
   terminated`) surfaces as `network` and is retried; swallowing it left an empty body that
   then failed `JSON.parse` as the non-retryable `parse`. On an error status the body is
@@ -2051,10 +2078,11 @@ Two things the ceiling covers that are easy to get wrong:
   the fetch's signal does NOT reliably error the body - chunks kept arriving 20s+ past the
   abort - and a `for await` loop holds the stream's lock, so `res.body.cancel()` from
   outside is refused. The ceiling was therefore unenforceable exactly when it mattered (a
-  long reasoning answer), and the call ran until the host's own cap. `core/sse.js
-  readSseStream(body, onEvent, signal)` now takes the call's signal, races every
+  long reasoning answer), and the call ran until the host's own cap. Both bridges
+  use the shared reader in `core/sse.js`, which takes the call's signal, races every
   `reader.read()` against it, and cancels the reader it owns, so the socket is actually
-  released. A body without `getReader` (test doubles) falls back to `for await`.
+  released. For long chat calls the reader iterates the Node response with
+  `for await`. On abort, `longFetch` destroys the response and request directly.
 - **A killed Codex child.** The kill timer is authoritative, so a SIGKILL'd `codex exec`
   reports `timeout` even when it wrote nothing to stderr (stderr-substring classification
   would otherwise call it `unknown` - and an `unknown` can never trip the circuit breaker).
@@ -2077,10 +2105,8 @@ becomes the real ceiling.
 
 How the reply is consumed:
 
-Framing lives in `core/sse.js` (provider-agnostic: split frames, return
-`{event, data}`) and the xAI event semantics in `server/grok/stream.js`. The split is
-deliberate - OpenRouter is still non-streaming and subject to the same ceiling, so the
-transport half is written once rather than copied when it streams.
+The shared reader in `core/sse.js` delivers complete `{event, data}` frames
+to `server/grok/stream.js`, which interprets the events.
 
 - The bridge branches on the **response** `Content-Type`, not on the request. An
   upstream free to ignore `stream: true` still works, and an error status (which carries
@@ -2107,8 +2133,9 @@ transport half is written once rather than copied when it streams.
   case exactly once with `stream: false`, so a drift in the event vocabulary degrades to
   the old behavior instead of taking Grok offline (and, inside `/consensus`, getting it
   circuit-broken off the panel). The fallback cannot recurse.
-- Set `GROK_STREAM=0` to force the non-streaming request outright. That reinstates the
-  300s ceiling, so use it only to isolate a suspected streaming problem.
+- Set `GROK_STREAM=0` to force a non-streaming request when diagnosing a streaming
+  problem. Grok uses `fetch` at every timeout, so waiting for the entire reply
+  before receiving headers can trigger its 300s limit.
 
 ### Answer floor (Gemini, Grok)
 

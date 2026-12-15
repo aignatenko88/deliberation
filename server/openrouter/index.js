@@ -16,6 +16,9 @@ const MAX_MS = 600_000;
 
 const { parseRetryAfterMs, fetchFailureError } = require("../../core/provider.js");
 const { clampToHostBudget, annotateTimeout } = require("../../core/host-budget.js");
+const longTransport = require("../../core/long-fetch.js");
+const { STREAM_DEFAULTS } = require("../../core/providers/openai-compatible.js");
+const { readSseDataLines } = require("../../core/sse.js");
 const { groundingNote } = require("../../core/grounding.js");
 const { readSurface, hiddenToolMessage } = require("../../core/surface.js");
 
@@ -51,14 +54,50 @@ function classifyError(status, code) {
   return { errorKind: "unknown", retryable: false };
 }
 
+function contentText(content) {
+  return typeof content === "string" ? content
+    : Array.isArray(content) ? content.filter((p) => p && typeof p.text === "string").map((p) => p.text).join("") : null;
+}
+
+function parseJson(text) {
+  try { return JSON.parse(text); }
+  catch (err) { throw Object.assign(new Error(`Parse error: invalid JSON: ${err.message}`), { code: "parse" }); }
+}
+
+function apiError(label, status, message, signed) {
+  // A signature error can echo the signed headers back, including a session token.
+  for (const v of Object.values(signed)) if (v.length >= 20) message = message.split(v).join("[redacted]");
+  const e = new Error(`${label} API error${status == null ? "" : " " + status}: ${truncate(message, 500)}`);
+  e.status = status;
+  return e;
+}
+
+async function readChatStream(body, signal, label, signed) {
+  let content = "", finish_reason = null, usage;
+  await readSseDataLines(body, (line) => {
+    const chunk = parseJson(line);
+    if (chunk?.error && typeof chunk.error === "object") {
+      const { code, message } = chunk.error;
+      const status = Number.isFinite(code) ? code : undefined;
+      const e = apiError(label, status, typeof message === "string" ? message : line, signed);
+      e.code = "api";
+      throw e;
+    }
+    const choice = chunk?.choices?.[0];
+    content += contentText(choice?.delta?.content) ?? "";
+    finish_reason = choice?.finish_reason ?? finish_reason;
+    usage = chunk?.usage ?? usage;
+  }, signal);
+  return { choices: [{ message: { content }, finish_reason }], usage };
+}
+
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
 function parseCompletion(data, structured = false) {
   const fail = (why) => { const e = new Error(`Parse error: ${why}`); e.code = "parse"; return e; };
   if (!data || typeof data !== "object") throw fail("body was not a JSON object");
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   const content = choice && choice.message && choice.message.content;
-  const text = typeof content === "string" ? content
-    : Array.isArray(content) ? content.filter((p) => p && typeof p.text === "string").map((p) => p.text).join("") : null;
+  const text = contentText(content);
   // Empty structured replies must reach the validator so the voice keeps blocking.
   if (structured && choice?.message) return text ?? "";
   if (typeof text === "string" && text.trim()) return text;
@@ -73,12 +112,11 @@ function parseCompletion(data, structured = false) {
 // OpenAI field (the Gemini API) instead of OpenRouter's `reasoning: {effort}` object.
 // maxTokens: output limit, sent as maxTokensParam ("max_tokens"; Bedrock uses "max_completion_tokens").
 // sign: async ({ method, url, body }) => headers, for an endpoint that signs requests (AWS SigV4).
-async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, response_format, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
-  const f = fetchImpl || globalThis.fetch;
-  if (typeof f !== "function") { const e = new Error("global fetch unavailable; Node 18+ required"); e.code = "network"; throw e; }
+async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, stream = false, response_format, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
   const base = (apiBase || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const url = `${base}/chat/completions`;
-  const payload = { messages, stream: false };
+  const payload = { messages, stream };
+  if (stream) payload.stream_options = { include_usage: true };
   if (response_format) payload.response_format = response_format;
   if (isNonEmptyString(model)) payload.model = model;
   const p = isNonEmptyString(preset) ? preset.trim().replace(/^@preset\//, "") : undefined;
@@ -101,6 +139,9 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   // Clamped under the host's per-call cap (MCP_TOOL_TIMEOUT): time out here first, naming the cap.
   const hostClamp = clampToHostBudget((typeof timeoutMs === "number" && timeoutMs > 0) ? timeoutMs : DEFAULT_TIMEOUT_MS, process.env, hostBudgetRemainingMs);
   const t = /** @type {number} */ (hostClamp.timeoutMs);
+  // Leave headroom below fetch's 300s limits on late headers and gaps between chunks.
+  const f = fetchImpl || (t > 290_000 ? longTransport.longFetch : globalThis.fetch);
+  if (typeof f !== "function") { const e = new Error("global fetch unavailable; Node 18+ required"); e.code = "network"; throw e; }
   const controller = new AbortController();
   const abort=()=>controller.abort();
   signal?.addEventListener("abort",abort,{once:true});
@@ -109,7 +150,7 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   // The timer stays armed until the BODY is read, not just the headers. Clearing it at
   // the end of the fetch left `res.text()` unbounded - a slow body could run for tens of
   // minutes past the ceiling while sibling calls died exactly on it.
-  let res, bodyText = "";
+  let res, data, bodyText = "";
   /** @type {Record<string,string>} */ let signed = {};
   try {
     if (typeof sign === "function") {
@@ -123,7 +164,13 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
       Object.assign(headers, signed);
     }
     res = await f(url, { method: "POST", headers, body, signal: controller.signal, redirect: "error" });
-    try { bodyText = await res.text(); } catch (bodyErr) {
+    try {
+      if (res.ok && stream && res.body && !/application\/json/i.test(res.headers?.get("content-type"))) {
+        data = await readChatStream(res.body, controller.signal, label, signed);
+      } else {
+        bodyText = await res.text();
+      }
+    } catch (bodyErr) {
       // An abort DURING the body read is still a timeout, not a network fault.
       const bmsg = String((bodyErr && bodyErr.message) || bodyErr);
       if ((bodyErr && bodyErr.name === "AbortError") || /abort/i.test(bmsg)) throw bodyErr;
@@ -135,20 +182,16 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
       bodyText = "";
     }
   } catch (err) {
-    if (err && err.code === "missing-auth") throw err;
+    if (err && ["missing-auth", "parse", "api"].includes(err.code)) throw err;
     throw annotateTimeout(fetchFailureError(label, err, t), hostClamp);
   } finally { clearTimeout(timer); signal?.removeEventListener("abort",abort); }
 
   if (!res.ok) {
-    // An AWS signature error can echo the signed headers back, the session token among them.
-    for (const v of Object.values(signed)) if (v.length >= 20) bodyText = bodyText.split(v).join("[redacted]");
-    const e = new Error(`${label} API error ${res.status}: ${truncate(bodyText, 500)}`);
-    e.status = res.status;
+    const e = apiError(label, res.status, bodyText, signed);
     if (res.status === 429) { const ra = parseRetryAfterMs(res.headers && res.headers.get("retry-after")); if (ra !== undefined) e.retryAfterMs = ra; }
     throw e;
   }
-  let data;
-  try { data = JSON.parse(bodyText); } catch (e2) { const e = new Error(`Parse error: invalid JSON: ${e2.message}`); e.code = "parse"; throw e; }
+  data ??= parseJson(bodyText);
   // `usage` is normalized for the debug log only (token counts); never displayed.
   return { text: parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage) };
 }
@@ -181,7 +224,7 @@ const { undeliveredSummary } = require("../../core/review-files.js");
 const CONFIG_PATH = require("../../core/paths.js").resolveConfigPath();
 const configReader = makeConfigReader(CONFIG_PATH);
 
-// threadId -> { turns, model, preset, apiBase, reasoningEffort, temperature, maxTokens }. In-memory,
+// threadId -> { turns, model, preset, apiBase, reasoningEffort, temperature, maxTokens, stream }. In-memory,
 // process-lifetime only (lost on restart; openrouter-reply then returns unknown-thread).
 // Grows unbounded across distinct threads - acceptable: advisory sessions are short-lived
 // and the bridge is restarted on plugin upgrade. Mirrors server/grok/index.js sessions.
@@ -361,6 +404,7 @@ const handlers = {
       return;
     }
 
+    const providerStream = cfg.resolved.providers?.openrouter?.stream ?? STREAM_DEFAULTS.openrouter;
     if (name === "openrouter-list") {
       if (!respond) return;
       // Only openrouter records: the `openrouter` tool rejects ollama/lmstudio aliases.
@@ -369,6 +413,7 @@ const handlers = {
       const shape = (m) => ({
         alias: m.alias, model: m.model, experts: m.experts, askAll: m.askAll, consensus: m.consensus, default: m.default === true,
         builtin: m.builtin === true,
+        stream: m.stream ?? providerStream,
         preset: pick(undefined, m.preset, (or.defaults && or.defaults.preset) || or.preset) ?? null,
         // Resolved effort the bridge would use absent a per-call override: per-model > defaults > null.
         reasoning_effort: pick(undefined, m.reasoning_effort, or.defaults.reasoning_effort) ?? null,
@@ -439,6 +484,7 @@ const handlers = {
           reasoning_effort: priorSession.reasoningEffort,
           temperature: priorSession.temperature,
           maxTokens: priorSession.maxTokens,
+          stream: priorSession.stream,
           timeout: priorSession.timeout,
         };
         effectiveApiBase = priorSession.apiBase;
@@ -475,6 +521,7 @@ const handlers = {
     }
 
     const reasoningEffort = pick(args.reasoning_effort, delegate.reasoning_effort, or.defaults.reasoning_effort);
+    const stream = delegate.stream ?? providerStream;
     const temperature = pick(args.temperature, delegate.temperature, or.defaults.temperature);
     // providers.openrouter.timeout is the config layer's merge of
     // providers.openrouter.defaults.timeout with providers.defaults.timeout, so the
@@ -490,7 +537,7 @@ const handlers = {
       : buildInitialTurns(args["developer-instructions"], args.prompt, blocks);
 
     try {
-      const out = await callOpenRouter({ apiBase, apiKey, model: delegate.model, preset: effectivePreset, messages: buildMessages(turns), reasoningEffort, temperature, maxTokens: delegate.maxTokens, timeoutMs });
+      const out = await callOpenRouter({ apiBase, apiKey, model: delegate.model, preset: effectivePreset, messages: buildMessages(turns), reasoningEffort, temperature, maxTokens: delegate.maxTokens, stream, timeoutMs });
       sessions.set(threadId, {
         turns: [...turns, { role: "assistant", text: out.text }],
         alias: delegate.alias || null,
@@ -501,6 +548,7 @@ const handlers = {
         reasoningEffort,
         temperature,
         maxTokens: delegate.maxTokens,
+        stream,
         timeout: delegate.timeout,
       });
       if (respond) {

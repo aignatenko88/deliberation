@@ -481,18 +481,18 @@ async function runInit(argv, deps) {
   }
   // Each codex record is pinged too: which model ids answer depends on the codex login.
   const codexRecords = enabled.includes("codex") ? records("codex") : [];
-  /** @type {{n: string, voice?: string, model?: string, effort?: string, maxTokens?: number}[]} */
+  /** @type {{n: string, voice?: string, model?: string, effort?: string, maxTokens?: number, stream?: boolean}[]} */
   const targets = [
     ...enabled.map((n) => ({ n })),
     ...codexRecords.map((/** @type {any} */ m) => ({ n: "codex", voice: `codex:${m.alias}`, model: m.model, effort: m.reasoning_effort })),
-    ...bedrockRecords.map((/** @type {any} */ m) => ({ n: "bedrock", voice: `bedrock:${m.alias}`, model: m.model, effort: m.reasoning_effort, maxTokens: m.maxTokens })),
+    ...bedrockRecords.map((/** @type {any} */ m) => ({ n: "bedrock", voice: `bedrock:${m.alias}`, model: m.model, effort: m.reasoning_effort, maxTokens: m.maxTokens, stream: m.stream })),
   ];
-  const pings = await Promise.all(targets.map(async ({ n, voice, model, effort, maxTokens }) => {
+  const pings = await Promise.all(targets.map(async ({ n, voice, model, effort, maxTokens, stream }) => {
     const p = rt.providers.find((x) => x.name === n);
     // A GPT voice is pinged at its own effort: a model that rejects it would pass a `low` ping.
     const pingEffort = n === "codex" || n === "bedrock" ? effort : "low";
     let r;
-    try { r = await p.ask({ prompt: PING_PROMPT, timeoutMs: PING_TIMEOUT_MS, ...(pingEffort ? { reasoningEffort: pingEffort } : {}), ...(model ? { model } : {}), ...(maxTokens ? { maxTokens } : {}) }); } catch (e) {
+    try { r = await p.ask({ prompt: PING_PROMPT, timeoutMs: PING_TIMEOUT_MS, ...(pingEffort ? { reasoningEffort: pingEffort } : {}), ...(model ? { model } : {}), ...(maxTokens ? { maxTokens } : {}), ...(stream !== undefined ? { stream } : {}) }); } catch (e) {
       r = { isError: true, errorKind: "internal", message: String(/** @type {any} */ (e).message || e) };
     }
     return { n, voice, model, r };

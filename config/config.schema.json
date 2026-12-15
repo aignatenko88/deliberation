@@ -424,6 +424,11 @@
       "description": "Gemini config. Advisory calls use a Google AI Studio API key (GEMINI_API_KEY) when one is set. Consensus peer reviews send a JSON schema on the same chat endpoint. The Antigravity CLI (agy) is the opt-in path: it runs workspace-write (implementation) calls under transport auto, advisory calls when no key is set, and every call when transport is \"agy\"; transport \"api\" never runs it. The Antigravity terms (https://antigravity.google/terms, section 6) list using third-party software to access the service as a breach that may suspend Antigravity and Gemini CLI accounts.",
       "additionalProperties": false,
       "properties": {
+        "stream": {
+          "type": "boolean",
+          "default": true,
+          "description": "Receive partial API replies and usage as they arrive. Long timeouts work with streaming on or off. Has no effect on agy."
+        },
         "enabled": {
           "type": "boolean",
           "default": true,
@@ -522,6 +527,11 @@
       "description": "OpenRouter connection config (advisory-only HTTP). Holds the keys specific to OpenRouter; named models live under the top-level models map.",
       "additionalProperties": false,
       "properties": {
+        "stream": {
+          "type": "boolean",
+          "default": true,
+          "description": "Receive partial replies and usage as they arrive. Long timeouts work with streaming on or off. Model records can override this setting."
+        },
         "structuredReplies": {
           "type": "boolean",
           "default": false,
@@ -618,6 +628,11 @@
       "description": "Ollama connection config (local or cloud).",
       "additionalProperties": false,
       "properties": {
+        "stream": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable only if the endpoint supports streaming with stream_options.include_usage. Model records can override this setting."
+        },
         "structuredReplies": {
           "type": "boolean",
           "default": false,
@@ -649,6 +664,11 @@
       "description": "LM Studio connection config.",
       "additionalProperties": false,
       "properties": {
+        "stream": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable only if the endpoint supports streaming with stream_options.include_usage. Model records can override this setting."
+        },
         "structuredReplies": {
           "type": "boolean",
           "default": false,
@@ -680,6 +700,11 @@
       "description": "Amazon Bedrock connection config (OpenAI-compatible Chat Completions endpoint). Requests carry a Bedrock API key, or with auth \"aws\" an AWS Signature Version 4 made from your AWS credentials.",
       "additionalProperties": false,
       "properties": {
+        "stream": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable only if the endpoint supports streaming with stream_options.include_usage. Model records can override this setting."
+        },
         "structuredReplies": {
           "type": "boolean",
           "default": false,
@@ -746,6 +771,10 @@
         }
       ],
       "properties": {
+        "stream": {
+          "type": "boolean",
+          "description": "Override the provider streaming setting for this model. Ignored on Codex records."
+        },
         "structuredReplies": {
           "type": "boolean",
           "description": "Request strict JSON for consensus peer reviews on supported models. Invalid replies block agreement without tripping the circuit breaker. Overrides the provider setting. Ignored for Codex, which probes CLI support."
