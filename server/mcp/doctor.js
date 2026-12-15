@@ -96,12 +96,12 @@ function checkConfig(configPath, out) {
  * @param {Record<string,string|undefined>} env
  * @returns {Finding}
  */
-function checkHostCap(env) {
+function checkHostCap(env, claudeMs = 0) {
   const v = env.MCP_TOOL_TIMEOUT;
   if (!v) return { check: "host-cap", status: "ok", message: "no host tool-call cap (MCP_TOOL_TIMEOUT unset)" };
   if (!/^\d+$/.test(v)) return { check: "host-cap", status: "warn", message: `MCP_TOOL_TIMEOUT=${v} is not a number; Deliberation ignores it (no host cap assumed)` };
-  if (Number(v) < PROVIDER_CEILING_MS) {
-    return { check: "host-cap", status: "warn", message: `MCP_TOOL_TIMEOUT=${v} ms is below the provider ceilings (codex 600000, gemini 300000, grok/openrouter 180000); calls are trimmed to fit`, fix: "raise the host's per-server tool timeout (Claude Code plugin: update the plugin, its manifest sets 1800000)" };
+  if (Number(v) < Math.max(PROVIDER_CEILING_MS, claudeMs)) {
+    return { check: "host-cap", status: "warn", message: `MCP_TOOL_TIMEOUT=${v} ms is below the provider ceilings (codex 600000, gemini 300000, grok/openrouter 180000${claudeMs ? ", claude " + claudeMs : ""}); calls are trimmed to fit`, fix: "raise the host's per-server tool timeout (Claude Code plugin: update the plugin, its manifest sets 1800000)" };
   }
   return { check: "host-cap", status: "ok", message: `MCP_TOOL_TIMEOUT=${v} ms (host cap at or above every provider ceiling)` };
 }
@@ -209,6 +209,7 @@ async function checkProviders(providers, config, ctx, out) {
   const byName = new Map(providers.map((p) => [p.name, p]));
   /** @type {Record<string, {label: string, fix: string}>} */
   const meta = {
+    ...(pcfg.claude?.enabled === true ? { claude: { label: "Claude Code", fix: "install Claude Code or set providers.claude.bin and restart the server" } } : {}),
     codex: { label: "codex (GPT)", fix: "install the Codex CLI or set CODEX_BIN; ignore if you do not use GPT" },
     gemini: { label: "agy (Gemini)", fix: "install the Antigravity CLI or set AGY_BIN; ignore if you do not use Gemini" },
     grok: { label: "Grok", fix: "set XAI_API_KEY in the server env; ignore if you do not use Grok" },
@@ -228,6 +229,10 @@ async function checkProviders(providers, config, ctx, out) {
     const reason = unhealthy.get(name);
     if (reason) {
       out.push({ check: `provider:${name}`, status: "warn", message: `${label} unavailable: ${reason}`, fix });
+    } else if (name === "claude") {
+      const settings = p.resolveSettings?.({ prompt: "" });
+      const { model, effort } = pcfg.claude;
+      out.push({ check: "provider:claude", status: "ok", message: `Claude Code reviewer uses ${settings?.model ?? model} (effort ${settings?.reasoningEffort ?? effort})` });
     } else if (name === "codex") {
       const d = codexDetail(ctx.env, ctx.home);
       if (needsLogin.has(name)) {
@@ -355,7 +360,7 @@ async function runDoctor(o) {
   const version = require("./package.json").version;
   findings.push({ check: "server", status: "ok", message: plugin ? `plugin found (${pluginRoot}, v${version})` : `standalone server v${version} (${serverDir})` });
   const config = checkConfig(o.configPath, findings);
-  findings.push(checkHostCap(env));
+  findings.push(checkHostCap(env, config.providers?.claude?.enabled ? config.providers.claude.timeoutMs : 0));
   findings.push(resolveSurface(config, env) === "consensus"
     ? { check: "surface", status: "info", message: "surface: consensus (only the consensus tools are listed)", fix: 'set "surface": "all" in the config and restart the MCP servers to list every tool' }
     : { check: "surface", status: "info", message: "surface: all (every tool is listed)" });

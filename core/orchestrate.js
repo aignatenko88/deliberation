@@ -707,7 +707,7 @@ function okText(/** @type {any} */ res) {
 
 /**
  * @typedef {import("./consensus-loop.js").ReviewResult & {
- *   model:string, reasoningEffort:string|null, provenance?:any, cached?:boolean,
+ *   model:string, servedModel?:string|null, reasoningEffort:string|null, provenance?:any, cached?:boolean,
  *   workspaceMutated?:boolean, fileNotes?:import("./types.js").FileDelivery[], countsAs?:string
  * }} PeerOpinion
  */
@@ -715,7 +715,8 @@ function okText(/** @type {any} */ res) {
 /** @param {DelegationResult} r @param {Provider} voice @param {"signoff"|"advisory"} [mode] @returns {PeerOpinion} */
 function peerOpinion(r, voice, mode) {
   const structured = voice.structuredReplies;
-  const base = { source: r.provider, structured, model: r.model, reasoningEffort: r.reasoningEffort ?? null,
+  const base = { source: r.provider, structured, model: r.model,
+    ...(!r.isError && r.servedModel !== undefined ? { servedModel: r.servedModel } : {}), reasoningEffort: r.reasoningEffort ?? null,
     provenance: r.provenance, cached: r.cached, ms: r.ms, ...(r.workspaceMutated ? { workspaceMutated: true } : {}) };
   if (r.isError) return {
     ...base, isError: true, verdict: null, criticalIssues: [], errorKind: r.errorKind, message: plainMessage(r.message),

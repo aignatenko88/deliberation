@@ -408,6 +408,39 @@ the `model` field takes any slug listed there. An OpenRouter record's `provider`
 `"openrouter"`. Gemini and Grok are set under `providers`; GPT is set under
 `providers.codex`, with [more GPT voices](#more-gpt-voices-on-one-codex-login) as records.
 
+### Claude reviewer
+
+Claude is off by default. Sign in to Claude Code on the machine running the MCP
+server. Reviews use your own Claude Code login and count against your Claude usage.
+To enable the voice, merge this block into `~/.config/deliberation/config.json`
+and restart the server. Keep any other providers you already use.
+
+```json
+{
+  "version": 1,
+  "providers": {
+    "claude": {
+      "enabled": true,
+      "model": "claude-fable-5-2",
+      "effort": "high",
+      "timeoutMs": 900000,
+      "bin": "claude"
+    }
+  }
+}
+```
+
+Only `providers.claude.enabled` needs to change. The example shows the defaults for
+the other fields. Set `providers.claude.bin` to the trusted executable's full path
+if it is outside PATH. Check `doctor` and `panel` for the model or a missing CLI.
+
+Claude is a read-only, file-blind reviewer. Each call starts in a new empty
+temporary directory with no tools, no MCP servers and no session persistence.
+Pass the files to review in `consensus-step` at `init` with `cwd` and `files`.
+Deliberation sends their contents inline. The usual orientation bundle can also
+include repo instructions such as `CLAUDE.md`. Set `orientation.enabled` to
+`false` to omit that bundle. Use `voices: ["claude"]` to select just this reviewer.
+
 ### Gemini: API key (default) or agy (opt-in)
 
 Gemini's default path is a Google AI Studio API key. Get one at
@@ -549,7 +582,7 @@ For structured consensus reviews, use a Codex CLI whose `codex exec --help` list
 `--output-schema`. The server checks once per process. If the flag is missing, `doctor`
 reports that Codex uses text. Restart the server after updating the CLI.
 
-Gemini uses JSON on the API transport and text on `agy`. For Grok, OpenRouter, LM Studio,
+Claude always uses the review JSON schema. Gemini uses JSON on the API transport and text on `agy`. For Grok, OpenRouter, LM Studio,
 Ollama and Bedrock, first check that the model accepts a strict JSON schema. Set
 `providers.<name>.structuredReplies` to `true` and restart the server to enable it for
 that provider. The default is `false`. A model record can override either value, for example
@@ -630,8 +663,8 @@ the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to s
 
 ### Windows: the CLI providers
 
-GPT and Gemini on the agy path launch a real CLI (`codex`, `agy`); Gemini with an API key, Grok
-and OpenRouter are HTTP calls and launch nothing, so they need none of this.
+GPT, Claude and Gemini on the agy path launch a CLI. For Claude, point
+`providers.claude.bin` at `claude.exe` if PATH only contains a shell shim.
 
 `npm install -g` on Windows installs `codex.cmd`, a shell shim rather than an executable, and
 Node cannot launch one directly. Deliberation resolves the CLI before spawning it - preferring a
@@ -708,8 +741,9 @@ Three things differ in a web container, and the plugin now handles each:
 
 ### Timeouts
 
-Every provider ships a different built-in ceiling (codex 600s, gemini 300s, grok 180s,
-OpenRouter 180s). To raise them all at once, set one key:
+Claude uses `providers.claude.timeoutMs` (900 seconds by default). For the other
+providers, including Codex (600 seconds), Gemini (300 seconds), Grok and OpenRouter
+(180 seconds each), you can set a shared ceiling in milliseconds.
 
 ```json
 "providers": {

@@ -5,7 +5,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolveCommand, commandOnPath, shimMessage } = require("../resolve-bin.js");
+const { resolveCommand, commandOnPath, shimMessage, killTree } = require("../resolve-bin.js");
 const { clampToHostBudget, annotateTimeout, spendHostBudget } = require("../host-budget.js");
 const { groundingNote } = require("../grounding.js");
 const { REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, isStructuredReview, structuredReplies } = require("../review-schema.js");
@@ -418,21 +418,6 @@ function defaultSpawnLogin(env, onText) {
     child.on("close", (code) => { liveLogins.delete(reap); resolve(code == null ? 1 : code); });
   });
   return { exit: /** @type {Promise<number>} */ (exit), kill: reap };
-}
-
-/**
- * Kill a spawned CLI and everything it started. POSIX: the child leads its own process group.
- * Windows: taskkill /T walks the tree.
- * @param {import("node:child_process").ChildProcess} child
- */
-function killTree(child) {
-  if (!child.pid) return;
-  try {
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => {});
-    else process.kill(-child.pid, "SIGKILL");
-  } catch {
-    try { child.kill("SIGKILL"); } catch { /* already gone */ }
-  }
 }
 
 /** Every device login still running, so a server shutting down can end them. */

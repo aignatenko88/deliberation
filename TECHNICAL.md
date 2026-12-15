@@ -32,6 +32,7 @@ and the Gemini recovery paths.
 Claude acts as the orchestrator. It reads your request, picks an expert, and
 delegates to a provider over MCP. Each provider reaches Claude Code differently:
 
+- **[Claude reviewer](#claude-reviewer)** runs Claude Code as an opt-in, file-blind voice.
 - **Codex (GPT)** - no MCP server of its own. codex-cli ships none (the old
   `codex mcp-server` subcommand is gone; `codex mcp` manages *external* servers), so the
   unified `deliberation` server spawns `codex exec` directly from
@@ -324,7 +325,8 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   fan-outs), `hostMs` (the rest: the arbiter's own turns and any work between rounds),
   `rounds`, and per voice and model `calls`, `errors`, `ms`, `tokens` and `costUsd`. A call that
   was retried counts as two calls, the first of them an error, with the time of both attempts.
-  Prices come from [`pricing`](#pricing), as it was in the config at `init`. Neither object covers
+  Prices come from [`pricing`](#pricing) at `init`, except when Claude reports its cost
+  directly for `spent`. Neither object covers
   the host model's own tokens, which the server never sees.
 - **Progress.** `record_blind`, `dispatch_peers` and `submit_adjudication` return `progress`
   and `progressLines`, including on terminal replies. The first line describes the
@@ -423,10 +425,11 @@ recorded round (an error, a throw) releases the reservation so the session stays
 Both loops use the capability map in `core/review-schema.js` to choose the peer prompt,
 request format and parser. A peer gets the shared plan and round rules plus one format
 instruction. Blind verdicts, arbiter calls, implementation, plain asks and single-pass
-synthesis stay in prose.
+synthesis stay in prose for the general-purpose providers. Claude always returns a review.
 
 | Peer | Default | Schema delivery |
 |---|---|---|
+| Claude | JSON | Claude Code receives the review schema via `--json-schema` and returns `structured_output`. |
 | Codex, including aliases | Automatic when `codex exec --help` lists `--output-schema` | Read-only `exec --output-schema <file>`. The server probes once per process, writes the schema once in a private temporary directory and removes it on normal exit. An unavailable flag selects text and appears in `doctor`. |
 | Gemini API | JSON | `response_format` with the strict JSON schema on Google's OpenAI-compatible chat endpoint |
 | Gemini on `agy` | Text | No schema field |
@@ -525,6 +528,45 @@ cross-review proves valuable it returns as an engine feature (a new `consensus-s
 prose.
 
 ## Provider bridges
+
+### Claude reviewer
+
+`core/providers/claude.js` is a single-shot reviewer for the built-in panel.
+It is off by default, including when the config is missing. In `config.json`,
+set `providers.claude.enabled` to `true` and restart the server. For example,
+`"claude": { "enabled": true, "model": "claude-fable-5-2", "effort": "high" }`
+goes inside `providers`. Calls use your own Claude Code login and count against
+your Claude usage.
+
+| Key under `providers.claude` | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Join the ask and consensus panels. Only explicit `true` opts in. |
+| `model` | `"claude-fable-5-2"` | Requested model shown by `panel` and `doctor`. |
+| `effort` | `"high"` | Reasoning effort for every review. |
+| `timeoutMs` | `900000` | Per-call timeout in milliseconds, subject to fan-out and host deadlines. |
+| `bin` | `"claude"` | Trusted Claude Code executable name or path. |
+
+The server reads the last four settings at startup. The health check looks for
+the executable without invoking it. Claude cannot arbitrate or accept
+`workspace-write`. Each call runs in a fresh empty temporary directory, which
+the adapter removes afterwards. It passes the prompt on stdin and uses
+`--no-session-persistence --tools "" --strict-mcp-config` for no session
+persistence, no tools and no MCP servers. The CLI inherits all environment
+variables except those starting with `DELIBERATION_`. Only use a trusted binary.
+
+Claude is file-blind. The empty working directory keeps project instructions
+and memory out of CLI discovery. The same inline attachment path as OpenRouter
+delivers review snapshots and records skipped files. Orientation can explicitly
+include `CLAUDE.md` or `AGENTS.md` unless disabled.
+
+The CLI must return one JSON object with `subtype: "success"`, no error and a
+`structured_output` value. The engine validates that value against the selected
+review schema. `servedModel` is the key of `modelUsage` with the most output
+tokens, or `null` if absent. The `consensus-step` opinion carries this field.
+`model` falls back to the requested name when
+identity is unavailable. Input usage includes normal input, cache writes and
+cache reads. Cached input counts reads alone. Output comes from `output_tokens`.
+A numeric `total_cost_usd` supplies `costUsd`.
 
 ### Gemini bridge
 
@@ -934,13 +976,12 @@ and code never go to the debug log or the session store. A host that neither sup
 elicitation nor shows tool errors still gets the code in the result text.
 
 **Timeouts and retries.** See [Timeouts](#timeouts) for the full precedence ladder
-(`providers.defaults.timeout` is the one knob that covers every provider) and
+and
 [Retries](#retries) for which error kinds are retried.
 
 ## Windows CLI resolution
 
-Only the two CLI providers are affected: Codex and Gemini spawn a child process, while Grok and
-OpenRouter are HTTP bridges that never touch `child_process`.
+Codex, Claude and Gemini on the agy path spawn child processes. Claude requires a directly executable binary.
 
 `npm install -g` on Windows does not install an executable. It writes a `codex.cmd` / `codex.ps1`
 shim, and since the CVE-2024-27980 hardening in Node 18.20 / 20.12, `child_process.spawn` with
@@ -1090,8 +1131,8 @@ command adds one shell step: it prints the session dir the shell resolves and pa
 | `config` | reads the config path, `JSON.parse`, then `validateConfig` (the runtime validator `config.schema.json` is tested against); unknown top-level keys are compared with the schema's `properties`; `consensusWarnings` and `invalidModels` | `warn` missing file, `fail` unreadable / bad JSON / rejected, `warn` per unknown key or warning |
 | `sessions.persist`, `debug.enabled` | resolved config | `warn` when off (Lens B / Lens A of `analyze`) |
 | `stream` | Active provider streaming settings and explicit model overrides | `info` for the chat bridge, without probing endpoint support |
-| `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000 or not a number |
-| `provider:codex` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version`, the `codex exec --help` schema check and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
+| `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000, below the enabled Claude timeout or with a nonnumeric value |
+| `provider:codex` / `claude` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version`, the `codex exec --help` schema check and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
 | `gemini-agy-terms` | Gemini enabled, this server runs it through the Antigravity CLI (no key at start, or `transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
 | `codex-voices` | codex usable: `providers.codex` and the `provider: "codex"` records, checked against the model list the CLI caches in `$CODEX_HOME/models_cache.json` | `info` the voices with model and efforts; `warn` built-in voice not pinned, saved `providers.codex` values that differ from the ones the server started with, model not in the list, or effort not listed for the model. No cache file, no list check |
 | `provider:ollama` / `lmstudio` | model records with that provider | `info`; endpoints are not probed |
@@ -1509,14 +1550,14 @@ there is no config file at all.
 
 The config has four top-level sections, each with one job:
 
-- **`providers`** - transport / connection only. Per provider: `enabled` (default true)
+- **`providers`** - transport / connection only. Per provider: `enabled` (default true except for Claude)
   plus auth/endpoint keys. `enabled: false` turns the provider off for every tool:
   `ask-all`, `consensus`, `panel` and the expert tools leave it out, and a tool that names it
   (`ask-gpt` / `ask-gemini` / `ask-grok` / `ask-openrouter`, `ask-one`, and the standalone
   `gemini`, `grok` and `openrouter` bridges with their `-reply` tools) returns
   `errorKind: "disabled"` without a network call or CLI spawn. The flag is read on every
-  call, so editing the config applies without a restart. Only an explicit `false` disables;
-  a missing block or flag means enabled (for OpenRouter, a missing block with no key is a
+  call, so editing the config applies without a restart. Claude requires explicit
+  `providers.claude.enabled: true`. For other providers, a missing block or flag means enabled (for OpenRouter, a missing block with no key is a
   missing credential, not `disabled`). `providers.openrouter` also carries the OpenRouter-specific
   connection keys (`apiBase`, `allowRawModel`, `defaultModel`, per-call `defaults`).
 - **`models`** - named model records, keyed by id. Each record names its `provider` and
@@ -1812,7 +1853,7 @@ It is empty by default: Deliberation ships no prices and looks none up.
   than these three) is dropped whole with a config warning and never rejects the config.
 - **Use.** Only `estimate` and `spent` of a `consensus-step` loop read it. A price is
   never sent to a provider and changes no routing.
-- **What gets a price.** A call that reports input and output tokens: Grok, OpenRouter,
+- **What gets a price.** A call that reports input and output tokens: Claude, Grok, OpenRouter,
   Bedrock, the local providers, and Gemini on an API key. Output is every token that is
   not input (`max(completionTokens, totalTokens - promptTokens)`), so thinking tokens a
   provider leaves out of `completionTokens` are still billed as output. A count that is
@@ -1836,7 +1877,8 @@ It is empty by default: Deliberation ships no prices and looks none up.
     such a call. Each of an entry's token
     counts (`input`, `cachedInput`, `output`, `total`) is `null` unless every call that
     answered reported it, `tokens` itself is `null` when that leaves no count, and its
-    `costUsd` is `null` unless input and output are both there and its model has a price. Cached input that only some calls reported is still priced at
+    `costUsd` sums Claude Code's reported costs when every answer in that entry has one.
+    Otherwise it requires both input and output and a configured price. Cached input that only some calls reported is still priced at
     the cached rate. The run's `costUsd` sums the entries that have one.
 - **Limits.** An errored call reports no tokens, so a provider that bills a failed call
   is undercounted. Costs are computed in exact decimal arithmetic from each price as the
@@ -2118,12 +2160,14 @@ unchanged plan would only send the same plan to every peer and buy the same diss
 
 ### Timeouts
 
-Every provider call is bounded. The ceiling resolves highest-first:
+Every provider call is bounded. Claude uses `providers.claude.timeoutMs` (default
+900000) unless the request sets its own timeout. For other providers the ceiling
+resolves highest-first.
 
 1. the request's own `timeoutMs`
 2. `models.<id>.timeout` for a pinned OpenRouter alias (merged into the request by `core/registry.js`)
 3. `providers.<name>.timeout` - for OpenRouter this is `providers.openrouter.defaults.timeout`
-4. `providers.defaults.timeout` - one knob for every provider
+4. `providers.defaults.timeout`
 5. the adapter's built-in default: codex 600000, gemini 300000, grok 180000, openrouter 180000
 
 **The host has its own cap, and it wins.** Some MCP hosts kill any tool call from the
@@ -2345,8 +2389,8 @@ standalone `grok` tool and the unified server share them:
 ## Orientation auto-attach
 
 A mechanism, on by default, that automatically attaches a small repo orientation bundle to
-advisory calls targeting **file-blind providers** (Grok and OpenRouter), so they
-reach context parity with Codex and Gemini, which already walk `cwd` under their
+advisory calls targeting **file-blind providers** (including Claude, Grok and OpenRouter), so they
+receive context like Codex and Gemini on agy, which already walk `cwd` under their
 read-only sandboxes. Default ON - set `orientation.enabled` to `false` when the repo
 root holds files you do not want sent to those providers.
 
@@ -2406,10 +2450,8 @@ skips missing or empty files.
 array when `orientation.enabled` is `true`, else `undefined`.
 
 **Provider capability: `walksFilesystem`** - declared in `core/types.js`
-`ProviderCapabilities`. `true` for codex and gemini (they walk the cwd under their
-sandbox); `false` for grok and every OpenRouter per-alias wrapper (set via
-`registry.js` `pinAlias`). This flag, not `fileUpload`, is the file-blind
-discriminator.
+`ProviderCapabilities`. Codex and Gemini on agy can walk the workspace.
+Claude, Gemini on the API and the other HTTP providers set this flag to `false`.
 
 **`core/orchestrate.js` `withOrientation` gate** - shared helper called in
 `callProvider` BEFORE the dedup cache key is computed. It attaches the bundle when
@@ -2474,7 +2516,7 @@ full input. They cannot establish whether a reviewer read it.
 
 
 `consensus-step` `init` takes `files: [{ path }]`: the artifact under review and its
-sources. Without it, a file-blind voice (Grok, OpenRouter, Bedrock, Ollama, LM Studio,
+sources. Without it, a file-blind voice (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio,
 Gemini on the API key) sees only the plan text and the orientation bundle, and can approve a
 document it never saw.
 

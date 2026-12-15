@@ -81,6 +81,7 @@ function reviewResponseFormat(req) {
 const optIn = (opts) => opts.configured === true;
 /** @type {Map<string, (opts:ReviewOptions) => boolean>} */
 const capabilities = new Map([
+  ["claude", () => true],
   ["codex", (opts) => opts.outputSchema === true],
   ["gemini", (opts) => opts.transport === "api"],
   ["grok", optIn],

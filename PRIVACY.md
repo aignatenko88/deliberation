@@ -12,6 +12,9 @@ When you ask for a review, Deliberation sends your prompt, any files you attach,
 repo files added by the orientation bundle only to the providers you have enabled in your
 config:
 
+- **Anthropic**, through the optional Claude Code reviewer. It runs in an empty temporary
+  directory with tools, MCP servers and session persistence disabled. The executable
+  inherits your environment except for variables starting with `DELIBERATION_`.
 - **OpenAI**, through the `codex` CLI on your machine. Codex runs in the current working
   directory and can read files there.
 - **Google**, through the Antigravity CLI (`agy`) or the Gemini API, depending on how
@@ -37,7 +40,7 @@ In sign-off mode, every reviewer receives the user’s original request in each 
 The final report includes it and the reviewers’ last challenge answers.
 
 Orientation bundle: by default, Deliberation adds repo files from the current directory to
-requests for Grok, OpenRouter and Bedrock: one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
+requests for file-blind providers including Claude, Grok, OpenRouter and Bedrock: one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
 `pyproject.toml`, `Cargo.toml`, `go.mod`, `tsconfig.json` and `main.tf`, and `README.md`.
 The default limits are 6 files and 16000 bytes. Set `orientation.enabled` to `false` to
 stop this.
@@ -50,7 +53,7 @@ Each vendor's own terms and privacy policy apply to what it receives:
 - xAI: <https://x.ai/legal/privacy-policy>
 - OpenRouter: <https://openrouter.ai/privacy>, plus the policy of the vendor it routes to
 
-The `codex` and `agy` CLIs are separate programs. Deliberation does not control what
+The `codex`, `claude` and `agy` CLIs are separate programs. Deliberation does not control what
 they store on your machine; see their own documentation.
 
 ## No telemetry

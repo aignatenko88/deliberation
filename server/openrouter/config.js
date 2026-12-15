@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const { CODEX_EFFORTS, codexModel, codexEffort } = require("../../core/codex-shape.js");
+const { claudeConfig } = require("../../core/providers/claude.js");
 const { STREAM_DEFAULTS } = require("../../core/providers/openai-compatible.js");
 const { isSurface } = require("../../core/surface.js");
 const { PRICE_MAX } = require("../../core/run-cost.js");
@@ -474,7 +475,7 @@ function resolveDefaults(raw, shared) {
 // apiModel / transport: providers.gemini only; auth / region / profile: providers.bedrock only
 // (the schema keeps them off the other blocks).
 const PINNABLE_KEYS = ["model", "reasoningEffort", "consensusReasoningEffort", "apiBase", "apiKeyEnv", "apiModel", "transport", "auth", "region", "profile"];
-const KNOWN_PROVIDERS = ["codex", "gemini", "grok", "openrouter", "ollama", "lmstudio", "bedrock"];
+const KNOWN_PROVIDERS = ["claude", "codex", "gemini", "grok", "openrouter", "ollama", "lmstudio", "bedrock"];
 const positiveInt = (/** @type {any} */ v) => (Number.isInteger(v) && v > 0 ? v : undefined);
 function resolveProviders(providersRaw, warnings) {
   const out = {};
@@ -492,6 +493,10 @@ function resolveProviders(providersRaw, warnings) {
   for (const name of names) {
     if (name === "defaults") continue;
     const block = providersRaw[name];
+    if (name === "claude") {
+      out[name] = claudeConfig(isObject(block) ? block : undefined);
+      continue;
+    }
     /** @type {{enabled:boolean, stream?:boolean, structuredReplies?:boolean, model?:string, reasoningEffort?:string, consensusReasoningEffort?:string, timeout?:number, preset?:string}} */
     const resolved = { enabled: !(isObject(block) && block.enabled === false) };
     if (isObject(block)) {

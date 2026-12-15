@@ -87,7 +87,7 @@ advises and shows the dissent; the final call stays with a human.
 
 ## Capabilities and Constraints
 
-- Providers: GPT through the Codex CLI, Gemini, Grok, local Ollama and LM Studio models,
+- Providers: GPT through the Codex CLI, the optional Claude Code reviewer, Gemini, Grok, local Ollama and LM Studio models,
   OpenRouter models, and Amazon Bedrock models. Any subset works. Every provider advises; only Gemini can also implement.
 - Hosts: an agent plugin for Claude Code, Codex CLI, Cursor, Kiro, Gemini CLI, Antigravity
   and OpenCode; a standalone stdio MCP server for any other host. No host is the primary

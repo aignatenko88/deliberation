@@ -20,6 +20,7 @@
  * runner.
  */
 
+const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -219,4 +220,19 @@ function shimMessage(name, shimPath, envVar) {
   );
 }
 
-module.exports = { resolveCommand, commandOnPath, shimMessage, DIRECT_EXTS, SHIM_EXTS, DEFAULT_PATHEXT };
+/**
+ * Kill a spawned CLI and everything it started. POSIX: the child leads its own process group.
+ * Windows: taskkill /T walks the tree.
+ * @param {import("node:child_process").ChildProcess} child
+ */
+function killTree(child) {
+  if (!child.pid) return;
+  try {
+    if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => {});
+    else process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try { child.kill("SIGKILL"); } catch { /* already gone */ }
+  }
+}
+
+module.exports = { killTree, resolveCommand, commandOnPath, shimMessage, DIRECT_EXTS, SHIM_EXTS, DEFAULT_PATHEXT };

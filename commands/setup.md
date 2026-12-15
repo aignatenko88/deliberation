@@ -67,6 +67,9 @@ removed, moved to a backup folder or left in place: pass them on as printed.
 
 ### Optional provider tuning (no extra setup calls needed)
 
+- **Claude reviewer** is off by default. Set `providers.claude.enabled` to `true` in
+  `config.json` to add a file-blind reviewer using your Claude Code login and usage.
+  See [Claude reviewer](../SETUP.md#claude-reviewer) for model and effort settings.
 - **Codex model and effort:** set `providers.codex.model` and `providers.codex.reasoningEffort`
   (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`), as well as `providers.codex.consensusReasoningEffort` (for consensus rounds),
   in `~/.config/deliberation/config.json`. They

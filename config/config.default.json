@@ -5,6 +5,13 @@
     "defaults": {
       "timeout": 600000
     },
+    "claude": {
+      "enabled": false,
+      "model": "claude-fable-5-2",
+      "effort": "high",
+      "timeoutMs": 900000,
+      "bin": "claude"
+    },
     "codex": {
       "enabled": true,
       "model": "gpt-6.3-astra",

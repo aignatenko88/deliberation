@@ -18,7 +18,7 @@ are generated from this file by `scripts/sync-hosts.js`.
 
 A single MCP server that exposes GPT (via the Codex CLI), Gemini (via a Google
 AI Studio API key, `GEMINI_API_KEY`; the Antigravity CLI `agy` is an opt-in
-fallback), Grok (via the xAI API), local models (Ollama, LM Studio), and
+fallback), Claude (via Claude Code), Grok (via the xAI API), local models (Ollama, LM Studio), and
 OpenRouter models (400+, advisory) as expert subagents. You stay the primary
 agent. When a task benefits from a second opinion or cross-model review, call
 one of the tools below, read the result, and apply your own judgment. Every tool
@@ -29,6 +29,14 @@ bridge, which this server does not expose.)
 If no provider answers yet, ask the user to run `npx -y @antonbabenko/deliberation-mcp init`
 in a terminal: it finds their keys and CLI logins, writes the config, pings each provider and
 runs one short demo consensus. It never prints key values.
+
+### Claude reviewer
+
+Claude is off by default. Set `providers.claude.enabled` to `true` in `config.json`
+to use your Claude Code login and usage. The file-blind `claude` voice returns
+structured reviews and cannot arbitrate. It runs without tools, MCP servers or
+session persistence in an empty temporary directory. Check `panel` for the model
+and pass the material inline with `files` on `consensus-step` at `init`.
 
 ### Gemini credentials
 
@@ -46,7 +54,7 @@ accounts". This server drives `agy` as third-party software.
 
 Fan-out and single-provider:
 
-- `ask-all` - send one question to GPT, Gemini, Grok, local models, and
+- `ask-all` - send one question to enabled GPT, Claude, Gemini, Grok, local models, and
   configured OpenRouter models in parallel, get every answer back independently
   (no cross-talk).
 - `consensus` - run the FULL multi-round convergence loop server-side with a provider
@@ -110,7 +118,8 @@ Fan-out and single-provider:
   same voices; the time figures are `null` until every voice has a matching earlier call, the cost
   until a voice with a price has answered with input and output tokens. `dispatch_peers`
   and the reply that ends the run return `spent`: wall time split into reviewer and host
-  time, and per voice and model its calls, tokens and price. A price needs the model under
+  time, and per voice and model its calls, tokens and price. Claude Code supplies
+  the cost in `spent` when it reports a total for every answer. Other prices need the model under
   `pricing` in the config (USD per million tokens) and calls that report input and output
   tokens. Otherwise the entry has no price, and `unpriced` gives the reason.
   Pass your model name as `host` on `init` (up to 40 characters, no control characters,
@@ -180,7 +189,7 @@ Fan-out and single-provider:
   `files: [{ path }]` (up to 20, relative to `cwd`, which is then required; duplicates are
   kept once). Every
   `dispatch_peers` reads them fresh (256 KiB per file, 1 MiB in total, UTF-8 text only) and
-  attaches the same text to every file-blind voice (Grok, OpenRouter, Bedrock, Ollama,
+  attaches the same text to every file-blind voice (Claude, Grok, OpenRouter, Bedrock, Ollama,
   LM Studio, Gemini on the API key, and any provider that does not declare it reads the
   repo); voices that read the repo get the path list. An
   unreadable file returns `review-file-invalid` and nothing is sent. Each opinion carries
@@ -257,7 +266,7 @@ Fan-out and single-provider:
 
 Every result carries `provider`, `model`, `text`, `ms` (wall time), and the effective
 `reasoningEffort` (real value for HTTP providers; `null` for the Codex CLI and Gemini on
-`agy`). HTTP providers (Gemini on the API key, Grok, OpenRouter) also include token `usage`;
+`agy`). Claude and HTTP providers also include token `usage`;
 the Codex CLI reports a total only.
 
 Expert personas (pass as the tool, or via the `expert` argument on the fan-out
@@ -313,7 +322,7 @@ These apply to every MCP host, not just Claude Code:
   manifests, and README.md, up to `maxFiles` files, default 6, within a `maxBytes`
   content budget, default 16000 bytes, about 4K tokens; a file that does not fit is
   cut and marked as truncated) to file-blind
-  providers (Gemini on the API key, Grok, OpenRouter) when they carry no files of their own.
+  providers (including Claude, Gemini on the API key, Grok and OpenRouter) when they carry no files of their own.
   This gives them the same repo grounding that Codex and Gemini on `agy` get by walking the
   filesystem. Set `enabled` to
   `false` to opt out when the repo root holds files you do not want sent to those providers.

@@ -89,7 +89,7 @@ function consensusDelegates(or, expert) {
   return (or.models || []).filter((/** @type {OrModel} */ m) => m.consensus === true && eligibleForExpert(m, expert));
 }
 
-const BUILTINS = ["codex", "gemini", "grok"];
+const BUILTINS = ["codex", "gemini", "grok", "claude"];
 
 // Wrap the single openrouter/local Provider as a per-alias Provider that pins the
 // alias model and re-labels the result. This is the issue-001 fix: selection

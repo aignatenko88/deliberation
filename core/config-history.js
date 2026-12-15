@@ -18,8 +18,10 @@ function pick(obj, keys) {
 function canonical(v) { if(Array.isArray(v)) return v.map(canonical); if(v && typeof v==='object') return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])); return v; }
 /** @param {any} cfg @param {any} [active] */
 function snapshot(cfg, active) {
-  return canonical({version:1, providers:Object.fromEntries(['codex','gemini','grok','openrouter'].map(k=>[k,{enabled:cfg.providers?.[k]?.enabled!==false}])),
-    activeProviders:Object.fromEntries(Object.entries(active||{}).filter(([k])=>['codex','gemini','grok','openrouter'].includes(k)).map(([k,v])=>[k,pick(v,KEYS)])), openrouter:pick(cfg.openrouter,['enabled','maxFanout','defaultModel','allowRawModel']),
+  const names = ['codex','gemini','grok','openrouter'];
+  if (cfg.providers?.claude?.enabled === true) names.push('claude');
+  return canonical({version:1, providers:Object.fromEntries(names.map(k=>[k,{enabled:cfg.providers?.[k]?.enabled!==false}])),
+    activeProviders:Object.fromEntries(Object.entries(active||{}).filter(([k])=>names.includes(k)).map(([k,v])=>[k,pick(v,KEYS)])), openrouter:pick(cfg.openrouter,['enabled','maxFanout','defaultModel','allowRawModel']),
     defaults:pick(cfg.openrouter?.defaults,KEYS), models:(cfg.openrouter?.models||[]).map((/** @type {any} */ m)=>pick(m,KEYS)),
     consensus:pick(cfg.consensus,['arbiter','blindVote','maxRounds','maxWallMs','quorumFloor','reasoningEffort','strictFromRound']),
     timeoutPolicy:cfg.timeoutPolicy||'longest-peer',orientation:pick(cfg.orientation,['enabled','maxFiles','maxBytes'])});

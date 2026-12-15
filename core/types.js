@@ -88,6 +88,8 @@
  * @property {false}    isError
  * @property {string}   provider
  * @property {string}   model
+ * @property {(string|null)} [servedModel]
+ * @property {number}   [costUsd]
  * @property {string}   text
  * @property {string}   [threadId]
  * @property {number}   ms

@@ -44,6 +44,7 @@ const SAMPLE_CAP = 20;
  * @property {number} cachedInput
  * @property {number} output
  * @property {number} total
+ * @property {number[]} [reportedCosts]
  */
 /**
  * `voices` is keyed by voice and model; `last` names, per voice, the entry of its last answer.
@@ -278,6 +279,7 @@ function hostLabel(value) {
 /** @param {string} source */
 function voiceLabel(source) {
   if (source === "codex" || source.startsWith("codex:")) return "GPT";
+  if (source === "claude") return "Claude reviewer";
   if (source === "gemini") return "Gemini";
   if (source === "grok") return "Grok";
   return source.replace(/^openrouter:/, "");
@@ -526,7 +528,7 @@ function newSpent() {
  * A reply served from the result cache cost nothing and adds no time or tokens.
  * @param {(Spent|null|undefined)} spent
  * @param {number} wallMs  how long the whole fan-out took
- * @param {{source:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, usage?:(import("./types.js").Usage|undefined), retried?:({ms?:number, model?:(string|null)}|undefined)}[]} results
+ * @param {{source:string, model?:(string|null), ms?:number, isError?:boolean, cached?:boolean, costUsd?:number, usage?:(import("./types.js").Usage|undefined), retried?:({ms?:number, model?:(string|null)}|undefined)}[]} results
  * @returns {Spent}
  */
 function addRound(spent, wallMs, results) {
@@ -563,6 +565,8 @@ function addRound(spent, wallMs, results) {
     const v = voices[k];
     v.calls += 1;
     v.ms += count(r.ms) ?? 0;
+    const cost = count(r.costUsd);
+    if (cost !== null) v.reportedCosts = [...(v.reportedCosts || []), cost];
     const t = tokensOf(r.usage);
     for (const f of /** @type {("input"|"cachedInput"|"output"|"total")[]} */ (["input", "cachedInput", "output", "total"])) {
       if (t[f] !== null) { v.seen[f] += 1; v[f] += /** @type {number} */ (t[f]); }
@@ -592,7 +596,9 @@ function summarizeSpent(spent, o) {
     const tokens = Object.values(sums).some((n) => n !== null) ? sums : null;
     const price = priceOf(o.pricing, v.model);
     // Cached input that only some calls reported still gets the cached rate; the rest is billed as input.
-    const exact = exactCost({ ...sums, cachedInput: v.seen.cachedInput ? v.cachedInput : null }, price);
+    const exact = v.reportedCosts?.length === ok
+      ? v.reportedCosts.reduce((sum, cost) => add(sum, dec(cost)), NOTHING)
+      : exactCost({ ...sums, cachedInput: v.seen.cachedInput ? v.cachedInput : null }, price);
     /** @type {(Unpriced|undefined)} */
     const unpriced = exact !== null ? undefined : ok === 0 ? "no-calls" : !price ? "no-price" : "no-split";
     return { source: v.source, model: v.model || null, calls: v.calls, errors: v.errors, ms: v.ms, tokens, exact, ...(unpriced ? { unpriced } : {}) };

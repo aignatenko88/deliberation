@@ -33,7 +33,7 @@
               "examples": [
                 600000
               ],
-              "description": "Per-call wall-time ceiling in ms for EVERY provider. Overridden by providers.<name>.timeout (providers.openrouter.defaults.timeout for OpenRouter), and by a pinned alias's models.<id>.timeout. Read once at MCP startup, so a change needs a restart."
+              "description": "Per-call wall-time ceiling in ms except for Claude, which uses providers.claude.timeoutMs. Overridden by providers.<name>.timeout (providers.openrouter.defaults.timeout for OpenRouter), and by a pinned alias's models.<id>.timeout. Read once at MCP startup, so a change needs a restart."
             },
             "reasoningEffort": {
               "type": "string",
@@ -50,6 +50,9 @@
               "description": "Default reasoning effort for consensus across providers that support it."
             }
           }
+        },
+        "claude": {
+          "$ref": "#/$defs/claudeProvider"
         },
         "codex": {
           "$ref": "#/$defs/codexProvider"
@@ -267,7 +270,7 @@
     },
     "orientation": {
       "type": "object",
-      "description": "Auto-attach of a small repo orientation bundle (CLAUDE.md/AGENTS.md/README/manifest) to file-blind advisory providers (Grok/OpenRouter) so they reach context parity with Codex/Gemini. Default ON; the bundle is read from cwd and sent to those providers, so turn it off when the repo root holds files you do not want sent to Grok or OpenRouter.",
+      "description": "Automatically attach a small repo orientation bundle (CLAUDE.md/AGENTS.md/README/manifest) to file-blind providers including Claude, Grok and OpenRouter. Enabled by default. Turn it off if the repo contains files you do not want sent to those providers.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
@@ -370,6 +373,18 @@
     }
   },
   "$defs": {
+    "claudeProvider": {
+      "type": "object",
+      "description": "Opt-in, file-blind Claude Code reviewer. Sends the prompt and inline attachments using your Claude login and usage. Runs a trusted local executable in an empty temporary directory without tools, MCP servers or session persistence. The executable inherits your environment except DELIBERATION_*.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$", "default": "claude-fable-5-2" },
+        "effort": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$", "default": "high" },
+        "timeoutMs": { "type": "integer", "minimum": 1, "default": 900000 },
+        "bin": { "type": "string", "minLength": 1, "default": "claude", "description": "Trusted Claude Code executable name or path. Read when the server starts." }
+      }
+    },
     "codexProvider": {
       "type": "object",
       "description": "GPT via the Codex CLI. Connection is handled by codex (codex login / CODEX_API_KEY); the model and reasoning effort can be pinned here, otherwise codex uses ~/.codex/config.toml. This block is the built-in `codex` voice; each `models` record with provider \"codex\" adds one more GPT voice (`codex:<id>`) through the same login.",

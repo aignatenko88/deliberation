@@ -1,5 +1,6 @@
 "use strict";
 const { callUsesGeminiApi, DEFAULT_GEMINI_API_MODEL } = require("./providers/gemini.js");
+const { claudeConfig, claudeSettings } = require("./providers/claude.js");
 const { STREAM_DEFAULTS } = require("./providers/openai-compatible.js");
 const { codexEffort } = require("./codex-shape.js");
 /** The model of a Codex voice whose config names none: the CLI picks it. No model id has this form. */
@@ -8,6 +9,7 @@ const CLI_MODEL = "CLI inherited / unknown";
  * @param {string} name @param {any} cfg @param {any} [req] @param {any} [env] */
 function resolveSettings(name,cfg={},req={},env=process.env) {
   const c=cfg.providers?.[name]||{},d=cfg.openrouter?.defaults||{};
+  if (name === "claude") return claudeSettings(claudeConfig(c), req);
   // Pinned delegates are named `<provider>:<alias>` (openrouter, ollama, lmstudio, bedrock, codex).
   const sep=name.indexOf(':');
   const base=sep>0?name.slice(0,sep):name;
