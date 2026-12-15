@@ -4,6 +4,7 @@
 /** @typedef {import("../../core/types.js").Provider} Provider */
 /** @typedef {import("../../core/types.js").DelegationRequest} DelegationRequest */
 
+const { StringDecoder } = require("node:string_decoder");
 const { makeRegistry, pinAlias } = require("../../core/registry.js");
 const { bedrockGptRecord } = require("../../core/bedrock-panel.js");
 const { providerEnabled, disabledMessage } = require("../../core/provider.js");
@@ -2556,9 +2557,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
  * @returns {(chunk: string|Buffer) => Promise<void>}
  */
 function makeLineReader(srv, out) {
+  const decoder = new StringDecoder("utf8");
   let buffer = "";
   return async (chunk) => {
-    buffer += chunk.toString();
+    buffer += typeof chunk === "string" ? chunk : decoder.write(chunk);
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
     /** @type {any[]} */ const msgs = [];

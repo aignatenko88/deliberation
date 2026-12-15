@@ -248,8 +248,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 - Every selected voice must give a valid answer in the deciding round. Errors and
   invalid replies at closing end with `voice-failed`. A circuit breaker drop ends
   with `voice-dropped`. The report lists failures and exclusions even after recovery.
-  In both modes the OpenAI-compatible bridge treats streamed and ordinary completions
-  with `finish_reason: "length"` as `truncated` errors.
+  In sign-off, refusals and cutoffs invalidate both deciding and fresh reviews,
+  even when the reply contains a complete approval. OpenAI-compatible providers
+  (including the Gemini API) must return `finish_reason: "stop"` in JSON and streams.
+  Advisory calls still report `finish_reason: "length"` as a `truncated` error.
 - The [material snapshots](#files-under-review-consensus-step) bind the review to file
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
