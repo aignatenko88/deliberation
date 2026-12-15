@@ -11,7 +11,7 @@ set -u
 . "$(dirname "$0")/lib.sh"
 
 # --- resolve plugin root (non-fatal): env var -> cache (highest semver) -> current checkout ---
-# Only the byte-identical alias check below needs it; empty is fine - MCP/rules/cache still purge.
+# Only the checks against the bundled files need it. Empty is fine: every file then counts as edited.
 PLUGIN_ROOT="$(resolve_plugin_root || true)"
 
 # --- MCP registrations (namespaced + unified) ---
@@ -22,20 +22,37 @@ for s in deliberation deliberation-codex deliberation-gemini deliberation-grok d
 done
 echo "Removed MCP registrations (user scope)."
 
-# --- rules dir ---
-rm -rf "$HOME/.claude/rules/deliberation/" 2>/dev/null || true
-echo "Removed rules dir."
+# --- rules: the files setup installs, for either surface; any other file stays ---
+RULES_DIR="$HOME/.claude/rules/deliberation"
+OFF="$HOME/.claude/deliberation-off"
+FAILED=""; saved=""
+for r in consensus delegation-format model-selection orchestration triggers; do
+  dest="$RULES_DIR/$r.md"
+  [ -e "$dest" ] || [ -L "$dest" ] || continue
+  if [ -f "$dest" ] && ! cmp -s "$PLUGIN_ROOT/rules/$r.md" "$dest" && ! cmp -s "$PLUGIN_ROOT/extras/rules/$r.md" "$dest"; then
+    keep_copy "$dest" "$OFF/rules" || { FAILED="$FAILED $dest"; continue; }
+    saved="$saved $r.md"
+  fi
+  rm -f "$dest" || FAILED="$FAILED $dest"
+done
+rmdir "$RULES_DIR" 2>/dev/null
+if [ -d "$RULES_DIR" ]; then echo "Rules: some files are still in $RULES_DIR, and Claude Code still loads them."
+else echo "Removed rules dir."; fi
+[ -n "$saved" ] && echo "Rules that differ from the bundled ones are kept in $OFF/rules:$saved"
 
 # --- Grok dedup cache; metadata only, safe to drop. Canonical XDG. ---
-# Mirror core/paths.js: a RELATIVE XDG_CACHE_HOME is ignored (else rm -rf would
-# target a path relative to $PWD) and the default ~/.cache used.
+# The same folder holds sign-off records, sessions and run history, so only this file goes.
+# Mirror core/paths.js: a RELATIVE XDG_CACHE_HOME is ignored and the default ~/.cache used.
 if [ -n "${XDG_CACHE_HOME:-}" ] && [ "${XDG_CACHE_HOME#/}" != "${XDG_CACHE_HOME}" ]; then
   CACHE_BASE="$XDG_CACHE_HOME"
 else
   CACHE_BASE="$HOME/.cache"
 fi
-rm -rf "$CACHE_BASE/deliberation/" 2>/dev/null || true
-echo "Removed Grok file cache."
+CACHE_DIR="$CACHE_BASE/deliberation"
+GROK_CACHE="$CACHE_DIR/grok-files.json"
+if rm -f "$GROK_CACHE"; then echo "Removed Grok file cache."; else FAILED="$FAILED $GROK_CACHE"; fi
+rmdir "$CACHE_DIR" 2>/dev/null
+[ -d "$CACHE_DIR" ] && echo "Kept sign-off records, sessions and run history in $CACHE_DIR. Delete that folder for a full wipe."
 
 # --- short command aliases: remove ONLY if byte-identical to the bundled command ---
 removed=""; kept=""
@@ -46,7 +63,7 @@ for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files
   src="$(bundled_command "$PLUGIN_ROOT" "$c")"
   [ ! -e "$dest" ] && continue
   if [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest"; then
-    rm -f "$dest" && removed="$removed /$c"
+    if rm -f "$dest"; then removed="$removed /$c"; else FAILED="$FAILED $dest"; fi
   else
     kept="$kept /$c"
   fi
@@ -55,7 +72,8 @@ done
 # fingerprint, so a user-authored ask-both.md is left untouched.
 ob="$HOME/.claude/commands/ask-both.md"
 if [ -e "$ob" ] && grep -q "name: ask-both" "$ob" 2>/dev/null && grep -q "deliberation" "$ob" 2>/dev/null; then
-  rm -f "$ob" && removed="$removed /ask-both"
+  if keep_copy "$ob" "$OFF/commands" && rm -f "$ob"; then removed="$removed /ask-both (copy in $OFF/commands)"
+  else FAILED="$FAILED $ob"; fi
 elif [ -e "$ob" ]; then
   kept="$kept /ask-both"
 fi
@@ -71,5 +89,10 @@ if [ -n "$LEFT" ]; then
   echo "with the sandbox DISABLED (see /sandbox)."
   echo
 fi
+if [ -n "$FAILED" ]; then
+  echo "CRITICAL: could not remove:$FAILED"
+  echo
+fi
+[ -z "$LEFT$FAILED" ] || exit 1
 echo "Uninstall complete. Restart Claude Code so the removed MCP servers drop from the session."
 echo "To reinstall: /deliberation:setup"

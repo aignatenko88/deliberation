@@ -1,0 +1,119 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const root = path.join(__dirname, "..");
+const read = (/** @type {string} */ file) => fs.readFileSync(file, "utf8");
+const posix = { skip: process.platform === "win32" && "POSIX shell scripts" };
+const locked = { skip: posix.skip || (process.getuid?.() === 0 && "root ignores file modes") };
+
+/** @param {import("node:test").TestContext} t @param {NodeJS.ProcessEnv} [extra] */
+function home(t, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-uninstall-"));
+  const at = (/** @type {string[]} */ ...parts) => path.join(dir, ...parts);
+  const rules = at(".claude/rules/deliberation"), cache = at(".cache/deliberation"), off = at(".claude/deliberation-off");
+  t.after(() => {
+    if (fs.existsSync(rules)) fs.chmodSync(rules, 0o700);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(at("bin"));
+  fs.writeFileSync(at("bin/claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const folder of [rules, cache, at(".claude/commands")]) fs.mkdirSync(folder, { recursive: true });
+  const env = { HOME: dir, PATH: at("bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, ...extra };
+  const run = () => {
+    const r = spawnSync("bash", [path.join(root, "scripts/commands/uninstall.sh")], { env, cwd: dir, encoding: "utf8", timeout: 60000 });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  return { dir, at, rules, cache, off, run };
+}
+
+test("uninstall deletes only the Grok file cache and says where the records are", posix, (t) => {
+  const { cache, run } = home(t);
+  fs.mkdirSync(path.join(cache, "signoff/run"), { recursive: true });
+  fs.writeFileSync(path.join(cache, "signoff/run/record.json"), "record");
+  fs.writeFileSync(path.join(cache, "grok-files.json"), "{}");
+  const r = run();
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(fs.readdirSync(cache), ["signoff"]);
+  assert.equal(read(path.join(cache, "signoff/run/record.json")), "record");
+  assert.ok(r.out.includes(`Kept sign-off records, sessions and run history in ${cache}.`));
+  assert.match(r.out, /Uninstall complete/);
+});
+
+test("uninstall removes an empty cache folder and unedited rules, and works twice", posix, (t) => {
+  const { rules, cache, off, run } = home(t);
+  fs.writeFileSync(path.join(cache, "grok-files.json"), "{}");
+  fs.copyFileSync(path.join(root, "rules/consensus.md"), path.join(rules, "consensus.md"));
+  fs.copyFileSync(path.join(root, "extras/rules/triggers.md"), path.join(rules, "triggers.md"));
+  for (let i = 0; i < 2; i++) {
+    const r = run();
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /Removed rules dir/);
+    assert.doesNotMatch(r.out, /Kept sign-off/);
+    for (const gone of [rules, cache, off]) assert.equal(fs.existsSync(gone), false);
+  }
+});
+
+test("uninstall keeps a copy of edited rules and leaves other files", posix, (t) => {
+  const { rules, off, run } = home(t);
+  fs.writeFileSync(path.join(rules, "consensus.md"), "my rule");
+  fs.writeFileSync(path.join(rules, "own.md"), "own");
+  const r = run();
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(fs.readdirSync(rules), ["own.md"]);
+  assert.equal(read(path.join(off, "rules/consensus.md")), "my rule");
+  assert.match(r.out, /some files are still in .*still loads them/);
+  assert.match(r.out, /kept in .*: consensus\.md/);
+});
+
+test("uninstall covers every rule file that setup can install", () => {
+  const names = ["rules", "extras/rules"].flatMap((dir) => fs.readdirSync(path.join(root, dir))).map((name) => name.replace(/\.md$/, "")).sort();
+  const listed = /for r in ([a-z -]+); do/.exec(read(path.join(root, "scripts/commands/uninstall.sh")));
+  assert.deepEqual(listed?.[1].split(" ").sort(), names);
+});
+
+test("uninstall ignores a relative XDG_CACHE_HOME", posix, (t) => {
+  const { at, cache, run } = home(t, { XDG_CACHE_HOME: "rel" });
+  fs.mkdirSync(at("rel/deliberation"), { recursive: true });
+  fs.writeFileSync(at("rel/deliberation/grok-files.json"), "{}");
+  fs.writeFileSync(path.join(cache, "grok-files.json"), "{}");
+  assert.equal(run().status, 0);
+  assert.equal(fs.existsSync(at("rel/deliberation/grok-files.json")), true);
+  assert.equal(fs.existsSync(cache), false);
+});
+
+test("uninstall reports what it could not remove and exits 1", locked, (t) => {
+  const { rules, run } = home(t);
+  fs.writeFileSync(path.join(rules, "consensus.md"), "my rule");
+  fs.chmodSync(rules, 0o500);
+  const r = run();
+  assert.equal(r.status, 1);
+  assert.match(r.out, /CRITICAL: could not remove: .*consensus\.md/);
+  assert.doesNotMatch(r.out, /Uninstall complete/);
+  assert.equal(read(path.join(rules, "consensus.md")), "my rule");
+});
+
+test("uninstall exits 1 when an MCP registration stays", posix, (t) => {
+  const { at, run } = home(t);
+  fs.writeFileSync(at(".claude.json"), JSON.stringify({ mcpServers: { deliberation: {} } }));
+  const r = run();
+  assert.equal(r.status, 1);
+  assert.match(r.out, /CRITICAL: these MCP entries still remain: deliberation/);
+});
+
+test("uninstall removes bundled short names, copies an old /ask-both and leaves edited ones", posix, (t) => {
+  const { at, off, run } = home(t);
+  fs.copyFileSync(path.join(root, "extras/commands/ask-gpt.md"), at(".claude/commands/ask-gpt.md"));
+  fs.writeFileSync(at(".claude/commands/consensus.md"), "mine");
+  const both = "name: ask-both\ndeliberation, edited";
+  fs.writeFileSync(at(".claude/commands/ask-both.md"), both);
+  const r = run();
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(fs.readdirSync(at(".claude/commands")), ["consensus.md"]);
+  assert.equal(read(path.join(off, "commands/ask-both.md")), both);
+});
