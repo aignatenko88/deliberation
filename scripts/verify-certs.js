@@ -3,25 +3,30 @@
 
 const fs = require("node:fs");
 const { parseArgs } = require("node:util");
+const { currentReceipt } = require("../core/signing.js");
 const { gitDiff } = require("../core/review-material.js");
-const { check, InvalidCertification, ghApi, target, currentBase, verifySignature, registrations, chain } = require("./certification.js");
+const { check, InvalidCertification, ghApi, target, currentBase, verifySignature, registrations, chain, checkTarget } = require("./certification.js");
 
 function verifyCerts({ repo, pr, head, baseSha, baseRef, mergeBase, cwd = process.cwd() }, gh = ghApi) {
   try {
     const pull = target(repo, pr, head);
     const base = currentBase(gh, pull);
     check(baseRef && base.sha === baseSha && base.ref === baseRef, "Pull request base changed");
-    const before = registrations(gh, pull);
+    const { entries: before, indexed } = registrations(gh, pull);
     const { latest } = chain(gh, pull, before);
     check(latest, "No maintainer certification found");
     const { attestation, receipt, signature, hash } = latest;
     check(attestation.head === head, "Latest certification is for a different head");
-    check(before.some(s => s.description === hash), "Latest certification is not registered");
+    checkTarget(receipt, base);
+    check(indexed && before.some(s => s.head === head && s.description === hash), "Latest certification is not registered");
     verifySignature(gh, repo, baseSha, attestation, signature);
     const { refs } = gitDiff(cwd, { target: baseSha, head });
     check(receipt.base === refs.base && (mergeBase === undefined || refs.base === mergeBase), "Receipt merge base mismatch");
     check(receipt.diffHash === refs.sha256, "Receipt diffHash mismatch");
-    check(JSON.stringify(before) === JSON.stringify(registrations(gh, pull)), "Certification registrations changed during verification");
+    check(JSON.stringify(before) === JSON.stringify(registrations(gh, pull).entries), "Certification registrations changed during verification");
+    check(currentReceipt(receipt) !== false, "Local session qualification expired");
+    const current = currentBase(gh, pull);
+    check(current.sha === baseSha && current.ref === baseRef, "Pull request base changed");
     return { ok: true, state: "success", description: `Verified certification ${attestation.seq} for ${head.slice(0, 7)}` };
   } catch (error) {
     if (error instanceof InvalidCertification) return { ok: false, state: "failure", description: error.message };

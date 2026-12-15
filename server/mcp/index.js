@@ -1436,7 +1436,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     if (typeof check !== "string" || !state.frame.requiredChecks.includes(check)) return { error: "unknown-check", detail: "Use an exact requiredChecks entry" };
     if (check.startsWith("check:")) return { error: "engine-check", detail: "Use run_checks for " + check };
     const { materialHash } = signoff.binding(state);
-    if (checks.snapshotHash(state) !== materialHash) return { error: "material-changed", detail: "Review the changed material before signing" };
+    if (checks.snapshotHash(state) !== materialHash) {
+      if (state.terminalReply?.receipt) updateEvidence(sid, state);
+      return { error: "material-changed", detail: "Review the changed material before signing" };
+    }
     const pending = { ...state.pendingCheckEvidence };
     if (signaturePath === undefined) {
       if (typeof evidence !== "string" || !evidence.trim() || evidence.length > 16000 || [...evidence].length > 8000) {
@@ -1458,6 +1461,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
 
   /** @param {string} sid @param {any} state */
   async function runChecks(sid, state) {
+    if (state.terminalReply?.receipt) signing.invalidateReceipt(sid);
     const definitions = checks.resolveChecks(state.reviewRoot, state.frame.requiredChecks);
     const results = [];
     busyLoops.add(sid);

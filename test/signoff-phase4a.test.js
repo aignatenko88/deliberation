@@ -323,7 +323,8 @@ test("receipt binds the engine diff and canonical final record only for signed-o
   assert.equal(writeReceipt({ ...state, material: { files: [] } }, report), undefined);
   assert.ok(!fs.existsSync(path.join(path.dirname(s.initial.scope.payloadPath), "receipt.json")));
   const receipt = receiptPayload(state, report);
-  assert.deepEqual(receipt, { kind: "receipt", version: 1, repo: "owner/project", base, head, diffHash: hash(git("diff", base, head)),
+  assert.deepEqual(receipt, { kind: "receipt", version: 1, sessionId: end.loopSessionId, targetRef: "main", targetSha: base,
+    repo: "owner/project", base, head, diffHash: hash(git("diff", base, head)),
     frameHash: end.frameConfirmation.frameHash, outcome: "converged", signedOff: true, signerHardware: false, missing: [], conditions: ["R2-1"],
     recordDigest: digest(record), lineageId: end.lineageId });
   for (const scope of [false, true]) {

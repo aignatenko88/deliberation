@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parseArgs } = require("node:util");
 const attest = require("../core/attest.js");
-const { quote } = require("../core/signing.js");
-const { check, ghApi, target, currentBase, verifySignature, checkReceipt, sha256, commentBody, registrations, chain } = require("./certification.js");
+const { quote, currentReceipt } = require("../core/signing.js");
+const { check, ghApi, target, currentBase, verifySignature, checkReceipt, sha256, commentBody, registrations, chain, summary, checkTarget } = require("./certification.js");
 
 const help = `node scripts/certify.js prepare --receipt receipt.json --pr N [--repo owner/name]
 node scripts/certify.js publish --receipt receipt.json --attestation attestation.json --sig attestation.sig --pr N
@@ -14,13 +14,20 @@ node scripts/certify.js publish --receipt receipt.json --attestation attestation
 The host agent may prepare. Only the maintainer signs and runs publish in their own terminal.
 Prepare writes attestation.json beside the receipt and prints the signing command.`;
 
-function proposal({ receipt, pr, repo = receipt.repo }, gh) {
+function checkQualification(receipt) {
+  check(currentReceipt(receipt), "Receipt mismatched or session qualification expired");
+}
+
+function proposal({ receipt, pr, repo = receipt.repo }, gh, retry) {
   const pull = target(repo, pr, receipt.head);
   const receiptDigest = checkReceipt(receipt, pull);
+  checkQualification(receipt);
   const base = currentBase(gh, pull);
-  const { next, prev } = chain(gh, pull);
+  checkTarget(receipt, base);
+  const { entries, indexed } = registrations(gh, pull);
+  const { next, prev } = chain(gh, pull, entries, retry);
   const attestation = { kind: "attestation", version: 1, ...pull, receiptDigest, seq: next, prev };
-  return { attestation, base };
+  return { attestation, base, entries, indexed };
 }
 
 function prepare(options, gh = ghApi) {
@@ -28,21 +35,27 @@ function prepare(options, gh = ghApi) {
 }
 
 function publish({ receipt, attestation, signature, pr }, gh = ghApi) {
-  const { attestation: expected, base } = proposal({ receipt, pr }, gh);
-  check(attest.digest(attestation) === attest.digest(expected), "Stale or mismatched attestation");
-  const { seq, repo, head } = attestation;
-  const principal = verifySignature(gh, repo, base.sha, attestation, signature);
   const body = commentBody(receipt, attestation, signature);
   const description = sha256(body);
+  const { seq, repo, head } = attestation;
+  const { attestation: expected, base, entries, indexed } = proposal({ receipt, pr }, gh, { seq, head, description });
+  check(attest.digest(attestation) === attest.digest(expected), "Stale or mismatched attestation");
+  const principal = verifySignature(gh, repo, base.sha, attestation, signature);
   const status = `repos/${repo}/statuses/${head}`;
-  const existing = registrations(gh, attestation).filter(s => s.seq === String(seq));
-  check(existing.every(s => s.description === description), "Conflicting certification registration");
+  const existing = entries.filter(s => s.seq === String(seq));
+  check(existing.every(s => s.head === head && s.description === description), "Conflicting certification registration");
+  check(JSON.stringify(entries) === JSON.stringify(registrations(gh, attestation).entries), "Certification registrations changed during publication");
   const current = currentBase(gh, attestation);
   check(current.sha === base.sha && current.ref === base.ref, "Pull request base changed");
-  if (!existing.length) gh(status, { context: "consensus-cert-" + seq, state: "success", description });
-  gh(status, { context: "consensus-cert", state: "pending", description: `certification ${seq} registered, verifying` });
+  checkQualification(receipt);
+  const context = summary(pr);
+  if (!indexed) gh(`repos/${repo}/pulls/${pr}/reviews`, { event: "COMMENT", commit_id: head, body: `Tracking certifications for ${head}` });
+  if (!existing.length) gh(status, { context: context + "-" + seq, state: "success", description });
+  gh(status, { context, state: "pending", description: `certification ${seq} registered, verifying` });
+  checkTarget(receipt, currentBase(gh, attestation));
+  checkQualification(receipt);
   gh(`repos/${repo}/issues/${pr}/comments`, { body });
-  return `Verified ${principal}, registered consensus-cert-${seq}, set consensus-cert pending and posted to ${repo}#${pr} for ${head}`;
+  return `Verified ${principal}, registered ${context}-${seq}, set ${context} pending and posted to ${repo}#${pr} for ${head}`;
 }
 
 function main([command, ...args], gh = ghApi) {
