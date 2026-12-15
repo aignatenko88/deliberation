@@ -12,6 +12,8 @@ const { orientationFilesFor } = require("../../core/orientation.js");
 const reviewMaterial = require("../../core/review-material.js");
 const signoff = require("../../core/signoff.js");
 const lineage = require("../../core/lineage.js");
+const signing = require("../../core/signing.js");
+const { qualify } = require("../../core/qualify.js");
 const { readCarry, writeCarry } = require("../../core/carry.js");
 const { SignoffError, ADVISORY_NOTICE } = signoff;
 const reviewFiles = require("../../core/review-files.js");
@@ -216,7 +218,9 @@ function consensusStepInputSchema() {
     type: "object",
     required: ["action"],
     properties: {
-      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review." },
+      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After the user signs, call confirm_scope or accept_unverified with the original loop id." },
+      signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope or accept_unverified." },
+      principal: { type: "string", description: "Signoff only. The user's enrolled SSH principal." },
       sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
       mode: { type: "string", enum: ["advisory", "signoff"], default: "advisory", description: "init only. Signoff requires structured approvals, complete rulings and stable snapshots." },
       diff: { type: "object", additionalProperties: false, required: ["target", "head"], properties: { target: { type: "string" }, head: { type: "string" } }, description: "Signoff init only. Generate review.diff from the merge base to head in cwd." },
@@ -1380,7 +1384,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   /** @param {string} sid @param {any} state */
   function finalizeStep(sid, state) {
     const report = loop.finalize(state);
-    return state.mode === "signoff" ? { ...report, carry: writeCarry(sid, state) } : report;
+    if (state.mode !== "signoff") return report;
+    const receipt = signing.writeReceipt(state, report);
+    return { ...report, carry: state.terminalReply?.carry ?? writeCarry(sid, state), receipt };
   }
 
   /** @param {any} state @param {any} report */
@@ -1391,6 +1397,39 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       ...details, material: state.material, snapshots: state.snapshots, ledger: state.ledger,
       risks: state.risks || [], needs: state.needs, failures: state.failures || [], changedPaths: state.changedPaths,
     };
+  }
+
+  /** @param {string} sid @param {any} state @param {any} args */
+  function recordSignature(sid, state, args) {
+    if (state.dispatching) return { error: "dispatch-in-flight" };
+    const scope = args.action === "confirm_scope";
+    if (!scope && (state.status !== "converged" || !state.unverified?.length)) {
+      return { error: "unexpected-action-for-status", detail: "accept_unverified requires convergence with unverified claims" };
+    }
+    const payload = scope ? signing.scopePayload(state) : signing.acceptancePayload(state);
+    const result = signing.verify(state, payload, args);
+    if (result.error) return result;
+    const recorded = scope ? { scopeSignature: result.signature } : { unverifiedAccepted: result.signature };
+    const next = { ...state, ...recorded };
+    if (!state.terminalReply) {
+      loopStore.put(sid, next);
+      return { sessionId: sid, status: next.status, round: next.round, ...recorded, ...qualify(next) };
+    }
+    const report = finalizeStep(sid, next);
+    const reply = { ...state.terminalReply, ...terminalFields(next, report), finalReport: report.finalReport };
+    if (reply.persisted && persistEnabled()) {
+      try {
+        const saved = sessions.readSession(reply.sessionId, { dir: sessionsDir });
+        if (!saved || saved.id !== reply.sessionId) throw new Error("Missing session");
+        sessions.writeSession({ ...saved, signedOff: report.signedOff, missing: report.missing }, { dir: sessionsDir, ...sessionsCfg() });
+      } catch {
+        reply.persisted = false;
+        reply.persistError = "write_failed";
+        emitPersistFailed(sid, reply.persistError);
+      }
+    }
+    loopStore.put(sid, { ...next, terminalReply: reply });
+    return reply;
   }
 
   /**
@@ -1589,6 +1628,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const startedAt = Date.now();
         if (mode === "signoff") {
           entered.state.lineageId = lineage.register(sid, startedAt, state.material, state.frame.decision);
+          entered.state.loopSessionId = sid;
+          entered.state.initialMaterialHash = signoff.binding(state).materialHash;
+          entered.state.scope = signing.request(sid, signing.scopePayload(entered.state), cc);
         }
         seedSamples();
         const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing), budgetMs: wallBudgetMs(cfg) };
@@ -1602,22 +1644,24 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           beginRun("consensus-step", "consensus-step", state.expert || expert, names, originalPrompt, sid, args.cwd);
           journal.emit(sid, "state", { state: "init", round: entered.state.round, status: entered.state.status });
         }
-        if (state.stopReason) return await terminateLoop(sid, loopStore.get(sid), state.stopReason);
-        return { ...(mode === "signoff" ? { mode, lineageId: entered.state.lineageId, material: state.material, carriedLedger: state.carriedLedger, followUpOnChangedMaterial: state.followUpOnChangedMaterial, frameConfirmation: state.frameConfirmation, persona: state.expert, personaHash: state.personaHash } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, estimateLines, estimateLine: estimateLines.join(" "), note: "write your blind verdict, then call record_blind" };
+        if (state.stopReason) return { ...await terminateLoop(sid, loopStore.get(sid), state.stopReason), scope: entered.state.scope };
+        return { ...(mode === "signoff" ? { mode, scope: entered.state.scope, lineageId: entered.state.lineageId, material: state.material, carriedLedger: state.carriedLedger, followUpOnChangedMaterial: state.followUpOnChangedMaterial, frameConfirmation: state.frameConfirmation, persona: state.expert, personaHash: state.personaHash } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), estimate, estimateLines, estimateLine: estimateLines.join(" "), note: "write your blind verdict, then call record_blind" };
       }
 
       const sid = String(args.sessionId == null ? "" : args.sessionId);
       if (!sid) return { error: "missing-sessionId", note: "sessionId is required for every action except init" };
       const cur = loopStore.get(sid);
-      if (!cur) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init" };
+      const signingAction = action === "confirm_scope" || action === "accept_unverified";
+      if (!cur || (cur.terminalReply && !signingAction)) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init" };
       if (ending.has(sid)) return { error: "dispatch-in-flight" };
       if(cur.provenance)runContext.enterWith({...cur.provenance,config:cur.config,signal:runContext.getStore()?.signal});
       /** Journal a step event, only for a loop journaled since init. @param {import("../../core/journal.js").JournalKind} kind @param {Record<string, unknown>} fields */
       const jemit = (kind, fields) => { if (cur.journaled) journal.emit(sid, kind, fields); };
 
       const full = cur.mode === "signoff";
-      /** @param {any} next */
-      async function afterReview(next) {
+      if (full && signingAction) return recordSignature(sid, cur, args);
+      /** @param {any} next @param {object} [delivery] */
+      async function afterReview(next, delivery = {}) {
         if (full && (next.status === "converged" || next.status === "unresolved")) {
           next = await finishLineage(sid, next);
         }
@@ -1625,7 +1669,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           loopStore.put(sid, next);
           const waiting = next.status === "await_fresh";
           jemit("state", { state: waiting ? "fresh" : "adjudicate", round: next.round, status: next.status });
-          return { sessionId: sid, status: next.status, round: next.round, maxRounds: next.maxRounds, closing: next.closing,
+          return { ...delivery, sessionId: sid, status: next.status, round: next.round, maxRounds: next.maxRounds, closing: next.closing,
             freshVoice: next.freshVoice, freshSameVendor: next.freshSameVendor, freshPass: next.freshPass,
             ledger: next.ledger, risks: next.risks.filter((/** @type {any} */ r) => !r.action),
             needs: next.needs.filter((/** @type {any} */ n) => !n.how), ...signoff.binding(next), ...stepMetrics(next, !waiting),
@@ -1635,6 +1679,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         if (next.status === "converged" || next.status === "unresolved") {
           const converged = next.status === "converged";
           const stopReason = next.stopReason || "closing-round";
+          if (full && converged && next.unverified?.length) {
+            next.unverifiedAcceptance = signing.request(sid, signing.acceptancePayload(next), next.config.consensus || {});
+          }
           const report = finalizeStep(sid, next);
           const { finalReport, confidence, evidence, conditions = [], openBlockers = [], unmetNeeds = [], carry } = report;
           // Atomic take: remove-and-return in ONE synchronous step so a concurrent/
@@ -1646,7 +1693,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           const brief = (/** @type {any[]} */ list) => list.map((e) => ({ id: e.id, source: e.source, category: e.category,
             description: e.description, ...(full && e.impact ? { impact: e.impact } : {}) }));
           // persistError (content-free) lets the host tell "write failed" from "persistence off" (both persisted:false).
-          return { ...terminalFields(next, report), sessionId: id || undefined, loopSessionId: sid, persisted, ...(errorCode ? { persistError: errorCode } : {}), status: next.status, converged, verdict: next.hostVerdict ? next.hostVerdict.verdict : null, confidence, evidence,
+          const reply = { ...delivery, ...terminalFields(next, report), sessionId: id || undefined, loopSessionId: sid, persisted, ...(errorCode ? { persistError: errorCode } : {}), status: next.status, converged, verdict: next.hostVerdict ? next.hostVerdict.verdict : null, confidence, evidence,
             ...(conditions.length ? { conditions: brief(conditions) } : {}),
             ...(converged ? {} : { stopReason, openBlockers: brief(openBlockers) }),
             ...(unmetNeeds.length ? { unmetNeeds: unmetNeeds.map((/** @type {any} */ x) => ({ source: x.source, text: x.text })) } : {}),
@@ -1654,6 +1701,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             ...(carry ? { carry } : {}),
             ...stepMetrics({ ...next, openProblems: openBlockers.length, stopReason: converged ? null : stopReason }, true),
             finalReport };
+          if (taken && full && converged) loopStore.put(sid, { ...next, terminalReply: reply });
+          return reply;
         }
         loopStore.put(sid, next);
         jemit("state", { state: "revise", round: cur.round, status: next.status });
@@ -1810,11 +1859,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             next.pinnedProviders = [...cur.pinnedProviders, cur.freshProvider];
           }
           jemit("state", { state: "fresh", round: cur.round, status: next.status, verdicts: results.map(journalVerdict) });
-          const reply = await afterReview(next);
-          settled = true;
-          return { ...reply, reviewFiles: next.material.files.map((/** @type {any} */ f) => f.path),
+          const reply = await afterReview(next, { reviewFiles: next.material.files.map((/** @type {any} */ f) => f.path),
             fileBlind: !results[0].isError && !seen[0].sawFiles ? [cur.freshVoice] : [],
-            workspaceMutated: dirty ? [cur.freshVoice] : [] };
+            workspaceMutated: dirty ? [cur.freshVoice] : [] });
+          settled = true;
+          return reply;
         }
         const next = { ...loop.addOpinions(dispatch, results, blindFiles), spent, roundMs };
         const stopped = next.status === "stopped";

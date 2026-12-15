@@ -114,6 +114,8 @@ Claude writes its own verdict first. The reviewer then reviews the plan, and Cla
 
 Sign-off requires the user’s unedited `userRequest` (up to 8,000 characters), a `decision`, a `bar` for blocking it and a nonempty `requiredChecks` list. Claude asks the owner to confirm the frame for infrastructure, security and data decisions. The engine records that confirmation as host-reported. Agreement can converge in any class. The report lists each reviewer’s answer to a final challenge and the checks still to run. Full sign-off is unavailable while the engine lacks [required evidence](TECHNICAL.md#sign-off-and-advisory-runs). Every result currently has `signedOff: false` and lists the missing facts in `missing`.
 
+[Enrol a hardware key or a passphrase-protected Ed25519 key](docs/dev/signing.md) to confirm scope and accept unverified claims. Inspect each payload and run the printed command in your own terminal. Set `consensus.signingKey` to choose a key. Deliberation reads the signer list from the remote default branch and falls back to the plugin's remote upstream only when the file is absent.
+
 Once the main panel agrees, sign-off asks a fresh reviewer to check the final plan without the earlier discussion. Set `consensus.freshVoice` to choose a voice or leave it unset to prefer a different vendor. Fresh objections can add two rounds. Deliberation also checks for [open findings from other local attempts](TECHNICAL.md#sign-off-lineage-and-attempts) before convergence.
 
 Sign-off reports model identities, blocker impact, unverified claims and files removed from review. Set `consensus.qualifyQuorum` in config to require more distinct known approving models (default 1).

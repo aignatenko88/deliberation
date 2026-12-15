@@ -96,6 +96,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {string} [personaHash]
  * @property {{confirmed:boolean,frameHash:string}} [frameConfirmation]
  * @property {boolean} [signedOff]
+ * @property {boolean} [resumedFromDisk]
  * @property {string[]} [missing]
  * @property {Omit<import("./qualify.js").VoiceState,"challenge">[]} [voiceStates]
  * @property {"converged"|"reviewed"|"stopped"|"unresolved"} [status]
@@ -271,6 +272,7 @@ function newSessionId() {
 function sanitizeRecord(record) {
   /** @type {SessionRecord} */
   const out = { ...record };
+  delete out.resumedFromDisk;
   if(record.provenance)out.provenance=require("./config-history.js").safeProvenance(record.provenance);
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
   if (record.voiceStates) out.voiceStates = record.voiceStates.map(v => ({ ...v, identity: v.identity && capText(scrubSecrets(v.identity)) }));
@@ -405,6 +407,7 @@ function readSession(id, opts) {
   }
   try {
     const obj = JSON.parse(raw);
+    if (obj?.mode === "signoff" || typeof obj?.signedOff === "boolean") obj.resumedFromDisk = true;
     if (obj && typeof obj === "object") return /** @type {SessionRecord} */ (obj);
     return null;
   } catch {

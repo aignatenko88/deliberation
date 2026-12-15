@@ -57,8 +57,8 @@ function canonical(input) {
 /** @param {unknown} payload */
 const digest = payload => sha256(canonical(payload));
 
-/** @param {string} text @param {boolean} software */
-function parseEntries(text, software) {
+/** @param {string} text */
+function parseAllowedSigners(text) {
   const entries = [];
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     if (/^[ \t]*(?:#|$)/.test(line)) continue;
@@ -79,18 +79,14 @@ function parseEntries(text, software) {
       }
     }
     const [keyType, key] = fields.split(/[ \t]+/, 2);
-    if (!SK_TYPES.includes(keyType) && !(software && keyType === "ssh-ed25519")) {
+    const hardware = SK_TYPES.includes(keyType);
+    if (!hardware && keyType !== "ssh-ed25519") {
       throw new Error(prefix + "unsupported key type " + keyType);
     }
     if (!key || !/^[A-Za-z0-9+/]+={0,2}$/.test(key)) throw new Error(prefix + "invalid public key");
-    entries.push({ principal, keyType, key, options });
+    entries.push({ principal, keyType, hardware, key, options });
   }
   return entries;
-}
-
-/** @param {string} text */
-function parseAllowedSigners(text) {
-  return parseEntries(text, false);
 }
 
 /** @template T @param {(directory: string) => T} run */
@@ -108,7 +104,18 @@ function sign({ payload, keyPath, sshKeygen = "ssh-keygen" }) {
   return withTempDir(directory => {
     const file = join(directory, "payload");
     fs.writeFileSync(file, canonical(payload));
-    const result = spawnSync(sshKeygen, ["-Y", "sign", "-f", keyPath, "-n", NAMESPACE, file], { stdio: "inherit" });
+    const env = { ...process.env };
+    delete env.SSH_AUTH_SOCK;
+    const info = spawnSync(sshKeygen, ["-lf", keyPath], { env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    if (info.error) throw info.error;
+    if (info.status !== 0) throw new Error(info.stderr.trim() || "Cannot identify signing key");
+    if (!/^.*\((?:ED25519|ECDSA)-SK\)$/.test(info.stdout.trim())) {
+      const probe = spawnSync(sshKeygen, ["-y", "-P", "", "-f", keyPath], { env, stdio: "ignore" });
+      if (probe.error) throw probe.error;
+      if (probe.signal) throw new Error("Signing key passphrase check interrupted");
+      if (probe.status === 0) throw new Error("the signing key has no passphrase; set one with ssh-keygen -p -f " + keyPath);
+    }
+    const result = spawnSync(sshKeygen, ["-Y", "sign", "-f", keyPath, "-n", NAMESPACE, file], { env, stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error("ssh-keygen signing failed");
     return fs.readFileSync(file + ".sig", "utf8");
@@ -116,8 +123,8 @@ function sign({ payload, keyPath, sshKeygen = "ssh-keygen" }) {
 }
 
 // OpenSSH 9.6 verifies the signed FIDO flags but does not require user presence for -Y verify.
-/** @param {string} signature @param {boolean} software */
-function checkPresence(signature, software) {
+/** @param {string} signature */
+function signatureKey(signature) {
   const armor = /^-----BEGIN SSH SIGNATURE-----\r?\n([A-Za-z0-9+/=\r\n]+)-----END SSH SIGNATURE-----\r?\n?$/.exec(signature);
   if (!armor) throw new Error("Invalid SSH signature armor");
   let data = Buffer.from(armor[1], "base64").subarray(10); // SSHSIG magic and uint32 version
@@ -131,25 +138,26 @@ function checkPresence(signature, software) {
   for (let i = 0; i < 4; i++) readString(); // public key, namespace, reserved, hash algorithm
   data = readString();
   const type = readString().toString("utf8");
-  if (software && type === "ssh-ed25519") return;
+  if (type === "ssh-ed25519") return { keyType: type, hardware: false };
   readString();
   if (!SK_TYPES.includes(type) || data.length !== 5 || !(data[0] & 1)) {
     throw new Error("Expected a security key signature with user presence");
   }
+  return { keyType: type, hardware: true };
 }
 
-/** @typedef {{principal:string, signature:string, sshKeygen?:string, allowSoftwareKeysForTest?:boolean}} Verification */
-/** @typedef {{ok:boolean, principal:string, keyFingerprint?:string, error?:string}} Result */
+/** @typedef {{principal:string, signature:string, sshKeygen?:string}} Verification */
+/** @typedef {{ok:true, principal:string, keyFingerprint?:string, keyType:string, hardware:boolean, error?:never} | {ok:false, principal:string, error:string}} Result */
 /** @param {string} principal @param {unknown} error @returns {Result} */
 function failure(principal, error) {
   return { ok: false, principal, error: error instanceof Error ? error.message : String(error) };
 }
 
 /** @param {Verification & {payload:unknown, allowedSignersText:string}} args @returns {Result} */
-function verify({ payload, signature, allowedSignersText, principal, sshKeygen = "ssh-keygen", allowSoftwareKeysForTest = false }) {
+function verify({ payload, signature, allowedSignersText, principal, sshKeygen = "ssh-keygen" }) {
   try {
-    const software = allowSoftwareKeysForTest === true;
-    if (!parseEntries(allowedSignersText, software).length) return failure(principal, "No allowed signers");
+    const entries = parseAllowedSigners(allowedSignersText);
+    if (!entries.length) return failure(principal, "No allowed signers");
     if (!principal.trim()) return failure(principal, "Missing principal");
     const input = canonical(payload);
     return withTempDir(directory => {
@@ -169,9 +177,8 @@ function verify({ payload, signature, allowedSignersText, principal, sshKeygen =
       }
       if (result.error) throw result.error;
       if (result.status !== 0) return failure(principal, result.stderr.trim() || result.stdout.trim() || "ssh-keygen verification failed");
-      checkPresence(signature, software);
       const keyFingerprint = result.stdout.trim().match(/SHA256:[A-Za-z0-9+/]+$/)?.[0];
-      return { ok: true, principal, keyFingerprint };
+      return { ok: true, principal, keyFingerprint, ...signatureKey(signature) };
     });
   } catch (error) {
     return failure(principal, error);
@@ -179,13 +186,12 @@ function verify({ payload, signature, allowedSignersText, principal, sshKeygen =
 }
 
 /** @param {Verification & {baseSignersText?:string | null, newSignersText:string}} args @returns {Result} */
-function verifySignersChange({ baseSignersText, newSignersText, signature, principal, sshKeygen, allowSoftwareKeysForTest }) {
+function verifySignersChange({ baseSignersText, newSignersText, signature, principal, sshKeygen }) {
   try {
-    const software = allowSoftwareKeysForTest === true;
-    if (!baseSignersText || !parseEntries(baseSignersText, software).length) return failure(principal, FIRST_KEY);
-    parseEntries(newSignersText, software);
+    if (!baseSignersText || !parseAllowedSigners(baseSignersText).length) return failure(principal, FIRST_KEY);
+    parseAllowedSigners(newSignersText);
     const payload = { kind: "signers-change", version: 1, oldSignersDigest: sha256(baseSignersText), newSignersDigest: sha256(newSignersText) };
-    return verify({ payload, signature, principal, allowedSignersText: baseSignersText, sshKeygen, allowSoftwareKeysForTest });
+    return verify({ payload, signature, principal, allowedSignersText: baseSignersText, sshKeygen });
   } catch (error) {
     return failure(principal, error);
   }

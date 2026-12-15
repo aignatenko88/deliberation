@@ -184,6 +184,12 @@
           "default": 1800000,
           "description": "Global wall-time budget (ms) for the server-side provider-arbiter convergence loop (the `consensus` tool). When the budget is spent the loop stops BEFORE starting the next round and returns UNRESOLVED with stopReason \"budget-exhausted\". A provider call still running when the budget ends is cut and reported as a timeout. The host-driven /consensus (consensus-step) path applies the same budget before each dispatch_peers fan-out, to the summed time of its earlier fan-outs: the time the host takes between two calls does not count. Default 1800000 (30 min)."
         },
+        "signingKey": {
+          "type": "string",
+          "minLength": 1,
+          "default": "~/.deliberation-signing/deliberation_sk",
+          "description": "Hardware or passphrase-protected Ed25519 key path printed in sign-off commands. Keep software keys outside ~/.ssh and out of ssh-agent. The host must never sign or see the passphrase. Config only."
+        },
         "freshVoice": {
           "type": ["string", "null"],
           "minLength": 1,

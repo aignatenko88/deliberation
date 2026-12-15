@@ -190,6 +190,13 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [freshJoined]
  * @property {boolean} [extraRounds]
  * @property {import("./signoff.js").FreshPass} [freshPass]
+ * @property {string} [loopSessionId]
+ * @property {string} [initialMaterialHash]
+ * @property {boolean} [resumedFromDisk]
+ * @property {ReturnType<typeof import("./signing.js").request>} [scope]
+ * @property {ReturnType<typeof import("./signing.js").request>} [unverifiedAcceptance]
+ * @property {import("./signing.js").Signature} [scopeSignature]
+ * @property {import("./signing.js").Signature} [unverifiedAccepted]
  * @property {string} [lineageId]
  * @property {string[]} [importedSessions]
  * @property {boolean} [lineageReconciled]
@@ -1215,7 +1222,7 @@ function renderEvidence(ev, decisionMode) {
   return `**Evidence** (what the confidence label rests on):\n${lines.join("\n")}`;
 }
 
-/** @typedef {Pick<LoopState,"mode"|"freshJoined"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
+/** @typedef {Pick<LoopState,"mode"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"freshJoined"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
@@ -1294,6 +1301,8 @@ function finalizeDecision(state) {
       `Rounds: ${state.round}. Confidence: ${confidence}.` + (state.stopReason ? " Reason: " + state.stopReason : ""),
       renderEvidence(evidence, true),
       signoff.renderReport(details),
+      signoff.renderSignatures(state, details.missing),
+      diff && (details.signedOff ? "The receipt is local." : "No receipt was issued.") + " Receipts are not yet published or checked by CI.",
       state.history.filter(h => h.diffSummary).map(h => `R${h.round} ${signoff.revisionSummary(h)}`).join("\n"),
       material?.files.length ? "**Material (engine-verified SHA-256)**\n" + material.files.map(f => `- ${f.path} ${f.sha256 || "unavailable"}`).join("\n") : "**Material**: plan text only",
       material?.gitHead && "Git HEAD (engine-verified): " + material.gitHead,

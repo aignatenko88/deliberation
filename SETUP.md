@@ -557,6 +557,16 @@ stores [reviewed file bytes and follow-up records](PRIVACY.md) locally even when
 Set `consensus.qualifyQuorum` in `config.json` to require distinct known approving models
 (default and minimum 1). Only the config file sets this threshold.
 
+[Enrol a hardware key or a passphrase-protected Ed25519 key](docs/dev/signing.md)
+to sign the scope and, after convergence, accept any unverified claims.
+Deliberation reads `.github/consensus/allowed_signers` from the remote default
+branch. If the file is absent, it checks the plugin's remote upstream.
+Set `consensus.signingKey` if your key is elsewhere than
+`~/.deliberation-signing/deliberation_sk`. Keep software keys outside `~/.ssh`
+and out of SSH agents. Inspect each payload and run the printed command in
+your own terminal. Never share the passphrase with the host. The host submits
+your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
+
 Set `"freshVoice": "gemini"` inside `consensus` to choose the final reviewer.
 Omit it or use `null` to prefer a different vendor from the main panel.
 The fresh reviewer receives your request, frame, plan and material even when

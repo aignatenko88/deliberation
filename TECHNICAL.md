@@ -127,11 +127,13 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   | `independence` | At least `consensus.qualifyQuorum` distinct known identities currently approve the plan and snapshot. Config only, integer, default and minimum 1. |
   | `fresh-pass` | The fresh reviewer approved the final plan version and material. |
   | `lineage` | This attempt registered and the final locked reconciliation found no new open findings to import. |
-  | `unverified-claims` | The engine's `unverified` list is empty. |
+  | `scope-signature` | An enrolled key signed the current scope for this run. |
+  | `unverified-claims` | The list is empty or an enrolled key accepted the exact current list. |
+  | `resumed-from-disk` (reported on restore) | The loop has stayed in memory since init. |
   | `material-dropped` (reported on removal) | No revision omitted a reviewed path. The engine accepts removal and retains `droppedPaths` even after restoration. |
 
-  Three facts always remain missing for now. They are `scope-signature`,
-  `inline-delivery` and `checks-evidence`. Every run still reports `signedOff: false`.
+  `inline-delivery` and `checks-evidence` always remain missing for now.
+  Every run still reports `signedOff: false`, even with both signatures.
 - The default `expert` is `signoff-reviewer`. Unknown keys return `expert-unknown`.
   The report and terminal fields give `persona`, `personaHash` (SHA-256 of the
   exact bundled developer instructions), and the deciding reviewers' `coverage`.
@@ -198,6 +200,65 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   hashes. Plan text alone, any `unknown:` check or any item under "Not checked"
   (no approving voice marked it checked) caps confidence at `low`.
 
+### Sign-off signatures and receipts
+
+Users can [enrol a hardware key or a passphrase-protected Ed25519 software key](docs/dev/signing.md), and the host must never run the signing command or see the passphrase.
+The host prints the command for the user to run in a separate terminal.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `consensus.signingKey` | `~/.deliberation-signing/deliberation_sk` | Key path in the printed command. The engine expands a leading `~/`. Config only. |
+
+The engine reads `.github/consensus/allowed_signers` from the reviewed
+repository's remote default branch (`origin/HEAD`, then `origin/master`, then
+`origin/main`). If the file is absent, the engine checks the remote
+upstream of the current branch in the plugin checkout. Local branches, the working tree and config
+cannot supply signer lists. An absent or empty list yields `no-signers`.
+Any process running as the same user can move local Git refs, so the local
+check is advisory against a hostile local process. The authoritative check
+belongs in the CI gate using the base branch from GitHub. Today's gate
+checks maintainer comments.
+
+Both key types qualify equally in the `deliberation-signoff@v1` namespace.
+The verifier requires signed user presence for hardware keys. The signing
+script removes `SSH_AUTH_SOCK` and refuses unencrypted software keys.
+A signature alone cannot prove passphrase use or local engine integrity.
+
+- Sign-off `init` returns `scope: {payloadPath, digest, command}`. The canonical
+  scope binds the loop id, decision, bar, exclusions when present, required
+  checks, premises (default `[]`), initial material hash and lineage id.
+  `confirm_scope` works at any live status, including after convergence.
+- Every converged reply with claims returns `unverifiedAcceptance` in the same
+  shape. `accept_unverified` requires convergence. The payload binds the loop id,
+  ordered item texts and SHA-256 of the canonical list including sources and reasons.
+  Acceptance leaves the claims visible.
+- Both actions take the original `sessionId` (terminal `loopSessionId`), the user's
+  `signaturePath` and enrolled `principal`. The verifier reconstructs the payload
+  from live state. Failure returns `signature-invalid` with verification details.
+  Success records `scopeSignature` or `unverifiedAccepted` as
+  `{principal, keyFingerprint, digest, keyType, hardware, signersSource}`. Only matching digests qualify.
+  The reply includes updated qualification and, after convergence, the full
+  terminal report. Only these actions remain available after convergence until
+  the normal 30-minute idle timeout, eviction or restart. Restoring a record
+  from disk permanently adds `resumed-from-disk` to qualification. Saved audit
+  records cannot restart an expired loop.
+
+Payloads use canonical UTF-8 JSON and lowercase SHA-256 digests. The directory
+`$XDG_CACHE_HOME/deliberation/signoff/<loopSessionId>/` (fallback under
+`~/.cache`) has mode 0700. The engine writes `scope.json`,
+`unverified-acceptance.json` when needed and any `receipt.json` with mode 0600.
+The user writes each signature beside the payload with an added `.sig` suffix.
+
+Only a signed-off run with an engine-built `diff` writes a local receipt and
+returns `receipt: {payloadPath, digest}`. It binds the origin's `owner/name`
+(or repository directory name), merge base, head commit, diff SHA-256, frame
+hash, converged outcome, sign-off flag, empty missing list, condition ids and
+lineage id. The receipt and terminal reply include `signerHardware`, true
+only for a hardware-signed scope with no software signatures.
+`recordDigest` hashes the canonical object with `ledger` (including
+carried entries), `risks`, `needs`, `unverified`, `voiceStates` including identities,
+`freshPass` and `attempts`. The receipt is not yet published or checked by CI.
+
 ### Fresh pass
 
 When the main sign-off panel and host agree, `submit_adjudication` returns
@@ -242,7 +303,7 @@ share findings across projects.
 The registry is local to this machine and its user. It uses
 `$XDG_CACHE_HOME/deliberation/lineage/<lineageId>/attempts.jsonl` with the
 snapshot store's fallback under `~/.cache`. It operates even with sessions off.
-Init appends `{session, startedAt, materialHash}` and each terminal reply appends
+Init appends `{session, startedAt, materialHash}` and the first terminal transition appends
 `{session, endedAt, status, open}`. The session is the loop id. The open array
 keeps full text for undecided, deferred and conditional blockers, unanswered
 needs and residual risks without a ruling. The report lists the lineage prefix,
@@ -2758,8 +2819,9 @@ tool, `ask-all`, and `session-revisit` (child record). The host-driven `consensu
 loop (the live `/consensus`) also persists ONE record on a terminal transition -
 converged, stopped or unresolved - via `persistConsensusStep`. It takes the loop entry with an
 atomic `loopStore.take()` BEFORE the synchronous write, so a concurrent/retried terminal
-call finds nothing and cannot double-write (at-most-one, lock-free); the record's
-`question` is the ORIGINAL prompt stashed at `init`, not the final revision. On a write
+call cannot repeat finalization. Signature actions on a converged live loop update
+the qualification in the same saved record without repeating review or lineage.
+The record keeps the original `init` prompt in `question` throughout revisions. On a write
 failure it emits a CONTENT-FREE `persist_failed` event to the debug log (fs errno or
 `"write_failed"`, plus the ephemeral loop id - never `err.message`) and returns
 `persisted:false` with no `sessionId`.

@@ -63,13 +63,16 @@ test("allowed signers preserves principals and quoted options and ignores commen
     `c namespaces="git,deliberation-signoff@v1",valid-before="20300101" ${ec} BBBB no-touch-required`,
   ].join("\r\n");
   assert.deepEqual(parseAllowedSigners(text), [
-    { principal: "a,b", keyType: ed, key: "AAAA", options: [] },
-    { principal: "c", keyType: ec, key: "BBBB", options: ['namespaces="git,deliberation-signoff@v1"', 'valid-before="20300101"'] },
+    { principal: "a,b", keyType: ed, hardware: true, key: "AAAA", options: [] },
+    { principal: "c", keyType: ec, hardware: true, key: "BBBB", options: ['namespaces="git,deliberation-signoff@v1"', 'valid-before="20300101"'] },
   ]);
 });
 
 test("forbidden keys, no-touch-required and malformed entries identify the offending line", () => {
-  for (const type of ["ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "sk-unknown"]) {
+  assert.deepEqual(parseAllowedSigners("owner ssh-ed25519 AAAA"), [
+    { principal: "owner", keyType: "ssh-ed25519", hardware: false, key: "AAAA", options: [] },
+  ]);
+  for (const type of ["ssh-rsa", "ecdsa-sha2-nistp256", "sk-unknown"]) {
     assert.throws(() => parseAllowedSigners(`# header\na ${ed} AAAA\nb ${type} AAAA ${ed} BBBB`), new RegExp("line 3.*" + type));
   }
   for (const options of ["no-touch-required", 'namespaces="git,other",no-touch-required', 'NO-TOUCH-REQUIRED,namespaces="git"']) {
@@ -84,22 +87,68 @@ function scratch(t) {
   return dir;
 }
 
-function key(dir, name) {
+function setEnv(t, name, value) {
+  const old = process.env[name];
+  process.env[name] = value;
+  t.after(() => {
+    if (old === undefined) delete process.env[name];
+    else process.env[name] = old;
+  });
+}
+
+function withAskpass(t) {
+  const dir = scratch(t);
+  const askpass = write(dir, "askpass", "#!/bin/sh\necho secret\n");
+  fs.chmodSync(askpass, 0o700);
+  setEnv(t, "SSH_ASKPASS", askpass);
+  setEnv(t, "SSH_ASKPASS_REQUIRE", "force");
+  return dir;
+}
+
+function key(dir, name, passphrase = "secret") {
   const keyPath = join(dir, name);
-  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", keyPath], { stdio: "ignore" });
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", passphrase, "-f", keyPath], { stdio: "ignore" });
   return { keyPath, text: principal + " " + fs.readFileSync(keyPath + ".pub", "utf8") };
 }
 
+test("sign refuses an unencrypted software key even without a public key file", ssh, t => {
+  const { keyPath } = key(scratch(t), "unencrypted", "");
+  fs.unlinkSync(keyPath + ".pub");
+  assert.throws(() => sign({ payload: scope, keyPath }),
+    { message: "the signing key has no passphrase; set one with ssh-keygen -p -f " + keyPath });
+});
+
+test("sign removes SSH_AUTH_SOCK for every invocation and skips the passphrase probe for sk handles", t => {
+  const dir = scratch(t);
+  const sshKeygen = write(dir, "ssh-keygen", `#!/bin/sh
+echo "$1 \${SSH_AUTH_SOCK-unset}" >> "$0.log"
+case "$1" in
+  -lf) echo "256 SHA256:abc key ($2)" ;;
+  -y) exit 1 ;;
+  -Y) echo signed > "$7.sig" ;;
+  *) exit 2 ;;
+esac
+`);
+  fs.chmodSync(sshKeygen, 0o700);
+  setEnv(t, "SSH_AUTH_SOCK", "test-socket");
+  for (const keyPath of ["ED25519", "ED25519-SK", "ECDSA-SK"]) {
+    assert.equal(sign({ payload: scope, keyPath, sshKeygen }), "signed\n");
+  }
+  assert.equal(process.env.SSH_AUTH_SOCK, "test-socket");
+  assert.deepEqual(fs.readFileSync(sshKeygen + ".log", "utf8").trim().split("\n"),
+    ["-lf unset", "-y unset", "-Y unset", "-lf unset", "-Y unset", "-lf unset", "-Y unset"]);
+});
+
 test("OpenSSH round trip binds the principal, namespace and every payload byte", ssh, t => {
-  const { keyPath, text } = key(scratch(t), "test key");
+  const { keyPath, text } = key(withAskpass(t), "test key");
   const signature = sign({ payload: scope, keyPath });
   assert.match(signature, /^-----BEGIN SSH SIGNATURE-----/);
-  const args = { payload: scope, signature, allowedSignersText: text, principal };
-  assert.equal(verify(args).ok, false);
-  const testArgs = { ...args, allowSoftwareKeysForTest: true };
+  const testArgs = { payload: scope, signature, allowedSignersText: securityKey().text + text, principal };
   const result = verify(testArgs);
   assert.equal(result.ok, true, result.error);
   assert.equal(result.principal, principal);
+  assert.equal(result.keyType, "ssh-ed25519");
+  assert.equal(result.hardware, false);
   assert.match(result.keyFingerprint, /^SHA256:/);
   assert.equal(verify({ ...testArgs, payload: { ...scope, materialHash: "abd" } }).ok, false);
   assert.equal(verify({ ...testArgs, principal: "someone-else" }).ok, false);
@@ -119,16 +168,15 @@ function change(base, next) {
 }
 
 test("only the base key can authorize rotation, including exact whitespace in both files", ssh, t => {
-  const dir = scratch(t);
+  const dir = withAskpass(t);
   const old = key(dir, "old"), next = key(dir, "next");
   const payload = change(old.text, next.text);
-  const args = { baseSignersText: old.text, newSignersText: next.text, principal, signature: sign({ payload, keyPath: old.keyPath }),
-    allowSoftwareKeysForTest: true };
+  const args = { baseSignersText: old.text, newSignersText: next.text, principal, signature: sign({ payload, keyPath: old.keyPath }) };
   assert.equal(verifySignersChange(args).ok, true);
   assert.equal(verifySignersChange({ ...args, signature: sign({ payload, keyPath: next.keyPath }) }).ok, false);
   assert.equal(verifySignersChange({ ...args, newSignersText: next.text.trimEnd() }).ok, false);
   assert.equal(verifySignersChange({ ...args, baseSignersText: "\n" + old.text }).ok, false);
-  assert.equal(verifySignersChange({ ...args, allowSoftwareKeysForTest: false }).ok, false);
+  assert.equal(verifySignersChange(args).hardware, false);
 });
 
 test("missing, empty and comment-only bases require human enrolment", () => {
@@ -158,8 +206,8 @@ test("CLI reports usage errors and digests JSON", t => {
   assert.equal(result.stdout, digest(scope) + "\n");
 });
 
-test("CLI signs, refuses software verification and rejects test flags", ssh, t => {
-  const dir = scratch(t);
+test("CLI signs, verifies software signatures and rejects test flags", ssh, t => {
+  const dir = withAskpass(t);
   const { keyPath, text } = key(dir, "key");
   const file = write(dir, "payload", JSON.stringify(scope));
   const sig = join(dir, "sig");
@@ -171,9 +219,14 @@ test("CLI signs, refuses software verification and rejects test flags", ssh, t =
   const args = ["--sig", sig, "--principal", principal];
   for (const command of [["verify", "--payload", file, "--signers", signers], ["verify-signers-change", "--base", signers, "--new", signers]]) {
     const result = cli(...command, ...args);
-    assert.equal(result.status, 1);
     assert.equal(result.stdout.trim().split("\n").length, 1);
-    assert.match(JSON.parse(result.stdout).error, /ssh-ed25519/);
+    if (command[0] === "verify") {
+      assert.equal(result.status, 0);
+      assert.equal(JSON.parse(result.stdout).hardware, false);
+    } else {
+      assert.equal(result.status, 1);
+      assert.ok(JSON.parse(result.stdout).error);
+    }
     for (const flag of ["--allowSoftwareKeysForTest", "--allow-software-keys-for-test"]) {
       assert.equal(cli(...command, ...args, flag, "true").status, 2);
     }
@@ -218,6 +271,8 @@ test("verification requires signed user presence even on an enrolled sk key", ss
   const args = { payload: scope, allowedSignersText: sk.text, principal };
   const good = verify({ ...args, signature: sk.signature(scope, 1) });
   assert.equal(good.ok, true, good.error);
+  assert.equal(good.hardware, true);
+  assert.equal(good.keyType, ed);
   const absent = verify({ ...args, signature: sk.signature(scope, 0) });
   assert.equal(absent.ok, false);
   assert.match(absent.error, /user presence/);
@@ -225,7 +280,7 @@ test("verification requires signed user presence even on an enrolled sk key", ss
 
 test("an enrolled key cannot authorize an unsafe signer entry", ssh, () => {
   const sk = securityKey();
-  for (const next of [principal + " ssh-ed25519 AAAA", sk.text.replace(principal, principal + " no-touch-required")]) {
+  for (const next of [principal + " ssh-rsa AAAA", sk.text.replace(principal, principal + " no-touch-required")]) {
     const signature = sk.signature(change(sk.text, next), 1);
     const result = verifySignersChange({ baseSignersText: sk.text, newSignersText: next, signature, principal });
     assert.equal(result.ok, false);

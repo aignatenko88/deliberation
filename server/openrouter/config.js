@@ -762,6 +762,11 @@ function resolveConsensus(rawConsensus, models) {
   }
 
   const qualification = {};
+  if (block.signingKey != null) {
+    const value = block.signingKey;
+    if (typeof value === "string" && value.trim() && !/[\0\r\n]/.test(value)) qualification.signingKey = value;
+    else warnings.push("Invalid consensus.signingKey, using the default key path");
+  }
   if (block.freshVoice != null) {
     if (typeof block.freshVoice === "string" && block.freshVoice.trim()) qualification.freshVoice = block.freshVoice.trim();
     else warnings.push("consensus.freshVoice must be a voice name, using automatic selection");
