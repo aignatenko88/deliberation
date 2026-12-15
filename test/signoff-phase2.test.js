@@ -1,4 +1,5 @@
 "use strict";
+const { frameReply } = require("./_helpers.js");
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
@@ -44,6 +45,7 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
     return {
       name, structuredReplies: true, health: async () => ({ ok: true }), capabilities: { walksFilesystem: true },
       async ask(req) {
+        if (req.framePass) return frameReply(name);
         const reply = replies[calls[name].length];
         calls[name].push(req);
         return { provider: name, ms: 1, model: "stub", isError: false,

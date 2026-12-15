@@ -89,7 +89,10 @@ shared by two drivers so there is ONE rules layer, not a Claude copy and a non-C
 
 The host-driven loop selects advisory or sign-off at init. `core/signoff.js` handles
 frame validation, persona hashing, rulings, risks, needs, ledger limits and
-acknowledgements. `core/qualify.js` tracks per-voice objections and approvals,
+acknowledgements. The first sign-off dispatch runs two parallel fan-outs in sequence
+over one snapshot. The engine validates independent frames with `core/review-schema.js`
+and gives each voice its own frame for comparison in the review. Only the review
+enters the verdict and blocker paths. `core/qualify.js` tracks per-voice objections and approvals,
 then computes `signedOff` and `missing` from engine state for reports, replies and
 saved sessions. The driver computes each voice’s pending ids after
 snapshotting the dispatch, so a file edit after revision also invalidates old votes. The MCP driver calls

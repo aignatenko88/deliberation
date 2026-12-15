@@ -1,4 +1,5 @@
 "use strict";
+const { frameReply } = require("./_helpers.js");
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -13,8 +14,8 @@ const { askOne, peerOpinion } = require("../core/orchestrate.js");
 const { makeGrokProvider } = require("../core/providers/grok.js");
 const grok = require("../server/grok/index.js");
 
-const future = ["scope-signature", "independence", "fresh-pass", "lineage", "inline-delivery", "checks-evidence"];
-const afterFresh = ["scope-signature", "independence", "checks-evidence"];
+const future = ["scope-signature", "independence", "independent-frame", "fresh-pass", "lineage", "inline-delivery", "checks-evidence"];
+const afterFresh = ["scope-signature", "independence", "independent-frame", "checks-evidence"];
 const question = "What is the strongest reason this decision could still be wrong that none of the blockers above covers? Answer in one or two sentences, or say 'none found' and why.";
 const coverage = Object.fromEntries(CHECKLIST.map(k => [k, { status: "checked", detail: "checked " + k }]));
 const approval = { assumptions: [], verdict: "APPROVE", blockers: [], notes: [], needs: [], residualRisks: [], settled: [],
@@ -44,6 +45,7 @@ async function start(scripts, init = {}, maxRounds = 4, sessionsDir) {
     calls[name] = [];
     return { name, structuredReplies: true, capabilities: { walksFilesystem: true }, health: async () => ({ ok: true }),
       async ask(req) {
+        if (req.framePass) return frameReply(name);
         const reply = replies[calls[name].length];
         calls[name].push(req);
         const base = init.mode === "advisory" ? { verdict: "APPROVE", blockers: [], notes: [], needs: [] } : approval;

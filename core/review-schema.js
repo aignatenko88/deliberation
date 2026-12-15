@@ -40,6 +40,13 @@ const note = {
 const CHECKLIST = ["correctness", "security", "dataLoss", "rollback", "failureModes", "operability"];
 const statuses = ["checked", "not-applicable", "could-not-check"];
 const detail = { ...textItem, minLength: 1 };
+/** @typedef {{decision:string, blocks:string, outOfScope:string, premises:string[], requiredChecks:string[]}} IndependentFrame */
+const frameList = { type: "array", maxItems: 10, items: detail };
+const FRAME_SCHEMA = {
+  type: "object", additionalProperties: false,
+  required: ["decision", "blocks", "outOfScope", "premises", "requiredChecks"],
+  properties: { decision: detail, blocks: detail, outOfScope: textItem, premises: frameList, requiredChecks: frameList },
+};
 const assessment = {
   type: "object", additionalProperties: false, required: ["status", "detail"],
   properties: { status: { type: "string", enum: statuses }, detail },
@@ -96,8 +103,11 @@ function withoutLimits(schema) {
   return Object.fromEntries(Object.entries(schema).filter(([k]) => !SIZE_KEYS.has(k)).map(([k, v]) => [k, withoutLimits(v)]));
 }
 
-/** @param {import("./types.js").DelegationRequest} req @param {{lean?:boolean}} [opts] */
+/** @param {Pick<import("./types.js").DelegationRequest,"reviewMode"|"framePass">} req @param {{lean?:boolean}} [opts] */
 function reviewResponseFormat(req, opts = {}) {
+  if (req.reviewMode === "signoff" && req.framePass) {
+    return { type: "json_schema", json_schema: { name: "frame_v1", strict: true, schema: opts.lean ? withoutLimits(FRAME_SCHEMA) : FRAME_SCHEMA } };
+  }
   const format = req.reviewMode === "signoff"
     ? { type: "json_schema", json_schema: { name: "review_v2", strict: true, schema: SIGNOFF_REVIEW_SCHEMA } }
     : REVIEW_RESPONSE_FORMAT;
@@ -182,6 +192,21 @@ function repeatsKey(text) {
 /** @param {unknown} text */
 const nonempty = text => validText(text) && !!text.trim();
 
+/** @param {IndependentFrame} value */
+function validFrame(value) {
+  return exactKeys(value, FRAME_SCHEMA.required) && nonempty(value.decision) && nonempty(value.blocks)
+    && validText(value.outOfScope) && [value.premises, value.requiredChecks].every(list =>
+      Array.isArray(list) && list.length <= frameList.maxItems && list.every(nonempty));
+}
+
+/** @param {string} text @returns {IndependentFrame|null} */
+function parseStructuredFrame(text) {
+  if (typeof text !== "string") return null;
+  let value;
+  try { value = JSON.parse(text); } catch { return null; }
+  return validFrame(value) && !repeatsKey(text) ? value : null;
+}
+
 /** @param {unknown} value */
 const validShortText = value => validText(value) && [...value].length <= shortText.maxLength;
 
@@ -260,4 +285,4 @@ function parseStructuredReview(text, mode) {
   return notes && needs ? { verdict: review.verdict, criticalIssues, notes, needs } : null;
 }
 
-module.exports = { CHECKLIST, SIGNOFF_REVIEW_SCHEMA, reviewResponseFormat, schemaVersion, REVIEW_SCHEMA, REVIEW_RESPONSE_FORMAT, VERDICTS, structuredReplies, isStructuredReview, parseStructuredReview };
+module.exports = { CHECKLIST, FRAME_SCHEMA, validFrame, parseStructuredFrame, SIGNOFF_REVIEW_SCHEMA, reviewResponseFormat, schemaVersion, REVIEW_SCHEMA, REVIEW_RESPONSE_FORMAT, VERDICTS, structuredReplies, isStructuredReview, parseStructuredReview };

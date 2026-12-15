@@ -260,8 +260,8 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
       ? { ...rest, prompt: structuredPrompt, structuredReview: true }
       : rest;
   }
-  const fileBlindNote = req.structuredReview ? loop.STRUCTURED_FILE_BLIND_NOTE : req.fileBlindNote;
-  if (fileBlindNote !== undefined) { req = { ...req }; delete req.fileBlindNote; }
+  const fileBlindNote = req.framePass ? undefined : req.structuredReview ? loop.STRUCTURED_FILE_BLIND_NOTE : req.fileBlindNote;
+  if (req.fileBlindNote !== undefined) { req = { ...req }; delete req.fileBlindNote; }
   const voiceNote = req.voiceNotes && Object.prototype.hasOwnProperty.call(req.voiceNotes, provider.name) ? req.voiceNotes[provider.name] : "";
   if (req.voiceNotes !== undefined) { req = { ...req }; delete req.voiceNotes; }
   if (typeof voiceNote === "string" && voiceNote) req = { ...req, prompt: `${voiceNote}\n\n${req.prompt}` };
@@ -437,7 +437,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   //                The request was fine; the other side failed.
   // NEVER retry timeout (may have burned tokens / risks the slow-but-good case) or
   // auth/config (won't self-heal). One extra attempt, no exponential backoff.
-  if (r.isError && RETRY_ONCE_KINDS.has(r.errorKind)) {
+  if (!req.framePass && r.isError && RETRY_ONCE_KINDS.has(r.errorKind)) {
     // Log the FAILED first attempt before retrying. Only the final result is logged
     // below, so without this a retry that succeeds erases every trace of the
     // rate-limit / stub - and the debug log is exactly how provider health is
@@ -512,7 +512,7 @@ function fanoutDeadline(providers,req,startedAt) {
  * MCP-notification sink - reports per-provider progress during the one call.
  * @param {Provider[]} providers
  * @param {DelegationRequest} req
- * @param {{logger?:Logger, tool?:string, cache?:import("./result-cache.js").ResultCache, orientationFiles?:import("./types.js").FileRef[], startedAt?:number, trace?:Trace, blindFiles?:import("./review-files.js").ReviewBlock[]}} [opts]
+ * @param {{peerPrompts?:string[], logger?:Logger, tool?:string, cache?:import("./result-cache.js").ResultCache, orientationFiles?:import("./types.js").FileRef[], startedAt?:number, trace?:Trace, blindFiles?:import("./review-files.js").ReviewBlock[]}} [opts]
  * @returns {Promise<DelegationResult[]>}
  */
 async function askAll(providers, req, opts = {}) {
@@ -522,7 +522,9 @@ async function askAll(providers, req, opts = {}) {
   const shared=req.timeoutPolicy!=='per-provider';
   const origin=shared?{deadlineOrigin:fan.origin,sharedBy:fan.sharedBy,sharedLimitMs:fan.sharedLimitMs}:{};
   const settled = await Promise.allSettled(
-    providers.map((/** @type {Provider} */ p) => callProvider(p, {...req,...origin,deadlineAt:shared?deadline:req.deadlineAt,timeoutMs:shared?Math.max(1,deadline-Date.now()):req.timeoutMs,
+    providers.map((p, i) => callProvider(p, { ...req, ...origin,
+      ...(opts.peerPrompts ? { prompt: opts.peerPrompts[i], structuredPrompt: opts.peerPrompts[i] } : {}),
+      deadlineAt:shared?deadline:req.deadlineAt,timeoutMs:shared?Math.max(1,deadline-Date.now()):req.timeoutMs,
       provenance:{...req.provenance,configuredTimeoutMs:p.resolveSettings?.(req)?.timeoutMs,limitingReason:shared?'longest-peer / outer budget':'per-provider'}}, logger, tool, opts.cache, opts.orientationFiles, opts.startedAt, opts.trace, opts.blindFiles))
   );
   return settled.map((s, i) =>

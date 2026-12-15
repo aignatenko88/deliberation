@@ -100,6 +100,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {boolean} [resumedFromDisk]
  * @property {string[]} [missing]
  * @property {Omit<import("./qualify.js").VoiceState,"challenge">[]} [voiceStates]
+ * @property {import("./consensus-loop.js").FramePass[]} [independentFrames]
  * @property {"converged"|"reviewed"|"stopped"|"unresolved"} [status]
  * @property {(SessionFileRef[]|null)} [files]
  * @property {SessionOpinion[]} opinions
@@ -277,6 +278,14 @@ function sanitizeRecord(record) {
   if(record.provenance)out.provenance=require("./config-history.js").safeProvenance(record.provenance);
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
   if (record.voiceStates) out.voiceStates = record.voiceStates.map(v => ({ ...v, identity: v.identity && capText(scrubSecrets(v.identity)) }));
+  if (record.independentFrames) out.independentFrames = record.independentFrames.map(pass => {
+    if ("error" in pass) return { source: pass.source, error: scrubSecrets(pass.error) };
+    const { decision, blocks, outOfScope, premises, requiredChecks } = pass.frame;
+    return { ...pass, identity: pass.identity && capText(scrubSecrets(pass.identity)), frame: {
+      decision: scrubSecrets(decision), blocks: scrubSecrets(blocks), outOfScope: scrubSecrets(outOfScope),
+      premises: premises.map(scrubSecrets), requiredChecks: requiredChecks.map(scrubSecrets),
+    } };
+  });
   if (Array.isArray(record.opinions)) {
     out.opinions = record.opinions.map((o) => {
       /** @type {SessionOpinion} */

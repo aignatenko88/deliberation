@@ -375,7 +375,7 @@ function concerns(state) {
   return [risks.length && "Risks\n" + risks.join("\n"), needs.length && "Needs\n" + needs.join("\n")].filter(Boolean).join("\n\n");
 }
 
-/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
+/** @param {ReviewState & Pick<State,"deliveries"|"freshJoined"|"scopeSignature"|"unverifiedAccepted"|"unverifiedAcceptance"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"attempts"|"frame"|"expert"|"personaHash"|"frameConfirmation"|"userRequest"|"voiceStates"|"unverified"|"droppedPaths"|"followUpOnChangedMaterial"|"carriedLedger">} state
  * @param {(r:import("./consensus-loop.js").ReviewResult,decisionMode:boolean)=>boolean} approved */
 function reportFields(state, approved) {
   const coverage = (state.results || []).map(r => ({
@@ -392,7 +392,7 @@ function reportFields(state, approved) {
     lineageId: state.lineageId, attempts: state.attempts || [],
     unverified: state.unverified || [], droppedPaths: state.droppedPaths || [],
     followUpOnChangedMaterial: !!state.followUpOnChangedMaterial, carriedLedger: state.carriedLedger,
-    userRequest: state.userRequest, voiceStates: state.voiceStates || [],
+    userRequest: state.userRequest, voiceStates: state.voiceStates || [], independentFrames: state.independentFrames || [],
     persona: state.expert, personaHash: state.personaHash, coverage, notChecked,
     frame: /** @type {Frame} */ (state.frame), frameConfirmation: state.frameConfirmation,
     ...binding(state), acknowledgements: state.acknowledgements || [], unacknowledged: unacknowledged(state),
@@ -423,6 +423,24 @@ function renderSignatures(state, missing) {
 }
 
 /** @param {ReturnType<typeof reportFields>} fields */
+function renderFraming({ frame, independentFrames }) {
+  const columns = [["Host", frame.decision, frame.bar, frame.outOfScope, frame.premises?.join("\n"), frame.requiredChecks?.join("\n")]];
+  const failures = [];
+  for (const pass of independentFrames) {
+    if ("error" in pass) {
+      failures.push(`- ${cell(pass.source)} — frame pass failed (${cell(pass.error)})`);
+      continue;
+    }
+    const f = pass.frame;
+    columns.push([`${pass.source} (${pass.identity || "unknown"})`, f.decision, f.blocks, f.outOfScope, f.premises.join("\n"), f.requiredChecks.join("\n")]);
+  }
+  const labels = ["Source", "Decision", "What blocks", "Out of scope", "Premises", "Required checks"];
+  const rows = labels.map((label, i) => "| " + [label, ...columns.map(column => cell(column[i] || "none"))].join(" | ") + " |");
+  rows.splice(1, 0, "|---|" + "---|".repeat(columns.length));
+  return ["**Independent framing**", rows.join("\n"), failures.join("\n")].filter(Boolean).join("\n\n");
+}
+
+/** @param {ReturnType<typeof reportFields>} fields */
 function renderReport(fields) {
   const { frame, frameConfirmation, coverage, notChecked, acknowledgements, unacknowledged } = fields;
   const pass = fields.freshPass;
@@ -449,6 +467,7 @@ function renderReport(fields) {
     `Decision class: ${frame.decisionClass}\nFrame confirmation (host-reported): ${frameConfirmation?.confirmed}\nFrame SHA-256 (engine-verified): ${frameConfirmation?.frameHash}`,
     `Persona: ${fields.persona}\nPersona SHA-256 (engine-verified): ${fields.personaHash}`,
     `Plan v${fields.planVersion}, material SHA-256 (engine-verified) ${fields.materialHash}`,
+    renderFraming(fields),
     fresh,
     "**Delivery**\n" + (fields.deliveries.map(d => {
       const count = d.files.filter(f => f.delivered).length;

@@ -1,4 +1,5 @@
 "use strict";
+const { frameReply } = require("./_helpers.js");
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
@@ -42,8 +43,9 @@ async function start(scripts = { codex: [], claude: [] }, init = {}, config = {}
     calls[name] = [];
     return { name, structuredReplies: true, health: async () => ({ ok: true }), capabilities: { walksFilesystem: false },
       async ask(req) {
-        const reply = replies[calls[name].length] || {};
+        const reply = replies[calls[name].filter(call => !call.framePass).length] || {};
         calls[name].push(req);
+        if (req.framePass) return frameReply(name, name + "-model");
         const patch = typeof reply === "function" ? await reply() : reply;
         const base = { provider: name, model: "stub", ms: 1, identity: name + "-model" };
         if (patch.isError) return { ...base, ...patch };
@@ -133,7 +135,7 @@ test("same vendor uses a new call, an unavailable configured voice leaves fresh-
   const s = await start({ codex: [] });
   assert.equal((await s.ready()).freshSameVendor, true);
   const end = await s.fresh();
-  assert.equal(s.calls.codex.length, 2);
+  assert.equal(s.calls.codex.length, 3);
   assert.equal(end.freshSameVendor, true);
   assert.match(end.finalReport, /same vendor/);
   const other = await start({ codex: [] }, {}, { freshVoice: "claude" });

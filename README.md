@@ -118,6 +118,8 @@ Sign-off requires the user’s unedited `userRequest` (up to 8,000 characters), 
 
 Maintainers can [certify a pull request](docs/dev/signing.md#certify-a-pull-request) with a signed-off diff receipt. The informational `consensus-cert` workflow verifies the signature and diff independently of the required `consensus-review` check.
 
+Before seeing Claude's frame, each initial sign-off reviewer spends one extra call defining the question, blockers, exclusions, premises and checks from your request and the review material. Claude shows their questions beside its own after round 1. A reviewer can block on a different question or an omission that could change the answer.
+
 Once the main panel agrees, sign-off asks a fresh reviewer to check the final plan without the earlier discussion. Set `consensus.freshVoice` to choose a voice or leave it unset to prefer a different vendor. Fresh objections can add two rounds. Deliberation also checks for [open findings from other local attempts](TECHNICAL.md#sign-off-lineage-and-attempts) before convergence.
 
 Sign-off reports model identities, blocker impact, unverified claims and files removed from review. Set `consensus.qualifyQuorum` in config to require more distinct known approving models (default 1).

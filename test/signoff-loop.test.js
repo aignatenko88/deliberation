@@ -1,4 +1,5 @@
 "use strict";
+const { frameReply } = require("./_helpers.js");
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -23,11 +24,12 @@ const hash = text => createHash("sha256").update(text).digest("hex");
 const file = path => ({ path });
 
 function voice(name, replies = [], structuredReplies = true, walker = false) {
-  const calls = [];
+  const calls = [], frameCalls = [];
   return {
-    name, calls, structuredReplies, health: async () => ({ ok: true }),
+    name, calls, frameCalls, structuredReplies, health: async () => ({ ok: true }),
     capabilities: { walksFilesystem: walker },
     async ask(req) {
+      if (req.framePass) { frameCalls.push(req); return frameReply(name); }
       const reply = replies[calls.length] ?? approve;
       calls.push(req);
       const base = { provider: name, model: "test", ms: 1 };
@@ -317,6 +319,7 @@ test("excluded voices appear in the report and the pinned panel remains fixed", 
   assert.equal(end.converged, true);
   assert.match(end.finalReport, /gemini: excluded/);
   assert.equal(excluded.calls.length, 0);
+  assert.equal(excluded.frameCalls.length, 0);
 });
 
 test("invalid modes and refs fail at init, and overflow after a ruling cannot converge", async () => {

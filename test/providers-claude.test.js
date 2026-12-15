@@ -229,8 +229,8 @@ test("the configured Claude voice reviews inline files with the signoff schema i
   assert.equal(voice.servedModel, "served-model");
   assert.equal(voice.identity, "served-model");
   assert.equal(voice.reasoningEffort, "medium");
-  assert.deepEqual(round.spent.voices[0].tokens, { input: 17, cachedInput: 4, output: 8, total: 25 });
-  assert.equal(round.spent.costUsd, 0.125);
+  assert.deepEqual(round.spent.voices[0].tokens, { input: 34, cachedInput: 8, output: 16, total: 50 });
+  assert.equal(round.spent.costUsd, 0.25);
   const { argv, stdin } = call();
   assert.deepEqual(argv.slice(1, 5), ["--model", "custom-reviewer", "--effort", "medium"]);
   assert.equal(argv[argv.indexOf("--json-schema") + 1], JSON.stringify(SIGNOFF_REVIEW_SCHEMA));
