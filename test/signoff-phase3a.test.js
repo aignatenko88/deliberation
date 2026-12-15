@@ -153,7 +153,7 @@ test("API bridges use response metadata across JSON and streams, Gemini falls ba
     }
   }
   const p = makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runGrok: args => grok.runGrok({ ...args,
-    fetchImpl: async () => new Response(JSON.stringify({ output_text: text, model: "reported" })) }) } });
+    fetchImpl: async () => new Response(JSON.stringify({ output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }], model: "reported" })) }) } });
   assert.equal((await askOne(p, req)).identity, "reported");
 });
 

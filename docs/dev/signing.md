@@ -137,6 +137,8 @@ node scripts/certify.js prepare --receipt "$dir/receipt.json" --pr 42
 node scripts/attest.js digest --payload "$dir/receipt.json"
 ```
 
+Preparation, publication and verification require a receipt with
+`outcome: "converged"`, `signedOff: true` and `missing: []`.
 Preparation uses the receipt's repository. Pass `--repo owner/name` to check
 it explicitly. Inspect the receipt and the new `attestation.json` beside it.
 Check the repository, PR number, full head SHA and receipt digest. The first

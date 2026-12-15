@@ -137,6 +137,7 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [structured]
  * @property {boolean} [invalidReply]  a schema mismatch blocks without a provider failure
  * @property {string} [message]
+ * @property {string} [text]
  * @property {string} [errorKind]
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
@@ -906,8 +907,20 @@ function addFresh(state, result, files = []) {
   assertStatus(state, "await_fresh", "addFresh");
   const review = { ...result, source: "fresh:" + state.freshVoice, identity: normalizeIdentity(result.identity),
     criticalIssues: result.criticalIssues.map(issue => ({ ...issue })) };
+  if (review.settled?.length) {
+    review.invalidReply = true;
+    review.message = "Fresh reviews must return an empty settled array.";
+  }
   signoff.checkEvidence([review], files);
   return addDecisionOpinions({ ...signoff.recordDelivery(state, [review]), closing: false }, [review]);
+}
+
+/** @param {unknown} raw */
+function reviewExcerpt(raw) {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  const edge = 600;
+  if (!text) return undefined;
+  return text.length <= 2 * edge ? text : text.slice(0, edge) + "\n...[cut]...\n" + text.slice(-edge);
 }
 
 /** @param {LoopState} state @param {ReviewResult} review @returns {LoopState} */
@@ -920,10 +933,11 @@ function finishFresh(state, review) {
     coverage: review.coverage, assumptions: review.assumptions,
     fileDelivery: review.fileDelivery, walkerRoot: review.walkerRoot, errorKind: review.errorKind,
     identity: review.identity ?? null, verdict: review.verdict,
-    blockers: review.criticalIssues, challenge: review.challenge, error, approved: clean };
+    blockers: review.criticalIssues, challenge: review.challenge, error, approved: clean,
+    ...(error ? { excerpt: reviewExcerpt(review.text) || error } : {}) };
   const next = { ...state, freshPass,
     unverified: signoff.unverifiedClaims(/** @type {Frame} */ (state.frame), [...(state.results || []), review]) };
-  if (error) return { ...next, status: "converged", failures: [...(state.failures || []),
+  if (error) return { ...next, status: "unresolved", stopReason: "fresh-invalid", failures: [...(state.failures || []),
     { round: state.round, source: review.source, reason: review.errorKind || error }] };
   if (clean) return { ...next, status: "converged" };
   const source = /** @type {string} */ (state.freshVoice);
@@ -1340,14 +1354,23 @@ function finalizeDecision(state) {
   const converged = state.status === "converged";
   const last = state.reviewedRound || 0;
   const conditions = converged ? ledger.filter((e) => e.round === last && e.action === "condition") : [];
-  const openBlockers = converged ? [] : ledger.filter(e => state.mode === "signoff"
-    ? e.round === last || !e.action : e.round === last && (e.fromPeer || e.action === "accept"));
   const full = state.mode === "signoff";
+  const details = full ? { ...signoff.reportFields({ ...state, voiceStates: currentVoices(state) }, approved), ...qualify(state) } : undefined;
+  const pending = new Set(details?.unacknowledged);
+  const openBlockers = converged ? [] : ledger.filter(e => full
+    ? !e.action || pending.has(e.id) : e.round === last && (e.fromPeer || e.action === "accept"));
+  if (full && !converged) {
+    for (const r of state.risks || []) {
+      if (!r.blockerId && (!r.action || pending.has(r.id))) {
+        openBlockers.push({ id: r.id, round: r.round, source: r.source, fromPeer: true,
+          category: r.category || "ambiguity", description: r.text, action: null });
+      }
+    }
+  }
   const unmetNeeds = (state.needs || []).filter((x) => full ? !x.how : x.round === last);
   const shown = new Set(conditions.concat(openBlockers).map((e) => e.id));
   const settled = ledger.filter((e) => !shown.has(e.id));
   const evidence = evidenceOf(state);
-  const details = full ? { ...signoff.reportFields({ ...state, voiceStates: currentVoices(state) }, approved), ...qualify(state) } : undefined;
   const capped = details && (!state.material?.files.length || details.notChecked.length || frame.requiredChecks?.some(c => /^unknown:/i.test(c.trim())));
   const confidence = capped && converged ? "low" : confidenceOf(evidence, converged);
   const outcome = !converged
@@ -1461,6 +1484,7 @@ module.exports = {
   prepareFramePass,
   framePassResult,
   prepareFresh,
+  reviewExcerpt,
   addFresh,
   idRound,
   recordBlindVerdict,

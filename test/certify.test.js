@@ -296,3 +296,21 @@ test("verifier CLI emits one JSON line and exits unsuccessfully on invalid input
   assert.equal(run.stdout.trim().split("\n").length, 1);
   assert.equal(JSON.parse(run.stdout).ok, false);
 });
+
+test("prepare and publish reject unresolved receipts before signature checks", () => {
+  const api = github();
+  const data = { ...receipt, outcome: "unresolved" };
+  const args = { ...signed(api, { receiptDigest: attest.digest(data) }), receipt: data };
+  assert.throws(() => prepare(args, api.gh), /not signed off/);
+  assert.throws(() => publish(args, api.gh), /not signed off/);
+  assert.ok(!api.reads.some(path => path.includes("/contents/")));
+  assert.deepEqual(api.writes, []);
+});
+
+test("verification rejects a correctly signed unresolved receipt", () => {
+  const api = github();
+  const data = { ...receipt, outcome: "unresolved" };
+  record(api, { ...signed(api, { receiptDigest: attest.digest(data) }), receipt: data });
+  fails(api, /not signed off/);
+  assert.ok(!api.reads.some(path => path.includes("/contents/")));
+});

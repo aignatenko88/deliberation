@@ -120,13 +120,13 @@ Maintainers can [certify a pull request](docs/dev/signing.md#certify-a-pull-requ
 
 Before seeing Claude's frame, each initial sign-off reviewer spends one extra call defining the question, blockers, exclusions, premises and checks from your request and the review material. Claude shows their questions beside its own after round 1. A reviewer can block on a different question or an omission that could change the answer.
 
-Once the main panel agrees, sign-off asks a fresh reviewer to check the final plan without the earlier discussion. Set `consensus.freshVoice` to choose a voice or leave it unset to prefer a different vendor. Fresh objections can add two rounds. Deliberation also checks for [open findings from other local attempts](TECHNICAL.md#sign-off-lineage-and-attempts) before convergence.
+Once the main panel agrees, sign-off asks a fresh reviewer to check the final plan without the earlier discussion. Set `consensus.freshVoice` to choose a voice or leave it unset to prefer a different vendor. Fresh objections can add two rounds. A failed or invalid fresh reply ends the run unresolved. Deliberation also checks for [open findings from other local attempts](TECHNICAL.md#sign-off-lineage-and-attempts) before convergence.
 
 Sign-off reports model identities, blocker impact, unverified claims and files removed from review. Set `consensus.qualifyQuorum` in config to require more distinct known approving models (default 1).
 
 Each run reviews one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
 
-- The reviewer separates blockers from suggestions. In sign-off, Claude must also rule on every risk and answer each request for missing material. Every reviewer must agree to accepted, dismissed and deferred blockers and noted risks on the final plan and material. Disagreement reopens the same issue.
+- The reviewer separates blockers from suggestions. In sign-off, Claude must also rule on every risk and answer each request for missing material. Every reviewer must agree to accepted, dismissed and deferred blockers and noted risks on the final plan and material. The reviewer who raised a duplicate risk must acknowledge its own ruling. Disagreement reopens the same issue.
 - In the last round the reviewer may approve on conditions. The report lists each condition in the reviewer's words. Conditions prevent sign-off.
 - If they still disagree after the last round, the result is `unresolved`. It lists each open point with the reviewer's text, Claude's position and what you can decide.
 

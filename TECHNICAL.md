@@ -190,6 +190,10 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   ignored. Omitted ids appear in `opinions[].missingSettlements` and remain due. At closing, missing votes take precedence over
   `voice-failed` and end the run unresolved with `stopReason: "unacknowledged"`
   and an `unacknowledged` id list.
+- Every unresolved or stopped sign-off reply includes `openBlockers[]`, even on
+  early termination. It includes unruled and reopened entries plus every blocker
+  or risk still listed under **Unacknowledged** on the final version, across all
+  rounds. A promoted or reopened risk appears once under its blocker id.
 - Every terminal reply returns `carry:<id>` in `carry`. Pass it unchanged at init.
   The local record in `$XDG_CACHE_HOME/deliberation/carry/<id>.json` binds the random
   16-byte hex id, loop session, material hash, plan version, decision, entries and
@@ -205,8 +209,11 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
   `risks[]` with ids like `R2-k1` for risk notes and residual risks.
   Include one `riskDecisions` entry per id on adjudication,
   `{id, action: "blocker"|"noted"|"duplicate", reason, evidence?, of?}`. Promotion creates an accepted
-  blocker. `duplicate` maps a restated risk to the noted risk named in `of`; only noted
-  rulings need the reviewer's acknowledgement in a later round. Every open `needs[]` entry blocks convergence until a revision answers it in
+  blocker. A `duplicate` ruling must name a noted risk in `of`. The voice that
+  raised the duplicate must agree to the duplicate's own id in a later round,
+  even for an exact restatement. Disagreement reopens that id as a blocker.
+  For imported risks from another attempt, the whole panel acknowledges the ruling.
+  Every open `needs[]` entry blocks convergence until a revision answers it in
   `needsAnswered: [{id, how: "supplied"|"unnecessary", reason}]`.
 - A voice pairs a source with `opinions[].identity`. OpenAI-compatible endpoints
   report `model`, Gemini API uses the model version or requested model, and Codex
@@ -295,6 +302,9 @@ the SHA-256 of the previous canonical attestation. The comment starts with
 `consensus-cert: v1 seq=<n> head=<sha>`, followed by the base64 canonical
 receipt and attestation, then the armored SSH signature.
 
+Preparation, publication and verification all require `outcome: "converged"`,
+`signedOff: true` and `missing: []` on the receipt. These checks precede signature verification.
+
 Before posting, the publisher records the SHA-256 of the exact comment body
 in the description of `consensus-cert-<n>` on the head and sets
 `consensus-cert` pending. The informational workflow checks every registration
@@ -318,9 +328,12 @@ absent from the whole panel. Claude maps to Anthropic, Gemini to Google and
 Codex and OpenAI to OpenAI. Other names use the provider before any alias.
 A repeat vendor sets `freshSameVendor: true`, even for a separate call to the
 same voice. With no eligible choice, including an unavailable pin, the run
-converges with `fresh-pass` missing. Errors and malformed fresh replies also
-leave this fact missing. The Fresh pass section reports the voice, identity,
-verdict, blockers, vendor overlap and any error.
+converges with `fresh-pass` missing. Once dispatched, the fresh reviewer must
+return a valid review with `settled: []` because it has seen no prior rulings.
+An error or invalid reply ends the run `unresolved` with `stopReason: "fresh-invalid"`.
+The Fresh pass section reports the failure and includes `freshPass.excerpt`,
+the first and last 600 characters of the reply (the whole text if shorter)
+or the error diagnostic when there is no reply text.
 
 The discovery prompt asks for every blocker using the same v2 schema. It
 contains the frame, original request, final plan and current review material.
@@ -631,6 +644,11 @@ For the opt-in rows, set `providers.<name>.structuredReplies: true` only for mod
 that support strict schemas. Grok is a singleton and uses this provider setting. A boolean on `models.<id>.structuredReplies` overrides the
 provider setting. These requests use `type: "json_schema"` with a named schema and
 `strict: true`. A provider refusing the request is a call error. There is no text retry.
+
+In both modes Claude checks the raw CLI JSON for duplicate keys before
+serializing `structured_output`. Chat Completions bridges reject multiple
+choices for a `json_schema` response. Grok reads reviews only from `output_text`
+parts of an assistant `message`, ignoring reasoning items and top-level summaries.
 
 Sign-off selects version 2 on the same transports. It adds required `residualRisks`
 (up to 20 strings) and replaces each note with `{kind: "risk"|"suggestion", text}`.
@@ -2430,8 +2448,8 @@ changing a provider setting. Grok has its [own streaming switch](#grok-streaming
 
 With streaming enabled, the chat bridge requests `stream: true` and
 `stream_options: { include_usage: true }`. It reads each SSE `data:` line as a JSON
-chunk until `[DONE]` or EOF, ignoring comments. It joins the first choice's content
-deltas, keeps its last non-null finish reason and picks up usage even in a final
+chunk until `[DONE]` or EOF, ignoring comments. It joins deltas by choice `index`,
+tracks each finish reason separately and picks up usage even in a final
 chunk with no choices. The usual completion parser and usage normalizer then
 produce one tool reply. An error chunk interrupts the reply and its numeric code
 determines the error category. A successful `application/json` response uses the
@@ -2505,8 +2523,8 @@ to `server/grok/stream.js`, which interprets the events.
   `event:` line otherwise, so a server that names events the spec's way is understood.
 - `response.completed` carries the same object a non-streaming call returns, so the
   parser, `usage` normalization, and the `output` capture that `grok-reply` replays are
-  unchanged. It is PREFERRED, not trusted: if its output cannot be parsed, the answer
-  accumulated in the `response.output_text.delta` chunks is used instead of throwing.
+  unchanged. Ordinary requests can fall back to accumulated `response.output_text.delta`
+  chunks. Consensus reviews require an assistant message in the terminal response.
 - `response.incomplete` is a TRUNCATED answer (max tokens, content filter), not a
   failure - the non-streaming path returned its partial output, and discarding it would
   throw away work already paid for. Only `response.failed` and `error` become `upstream`

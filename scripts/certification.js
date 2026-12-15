@@ -67,7 +67,7 @@ function verifySignature(gh, repo, baseSha, payload, signature) {
 
 function checkReceipt(receipt, { repo, head }) {
   check(receipt?.kind === "receipt" && receipt.repo === repo && receipt.head === head, "Receipt repository or head mismatch");
-  check(receipt.signedOff === true && Array.isArray(receipt.missing) && !receipt.missing.length, "Receipt is not signed off");
+  check(receipt.outcome === "converged" && receipt.signedOff === true && Array.isArray(receipt.missing) && !receipt.missing.length, "Receipt is not signed off");
   return attest.digest(receipt);
 }
 

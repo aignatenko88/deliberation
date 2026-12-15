@@ -126,9 +126,9 @@ test("Grok forwards the opt-in schema with and without files and lets short repl
   const seen = [];
   let refuse = false;
   const fetchImpl = capture(seen, data => {
-    if (!data.text?.format) return { output_text: "A regular response. ".repeat(12) };
-    if (refuse) return { output: [{ type: "message", content: [{ type: "refusal" }] }] };
-    return { output_text: "{}" };
+    const content = data.text?.format && refuse ? [{ type: "refusal" }]
+      : [{ type: "output_text", text: data.text?.format ? "{}" : "A regular response. ".repeat(12) }];
+    return { output: [{ type: "message", role: "assistant", content }] };
   });
   const formats = [];
   const record = fn => args => {

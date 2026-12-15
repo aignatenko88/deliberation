@@ -309,8 +309,9 @@ and `defer` also give `evidence` in the form `checked <path>:<line>` or
 `ran <command> -> <result>`. Only `defer` allows `unchecked: <why>`.
 For every unrated entry in `risks[]`, include a `riskDecisions` entry
 `{id, action: "blocker"|"noted"|"duplicate", reason, evidence?, of?}`. A blocker is accepted for revision.
-When a risk restates one already noted, rule it `duplicate` with `of` set to the noted risk's id:
-the reviewer's acknowledgement of that ruling covers it, so it does not reopen the run.
+When a risk restates one already noted, rule it `duplicate` with `of` set to the noted risk's id.
+The reviewer who raised the duplicate must acknowledge its own id in a later round.
+Disagreement reopens that id as a blocker. A duplicate first ruled at closing ends the run unresolved.
 Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
 Use this round's exact blocker IDs (numbering continues
 after `carry`). Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
@@ -368,7 +369,9 @@ The server asks `freshVoice` for every blocker without showing earlier reviews.
 On `await_adjudication`, rule on new findings, including any from `lineage:<session>`.
 Fresh objections bring the reviewer into the panel for up to two rounds beyond
 the original cap. Follow the returned status until terminal, even if the last
-reviewer approved. Report any fresh error and the missing facts.
+reviewer approved. A fresh reply must have `settled: []`. An invalid reply or call
+error ends the run unresolved with `fresh-invalid`. Report the failure, the
+bounded `freshPass.excerpt` as reviewer data and the missing facts.
 
 ### `await_revision` → `submit_revision`
 
@@ -407,6 +410,9 @@ by source. Synthesize findings. Keep conditions in the reviewer’s words.
 For sign-off preserve `signedOff`, `missing`, the request, last challenge answers, persona and hash, coverage, Not checked, acknowledgements
 and the host assertion and engine-verified labels. End with the exact required-checks
 line from `finalReport`. Unknown checks or gaps in approving coverage cap confidence at low.
+
+For any sign-off stop without convergence, report every entry in `openBlockers[]`,
+including earlier rulings that still need acknowledgement and reopened risks.
 
 - **STOPPED** means the stop rule ended review with unresolved objections.
 - **CONVERGED** means agreement. Only the engine can report `signedOff: true`.

@@ -78,8 +78,8 @@ function refused(message) {
 }
 
 async function readChatStream(body, signal, label, signed) {
-  let content = "", finish_reason = null, usage, model, modelVersion;
-  let refusal = false;
+  const choices = new Map();
+  let usage, model, modelVersion;
   await readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
     if (chunk?.error && typeof chunk.error === "object") {
@@ -89,15 +89,22 @@ async function readChatStream(body, signal, label, signed) {
       e.code = "api";
       throw e;
     }
-    const choice = chunk?.choices?.[0];
-    refusal ||= refused(choice?.delta) || choice?.finish_reason === "content_filter";
-    content += contentText(choice?.delta?.content) ?? "";
-    if (finish_reason !== "length") finish_reason = choice?.finish_reason ?? finish_reason;
+    for (const choice of chunk?.choices ?? []) {
+      const index = choice.index ?? 0;
+      if (!Number.isSafeInteger(index) || index < 0 || (choice.index == null && chunk.choices.length > 1)) {
+        throw Object.assign(new Error("Parse error: invalid choice index"), { code: "parse" });
+      }
+      const row = choices.get(index) ?? { index, message: { content: "", refusal: false }, finish_reason: null };
+      row.message.refusal ||= refused(choice.delta) || choice.finish_reason === "content_filter";
+      row.message.content += contentText(choice.delta?.content) ?? "";
+      if (row.finish_reason !== "length") row.finish_reason = choice.finish_reason ?? row.finish_reason;
+      choices.set(index, row);
+    }
     usage = chunk?.usage ?? usage;
     model = chunk?.model ?? model;
     modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
   }, signal);
-  return { choices: [{ message: { content, refusal }, finish_reason }], usage, model, modelVersion };
+  return { choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
 }
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
@@ -208,10 +215,11 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   const streamed = !!data;
   data ??= parseJson(bodyText);
   const choice = data?.choices?.[0];
+  const multiple = response_format?.type === "json_schema" && data?.choices?.length > 1;
   const invalidFrame = response_format?.json_schema?.name === "frame_v1" &&
     (refused(choice?.message) || ((streamed || choice?.finish_reason != null) && choice?.finish_reason !== "stop"));
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text: invalidFrame ? "" : parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage),
+  return { text: multiple || invalidFrame ? "" : parseCompletion(data, !!response_format), usage: normalizeUsage(data.usage),
     ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
 }
 

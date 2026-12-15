@@ -245,3 +245,15 @@ test("the configured Claude voice reviews inline files with the signoff schema i
   assert.equal(end.converged, true);
   assert.equal(end.signedOff, false);
 });
+
+test("Claude rejects repeated keys before reserializing structured_output", async t => {
+  for (const [reviewMode, review] of [["signoff", signoff], ["advisory", approve]]) {
+    const raw = '{"verdict":"REJECT","blockers":[{"text":"loss"}],' + JSON.stringify(review).slice(1);
+    const { bin } = fixture(t, '{"subtype":"success","structured_output":' + raw + '}');
+    const p = makeClaudeProvider({ bin });
+    const reply = await p.ask({ prompt: "review", reviewMode, structuredReview: true });
+    const opinion = peerOpinion(reply, p, reviewMode);
+    assert.equal(opinion.verdict, null);
+    assert.ok(opinion.invalidReply || opinion.errorKind === "parse");
+  }
+});

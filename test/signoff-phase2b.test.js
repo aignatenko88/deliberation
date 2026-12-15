@@ -192,7 +192,7 @@ test("nonempty consensus replies reach the parser even below the floor or after 
     assert.equal(stubReason(text, 100, true), null);
     let calls = 0;
     const provider = makeGrokProvider({ bridge: { ...grok, runGrok: opts => grok.runGrok({ ...opts,
-      fetchImpl: async () => new Response(JSON.stringify({ output_text: ++calls === 1 ? text : "VERDICT: APPROVE" })),
+      fetchImpl: async () => new Response(JSON.stringify({ output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: ++calls === 1 ? text : "VERDICT: APPROVE" }] }] })),
     }) } });
     const reply = await askOne(provider, { context: "consensus", prompt: "review", apiKey: "test", reviewMode: mode });
     assert.equal(reply.text, text);

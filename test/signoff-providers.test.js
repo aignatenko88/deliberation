@@ -75,3 +75,38 @@ test("finish_reason length discards even valid JSON in streamed and non-streamed
     }
   }
 });
+
+test("reordered chat choices cannot splice two objections into an approval", async () => {
+  const reviews = [{ ...valid, frame: { ok: false, reason: "missing restore check" } }, { ...valid, verdict: "REJECT" }];
+  const pieces = reviews.map(review => {
+    const text = JSON.stringify(review), cut = text.indexOf(',"notes"');
+    return [text.slice(0, cut), text.slice(cut)];
+  });
+  const wire = [[0, 1], [1, 0]].map((order, part) => "data: " + JSON.stringify({ choices: order.map(index =>
+    ({ index, delta: { content: pieces[index][part] }, finish_reason: part ? "stop" : null })) }) + "\n\n").join("");
+  const fetchImpl = async () => new Response(wire + "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
+  const args = { messages: [], stream: true, fetchImpl };
+  const structured = await bridge.callOpenRouter({ ...args, response_format: reviewResponseFormat({ reviewMode: "signoff" }) });
+  assert.equal(parseStructuredReview(structured.text, "signoff"), null);
+  assert.equal((await bridge.callOpenRouter(args)).text, JSON.stringify(reviews[0]));
+});
+
+test("Grok reviews take only assistant output_text even when reasoning comes last", async () => {
+  const grok = require("../server/grok/index.js");
+  const reject = JSON.stringify({ ...valid, verdict: "REQUEST_CHANGES", blockers: [{ category: "correctness",
+    text: "Restore loses data", condition: false, impact: { security: false, dataLoss: true, irreversible: false } }] });
+  const approval = JSON.stringify(valid);
+  const assistant = { type: "message", role: "assistant", content: [{ type: "output_text", text: reject }] };
+  const reasoning = { type: "reasoning", content: [{ type: "text", text: approval }] };
+  const request = async data => {
+    const fetchImpl = async () => new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } });
+    return grok.runGrok({ turns: [], apiKey: "test", response_format: reviewResponseFormat({ reviewMode: "signoff" }), fetchImpl });
+  };
+  const reply = await request({ output: [assistant, reasoning] });
+  assert.equal(parseStructuredReview(reply.text, "signoff").verdict, "REQUEST_CHANGES");
+  assert.equal((await request({ output_text: approval, output: [assistant, { ...assistant, role: "user",
+    content: [{ type: "output_text", text: approval }] }] })).text, reject);
+  for (const output of [[reasoning], [{ ...assistant, content: reasoning.content }], []]) {
+    assert.equal(parseStructuredReview((await request({ output, output_text: approval })).text, "signoff"), null);
+  }
+});

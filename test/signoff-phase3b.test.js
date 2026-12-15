@@ -191,7 +191,9 @@ test("a fresh error is visible and cannot qualify", async () => {
   const s = await start({ codex: [], claude: [{ isError: true, errorKind: "timeout", message: "review timed out" }] });
   await s.ready();
   const end = await s.fresh();
-  assert.equal(end.status, "converged");
+  assert.equal(end.status, "unresolved");
+  assert.equal(end.stopReason, "fresh-invalid");
+  assert.equal(end.freshPass.excerpt, "review timed out");
   assert.ok(end.missing.includes("fresh-pass"));
   assert.match(end.finalReport, /review timed out/);
   assert.equal(end.failures[0].reason, "timeout");
@@ -381,4 +383,46 @@ test("fresh assumptions, risk dispositions and needs cannot be lost on approval"
   await other.revise("plan", [{ id: "R1-n1", how: "supplied", reason: "documented" }]);
   await other.dispatch();
   assert.equal((await other.rule()).status, "converged");
+});
+
+test("fresh reviews cannot settle a main panel ruling", async () => {
+  const settled = [{ id: "R1-1", agree: false, reason: "Data loss remains" }];
+  const s = await start({ codex: [dissent, agree("R1-1")], claude: [{ settled }] }, {}, { maxRounds: 2 });
+  await s.dispatch();
+  await s.rule([dismiss("R1-1")]);
+  await s.revise();
+  await s.ready();
+  const end = await s.fresh();
+  assert.deepEqual([end.status, end.stopReason, end.converged], ["unresolved", "fresh-invalid", false]);
+  assert.equal(end.freshPass.approved, false);
+  assert.ok(end.missing.includes("fresh-pass"));
+  assert.match(end.freshPass.excerpt, /Data loss remains/);
+  assert.match(end.finalReport, /Fresh pass failed[\s\S]*Data loss remains/);
+  assert.deepEqual(end.openBlockers, []);
+});
+
+test("a malformed fresh objection preserves both ends of the reply", async () => {
+  const bad = { ...dissent, blockers: [{ ...blocker("DROP TABLE before backup"), severity: "critical" }],
+    challenge: "a".repeat(900) + "omitted middle" + "b".repeat(900), extra: "unsafe rollout" };
+  const text = JSON.stringify({ ...approve, ...bad });
+  const s = await start({ codex: [], claude: [bad] });
+  await s.ready();
+  const end = await s.fresh();
+  assert.deepEqual([end.status, end.stopReason, end.converged], ["unresolved", "fresh-invalid", false]);
+  assert.equal(end.freshPass.excerpt, text.slice(0, 600) + "\n...[cut]...\n" + text.slice(-600));
+  assert.ok(end.finalReport.includes(end.freshPass.excerpt));
+  assert.match(end.finalReport, /Fresh pass failed[\s\S]*DROP TABLE[\s\S]*unsafe rollout/);
+  assert.doesNotMatch(end.finalReport, /omitted middle/);
+  assert.equal(s.rows()[1].status, "unresolved");
+});
+
+test("fresh provider errors preserve partial review text", async () => {
+  const text = "Restore fails" + ".".repeat(1500) + "do not deploy";
+  const s = await start({ codex: [], claude: [{ isError: true, errorKind: "parse", message: "broken stream", text }] });
+  await s.ready();
+  const end = await s.fresh();
+  assert.deepEqual([end.status, end.stopReason], ["unresolved", "fresh-invalid"]);
+  assert.equal(end.freshPass.excerpt, text.slice(0, 600) + "\n...[cut]...\n" + text.slice(-600));
+  assert.ok(end.finalReport.includes(end.freshPass.excerpt));
+  assert.match(end.progressLine, /fresh pass failed/i);
 });

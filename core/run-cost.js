@@ -465,6 +465,7 @@ function stepText(p, reviewer) {
     case "stopped": return "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
+        case "fresh-invalid": return "The fresh pass failed. The review remains unresolved.";
         case "unacknowledged": return "Stopped with unacknowledged rulings.";
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
         case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;

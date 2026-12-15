@@ -133,7 +133,7 @@ function recordDelivery(state, reviews) {
   return { ...state, deliveries: [...(state.deliveries || []), ...rows] };
 }
 
-/** @typedef {Pick<ReviewResult,"source"|"fileDelivery"|"walkerRoot"|"errorKind"|"verdict"|"challenge"|"coverage"|"assumptions"> & ReturnType<typeof binding> & {identity:string|null, blockers:ReviewResult["criticalIssues"], error?:string, round:number, approved:boolean}} FreshPass */
+/** @typedef {Pick<ReviewResult,"source"|"fileDelivery"|"walkerRoot"|"errorKind"|"verdict"|"challenge"|"coverage"|"assumptions"> & ReturnType<typeof binding> & {identity:string|null, blockers:ReviewResult["criticalIssues"], error?:string, excerpt?:string, round:number, approved:boolean}} FreshPass */
 
 /** @param {Frame} frame @param {ReviewResult[]} results @param {State} [state] */
 function unverifiedClaims(frame, results, state) {
@@ -176,17 +176,21 @@ function freshApproved(state) {
   return pass?.approved && pass.round >= (state.materialSince ?? 1) && pass.planVersion === planVersion && pass.materialHash === materialHash;
 }
 
-/** @param {ReviewState} state */
-function rulings(state) {
+/** @param {ReviewState} state @param {string} [source] */
+function rulings(state, source) {
   const blockers = (state.ledger || []).filter(e => e.action && e.action !== "condition");
-  const noted = (state.risks || []).filter(r => r.action === "noted" && !r.blockerId);
-  return new Map([...blockers, ...noted].map(e => [e.id, e.round]));
+  const risks = (state.risks || []).filter(r => {
+    if (r.blockerId) return false;
+    if (r.action !== "duplicate") return r.action === "noted";
+    return !source || r.source === source || r.source === "fresh:" + source || r.source.startsWith("lineage:");
+  });
+  return new Map([...blockers, ...risks].map(e => [e.id, e.round]));
 }
 
 /** @param {ReviewState} state @param {string} source */
 function pending(state, source, identity = state.results?.find(r => r.source === source)?.identity ?? null) {
   const { planVersion, materialHash } = binding(state);
-  const due = rulings(state);
+  const due = rulings(state, source);
   for (const a of state.acknowledgements || []) {
     if (a.source === source && a.identity === identity && a.agree && !a.ignored && a.planVersion === planVersion && a.materialHash === materialHash
       && a.round >= (state.materialSince ?? 1) && a.round > (due.get(a.id) ?? Infinity)) due.delete(a.id);
@@ -448,7 +452,8 @@ function renderReport(fields) {
     "**Fresh pass**",
     fields.freshVoice ? fields.freshVoice + (fields.freshSameVendor ? " (same vendor)" : "") : "No voice available",
     pass ? "Identity: " + (pass.identity || "unknown") + "\nVerdict: " + (pass.verdict || "unavailable") : "No review returned",
-    pass?.error && "Error: " + pass.error,
+    pass?.error && "Fresh pass failed. " + pass.error,
+    pass?.excerpt && pass.excerpt !== pass.error && pass.excerpt,
     pass && "Blockers: " + (pass.blockers.map(b => b.id + " " + b.description).join("\n") || "none"),
     pass?.challenge && "Challenge: " + pass.challenge,
     pass?.approved && pass.verdict !== "APPROVE" && "Final verdict after review: APPROVE",
