@@ -668,7 +668,7 @@ function addDecisionOpinions(state, owned) {
     // A request for changes whose every blocker the stop rule moved to the notes asks for nothing that blocks.
     return {
       ...r, criticalIssues,
-      ...(moved.length ? { notes: (Array.isArray(r.notes) ? r.notes : []).concat(moved) } : {}),
+      ...(moved.length ? { notes: (Array.isArray(r.notes) ? r.notes : []).concat(moved), demotedCategories: r.criticalIssues.filter((ci) => !kept.includes(ci)).map((ci) => ci.category) } : {}),
       ...(allDemoted ? { verdict: /** @type {const} */ ("APPROVE"), demotedFrom: "REQUEST_CHANGES" } : {}),
     };
   });

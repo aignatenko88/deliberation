@@ -973,3 +973,22 @@ test("SR11: a returning structured reviewer's request for changes with no blocke
   assert.deepEqual([r.results[0].verdict, r.results[0].demotedFrom, loop.effectiveVerdict(r.results[0])], ["REQUEST_CHANGES", undefined, "REQUEST_CHANGES"]);
   assert.notEqual(loop.submitAdjudication(r, { verdict: "APPROVE", decisions: [] }).status, "converged");
 });
+
+test("SR12: the journal keeps a demoted review as the reviewer gave it, so the dashboard analyzer still sees the dissent", () => {
+  const { journalVerdict } = require("../core/orchestrate.js");
+  const { analyze } = require("../server/dashboard/analyzer.js");
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["correctness", "a"]]), sreview("gemini", "REQUEST_CHANGES", [["correctness", "b"]])]);
+  const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "no rollback"]]), sreview("gemini", "REJECT", [["correctness", "wrong total"]])]);
+  const verdicts = r.results.map(journalVerdict);
+  assert.deepEqual(verdicts[0], { provider: "codex", verdict: "REQUEST_CHANGES", structured: true, countsAs: "APPROVE", categories: ["ops"] });
+  const mixed = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [["correctness", "x"], ["ops", "y"]])]);
+  assert.deepEqual([journalVerdict(mixed.results[0]).categories, journalVerdict(mixed.results[0]).countsAs], [["correctness", "ops"], undefined]);
+  const events = [
+    { kind: "run_start", runId: "sr12", at: 1000, tool: "consensus-step", workflow: "consensus-step", providers: ["codex", "gemini"] },
+    { kind: "state", runId: "sr12", state: "adjudicate", round: 2, verdicts },
+    { kind: "run_end", runId: "sr12", status: "converged", rounds: 2 },
+  ];
+  const codex = analyze([{ summary: { runId: "sr12", status: "converged", project: null, startedAt: 1000 }, events }]).models.find((/** @type {any} */ m) => m.provider === "codex");
+  assert.deepEqual([codex.addsNothing, codex.loneDissent], [0, 1], JSON.stringify(codex));
+});

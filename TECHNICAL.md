@@ -2527,7 +2527,7 @@ surfaces.
   tool: "consensus"|"ask-all", question, expert|null,
   files: [{ path|dir|file_id|file_url, mode? }]|null,   // attachment REFS, never bodies
   opinions: [{ provider, model, text?,                  // text = RESPONSE body, present ONLY when sessions.captureText is on
-               verdict?, structured?, invalidReply?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
+               verdict?, structured?, invalidReply?, demotedFrom?, criticalIssues? }],            // verdict/criticalIssues on consensus LOOP opinions
   blindVerdict|null, verdict|null,                      // verdict = loop enum (null in synthesize mode)
   synthesis?|null, synthesizeAlways?,                   // synthesis = free-text (synthesize runs)
   arbiter: { mode, provider }|null, warnings: [], annotations: [{ note, at }],
@@ -2695,7 +2695,7 @@ debug log, whose `ALLOWED_KEYS` whitelist is unchanged and still excludes all co
 | Kind | Metadata fields | Content fields (`capture: "content"` only) |
 |------|-----------------|---------------------------------------------|
 | `run_start` | `tool`, `pid`, `procStartedAt`, `expert`, `workflow` (`single` \| `fanout` \| `consensus-step` \| `consensus`), `providers[]`, `project` (`{id, name, root, ws}`) | `prompt` |
-| `state` | `state`, `round`, `status`, `verdicts[]` (`{provider, verdict, categories[]}`, on adjudicate) | none |
+| `state` | `state`, `round`, `status`, `verdicts[]` (`{provider, verdict, countsAs?, categories[]}`, on adjudicate: `verdict` and `categories` as the reviewer gave them, including blockers the stop rule moved; `countsAs` what the loop counted) | none |
 | `call_start` | `callId`, `provider`, `model`, `role` (`peer` \| `arbiter` \| `blind` \| `single`), `round`, `timeoutMs`, `reasoningEffort`, `promptChars`, `fileCount`, `orientationFiles`, `reviewFiles`, `fileBytes`, `grantedMs`, `hostCapMs`, `ceilingSource` (`own` \| `shared` \| `outer` \| `host`), `sharedBy[]`, `sharedLimitMs` | `request` |
 | `call_end` | `callId`, `provider`, `model`, `ms`, `usage`, `isError`, `errorKind`, `errorCode`, `verdict`, `criticalIssues[].category` | `response`, `message` (the error text of a failed call), `criticalIssues[].description` |
 | `arbiter` | `action` (`record_blind` \| `submit_adjudication` \| `submit_revision`), `round`, `verdict`, `decisions[]` (`{source, category, action}`, consensus-step adjudication only) | `text`, `decisions[].description`, `decisions[].reason` |
