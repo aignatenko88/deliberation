@@ -75,6 +75,11 @@ Fan-out and single-provider:
   Confirmation is host-reported. Agreement can converge in any class. Preserve
   `signedOff`, `missing`, the request, last challenge answers and checks still required.
   The engine currently lacks evidence for full sign-off, so `signedOff` stays false.
+  Optional `premises` accepts 10 strings of up to 300 characters each. The engine
+  lists them, critical assumptions without matching evidence and failed quotes in
+  `unverified`. A nonempty list or any `droppedPaths` prevents sign-off. Blocker
+  `impact` flags are for display only. A changed model `identity` creates a new voice.
+  Only distinct known identities count toward `consensus.qualifyQuorum` (config only, default 1).
   The default `expert` is `signoff-reviewer`. Unknown keys fail sign-off init.
   Every persona reports `coverage` of correctness, security, data loss, rollback,
   failure modes and operability. A negative `frame.ok` creates a blocker.
@@ -134,13 +139,11 @@ Fan-out and single-provider:
   to raise a new one only on what changed since the previous round, or with the concrete
   failure it causes, and to put other new points under notes. A voice that returns its
   first verdict in a later round is not held to that rule, and its opinion carries
-  `firstLook: true`: do not defer its blockers as late. A follow-up run has no such
-  exception. The reply that ends a run
-  carries `carry`: its blockers with their ids and outcome, as text. When you review a new
-  version of the same material, pass that text as `carry` on `init`: the run is then a
-  follow-up, whose reviewers check the earlier blockers first and follow the same rule for
-  new ones from round 1. Its ids continue after the ones in that text (`R6-1` in round 1
-  when the highest id there is `R5-2`). Without it every run reviews from the start and finds new points.
+  `firstLook: true`: do not defer its blockers as late. For a follow-up, pass the
+  terminal `carry` unchanged on `init`. Advisory accepts text. Sign-off requires an
+  authenticated local `carry:<id>` token. The new ids continue after earlier ids.
+  Follow-ups apply the late blocker rule immediately without a first look, except
+  when `followUpOnChangedMaterial` is true. Then round 1 collects all blockers.
   In both consensus loops, `opinions[].structured` indicates whether the reviewer was
   asked for schema-validated JSON. A reply with `invalidReply: true` counts as a response
   and blocks agreement. Show its message. It does not trip the circuit breaker. Mark
