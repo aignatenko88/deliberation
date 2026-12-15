@@ -150,7 +150,7 @@ Print only the reminders relevant to what the Step-1 status showed as missing:
 
 With the consensus surface (the default in this plugin) the one way to consult another
 model is a consensus run: `/consensus`, or "get consensus" in plain words, and only when
-the user asks. Sign-off defaults to `signoff-reviewer`. A request can select one of eight expert lenses instead.
+the user asks. Runs are advisory and use `plan-reviewer` by default. Sign-off uses `signoff-reviewer`. A request can select one of eight expert lenses instead.
 Architect, Plan Reviewer, Scope Analyst, Code Reviewer, Security Analyst, Researcher,
 Debugger, Writing Editor. With `"surface": "all"` the single-shot commands and the expert
 tools are back; see `extras/README.md`.
