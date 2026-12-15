@@ -243,6 +243,17 @@ async function checkProviders(providers, config, ctx, out) {
       out.push({ check: `provider:${name}`, status: "ok", message: overApi ? "Gemini API key set (advisory calls go to the Gemini API)" : name === "gemini" ? "agy CLI on PATH (Gemini)" : `${label} key set` });
     }
   }
+  const streams = [];
+  for (const p of providers) {
+    if (pcfg[p.name]?.enabled === false) continue;
+    const stream = p.resolveSettings?.({ prompt: "" })?.stream;
+    if (typeof stream !== "boolean") continue;
+    streams.push(`providers.${p.name}.stream=${stream}`);
+    for (const m of config.openrouter?.models || []) {
+      if (m.provider === p.name && m.stream !== undefined) streams.push(`models.${m.alias}.stream=${m.stream}`);
+    }
+  }
+  if (streams.length) out.push({ check: "stream", status: "info", message: streams.join(", ") });
   // providers.gemini.transport is read when the server starts; the file may have moved on since.
   const gemini = /** @type {any} */ (byName.get("gemini"));
   const gcfg = pcfg.gemini || {};

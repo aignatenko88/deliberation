@@ -137,7 +137,8 @@ test("G7: the API call posts an OpenAI chat request with the key as a bearer tok
     assert.equal(req.url, "/v1beta/openai/chat/completions");
     assert.equal(req.headers.authorization, "Bearer test-key-123");
     assert.equal(req.body.model, DEFAULT_GEMINI_API_MODEL);
-    assert.equal(req.body.stream, false);
+    assert.equal(req.body.stream, true);
+    assert.deepEqual(req.body.stream_options, { include_usage: true });
     assert.equal(req.body.reasoning_effort, "high", "Google's field, not OpenRouter's reasoning object");
     assert.equal(req.body.reasoning, undefined);
     assert.equal(req.body.preset, undefined);

@@ -163,7 +163,7 @@ function withRole(trace, role, round) {
  */
 async function tracedAsk(trace, provider, req, onError) {
   const context=req.context??'ask',settings=provider.resolveSettings?.({...req,context})||{};
-  req = { ...req,...Object.fromEntries(Object.entries(settings).filter(([k,v])=>['model','reasoningEffort','temperature','maxTokens','timeoutMs'].includes(k)&&v!==undefined&&v!=='CLI inherited / unknown')),context,
+  req = { ...req,...Object.fromEntries(Object.entries(settings).filter(([k,v])=>['model','reasoningEffort','temperature','maxTokens','stream','timeoutMs'].includes(k)&&v!==undefined&&v!=='CLI inherited / unknown')),context,
     provenance:safeCallProvenance({...trace?.provenance,...req.provenance,settings,configuredTimeoutMs:settings.timeoutMs,expert:req.expert,context,role:trace?.role,round:trace?.round}) };
   const started = Date.now();
   const callId = traceCallStart(trace, provider.name, req);
@@ -347,7 +347,7 @@ function ceilingOf(attemptReq, deadlineOrigin, req) {
 async function callProvider(provider, req, logger, tool, cache, orientationFiles, startedAt, trace, blindFiles) {
   const context = req.context ?? (tool === "consensus" || tool === "consensus-step" ? "consensus" : "ask");
   const resolved=provider.resolveSettings?.({...req,context}) || {};
-  req = { ...req, ...Object.fromEntries(Object.entries(resolved).filter(([k,v])=>['model','reasoningEffort','temperature','maxTokens','timeoutMs'].includes(k)&&v!==undefined&&v!=='CLI inherited / unknown')), context,tool,
+  req = { ...req, ...Object.fromEntries(Object.entries(resolved).filter(([k,v])=>['model','reasoningEffort','temperature','maxTokens','stream','timeoutMs'].includes(k)&&v!==undefined&&v!=='CLI inherited / unknown')), context,tool,
     provenance:safeCallProvenance({...trace?.provenance,...req.provenance,configuredTimeoutMs:req.provenance?.configuredTimeoutMs??resolved.timeoutMs,settings:resolved,expert:req.expert,context,role:trace?.role,round:trace?.round}) };
   // A deadline the caller passed is `outer` unless the fan-out said what set it.
   let deadlineOrigin = req.deadlineAt === undefined ? undefined : req.deadlineOrigin || "outer";

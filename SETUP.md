@@ -578,7 +578,7 @@ the machine does not seat a voice. Set `providers.<name>.enabled` to `true` to s
   record, and a codex record counts toward `routing.maxFanout` in `ask-all` like any other.
   `default: true` names the model of a bare `ask-openrouter` call, so it is ignored, with a
   warning, on any record that is not an OpenRouter one.
-  `temperature`, `maxTokens`, `apiBase` and `apiKeyEnv` have no `codex exec` option: they are
+  `temperature`, `maxTokens`, `stream`, `apiBase` and `apiKeyEnv` have no `codex exec` option: they are
   ignored with a warning.
 - **On and off.** `providers.codex.enabled: false` turns off the built-in voice and every
   record. A record has no `enabled` key: `askAll: false` and `consensus: false` take it out
@@ -696,6 +696,17 @@ start, so a change needs a restart; the `models` map keeps hot-reloading.
 
 This covers both paths: the tools on the unified server, and the standalone bridges behind
 `/ask-grok`, `/ask-gemini`, and `/ask-openrouter`.
+
+**For calls longer than five minutes**, keep streaming on. The Gemini API and OpenRouter
+stream by default. If the endpoint sends headers promptly and keeps sending data, the
+call can run up to the configured deadline. The tool still returns one complete answer.
+
+For a proxy that rejects `stream_options.include_usage`, set `providers.openrouter.stream`
+to `false`. The equivalent Gemini setting is `providers.gemini.stream` (API only).
+Bedrock, Ollama and LM Studio default to `false`. Enable streaming only if the endpoint
+supports it with usage reporting. For example, to opt in on one local model, add
+`"stream": true` to its `models` record. The model setting overrides the provider.
+Restart the MCP server after changing a provider setting.
 
 If a fan-out drops a model at almost exactly 180000 ms, it hit the built-in ceiling -
 that is the knob to turn. If it drops at `MCP_TOOL_TIMEOUT - 5000` ms and the message says

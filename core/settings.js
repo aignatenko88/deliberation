@@ -1,5 +1,6 @@
 "use strict";
 const { callUsesGeminiApi, DEFAULT_GEMINI_API_MODEL } = require("./providers/gemini.js");
+const { STREAM_DEFAULTS } = require("./providers/openai-compatible.js");
 const { codexEffort } = require("./codex-shape.js");
 /** The model of a Codex voice whose config names none: the CLI picks it. No model id has this form. */
 const CLI_MODEL = "CLI inherited / unknown";
@@ -15,6 +16,9 @@ function resolveSettings(name,cfg={},req={},env=process.env) {
   // Gemini over the API key: an API model id and a per-call effort, unlike agy's fused ids.
   const geminiApi=base==='gemini'&&callUsesGeminiApi(c.transport,req,env);
   const agy=base==='gemini'&&!geminiApi;
+  const stream = !agy && Object.hasOwn(STREAM_DEFAULTS, base)
+    ? req.stream ?? alias?.stream ?? provider.stream ?? STREAM_DEFAULTS[base]
+    : undefined;
   const preset=base==='openrouter'?(req.preset??alias?.preset??provider.preset??cfg.openrouter?.preset??d.preset):undefined;
   // A codex record inherits providers.codex efforts, less any the adapter would drop; other records use only their own.
   const own=base==='codex'?{reasoningEffort:codexEffort(provider.reasoningEffort),consensusReasoningEffort:codexEffort(provider.consensusReasoningEffort)}:c;
@@ -29,6 +33,7 @@ function resolveSettings(name,cfg={},req={},env=process.env) {
     effortSource:agy?(fused?'model pin':'CLI inherited / unknown'):alias||c.reasoningEffort||c.consensusReasoningEffort||base==='openrouter'?'config/default resolution':base==='grok'?'environment / built-in':geminiApi?'request / API default':'CLI inherited / unknown',
     temperature:req.temperature??alias?.temperature??(base==='openrouter'?d.temperature:undefined),
     maxTokens:req.maxTokens??alias?.maxTokens,
+    stream,
     timeoutMs:req.timeoutMs??alias?.timeout??provider.timeout??cfg.providers?.defaults?.timeout??(base==='openrouter'?d.timeout:undefined)??(base==='codex'?600000:base==='gemini'?300000:180000)};
 }
 /** @param {any} cfg @param {any} startup */

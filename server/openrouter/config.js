@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const { CODEX_EFFORTS, codexModel, codexEffort } = require("../../core/codex-shape.js");
+const { STREAM_DEFAULTS } = require("../../core/providers/openai-compatible.js");
 const { isSurface } = require("../../core/surface.js");
 const { PRICE_MAX } = require("../../core/run-cost.js");
 
@@ -167,7 +168,7 @@ function validateConfig(raw, env = {}) {
   const modelsWarnings = [];
   for (const m of parsed.models) {
     if (m.provider === "codex") {
-      const unused = ["temperature", "maxTokens", "apiBase", "apiKeyEnv"].filter((k) => m[k] !== undefined);
+      const unused = ["temperature", "maxTokens", "apiBase", "apiKeyEnv", "stream"].filter((k) => m[k] !== undefined);
       if (unused.length) modelsWarnings.push(`models["${m.alias}"] sets ${unused.join("/")}; \`codex exec\` has no such option, ignored`);
       continue;
     }
@@ -214,7 +215,7 @@ function validateConfig(raw, env = {}) {
       ...(isSurface(raw.surface) ? { surface: raw.surface } : {}),
       timeoutPolicy,
       orientation: resolveOrientation(raw.orientation),
-      providers: resolveProviders(providersRaw),
+      providers: resolveProviders(providersRaw, defaultsWarnings),
       openrouter: { enabled, apiKeyEnv, apiBase, allowRawModel, maxFanout, defaultModel, preset, defaults, models, invalidModels },
       consensus,
       sessions,
@@ -452,7 +453,7 @@ function resolveDefaults(raw, shared) {
   return { defaults: out, warnings };
 }
 
-// Build resolved.providers as { name: { enabled, model?, reasoningEffort?, consensusReasoningEffort?, timeout?, preset? } }. The
+// Build resolved.providers as { name: { enabled, model?, reasoningEffort?, consensusReasoningEffort?, stream?, timeout?, preset? } }. The
 // enable flag is the registry/arbiter contract; `model`, `reasoningEffort`, and `consensusReasoningEffort` are
 // carried through for the providers that accept a pin so the composition root (and
 // the standalone Grok bridge) can hand them to the adapter. openrouter-specific
@@ -474,7 +475,7 @@ function resolveDefaults(raw, shared) {
 const PINNABLE_KEYS = ["model", "reasoningEffort", "consensusReasoningEffort", "apiBase", "apiKeyEnv", "apiModel", "transport", "auth", "region", "profile"];
 const KNOWN_PROVIDERS = ["codex", "gemini", "grok", "openrouter", "ollama", "lmstudio", "bedrock"];
 const positiveInt = (/** @type {any} */ v) => (Number.isInteger(v) && v > 0 ? v : undefined);
-function resolveProviders(providersRaw) {
+function resolveProviders(providersRaw, warnings) {
   const out = {};
   const sharedTimeout = positiveInt(isObject(providersRaw.defaults) ? providersRaw.defaults.timeout : undefined);
   const sharedEffort = isObject(providersRaw.defaults) && typeof providersRaw.defaults.reasoningEffort === "string" && providersRaw.defaults.reasoningEffort.trim()
@@ -490,9 +491,13 @@ function resolveProviders(providersRaw) {
   for (const name of names) {
     if (name === "defaults") continue;
     const block = providersRaw[name];
-    /** @type {{enabled:boolean, structuredReplies?:boolean, model?:string, reasoningEffort?:string, consensusReasoningEffort?:string, timeout?:number, preset?:string}} */
+    /** @type {{enabled:boolean, stream?:boolean, structuredReplies?:boolean, model?:string, reasoningEffort?:string, consensusReasoningEffort?:string, timeout?:number, preset?:string}} */
     const resolved = { enabled: !(isObject(block) && block.enabled === false) };
     if (isObject(block)) {
+      if (block.stream !== undefined && Object.hasOwn(STREAM_DEFAULTS, name)) {
+        if (typeof block.stream === "boolean") resolved.stream = block.stream;
+        else warnings.push(`providers.${name}.stream must be a boolean, dropped`);
+      }
       if (typeof block.structuredReplies === "boolean" && name !== "codex" && name !== "gemini") resolved.structuredReplies = block.structuredReplies;
       if (name !== "openrouter") {
         for (const key of PINNABLE_KEYS) {
@@ -636,6 +641,9 @@ function resolveModels(modelsRaw) {
     if (m.maxTokens !== undefined && !(Number.isInteger(m.maxTokens) && m.maxTokens > 0)) {
       addInvalid(i, id, `models["${id}"] maxTokens must be a positive integer`); continue;
     }
+    if (m.stream !== undefined && typeof m.stream !== "boolean") {
+      addInvalid(i, id, `models["${id}"] stream must be a boolean`); continue;
+    }
     if (m.structuredReplies !== undefined && typeof m.structuredReplies !== "boolean") {
       addInvalid(i, id, `models["${id}"] structuredReplies must be a boolean`); continue;
     }
@@ -656,6 +664,7 @@ function resolveModels(modelsRaw) {
       experts,
       askAll: m.askAll !== false,
       consensus: m.consensus === true,
+      ...(m.stream !== undefined ? { stream: m.stream } : {}),
       ...(m.structuredReplies !== undefined ? { structuredReplies: m.structuredReplies } : {}),
       default: m.default === true,
       // camelCase -> wire mapping happens HERE (the one place): the on-disk

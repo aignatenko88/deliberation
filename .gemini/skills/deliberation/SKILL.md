@@ -287,6 +287,12 @@ These apply to every MCP host, not just Claude Code:
   server config - the Claude Code plugin manifest declares 1800000 and mirrors it into the
   server env so the clamp follows the real cap; on other hosts raise the cap where the host
   is launched, not in `config.json`.
+- **Long replies** can exceed 300 seconds if the endpoint sends headers and keeps data
+  flowing within that interval. The Gemini API and OpenRouter stream by default.
+  Set `providers.gemini.stream` or `providers.openrouter.stream` to `false` to opt out.
+  Bedrock, Ollama and LM Studio default to `false`. Enable `providers.<name>.stream`
+  only with support for `stream_options.include_usage`. A model's `models.<id>.stream`
+  overrides the provider. Tools still return one answer.
 - **OpenRouter with only a key** - with `OPENROUTER_API_KEY` set and no OpenRouter record in
   `models` (or no config file), a built-in panel of `z-ai/glm-5.3-flashx` (default for a
   bare `ask-openrouter`), `openai/gpt-6.1-sol` and `google/gemini-3.8-flash` takes part in

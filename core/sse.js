@@ -5,11 +5,6 @@
  *
  * Zero runtime dependencies. CommonJS. JSDoc-typed so it passes strict `tsc`.
  *
- * This is the TRANSPORT half of streaming only: it splits a byte stream into events
- * and hands back `{ event, data }`. What an event MEANS is the caller's business, so a
- * second provider (OpenRouter, which is still non-streaming and subject to the same
- * transport ceiling) can reuse this without inheriting xAI's event vocabulary.
- *
  * The two things worth knowing:
  *
  *   - **Delimiters are CRLF-tolerant.** The SSE spec allows CR, LF, or CRLF line
@@ -56,33 +51,57 @@ function parseSseFrame(frame) {
 /**
  * Consume a fetch response body as SSE, invoking `onEvent` per frame.
  *
- * Malformed frames are skipped rather than thrown: a stray keepalive must not kill a
- * stream that is otherwise fine. A TRANSPORT failure (socket reset, abort) propagates
- * to the caller, which classifies it exactly like a failed `res.text()`.
- *
+ * @param {SseBody} body
+ * @param {(ev: SseEvent) => void} onEvent
+ * @param {AbortSignal} [signal]
+ */
+function readSseStream(body, onEvent, signal) {
+  return readDelimitedStream(body, FRAME_DELIMITER, (frame) => {
+    const ev = parseSseFrame(frame);
+    if (ev) onEvent(ev);
+    return false;
+  }, signal);
+}
+
+/**
+ * Chat completions carry one JSON value per data line, even without a blank line.
+ * @param {SseBody} body
+ * @param {(data: string) => void} onData
+ * @param {AbortSignal} signal
+ */
+function readSseDataLines(body, onData, signal) {
+  return readDelimitedStream(body, LINE_DELIMITER, (line) => {
+    if (!line.startsWith("data:")) return false;
+    const data = line.slice(5).trim();
+    if (data === "[DONE]") return true;
+    onData(data);
+    return false;
+  }, signal);
+}
+
+/** @typedef {AsyncIterable<Uint8Array> & {getReader?: () => any}} SseBody */
+
+/**
  * `signal` makes the ceiling enforceable from here. Observed on Node 22: once SSE chunks
  * are flowing, aborting the fetch's signal does NOT reliably error the body - chunks kept
  * arriving 20s+ past the abort - and a `for await` loop holds the stream's lock, so nobody
  * else can cancel it either. With a signal, each read is raced against the abort and the
  * reader (which we own) is cancelled, so the socket is actually released.
- * @param {AsyncIterable<Uint8Array> & {getReader?: () => any}} body
- * @param {(ev: SseEvent) => void} onEvent
+ * @param {SseBody} body
+ * @param {RegExp} delimiter
+ * @param {(part: string) => boolean} flush  true ends the stream immediately
  * @param {AbortSignal} [signal]
  * @returns {Promise<void>}
  */
-async function readSseStream(body, onEvent, signal) {
+async function readDelimitedStream(body, delimiter, flush, signal) {
   const decoder = new TextDecoder();
   let buf = "";
-  const flush = (/** @type {string} */ frame) => {
-    const ev = parseSseFrame(frame);
-    if (ev) onEvent(ev);
-  };
   const feed = (/** @type {Uint8Array} */ chunk) => {
     buf += decoder.decode(chunk, { stream: true });
     for (;;) {
-      const m = FRAME_DELIMITER.exec(buf);
-      if (!m) break;
-      flush(buf.slice(0, m.index));
+      const m = delimiter.exec(buf);
+      if (!m) return false;
+      if (flush(buf.slice(0, m.index))) return true;
       buf = buf.slice(m.index + m[0].length);
     }
   };
@@ -102,23 +121,24 @@ async function readSseStream(body, onEvent, signal) {
         (/** @type {unknown} */ e) => { signal.removeEventListener("abort", onAbort); reject(e); },
       );
     });
+    let finished = false;
     try {
       for (;;) {
         const { value, done } = await readOrAbort();
-        if (done) break;
-        if (value) feed(value);
+        if (done) { finished = true; break; }
+        if (value && feed(value)) return;
       }
-    } catch (e) {
+    } finally {
       // Fire-and-forget: cancel() is async and need not settle promptly (a pending
       // underlying cancel would otherwise hold the timeout hostage). Never awaited,
       // never unhandled.
-      try { Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* the socket may already be gone */ }
-      throw e;
-    } finally {
+      if (!finished) {
+        try { Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* the socket may already be gone */ }
+      }
       try { reader.releaseLock(); } catch { /* released by cancel */ }
     }
   } else {
-    for await (const chunk of body) feed(chunk);
+    for await (const chunk of body) if (feed(chunk)) return;
   }
   buf += decoder.decode();
   // A well-behaved stream ends with a delimiter, but a truncated one may not - the
@@ -126,4 +146,4 @@ async function readSseStream(body, onEvent, signal) {
   if (buf.trim()) flush(buf);
 }
 
-module.exports = { parseSseFrame, readSseStream, FRAME_DELIMITER, LINE_DELIMITER };
+module.exports = { parseSseFrame, readSseStream, readSseDataLines, FRAME_DELIMITER, LINE_DELIMITER };

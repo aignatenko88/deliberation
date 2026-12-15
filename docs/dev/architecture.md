@@ -24,8 +24,8 @@ How the repo is put together. Read before changing `core/`, `server/`, or the co
   one `gemini` provider, routing advisory calls to an API key leg built on `openai-compatible.js` (with a JSON schema in `response_format` for consensus reviews)
   or to the `antigravity.js` leg - see design decision 23); `paths.js`
   (config + cache path resolver, `DELIBERATION_CONFIG` override); `sse.js`
-  (provider-agnostic SSE framing - CRLF/CR/LF tolerant, returns `{event, data}` - shared
-  so a second streaming bridge needs no second parser).
+  (shared UTF-8 decoding, line endings and cancellation for SSE, with whole events
+  for Grok and individual `data:` lines for chat completions).
 - **`server/mcp/`** - stdio JSON-RPC MCP server over `core`. Published as
   `@antonbabenko/deliberation-mcp`: an esbuild `prepack` step bundles `core` + the three bridges
   into a self-contained `dist/index.js` (build-time devDep only; `dist/` gitignored). `server.json`

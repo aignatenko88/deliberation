@@ -12,6 +12,7 @@
       "consensusReasoningEffort": "high"
     },
     "gemini": {
+      "stream": true,
       "enabled": false,
       "transport": "auto",
       "apiModel": "gemini-flash-latest",
@@ -25,6 +26,7 @@
       "reasoningEffort": "high"
     },
     "openrouter": {
+      "stream": true,
       "structuredReplies": false,
       "enabled": false,
       "apiKeyEnv": "OPENROUTER_API_KEY",
@@ -35,16 +37,19 @@
       }
     },
     "ollama": {
+      "stream": false,
       "structuredReplies": false,
       "enabled": true,
       "apiBase": "http://localhost:11434/v1"
     },
     "lmstudio": {
+      "stream": false,
       "structuredReplies": false,
       "enabled": true,
       "apiBase": "http://localhost:1234/v1"
     },
     "bedrock": {
+      "stream": false,
       "structuredReplies": false,
       "enabled": true
     }

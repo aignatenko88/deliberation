@@ -115,6 +115,7 @@ ${tbl('Routing and timeouts', ['Key', 'Default', 'What it controls'], [
   [c('routing.timeoutPolicy'), d('routing.timeoutPolicy'), `Parallel reviewers share the longest selected limit. ${c('"per-provider"')} keeps each limit.`],
   [c('providers.defaults.timeout'), `${d('providers.defaults.timeout')} in the default config`, 'Per-call ceiling in ms for every provider at once.'],
   [c('providers.&lt;name&gt;.timeout'), 'unset', `Overrides the default for one provider. A model record's own ${c('timeout')} still wins.`],
+  [c('providers.&lt;name&gt;.stream'), `Gemini API and OpenRouter ${d('providers.gemini.stream')}, Bedrock, Ollama and LM Studio ${d('providers.bedrock.stream')}`, `Streaming keeps long calls alive when data arrives regularly. The endpoint must accept ${c('stream_options.include_usage')}. A model record's ${c('stream')} overrides the provider.`],
   [c('providers.&lt;name&gt;.enabled'), `${d('providers.grok.enabled')}; OpenRouter ${d('providers.openrouter.enabled')} until a key is set up`, `${c('false')} turns the provider off. Fan-outs skip it and direct calls return ${c('errorKind')} ${c('"disabled"')}. Read per call, no restart.`],
 ])}`,
     },
