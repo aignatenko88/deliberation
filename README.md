@@ -110,7 +110,7 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 | `gpt-6.2-sol` | The work is routine |
 | Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
 
-Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve (from round 3, only correctness and security points still block), at the round limit (five by default), or at 30 minutes.
+Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. The run ends when both approve (from round 3, a returning reviewer's structured points outside correctness and security become notes, except a closing condition or one that names a blocker id), at the round limit (five by default), or at 30 minutes.
 
 Each run signs off one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
 
