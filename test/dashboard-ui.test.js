@@ -526,3 +526,36 @@ test("UI-PRJ2: project options are a repo -> workspace tree; a stored bare id st
   assert.deepEqual(projectFilter("w:222222222222"), { project: "", ws: "222222222222" });
   assert.ok(projectOptions(runs, "w:999999999999").some((o) => o.id === "w:999999999999"), "the selection stays listed");
 });
+
+test("UI20: the review panel's facts: step and usual time, owed signature, open findings first, reasons", async () => {
+  const { reduce } = await load("app.js");
+  const { reviewFacts } = await load("review.js");
+  const finding = (/** @type {any} */ f) => ({ source: "codex", category: "ops", action: null, round: 1, unconfirmed: false, ...f });
+  const progress = (/** @type {any} */ p) => ({ kind: "progress", mode: "advisory", step: "reviewing", reviewer: "GPT", round: 2, maxRounds: 5, stepStartedAt: 1000,
+    usualMs: { low: 31000, high: 231000 }, lines: [], waiting: [], reasons: [], findings: [], ...p });
+  let runs = reduce({}, ev(0, { kind: "run_start", tool: "consensus-step", workflow: "consensus-step", providers: ["codex"] }));
+  assert.equal(reviewFacts(runs["fan-1"], 5000), null, "an older run has no panel");
+  runs = reduce(runs, ev(1, progress({ findings: [finding({ id: "R1-1", action: "dismiss" }), finding({ id: "R1-2" }), finding({ id: "R1-3", action: "accept", unconfirmed: true })] })));
+  const at = (/** @type {number} */ now, run = /** @type {any} */ (runs)["fan-1"]) => /** @type {any} */ (reviewFacts(run, now));
+  let f = at(61000);
+  assert.deepEqual([f.title, f.step, f.round, f.elapsed, f.usual, f.slow], ["Current review", "GPT is reviewing", "Round 2 of 5", 60000, "usually 31s to 3m 51s", false]);
+  assert.deepEqual(f.findings.map((/** @type {any} */ x) => [x.id, x.ruling]), [["R1-2", "waiting for a ruling"], ["R1-3", "accepted, reviewer has not confirmed"], ["R1-1", "dismissed"]]);
+  assert.equal(f.openCount, 2);
+  assert.equal(at(1000 + 231000 * 1.5 + 1).slow, true);
+
+  runs = reduce(runs, ev(2, progress({ mode: "signoff", step: "await_blind", usualMs: undefined, waiting: [{ kind: "scope", signCommand: "node ~/sign" }, { kind: "check-run" }] })));
+  f = at(61000);
+  assert.equal(f.usual, null);
+  assert.equal(f.round, "Round 2 of 5, sign-off");
+  assert.deepEqual(f.waiting, [{ label: "Confirm the scope", command: "node ~/sign" }, { label: "Allow a check to run", command: null }]);
+  f = at(61000, { .../** @type {any} */ (runs)["fan-1"], status: "abandoned" });
+  assert.deepEqual([f.step, f.elapsed, f.waiting.length], ["This review stopped before it ended", null, 0], "a lost run asks for no signature");
+
+  runs = reduce(runs, ev(3, progress({ step: "unresolved", reasons: [{ what: "W.", next: "N." }] })));
+  runs = reduce(runs, ev(4, { kind: "run_end", status: "unresolved" }));
+  f = at(999999);
+  assert.deepEqual([f.title, f.step, f.elapsed, f.reasons], ["Review result", "Ended without agreement", null, [{ what: "W.", next: "N." }]]);
+  runs = reduce(runs, ev(5, progress({ step: "converged", waiting: [{ kind: "check-run", signCommand: "c" }] })));
+  assert.equal(/** @type {any} */ (runs)["fan-1"].status, "unresolved");
+  assert.equal(at(1).waiting.length, 1, "a signature after the end still shows");
+});

@@ -68,14 +68,14 @@ function sign({ payloadPath }) {
   execFileSync("ssh-keygen", ["-Y", "sign", "-n", NAMESPACE, "-f", key, payloadPath], { stdio: "ignore" });
   return { principal, signaturePath: payloadPath + ".sig" };
 }
-async function start(requiredChecks = [engine], init = {}, inspect = async () => {}, consensus = {}) {
+async function start(requiredChecks = [engine], init = {}, inspect = async () => {}, consensus = {}, journal = undefined) {
   const provider = { name: "codex", structuredReplies: true, health: async () => ({ ok: true }),
     capabilities: { walksFilesystem: true }, async ask(req) {
       if (req.framePass) return frameReply("codex", "known");
       const review = await inspect();
       return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(review ?? approval) };
     } };
-  const srv = buildServer({ providers: [provider], sessionsDir,
+  const srv = buildServer({ providers: [provider], sessionsDir, journal,
     getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true },
       consensus: { quorumFloor: 1, qualifyQuorum: 1, ...consensus } }) });
   let sessionId;
@@ -899,4 +899,32 @@ test("doctor fails on invalid signers and check definitions", async () => {
   const rows = await doctor();
   assert.equal(rows.signers.status, "fail");
   assert.equal(rows.checks.status, "fail");
+});
+
+test("the dashboard journal shows each owed signature until it is given, also after the run ended", async () => {
+  enroll();
+  publish();
+  const dir = path.join(root, "runs");
+  const { createJournal } = require("../core/journal.js");
+  const settings = { enabled: true, capture: "metadata", showPII: false, port: 0, maxRuns: -1, maxAgeDays: -1 };
+  const s = await start([engine, manual], {}, undefined, {}, createJournal({ dir, getSettings: () => settings }));
+  const events = () => fs.readFileSync(path.join(dir, s.initial.sessionId + ".jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const last = () => events().filter(e => e.kind === "progress").at(-1);
+  const owed = () => last().waiting.map(w => w.kind);
+  await s.converge();
+  assert.deepEqual(owed(), ["scope"]);
+  const attest = await s.step("attest_check", { check: manual, evidence: "done" });
+  assert.deepEqual(owed(), ["scope", "check-evidence"]);
+  await s.step("confirm_scope", sign(s.initial.scope));
+  assert.deepEqual(owed(), ["check-evidence"], "an owed signature survives another reply");
+  await s.step("attest_check", { check: manual, ...sign(attest) });
+  assert.deepEqual(owed(), []);
+  const run = await s.step("run_checks");
+  assert.deepEqual(owed(), ["check-run"]);
+  assert.match(last().waiting[0].signCommand, /--kind check-run /);
+  assert.equal((await s.step("run_checks", sign(run))).signedOff, true);
+  assert.deepEqual([owed(), last().reasons], [[], []]);
+  const all = events();
+  assert.deepEqual(all.map(e => e.seq), all.map((_, i) => i));
+  assert.ok(all.findIndex(e => e.kind === "run_end") < all.length - 1);
 });

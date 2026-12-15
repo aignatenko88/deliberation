@@ -4,6 +4,7 @@
 import { h, put, fmtMs, fmtClock, fmtInt, fmtK, fmtTime, midId, verdictLabel, num, providerLabel } from "../dom.js";
 import { graphModel, renderGraph } from "../graph.js";
 import { deriveDebateTrajectory, deriveProviderLatency, renderDebateTrajectory, renderProviderLatency } from "../telemetry.js";
+import { createReview } from "../review.js";
 
 const ENDED = new Set(["done", "converged", "reviewed", "stopped", "unresolved", "error"]);
 
@@ -54,7 +55,10 @@ function eventDetail(e) {
 
 const channelOf = (e) => (e.kind === "arbiter" ? "arbiter (host)" : providerLabel(e.provider || ""));
 
-function eventTable(ctx, run, events = run.events) {
+// `progress` events feed the review panel; the states and calls beside them tell the same story.
+const tableEvents = (run) => run.events.filter((e) => e.kind !== "progress");
+
+function eventTable(ctx, run, events = tableEvents(run)) {
   const rows = events.map((e) => {
     const key = e.callId || null;
     const selected = key && ctx.S.selection && ctx.S.selection.key === key;
@@ -92,12 +96,13 @@ export function createCapture(ctx, runId, opts = {}) {
   const scope = h("figure", { class: "scope" }, svg);
   const note = h("p", { class: "capture-note" });
   const telemetry = h("div", { class: "capture-telemetry" });
+  const review = createReview(ctx);
   const events = h("details", { class: "events-panel", ontoggle: () => ctx.panel("events", events.open) });
   let eventsLen = "";
   let sequenceSig = "";
   let lastRun = null;
   let clock = null;
-  el.append(strip, seq, scope, note, telemetry);
+  el.append(strip, review.el, seq, scope, note, telemetry);
   // Redraw when the scope's width settles or changes (layout, scrollbar, drawer), not only on data.
   let drawnWidth = 0;
   if (typeof ResizeObserver !== "undefined") {
@@ -169,6 +174,7 @@ export function createCapture(ctx, runId, opts = {}) {
   function update(run, now = Date.now()) {
     lastRun = run;
     if (!run) return;
+    review.update(run, now);
     if (run.legacy || (run.isLegacy && !run.events.length)) {
       drawStrip(run, null, now);
       put(seq);
@@ -204,8 +210,8 @@ export function createCapture(ctx, runId, opts = {}) {
     const sig = `${run.events.length}|${ctx.S.selection ? ctx.S.selection.key : ""}`;
     if (sig !== eventsLen) {
       eventsLen = sig;
-      if (opts.full) put(events, h("summary", {}, `Event table `, h("span", { class: "count" }, `${run.events.length} events`)), eventTable(ctx, run));
-      else put(recent, h("p", { class: "recent-head" }, `Latest ${Math.min(8, run.events.length)} of ${run.events.length} events`), eventTable(ctx, run, run.events.slice(-8)));
+      if (opts.full) put(events, h("summary", {}, `Event table `, h("span", { class: "count" }, `${tableEvents(run).length} events`)), eventTable(ctx, run));
+      else put(recent, h("p", { class: "recent-head" }, `Latest ${Math.min(8, tableEvents(run).length)} of ${tableEvents(run).length} events`), eventTable(ctx, run, tableEvents(run).slice(-8)));
     }
   }
 

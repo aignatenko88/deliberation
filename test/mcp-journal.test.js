@@ -365,3 +365,86 @@ test("MJ21: consensus-step submit_adjudication journals per-issue decisions as m
   const adj = events().find((e) => e.kind === "arbiter" && e.action === "submit_adjudication");
   assert.deepEqual(adj.decisions, [{ source: "codex", category: "correctness", action: "accept" }, { source: "grok", category: "correctness", action: "dismiss" }]);
 });
+
+/** A structured reviewer whose replies come from `replies`, one per review. */
+function reviewer(/** @type {any[]} */ replies) {
+  const { frameReply } = require("./_helpers.js");
+  const { CHECKLIST } = require("../core/review-schema.js");
+  const base = { verdict: "APPROVE", blockers: [], notes: [], needs: [] };
+  const full = { ...base, assumptions: [], residualRisks: [], settled: [], challenge: "None found.", frame: { ok: true, reason: "ok" },
+    coverage: Object.fromEntries(CHECKLIST.map((/** @type {string} */ k) => [k, { status: "checked", detail: k }])) };
+  let n = 0;
+  return /** @type {any} */ ({
+    name: "codex", structuredReplies: true, capabilities: { walksFilesystem: false }, health: async () => ({ ok: true }),
+    async ask(/** @type {any} */ req) {
+      if (req.framePass) return frameReply("codex", "m1");
+      return { provider: "codex", model: "m1", identity: "m1", isError: false, ms: 1, text: JSON.stringify({ ...(req.reviewMode === "signoff" ? full : base), ...replies[n++] }) };
+    },
+  });
+}
+
+test("MJ30: an advisory run journals each step, the findings and their rulings; texts only under content", async () => {
+  for (const capture of ["metadata", "content"]) {
+    const { journal, events } = setup({ enabled: true, capture, maxRuns: -1, maxAgeDays: -1 });
+    const blocker = { category: "correctness", condition: false, text: "Breaks the parser SENTINEL" };
+    const srv = buildServer({ providers: [reviewer([{ verdict: "REQUEST_CHANGES", blockers: [blocker] }, {}])], getConfig: () => config, journal });
+    const step = (/** @type {string} */ action, /** @type {any} */ args = {}) => callTool(srv, "consensus-step", { action, sessionId: sid, ...args });
+    /** @type {string|undefined} */ let sid;
+    sid = (await step("init", { prompt: "plan" })).sessionId;
+    await step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+    const [issue] = (await step("dispatch_peers")).opinions[0].criticalIssues;
+    await step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ ...issue, source: "codex", action: "accept", reason: "It does" }] });
+    await step("submit_revision", { revisedPlan: "fixed" });
+    await step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+    await step("dispatch_peers");
+    assert.equal((await step("submit_adjudication", { verdict: "APPROVE", decisions: [] })).status, "converged");
+    const all = events();
+    assert.deepEqual(all.map((e) => e.seq), all.map((_, i) => i), "one gapless sequence");
+    assert.equal(all.at(-1).kind, "run_end");
+    const progress = all.filter((e) => e.kind === "progress");
+    assert.deepEqual(progress.map((e) => e.step), ["await_blind", "await_peers", "reviewing", "processing", "await_adjudication", "await_revision",
+      "await_blind", "await_peers", "reviewing", "processing", "await_adjudication", "converged"]);
+    const reviewing = progress.find((e) => e.step === "reviewing");
+    assert.equal(reviewing.reviewer, "GPT");
+    assert.equal(typeof reviewing.stepStartedAt, "number");
+    assert.ok(progress.every((e) => e.mode === "advisory" && !e.waiting.length && !e.reasons.length));
+    const open = progress.find((e) => e.step === "await_adjudication").findings[0];
+    assert.deepEqual([open.id, open.source, open.category, open.action, open.round], ["R1-1", "codex", "correctness", null, 1]);
+    const ruled = progress.at(-1).findings[0];
+    assert.equal(ruled.action, "accept");
+    assert.equal(ruled.description, capture === "content" ? blocker.text : undefined);
+    assert.equal(ruled.reason, capture === "content" ? "It does" : undefined);
+    assert.equal(JSON.stringify(all).includes("SENTINEL"), capture === "content");
+  }
+});
+
+test("MJ31: a sign-off journals the owed signature without the home folder, and why it is not signed off", async (t) => {
+  const { journal, events } = setup();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "delib-mj21-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const [key, value] of Object.entries({ HOME: root, XDG_CACHE_HOME: path.join(root, "cache"), XDG_CONFIG_HOME: path.join(root, "config") })) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  fs.mkdirSync(path.join(root, "work"));
+  const srv = buildServer({ providers: [reviewer([{}, {}])], getConfig: () => config, journal });
+  const step = (/** @type {string} */ action, /** @type {any} */ args = {}) => callTool(srv, "consensus-step", { action, sessionId: sid, ...args });
+  /** @type {string|undefined} */ let sid;
+  const init = await step("init", { mode: "signoff", prompt: "plan", cwd: path.join(root, "work"), userRequest: "Review it", decision: "Ship?", bar: "No data loss", requiredChecks: ["restore test"] });
+  sid = init.sessionId;
+  const last = () => events().filter((e) => e.kind === "progress").at(-1);
+  assert.deepEqual(last().waiting.map((/** @type {any} */ w) => w.kind), ["scope"]);
+  assert.equal(last().waiting[0].signCommand.replaceAll("~/", root + "/"), init.scope.command);
+  assert.ok(!last().waiting[0].signCommand.includes(root));
+  await step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+  await step("dispatch_peers");
+  await step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
+  assert.equal((await step("dispatch_fresh")).status, "converged");
+  const steps = events().filter((e) => e.kind === "progress").map((e) => e.step);
+  assert.ok(steps.includes("framing") && steps.includes("fresh"), steps.join());
+  assert.ok(last().reasons.some((/** @type {any} */ r) => /scope lacks a valid signature/.test(r.what)));
+  const all = events();
+  assert.equal(all.filter((e) => e.kind === "progress").at(-1).step, "converged");
+  assert.deepEqual(all.map((e) => e.seq), all.map((_, i) => i));
+});

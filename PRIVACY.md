@@ -156,9 +156,10 @@ What each one holds:
   holds prompt or response text.
 - **Problems log**: the path and reason of each attachment a voice did not receive, and the
   error kind of each failed call. It never holds prompts, replies or provider error text.
-- **Run journal**: run and call metadata, including request sizes and the absolute path
-  of the project you called it from. With `dashboard.capture: "content"` it also holds
-  prompt and response text, secret-scrubbed and capped at 100 KB per field. Journals
+- **Run journal**: run and call metadata, including request sizes, the category and ruling
+  of each finding, signing commands with local paths, and the absolute path of the project
+  you called it from. With `dashboard.capture: "content"` it also holds
+  prompt, response and finding text, secret-scrubbed and capped at 100 KB per field. Journals
   are kept for 30 days and at most 200 runs by default (`dashboard.maxAgeDays`,
   `dashboard.maxRuns`).
 - **Config history**: the provider and model settings in effect, never prompts or keys.

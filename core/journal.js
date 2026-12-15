@@ -14,7 +14,7 @@
  * itself wrapped so a throwing settings reader cannot break a caller.
  *
  * Content fields (prompt/request/response/text/finalReport, and
- * criticalIssues[].description) are written ONLY when the resolved
+ * criticalIssues[].description and findings[].description / .reason) are written ONLY when the resolved
  * `capture === "content"`, and always pass through `scrubSecrets` then
  * `capText` first - same privacy contract as core/sessions.js.
  */
@@ -31,7 +31,7 @@ const DEFAULT_MAX_RUNS = 200;
 const DEFAULT_MAX_AGE_DAYS = 30;
 
 /**
- * @typedef {("run_start"|"state"|"call_start"|"call_end"|"arbiter"|"run_end")} JournalKind
+ * @typedef {("run_start"|"state"|"call_start"|"call_end"|"arbiter"|"progress"|"run_end")} JournalKind
  */
 
 /**
@@ -81,6 +81,10 @@ const JOURNAL_KEYS = Object.freeze({
   arbiter: Object.freeze({
     meta: Object.freeze(["action", "round", "verdict", "decisions[].source", "decisions[].category", "decisions[].action"]),
     content: Object.freeze(["text", "decisions[].description", "decisions[].reason"]),
+  }),
+  progress: Object.freeze({
+    meta: Object.freeze(["step", "mode", "round", "maxRounds", "closing", "reviewer", "stepStartedAt", "usualMs", "lines", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].round", "findings[].unconfirmed"]),
+    content: Object.freeze(["findings[].description", "findings[].reason"]),
   }),
   run_end: Object.freeze({
     meta: Object.freeze(["status", "stopReason", "rounds", "droppedProviders", "undispatched"]),
@@ -218,7 +222,33 @@ function buildFields(kind, fields, isContent) {
       return item;
     });
   }
+  if (kind === "progress") progressShapes(out, src, isContent);
   return out;
+}
+
+const MAX_FINDINGS = 200;
+const str = (/** @type {unknown} */ v) => (typeof v === "string" ? v : "");
+/** @param {unknown} v @returns {any[]} */
+const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").slice(0, MAX_FINDINGS) : []);
+
+/**
+ * Rebuild the nested `progress` fields key by key, so a caller cannot add another one.
+ * @param {Record<string, unknown>} out  mutated in place
+ * @param {any} src
+ * @param {boolean} isContent
+ */
+function progressShapes(out, src, isContent) {
+  const { low, high } = src.usualMs || {};
+  if (Number.isFinite(low) && Number.isFinite(high) && low >= 0 && high >= low) out.usualMs = { low, high };
+  else delete out.usualMs;
+  out.lines = Array.isArray(src.lines) ? src.lines.filter((/** @type {unknown} */ v) => typeof v === "string") : [];
+  out.waiting = list(src.waiting).map((w) => ({ kind: str(w.kind), ...(w.signCommand ? { signCommand: str(w.signCommand) } : {}) }));
+  out.reasons = list(src.reasons).map((r) => ({ what: str(r.what), next: str(r.next) }));
+  out.findings = list(src.findings).map((f) => ({
+    id: str(f.id), source: str(f.source), category: str(f.category), action: str(f.action) || null,
+    round: Number.isInteger(f.round) ? f.round : null, unconfirmed: f.unconfirmed === true,
+    ...(isContent ? { description: capText(scrubSecrets(str(f.description))), reason: capText(scrubSecrets(str(f.reason))) } : {}),
+  }));
 }
 
 const CEILING_SOURCES = new Set(["own", "shared", "outer", "host"]);
@@ -298,10 +328,17 @@ function createJournal(opts) {
 
   /**
    * @param {string} runId
+   * @param {string} file
    * @returns {number}
    */
-  function nextSeq(runId) {
-    const n = seqByRun.get(runId) || 0;
+  function nextSeq(runId, file) {
+    let n = seqByRun.get(runId);
+    if (n === undefined) {
+      n = 0;
+      // A run whose counter was released (a signature asked for after run_end) goes on from its file.
+      try { for (const b of fs.readFileSync(file)) if (b === 10) n++; } catch { /* a new run */ }
+      if (n > 0) return n;
+    }
     seqByRun.set(runId, n + 1);
     return n;
   }
@@ -324,12 +361,12 @@ function createJournal(opts) {
         built.pid = pid;
         built.procStartedAt = procStartedAt();
       }
-      const envelope = { v: 1, kind, runId, at: now(), seq: nextSeq(runId), ...built };
+      const file = path.join(dir, `${runId}.jsonl`);
+      const envelope = { v: 1, kind, runId, at: now(), seq: nextSeq(runId, file), ...built };
       // A run ends once: drop its counter (even if the write below fails) so seqByRun
       // holds open runs only.
       if (kind === "run_end") seqByRun.delete(runId);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const file = path.join(dir, `${runId}.jsonl`);
       fs.appendFileSync(file, JSON.stringify(envelope) + "\n", { mode: 0o600 });
     } catch {
       // Journaling must never throw into a delegation.

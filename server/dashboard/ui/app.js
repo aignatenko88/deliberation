@@ -19,7 +19,7 @@ export function emptyRun(runId) {
     startedAt: 0, endedAt: null, lastAt: 0, seq: -1, rounds: 0, tokens: 0, errors: 0,
     prompt: undefined, stopReason: null, finalReport: undefined, dropped: [], undispatched: [], ended: false,
     states: [], calls: {}, callOrder: [], arbiter: [], events: [], erroredByKey: {},
-    loaded: false, legacy: null, project: null,
+    loaded: false, legacy: null, project: null, progress: null,
   };
 }
 
@@ -105,6 +105,8 @@ function step(r, ev, at) {
     }
     case "arbiter":
       return { ...r, arbiter: [...r.arbiter, { action: String(ev.action || ""), round: num(ev.round), verdict: ev.verdict || null, text: typeof ev.text === "string" ? ev.text : undefined, at }] };
+    case "progress":
+      return { ...r, progress: ev };
     case "run_end":
       return {
         ...r,

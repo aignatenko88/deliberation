@@ -3456,6 +3456,7 @@ and the journal is the history.
 | `server/dashboard/runs.js` | Run index over the journal plus legacy session records; run status, abandoned detection |
 | `server/dashboard/tail.js` | Byte-offset tailer for SSE (`fs.watch` plus a 5 s stat sweep) |
 | `server/dashboard/ui/` | Static page: ES modules, CSS, inline SVG. No build step, no dependency, works offline |
+| `server/dashboard/ui/review.js` | The current review panel: step and usual time, owed signature, findings with rulings, reasons a run is not signed off |
 | `server/dashboard/ui/telemetry.js` | Pure debate convergence trajectory and provider latency breakdown analytics |
 | `server/dashboard/analyzer.js` | Pure Analyzer report over journal runs: models that agree more than they add, per-project health, request size vs latency and timeouts (see Analyzer) |
 | `server/dashboard/stop.js` | `dashboard --stop`: signals the pidfile's pid only when it is provably the dashboard |
@@ -3495,6 +3496,7 @@ debug log, whose `ALLOWED_KEYS` whitelist is unchanged and still excludes all co
 | `call_start` | `callId`, `provider`, `model`, `role` (`peer` \| `arbiter` \| `blind` \| `single`), `round`, `timeoutMs`, `reasoningEffort`, `promptChars`, `fileCount`, `orientationFiles`, `reviewFiles`, `fileBytes`, `grantedMs`, `hostCapMs`, `ceilingSource` (`own` \| `shared` \| `outer` \| `host`), `sharedBy[]`, `sharedLimitMs` | `request` |
 | `call_end` | `callId`, `provider`, `model`, `ms`, `usage`, `isError`, `errorKind`, `errorCode`, `verdict`, `criticalIssues[].category` | `response`, `message` (the error text of a failed call), `criticalIssues[].description` |
 | `arbiter` | `action` (`record_blind` \| `submit_adjudication` \| `submit_revision`), `round`, `verdict`, `decisions[]` (`{source, category, action}`, consensus-step adjudication only) | `text`, `decisions[].description`, `decisions[].reason` |
+| `progress` | `consensus-step` only: `step`, `mode`, `round`, `maxRounds`, `closing`, `reviewer`, `stepStartedAt`, `usualMs` (`{low, high}` from earlier calls), `lines[]`, `findings[]` (`{id, source, category, action, round, unconfirmed}`), `waiting[]` (`{kind, signCommand?}`: signatures the user owes), `reasons[]` (`{what, next}`: why a sign-off run is not signed off) | `findings[].description`, `findings[].reason` |
 | `run_end` | `status` (`converged` \| `stopped` \| `unresolved` \| `done` \| `error`), `stopReason`, `rounds`, `droppedProviders[]` | `finalReport` |
 
 Keys outside this whitelist are dropped at write. Content fields pass `scrubSecrets` and
@@ -3502,7 +3504,9 @@ then `capText` (100 KB) before the write, the same privacy contract as `sessions
 analyzer fields are also shape-checked at write: `project` keeps only its three strings
 plus `ws` when it is 12 hex chars,
 the size and ceiling fields only finite numbers or null, `ceilingSource` only its four
-values.
+values. The nested `progress` fields are rebuilt key by key. `signCommand` has the home folder
+written as `~` and is left out when a path needs shell quotes. A `progress` event can follow
+`run_end`: after agreement a sign-off still asks for signatures.
 
 **`project`** is `core/project.js` `resolveProject` of the tool call's `cwd` argument, or
 the server's own cwd when the call passes none. It walks up to the nearest `.git` (the

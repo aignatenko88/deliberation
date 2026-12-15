@@ -230,6 +230,9 @@ Instrument controls: small, outlined, uppercase, and flat.
 ### Capture scope (signature)
 An SVG face with graticule, a time ruler carrying labelled trigger triangles, one lane per channel (name, model, effort in the gutter; flat trace; decode row beneath), cursors A (dashed Bench Ink) and B (dashed ink-4) with a delta readout, a NOW line, and a small filled square growing at the right edge of a running trace. Clicking a segment opens the inspector.
 
+### Current review
+A ruled band under the header strip, for `/consensus` runs only: the step in Readout type, then round, elapsed and usual time in Data type. Elapsed turns Ceiling Amber with the words "slower than usual" past 1.5 times the usual maximum. An owed signature is the one boxed element (1px amber) with the command, a Copy key and a hint. Findings list open ones first; a settled one steps down to Legend Grey. The band's body is rebuilt only on new facts, so a text selection survives the clock.
+
 ### Capture index
 Rows on a hairline grid: status mark, tool, workflow, run id, provider, time, counts, and a duration bar 8px tall on a Hairline track whose fill length is proportional to duration and inks by status.
 
