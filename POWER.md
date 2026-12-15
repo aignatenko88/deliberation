@@ -82,9 +82,16 @@ Fan-out and single-provider:
   and checks before init. Pass `frameConfirmed: true` only if they confirm.
   Confirmation is host-reported. Agreement can converge in any class. Preserve
   `signedOff`, `missing`, the request, last challenge answers and checks still required.
-  Use `check:<id>` for commands in the reviewed repository's remote default
-  branch at `.github/consensus/checks.json`. After convergence call `run_checks`
-  in a trusted checkout. For each manual entry in `needsAttestation`, call
+  Use `check:<id>` for commands in `.github/consensus/checks.json`. The first
+  matching name in `consensus.policyRemote` or the sole remote supplies
+  commands and signers at its HEAD. Only a missing signer file permits
+  `consensus.signersFallback` to supply keys. Both settings are config only.
+  Show the owner the init `policy` and any `signersPolicy`. After convergence
+  call `run_checks`. Show each payload and print its signing `command` for the
+  owner. Never sign for them. Repeat `run_checks` with their `signaturePath`
+  and `principal` per command. The export links local `node_modules` if present
+  and runs with the owner's permissions. Restart on `stale-policy`.
+  For each manual entry in `needsAttestation`, call
   `attest_check` with the exact `check` and the user's `evidence`. Print `command`
   for the user to inspect and run in their own terminal. Never run it yourself.
   Repeat `attest_check` with `check`, `signaturePath` and `principal`. Use the

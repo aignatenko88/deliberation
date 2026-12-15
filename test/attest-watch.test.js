@@ -16,7 +16,7 @@ const sessionId = "abcdef123456789";
 const scope = { kind: "scope", version: 1, sessionId, userRequest: "Review the rollout", decision: "Release?",
   bar: "Safe", outOfScope: "Cost", decisionClass: "other", requiredChecks: ["manual"], paths: ["a", "b"],
   premises: ["Ready"], materialHash: "hash", lineageId: "lineage" };
-const check = { kind: "check-evidence", version: 1, sessionId, check: "manual", evidence: "passed", planVersion: 1, planHash: "a".repeat(64), materialHash: "h", lineageId: "l" };
+const check = { kind: "check-evidence", version: 1, sessionId, policyCommit: "c", check: "manual", evidence: "passed", planVersion: 1, planHash: "a".repeat(64), materialHash: "h", lineageId: "l" };
 const claims = { kind: "unverified-acceptance", version: 1, sessionId, unverifiedDigest: "d", items: ["claim"] };
 let dir, folder, input, output, log, history, cache;
 const put = (name, value, mode = 0o600) => {
@@ -112,6 +112,16 @@ test("wrapped summary escapes terminal controls and compares all scope fields", 
   }
   assert.match(text, /Out of scope: Cost.*Reviewed paths \(2\).*\+ c\n- a/s);
   assert.ok(!text.includes("\x1b") && text.split("\n").every(line => line.length <= 40));
+});
+
+test("a check-run request names the command, tree, plan and policy before the engine may run it", () => {
+  const run = { kind: "check-run", version: 1, sessionId, policyCommit: "c1", check: "test", argv: ["npm", "run", "check"],
+    tree: "t1", materialHash: "h", planVersion: 2, planHash: "b".repeat(64), nonce: "n" };
+  assert.doesNotThrow(() => canonical(run));
+  const text = summary(run, undefined, 100);
+  assert.match(text, /^Allow the engine to run a check\n/);
+  assert.match(text, /Check: test.*Command \(3\)\n  - npm\n  - run\n  - check/s);
+  for (const line of ["Policy commit: c1", "Reviewed tree: t1", "Plan version: 2", "Plan hash: " + "b".repeat(64)]) assert.ok(text.includes(line), line);
 });
 
 test("invalid files are reported once and links, receipts and existing signatures never reach the prompt", async () => {

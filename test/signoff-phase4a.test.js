@@ -177,7 +177,7 @@ test("the remote default branch outranks a proposal that changes the committed s
   assert.ok(!result.missing.includes("scope-signature"));
 });
 
-test("config selects the signing key only and remote refs take precedence in order", async () => {
+test("config selects the signing key and only remote HEAD selects the branch", async () => {
   const settings = { signingKey: other };
   const { resolved } = validateConfig({ version: 1, consensus: settings });
   for (const name of Object.keys(settings)) assert.equal(resolved.consensus[name], settings[name]);
@@ -194,9 +194,9 @@ test("config selects the signing key only and remote refs take precedence in ord
   git("update-ref", "refs/remotes/origin/master", "HEAD");
   await confirm("origin/main");
   git("symbolic-ref", "-d", "refs/remotes/origin/HEAD");
-  await confirm("origin/master", other);
+  assert.equal((await s.step("init", { ...frame, cwd })).error, "policy-ref-missing");
   git("update-ref", "-d", "refs/remotes/origin/master");
-  await confirm("origin/main");
+  assert.equal((await s.step("init", { ...frame, cwd })).error, "policy-ref-missing");
 });
 
 test("empty remote signer files block both actions", async () => {
@@ -205,14 +205,14 @@ test("empty remote signer files block both actions", async () => {
     git("commit", "-qam", "empty list");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     const run = await start({ premises: ["unverified"] });
-    const fail = { error: "no-signers", detail: "enroll a key: docs/dev/signing.md" };
+    const fail = { error: "no-signers", detail: "origin/main: enroll a key: docs/dev/signing.md" };
     assert.deepEqual(await run.step("confirm_scope", sign(run.initial.scope.payloadPath)), fail);
     const end = await run.converge();
     assert.deepEqual(await run.step("accept_unverified", sign(end.unverifiedAcceptance.payloadPath)), fail);
   }
 });
 
-test("only an absent reviewed file permits the plugin's remote upstream, never a local branch or working tree", async () => {
+test("R1-2: an absent signer file never permits plugin upstream or a local fallback", async () => {
   const plugin = path.join(cwd, "plugin");
   git("clone", "-q", "-o", "fork", "-b", "main", ".", plugin);
   git("-C", plugin, "remote", "set-url", "fork", "git@example.org:owner/plugin.git");
@@ -235,17 +235,17 @@ test("only an absent reviewed file permits the plugin's remote upstream, never a
   git("rm", "-q", signers);
   git("commit", "-qm", "remove policy");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  assert.equal(check(key).signature.signersSource, "owner/plugin@fork/main");
-  assert.equal(check(other).error, "signature-invalid");
+  assert.equal(check(key).error, "no-signers");
+  assert.equal(check(other).error, "no-signers");
   git("symbolic-ref", "-d", "refs/remotes/origin/HEAD");
   git("update-ref", "-d", "refs/remotes/origin/main");
   git("branch", "master", base);
-  assert.equal(check(key).signature.signersSource, "owner/plugin@fork/main");
+  assert.equal(check(key).error, "policy-ref-missing");
   git("-C", plugin, "branch", "topic", "fork/main");
   git("-C", plugin, "branch", "--set-upstream-to=topic", "main");
-  assert.equal(check(key).error, "no-signers");
+  assert.equal(check(key).error, "policy-ref-missing");
   git("-C", plugin, "switch", "--detach");
-  assert.equal(check(key).error, "no-signers");
+  assert.equal(check(key).error, "policy-ref-missing");
 });
 
 test("both signatures after convergence update one terminal record without repeating the fresh pass or lineage", async () => {
@@ -341,9 +341,9 @@ test("receipt binds the engine diff and canonical final record only for signed-o
   assert.equal(written.payloadPath, path.join(path.dirname(s.initial.scope.payloadPath), "receipt.json"));
   assert.deepEqual(payload(written), receipt);
   git("remote", "set-url", "origin", "https://example.org/another/repo.git");
-  assert.equal(receiptPayload(state, report).repo, "another/repo");
+  assert.equal(receiptPayload(state, report).repo, "owner/project");
   git("remote", "remove", "origin");
-  assert.equal(receiptPayload(state, report).repo, path.basename(cwd));
+  assert.equal(receiptPayload(state, report).repo, "owner/project");
 });
 
 test("scope binds the verbatim request, decision class and sorted review paths", async () => {

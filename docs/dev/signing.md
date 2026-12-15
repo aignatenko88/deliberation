@@ -97,15 +97,27 @@ Fetch the merged enrolment commit first. The committed
 `.github/consensus/allowed_signers` file determines which keys qualify.
 Config, local branches and working-tree edits cannot enrol a signer.
 
-1. Deliberation looks up the reviewed repository's remote default branch
-   using `refs/remotes/origin/HEAD`, then `origin/master`, then `origin/main`.
-2. Only if that repository has no such file does Deliberation check the
-   plugin checkout's current branch upstream. It must be a remote-tracking
-   branch. An existing empty list blocks fallback. An absent or empty list
-   after lookup gives `no-signers`.
+Check fetch URLs with `git remote -v`. Set `consensus.policyRemote` to
+`"fork"` or an ordered list such as `["fork", "origin"]`. Deliberation selects
+the first name present in each clone. With no match, a single remote wins
+and multiple remotes produce `policy-remote-ambiguous`. If the selected
+remote lacks HEAD, verify the URL and run `git remote set-head <remote> -a`.
 
-The report identifies the source for each signature as
-`signers from <repo>@<ref>`. Any process running as your user can move local
+Inspect the `policy` returned at init. Its commit supplies `checks.json` and
+`allowed_signers` under `.github/consensus/`. If the signer file is absent,
+verification returns `no-signers` naming the ref unless you explicitly set
+`"signersFallback": {"repo": "/absolute/path/to/keys", "remote": "origin"}`
+inside `consensus` in your user config. An empty list blocks signing even
+with a fallback. The fallback never supplies checks.
+
+Trust this checkout only if its keys may authorize commands in every review
+repository lacking a signer file. Verify the exact named remote and its HEAD.
+Inspect the additional `signersPolicy` returned at init. The report labels
+fallback signatures `signers from <repo>@<ref> (configured fallback for <primary repository>)`.
+A change to either policy commit invalidates existing signatures and checks,
+even for an unrelated change. Restart the review on `stale-policy`.
+
+Any process running as your user can move local
 Git refs, so local verification is advisory against a hostile local process.
 For pull request certifications, CI verifies the signature with the signer
 list from GitHub at the exact base commit. The required `consensus-review`
@@ -131,12 +143,20 @@ gate still checks maintainer comments separately.
    path. The payload binds the full ordered list, including sources and reasons.
    A changed list needs a new signature. The report keeps the claims visible.
 4. After convergence, the host calls `run_checks` for the required engine
-   checks. For each manual check, give the host your completion evidence
+   checks. Inspect each `check-run` payload, including the command, export tree,
+   policy commit, plan version, plan hash and linked dependencies. Sign only if you trust the code,
+   scripts and dependencies to run with your permissions. The temporary
+   export includes reviewed file overlays and links your local `node_modules`
+   when present. It has a fresh home but can access your files and network.
+   For untrusted code use an isolated environment. Run each printed signing
+   command yourself. The host repeats `run_checks` with your `signaturePath`
+   and `principal` for that one execution, then presents any next request.
+5. For each manual check, give the host your completion evidence
    (1–8,000 characters). The host calls `attest_check` with the exact check
    and evidence. Inspect `check-evidence-<digest>.json` and run the printed
    command yourself in your own terminal. The host repeats `attest_check`
    with the original loop id, check, principal and signature path. The
-   signature binds your evidence to that session, plan version, SHA-256 of the
+   signature binds your evidence to that session, policy commit, plan version, SHA-256 of the
    exact plan text, material and lineage. A changed plan or material needs
    new evidence. An engine check cannot be signed
    manually.
@@ -236,13 +256,13 @@ exits zero only on success.
 ## Sign and verify
 
 Inspect the entire JSON payload and confirm its inputs before signing.
-For a version 1 scope payload in `scope.json`, run
+Set `POLICY_COMMIT` to the verified commit from init. For a version 1 scope payload in `scope.json`, run
 
 ```sh
 node scripts/attest.js digest --payload scope.json
 node scripts/attest.js sign --kind scope --payload scope.json \
   --key "$HOME/.deliberation-signing/deliberation_sk" --out scope.sig
-git show origin/main:.github/consensus/allowed_signers > base.signers
+git show "$POLICY_COMMIT":.github/consensus/allowed_signers > base.signers
 node scripts/attest.js verify --payload scope.json --sig scope.sig \
   --signers base.signers --principal your-handle
 ```
@@ -254,13 +274,14 @@ and either `keyFingerprint`, `keyType` and `hardware` or an error. Exit codes
 are 0 for success, 1 for failed verification and 2 for usage or input errors.
 
 Each payload is a JSON object with `kind`, numeric `version: 1` and the fields below.
-Brackets mark arrays. Use a boolean for `signedOff`, a positive integer for `pr`
+Brackets mark arrays. Use a boolean for `signedOff`, a positive integer for `pr` and `planVersion`
 and nonempty strings for the other scalar fields.
 
 | Kind | Required fields |
 | --- | --- |
 | `scope` | `userRequest`, `decisionClass`, `paths[]`, `decision`, `bar`, `requiredChecks[]`, `premises[]`, `materialHash`, `lineageId` |
-| `check-evidence` | `sessionId`, `check`, `evidence`, `planVersion`, `planHash`, `materialHash`, `lineageId` |
+| `check-run` | `sessionId`, `policyCommit`, `check`, `argv[]`, `tree`, `materialHash`, `planVersion`, `planHash`, `nonce` |
+| `check-evidence` | `sessionId`, `policyCommit`, `check`, `evidence`, `planVersion`, `planHash`, `materialHash`, `lineageId` |
 | `unverified-acceptance` | `sessionId`, `unverifiedDigest`, `items[]` |
 | `receipt` | `repo`, `base`, `head`, `diffHash`, `frameHash`, `outcome`, `signedOff`, `missing[]`, `conditions[]`, `recordDigest`, `lineageId` |
 | `attestation` | `repo`, `pr`, `head`, `receiptDigest` |

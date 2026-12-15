@@ -68,16 +68,16 @@ function sign({ payloadPath }) {
   execFileSync("ssh-keygen", ["-Y", "sign", "-n", NAMESPACE, "-f", key, payloadPath], { stdio: "ignore" });
   return { principal, signaturePath: payloadPath + ".sig" };
 }
-async function start(requiredChecks = [engine], init = {}, inspect = async () => {}) {
+async function start(requiredChecks = [engine], init = {}, inspect = async () => {}, consensus = {}) {
   const provider = { name: "codex", structuredReplies: true, health: async () => ({ ok: true }),
     capabilities: { walksFilesystem: true }, async ask(req) {
       if (req.framePass) return frameReply("codex", "known");
-      await inspect();
-      return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(approval) };
+      const review = await inspect();
+      return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(review ?? approval) };
     } };
   const srv = buildServer({ providers: [provider], sessionsDir,
     getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true },
-      consensus: { quorumFloor: 1, qualifyQuorum: 1 } }) });
+      consensus: { quorumFloor: 1, qualifyQuorum: 1, ...consensus } }) });
   let sessionId;
   async function step(action, args) {
     const res = await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call",
@@ -135,12 +135,14 @@ test("a working-tree checks.json cannot supply a missing remote check", async ()
 });
 
 test("a passing engine check binds the origin command, output digest and reviewed material", async () => {
+  enroll();
   const definition = command("print(require('fs').readFileSync('app','utf8')); print('DONE',2)",
     { passPatterns: ["^first$", "^DONE$"] });
   const commit = publish(config(definition));
   write(checksPath, JSON.stringify(config(command("process.exit(1)"))));
-  const { initial, step } = await start();
-  const result = await step("run_checks", { cwd: root, argv: ["false"] });
+  const { initial, step, converge } = await start();
+  await converge();
+  const result = await authorized(step, { cwd: root, argv: ["false"] });
   assert.ok(!result.missing.includes("checks-evidence"));
   assert.equal(result.checks[0].status, "passed");
   const [run] = result.results;
@@ -164,9 +166,11 @@ for (const [name, definition, reason] of [
   ["a check changing reviewed material fails", command("require('fs').writeFileSync('app','other');print('DONE')"), "material-changed"],
 ]) {
   test(name, async () => {
+    enroll();
     publish(config(definition));
-    const { step } = await start();
-    const result = await step("run_checks");
+    const { step, converge } = await start();
+    await converge();
+    const result = await authorized(step);
     const [run] = result.results;
     assert.equal(run.passed, false);
     assert.equal(run.reason, reason);
@@ -177,13 +181,15 @@ for (const [name, definition, reason] of [
 }
 
 test("checks filter secret environment variables and scrub the output tail", async t => {
+  enroll();
   const names = ["A_KEY", "a_tokens", "A_SECRET", "PASSWORD", "MYCREDENTIALS", "AWS_REGION", "GH_USER", "GITHUB_ACTOR",
     "OPENAI_HOST", "ANTHROPIC", "GEMINI_BIN", "GOOGLE_REGION", "XAI_ENDPOINT", "OPENROUTER_MODEL"];
   for (const name of names) env(t, name, "forbidden");
   const secret = "sk-" + "A".repeat(30);
   publish(config(command(`print('a'.repeat(4010));print(JSON.stringify(Object.fromEntries(${JSON.stringify([...names, "XDG_CACHE_HOME"])}.map(k=>[k,process.env[k]]))));print('${secret}');print('DONE')`)));
-  const { step } = await start();
-  const { results: [run] } = await step("run_checks");
+  const { step, converge } = await start();
+  await converge();
+  const { results: [run] } = await authorized(step);
   assert.equal(run.passed, true);
   assert.equal(run.tail.length, 4000);
   const seen = JSON.parse(run.tail.split("\n")[1]);
@@ -201,16 +207,22 @@ test("a material revision makes engine and manual evidence stale", async () => {
   const s = await start([engine, manual]);
   const request = await s.step("attest_check", { check: manual, evidence: "Rolled back" });
   await s.step("attest_check", { check: manual, ...sign(request) });
-  assert.ok(!(await s.step("run_checks")).missing.includes("checks-evidence"));
+  assert.equal((await s.step("run_checks")).error, "checks-before-agreement");
   await s.dispatch();
   assert.equal((await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] })).status, "await_revision");
   write("app", "updated");
   assert.equal((await s.step("submit_revision", { revisedPlan: "Deploy updated app" })).status, "await_blind");
-  const end = await s.converge();
+  await s.converge();
+  assert.deepEqual((await authorized(s.step)).checks.map(c => c.status), ["passed", "stale"]);
+  const revised = await s.step("attest_check", { check: manual, evidence: "Rolled back again" });
+  await s.step("attest_check", { check: manual, ...sign(revised) });
+  assert.ok(!(await authorized(s.step)).missing.includes("checks-evidence"));
+  write("app", "changed again");
+  const end = await s.step("confirm_scope", sign(s.initial.scope));
   assert.deepEqual(end.checks.map(c => c.status), ["stale", "stale"]);
   assert.ok(end.missing.includes("checks-evidence"));
   assert.match(end.finalReport, /out of date: the material changed after it ran/);
-  assert.deepEqual((await s.step("run_checks")).checks.map(c => c.status), ["passed", "stale"]);
+  assert.equal((await s.step("run_checks")).error, "checks-tree-mismatch");
 });
 
 test("manual evidence verifies the pending payload with the enrolled origin key", async () => {
@@ -222,7 +234,7 @@ test("manual evidence verifies the pending payload with the enrolled origin key"
   const evidence = "Restored backup in 3 minutes.";
   const request = await step("attest_check", { check: manual, evidence });
   const payload = { kind: "check-evidence", version: 1, sessionId, check: manual, evidence,
-    planVersion: 1, planHash: hash("Deploy the change"), materialHash: hash(JSON.stringify(material)), lineageId };
+    planVersion: 1, planHash: hash("Deploy the change"), materialHash: hash(JSON.stringify(material)), policyCommit: initial.policy.commit, lineageId };
   assert.equal(fs.readFileSync(request.payloadPath, "utf8"), canonical(payload));
   assert.equal(request.digest, digest(payload));
   assert.match(request.command, /sign --kind check-evidence --payload/);
@@ -256,7 +268,8 @@ test("engine checks cannot be attested", async () => {
 
 test("run_checks skips manual entries and requests attestation", async () => {
   publish(null);
-  const { step } = await start([manual]);
+  const { step, converge } = await start([manual]);
+  await converge();
   const reply = await step("run_checks");
   assert.deepEqual(reply.results, []);
   assert.deepEqual(reply.needsAttestation, [manual]);
@@ -282,7 +295,7 @@ test("check actions refuse advisory mode and in-flight dispatch", async () => {
 
 test("R1-17: a converged review signs off only with current checks and a failed rerun revokes it", async () => {
   enroll();
-  const target = publish(config(command("print(require('fs').existsSync('fail') ? 'FAIL' : 'DONE')")));
+  const target = publish(config(command(`print(require('fs').existsSync(${JSON.stringify(path.join(cwd, "fail"))}) ? 'FAIL' : 'DONE')`)));
   write("app", "updated");
   git("add", "app");
   git("commit", "-qm", "change");
@@ -293,7 +306,7 @@ test("R1-17: a converged review signs off only with current checks and a failed 
   assert.equal(end.signedOff, false);
   assert.match(end.finalReport, /check:test: not run/);
   assert.match(end.finalReport, /Rehearse rollback: needs signed evidence/);
-  const partial = await s.step("run_checks");
+  const partial = await authorized(s.step);
   assert.equal(partial.signedOff, false);
   assert.match(partial.finalReport, /passed \(run by the engine, \d+ ms, owner\/project@origin\/main /);
   assert.ok(partial.finalReport.endsWith("Still required before the step: " + manual));
@@ -308,7 +321,7 @@ test("R1-17: a converged review signs off only with current checks and a failed 
   assert.equal(saved().signedOff, true);
   assert.deepEqual(saved().checks, complete.checks);
   write("fail", "yes");
-  const rerun = await s.step("run_checks");
+  const rerun = await authorized(s.step);
   assert.equal(rerun.signedOff, false);
   assert.deepEqual(rerun.missing, ["checks-evidence"]);
   assert.match(rerun.finalReport, /failed: fail-pattern/);
@@ -335,12 +348,14 @@ test("R1-17: stale manual evidence removes the receipt and updates the saved qua
 });
 
 test("run_checks uses literal arguments in order and continues after a launch failure", async () => {
+  enroll();
   const literal = "$(echo shell)";
   const first = command("print(process.argv[1]);print(process.argv[1])", { minMatches: 2, passPatterns: ["^\\$\\(echo shell\\)$"] });
   first.argv.push(literal);
   publish({ version: 1, checks: { first, missing: { ...good, argv: [path.join(root, "no-such-program")] }, test: good } });
-  const { step } = await start(["check:missing", "check:first", engine]);
-  const result = await step("run_checks");
+  const { step, converge } = await start(["check:missing", "check:first", engine]);
+  await converge();
+  const result = await authorized(step);
   assert.deepEqual(result.results.map(r => r.id), ["missing", "first", "test"]);
   assert.deepEqual(result.checks.map(c => c.status), ["failed", "passed", "passed"]);
   assert.equal(result.results[0].reason, "ENOENT");
@@ -353,7 +368,7 @@ test("a late scope signature cannot certify material changed after a passing che
   publish();
   const s = await start();
   await s.converge();
-  assert.deepEqual((await s.step("run_checks")).missing, ["scope-signature"]);
+  assert.deepEqual((await authorized(s.step)).missing, ["scope-signature"]);
   write("app", "changed");
   const late = await s.step("confirm_scope", sign(s.initial.scope));
   assert.equal(late.signedOff, false);
@@ -361,7 +376,7 @@ test("a late scope signature cannot certify material changed after a passing che
   assert.ok(late.missing.includes("material") && late.missing.includes("checks-evidence"));
 });
 
-test("check actions remain available on an unresolved review without reopening it", async () => {
+test("only manual checks remain available on an unresolved review without reopening it", async () => {
   publish();
   const s = await start([engine, manual]);
   await s.dispatch();
@@ -369,23 +384,291 @@ test("check actions remain available on an unresolved review without reopening i
   const end = await s.step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
   assert.equal(end.status, "unresolved");
   const runs = await s.step("run_checks");
-  assert.equal(runs.results[0].passed, true);
+  assert.equal(runs.error, "checks-before-agreement");
   assert.equal(runs.status, "unresolved");
   assert.equal(runs.signedOff, false);
   assert.ok((await s.step("attest_check", { check: manual, evidence: "Done" })).command);
   assert.equal((await s.step("dispatch_peers")).error, "session-expired");
 });
 
-test("a timeout kills the check's child processes too", { skip: process.platform === "win32" }, async t => {
+test("a timeout kills the check's child processes too", { skip: process.platform === "win32" }, async () => {
+  enroll();
   const marker = path.join(root, "orphan-ran");
-  env(t, "ORPHAN_MARKER", marker);
-  const child = "require('child_process').spawn(process.execPath,['-e','setTimeout(()=>require(\\'fs\\').writeFileSync(process.env.ORPHAN_MARKER,\\'x\\'),2500)'],{stdio:'ignore'});";
+  const orphan = `setTimeout(()=>require('fs').writeFileSync(${JSON.stringify(marker)},'x'),2500)`;
+  const child = `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(orphan)}],{stdio:'ignore'});`;
   publish(config(command(child + "print('DONE');setTimeout(()=>{},10000)", { timeoutSec: 1 })));
-  const { step } = await start();
-  const { results: [run] } = await step("run_checks");
+  const { step, converge } = await start();
+  await converge();
+  const { results: [run] } = await authorized(step);
   assert.equal(run.reason, "timeout");
   await new Promise(resolve => setTimeout(resolve, 3000));
   assert.ok(!fs.existsSync(marker));
+});
+
+async function authorized(step, args) {
+  let reply = await step("run_checks", args);
+  assert.match(reply.command, /sign --kind check-run /, reply.detail);
+  while (reply.command) reply = await step("run_checks", { ...args, ...sign(reply) });
+  return reply;
+}
+
+test("R1-2: a missing remote HEAD never selects an obsolete master", async () => {
+  publish();
+  git("update-ref", "refs/remotes/origin/master", "HEAD");
+  git("symbolic-ref", "-d", "refs/remotes/origin/HEAD");
+  const { initial } = await start();
+  assert.equal(initial.error, "policy-ref-missing");
+  assert.match(initial.detail, /git remote set-head origin -a/);
+});
+
+test("R2-3: two remotes require an owner choice even with valid origin policy", async () => {
+  enroll();
+  publish();
+  git("remote", "add", "fork", "git@example.org:fork/project.git");
+  for (const check of [engine, manual]) {
+    const { initial } = await start([check], { policyRemote: "origin" });
+    assert.equal(initial.error, "policy-remote-ambiguous");
+    assert.match(initial.detail, /fork.*origin.*consensus.policyRemote/);
+  }
+});
+
+test("R1-22: fork checks and signers share the configured commit", async () => {
+  const upstream = publish(null);
+  enroll();
+  const commit = publish();
+  git("update-ref", "refs/remotes/origin/main", upstream);
+  git("remote", "add", "fork", "git@example.org:fork/project.git");
+  git("update-ref", "refs/remotes/fork/release", commit);
+  git("symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/release");
+  const { resolved } = require("../server/openrouter/config.js").validateConfig({ version: 1, consensus: { policyRemote: "fork" } });
+  const s = await start([engine], { diff: { target: upstream, head: commit } }, undefined, resolved.consensus);
+  assert.deepEqual(s.initial.policy, { repository: "fork/project", remote: "fork", ref: "fork/release", commit });
+  const confirmed = await s.step("confirm_scope", sign(s.initial.scope));
+  assert.equal(confirmed.scopeSignature.signersSource, "fork/project@fork/release");
+  await s.converge();
+  const result = await authorized(s.step);
+  assert.equal(result.results[0].checksSource, "fork/project@fork/release " + commit);
+  assert.equal(JSON.parse(fs.readFileSync(result.receipt.payloadPath)).repo, "fork/project");
+  const { initial } = await start([engine], {}, undefined, { policyRemote: "origin" });
+  assert.match(initial.detail, /no checks file.*origin\/main/);
+});
+
+test("R1-3: execution requires convergence and a clean environment", async t => {
+  enroll();
+  for (const name of ["SSH_AUTH_SOCK", "GPG_AGENT_INFO", "PRIVATE_VALUE"]) env(t, name, "forbidden");
+  publish(config(command("print(JSON.stringify(process.env));print('DONE')")));
+  const s = await start();
+  assert.equal((await s.step("run_checks")).error, "checks-before-agreement");
+  await s.converge();
+  const { results: [run] } = await authorized(s.step);
+  const child = JSON.parse(run.tail.split("\n")[0]);
+  assert.notEqual(child.HOME, os.homedir());
+  assert.ok(child.XDG_CONFIG_HOME.startsWith(child.HOME));
+  assert.doesNotMatch(run.tail, /forbidden/);
+});
+
+test("R2-4: execution needs a fresh signature over the exact command and tree", async () => {
+  enroll();
+  const marker = path.join(root, "ran");
+  const check = command(`require('fs').appendFileSync(${JSON.stringify(marker)},'x');print('DONE')`);
+  const commit = publish(config(check));
+  const s = await start();
+  await s.converge();
+  const request = await s.step("run_checks");
+  assert.equal(fs.existsSync(marker), false);
+  const payload = JSON.parse(fs.readFileSync(request.payloadPath));
+  assert.deepEqual(payload.argv, check.argv);
+  assert.equal(payload.kind, "check-run");
+  assert.equal(payload.policyCommit, commit);
+  assert.equal(payload.sessionId, s.initial.sessionId);
+  assert.equal(payload.check, "test");
+  assert.equal(payload.planVersion, 1);
+  assert.equal(payload.planHash, hash("Deploy the change"));
+  assert.equal(payload.materialHash, hash(JSON.stringify(s.initial.material)));
+  assert.ok(payload.tree);
+  const wrong = path.join(root, "wrong");
+  fs.writeFileSync(wrong, canonical({ ...payload, tree: "other" }));
+  assert.equal((await s.step("run_checks", sign({ payloadPath: wrong }))).error, "signature-invalid");
+  assert.equal(fs.existsSync(marker), false);
+  const args = sign(request);
+  assert.equal((await s.step("run_checks", args)).results[0].passed, true);
+  assert.ok((await s.step("run_checks", args)).error);
+  assert.equal(fs.readFileSync(marker, "utf8"), "x");
+});
+
+test("R1-4: export uses diff head plus reviewed bytes and linked dependencies", async () => {
+  enroll();
+  write("version", "A");
+  const target = publish(config(command("const fs=require('fs'); for(const f of ['version','app','node_modules/dep'])print(fs.readFileSync(f,'utf8')); print(process.cwd());print('DONE')")));
+  write("version", "B");
+  git("commit", "-qam", "B");
+  const head = git("rev-parse", "HEAD");
+  git("switch", "--detach", target);
+  write("app", "overlay");
+  fs.mkdirSync(path.join(cwd, "node_modules"));
+  write("node_modules/dep", "linked");
+  const s = await start([engine], { diff: { target, head } });
+  await s.converge();
+  const { results: [run] } = await authorized(s.step);
+  assert.match(run.tail, /^B\noverlay\nlinked\n/);
+  assert.notEqual(run.tail.split("\n")[3], cwd);
+  assert.equal(fs.existsSync(run.tail.split("\n")[3]), false);
+});
+
+test("R1-5: policy rotation invalidates engine and manual evidence on late confirmation", async () => {
+  enroll();
+  const commit = publish();
+  const s = await start([engine, manual]);
+  await s.converge();
+  const request = await s.step("attest_check", { check: manual, evidence: "Restored" });
+  const accepted = await s.step("attest_check", { check: manual, ...sign(request) });
+  const ran = await authorized(s.step);
+  assert.equal(accepted.attestation.policyCommit, commit);
+  assert.equal(ran.results[0].policyCommit, commit);
+  write(".github/consensus/allowed_signers", "");
+  const next = publish(config(command("print('FAIL')")));
+  git("switch", "--detach", commit);
+  assert.notEqual(next, commit);
+  const late = await s.step("confirm_scope", sign(s.initial.scope));
+  assert.equal(late.signedOff, false);
+  assert.deepEqual(late.checks.map(c => c.status), ["stale-policy", "stale-policy"]);
+  assert.ok(late.missing.includes("checks-evidence"));
+});
+
+test("R1-2: a remote HEAD cannot delegate trust to another remote", async () => {
+  publish();
+  git("remote", "add", "fork", "git@example.org:fork/project.git");
+  git("symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/origin/main");
+  const { initial } = await start([engine], {}, undefined, { policyRemote: "fork" });
+  assert.equal(initial.error, "policy-ref-missing");
+  assert.match(initial.detail, /refs\/remotes\/fork\/HEAD/);
+});
+
+test("R1-5: changing only the remote host invalidates a pending execution", async () => {
+  enroll();
+  publish();
+  const s = await start();
+  await s.converge();
+  const request = await s.step("run_checks");
+  git("remote", "set-url", "origin", "git@other.example:owner/project.git");
+  assert.equal((await s.step("run_checks", sign(request))).error, "stale-policy");
+});
+
+test("R1-4: changing an overlay after authorization prevents execution", async () => {
+  enroll();
+  publish();
+  const s = await start();
+  await s.converge();
+  const args = sign(await s.step("run_checks"));
+  write("app", "different");
+  assert.equal((await s.step("run_checks", args)).error, "checks-tree-mismatch");
+});
+
+test("R1-4: a subdirectory overlay lands in the signed Git tree", async () => {
+  enroll();
+  fs.mkdirSync(path.join(cwd, "pkg"));
+  write("pkg/app", "before");
+  publish(config(command("print(require('fs').readFileSync('app','utf8'));print('DONE')")));
+  write("pkg/app", "after");
+  const s = await start([engine], { cwd: path.join(cwd, "pkg") });
+  await s.converge();
+  const request = await s.step("run_checks");
+  assert.ok(request.command, request.detail);
+  git("add", "pkg/app");
+  assert.equal(request.payload.tree, git("write-tree"));
+  assert.equal((await s.step("run_checks", sign(request))).results[0].tail, "after\nDONE\n");
+});
+
+test("policy preferences select the first present remote or the sole remote", async () => {
+  publish();
+  const select = async policyRemote => {
+    const { resolved } = require("../server/openrouter/config.js").validateConfig({ version: 1, consensus: { policyRemote } });
+    return (await start([engine], {}, undefined, resolved.consensus)).initial;
+  };
+  assert.equal((await select("fork")).policy.remote, "origin");
+  assert.equal((await select(["fork", "other"])).policy.remote, "origin");
+  git("remote", "add", "fork", "git@example.org:fork/project.git");
+  const ambiguous = await select(["other", "upstream"]);
+  assert.equal(ambiguous.error, "policy-remote-ambiguous");
+  assert.match(ambiguous.detail, /fork.*origin.*other.*upstream/);
+  assert.equal((await select(["fork", "origin"])).error, "policy-ref-missing");
+  git("update-ref", "refs/remotes/fork/main", "HEAD");
+  git("symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/main");
+  assert.equal((await select(["other", "origin", "fork"])).policy.remote, "origin");
+  assert.equal((await select(["fork", "origin"])).policy.remote, "fork");
+});
+
+function signerCheckout() {
+  enroll();
+  const commit = publish(config(command("print('FAIL')")));
+  const repo = path.join(root, "keys");
+  git("clone", "-q", "-o", "trusted", ".", repo);
+  git("-C", repo, "remote", "set-url", "trusted", "git@example.org:owner/keys.git");
+  git("rm", "-q", ".github/consensus/allowed_signers");
+  publish();
+  return { commit, signersFallback: { repo, remote: "trusted" } };
+}
+
+test("configured fallback pins signer keys separately from commands and invalidates evidence on rotation", async () => {
+  const { commit, signersFallback } = signerCheckout();
+  const { resolved } = require("../server/openrouter/config.js").validateConfig({ version: 1, consensus: { signersFallback } });
+  const s = await start([engine, manual], {}, undefined, resolved.consensus);
+  assert.deepEqual(s.initial.signersPolicy, { repository: "owner/keys", remote: "trusted", ref: "trusted/main", commit });
+  const confirmed = await s.step("confirm_scope", sign(s.initial.scope));
+  assert.equal(confirmed.scopeSignature.signersSource, "owner/keys@trusted/main (configured fallback for owner/project)");
+  const end = await s.converge();
+  assert.ok(end.finalReport.includes("signers from " + confirmed.scopeSignature.signersSource));
+  const request = await s.step("attest_check", { check: manual, evidence: "Restored" });
+  const accepted = await s.step("attest_check", { check: manual, ...sign(request) });
+  assert.equal(accepted.attestation.policyCommit, s.initial.policy.commit);
+  assert.equal(accepted.attestation.signature.policyCommit, commit);
+  const ran = await authorized(s.step);
+  assert.deepEqual(ran.checks.map(c => c.status), ["passed", "attested"]);
+  assert.equal(ran.results[0].policyCommit, s.initial.policy.commit);
+  const change = (...args) => git("-C", signersFallback.repo, ...args);
+  change("remote", "set-url", "trusted", "git@other.example:owner/keys.git");
+  assert.equal((await s.step("run_checks")).error, "stale-policy");
+  change("remote", "set-url", "trusted", "git@example.org:owner/keys.git");
+  change("commit", "--allow-empty", "-qm", "rotation");
+  change("update-ref", "refs/remotes/trusted/main", "HEAD");
+  const late = await s.step("run_checks");
+  assert.equal(late.error, "stale-policy");
+  assert.deepEqual(late.checks.map(c => c.status), ["stale-policy", "stale-policy"]);
+  assert.ok(late.missing.includes("scope-signature"));
+});
+
+test("fallback requires config and the named remote HEAD", async () => {
+  const { signersFallback } = signerCheckout();
+  const s = await start([manual], { signersFallback });
+  const denied = await s.step("confirm_scope", { ...sign(s.initial.scope), signersFallback });
+  assert.equal(denied.error, "no-signers");
+  assert.match(denied.detail, /origin\/main/);
+  const configured = async remote => (await start([manual], {}, undefined, { signersFallback: { ...signersFallback, remote } })).initial;
+  assert.equal((await configured("missing")).error, "policy-remote-missing");
+  git("-C", signersFallback.repo, "symbolic-ref", "-d", "refs/remotes/trusted/HEAD");
+  assert.equal((await configured("trusted")).error, "policy-ref-missing");
+});
+
+test("primary signer file takes precedence even when empty", async () => {
+  enroll();
+  publish();
+  const setup = () => start([manual], {}, undefined, { signersFallback: { repo: root, remote: "missing" } });
+  const s = await setup();
+  assert.equal(s.initial.signersPolicy, undefined);
+  assert.equal((await s.step("confirm_scope", sign(s.initial.scope))).scopeSignature.signersSource, "owner/project@origin/main");
+  write(".github/consensus/allowed_signers", "");
+  publish();
+  const empty = await setup();
+  assert.equal((await empty.step("confirm_scope", sign(empty.initial.scope))).error, "no-signers");
+});
+
+test("a signer fallback cannot provide a missing checks file", async () => {
+  const { signersFallback } = signerCheckout();
+  git("rm", "-q", checksPath);
+  publish(null);
+  const { initial } = await start([engine], {}, undefined, { signersFallback });
+  assert.equal(initial.error, "unknown-check");
+  assert.match(initial.detail, /no checks file.*origin\/main/);
 });
 
 test("R1-13: late evidence reconciles a newer attempt before issuing a receipt", async () => {
@@ -401,7 +684,7 @@ test("R1-13: late evidence reconciles a newer attempt before issuing a receipt",
   write("app", "edited");
   assert.equal((await b.step("submit_adjudication", { verdict: "APPROVE" })).status, "unresolved");
   write("app", "first");
-  const late = await a.step("run_checks");
+  const late = await authorized(a.step);
   assert.equal(late.signedOff, false);
   assert.equal(late.status, "await_adjudication");
   assert.equal(late.ledger[0].description, "Missing rollback");
@@ -421,7 +704,7 @@ test("R2-7: session-get binds sign-off to the revised plan and version", async (
   await s.step("submit_revision", { revisedPlan });
   const end = await s.converge();
   await s.step("confirm_scope", sign(s.initial.scope));
-  assert.equal((await s.step("run_checks")).signedOff, true);
+  assert.equal((await authorized(s.step)).signedOff, true);
   const srv = buildServer({ providers: [], sessionsDir, getConfig: () => ({ sessions: { persist: true } }) });
   const result = await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call",
     params: { name: "session-get", arguments: { sessionId: end.sessionId } } });
@@ -436,26 +719,37 @@ test("R2-7: session-get binds sign-off to the revised plan and version", async (
 test("R1-6: plan-only revisions invalidate manual and engine evidence", async () => {
   enroll();
   publish();
-  const s = await start([engine, manual]);
+  let revisionReview;
+  const s = await start([engine, manual], {}, async () => {
+    const review = revisionReview;
+    revisionReview = undefined;
+    return review;
+  });
   await s.step("confirm_scope", sign(s.initial.scope));
   const request = await s.step("attest_check", { check: manual, evidence: "Rolled back" });
   const { attestation } = await s.step("attest_check", { check: manual, ...sign(request) });
-  const before = await s.step("run_checks");
+  await s.converge();
+  const before = await authorized(s.step);
   assert.deepEqual(before.checks.map(c => c.status), ["passed", "attested"]);
-  const state = { ...s.initial, currentPlan: "Deploy the change", planVersion: 1, loopSessionId: s.initial.sessionId,
+  const state = { ...s.initial, reviewRoot: cwd, policyUrlHash: before.policyUrlHash, currentPlan: "Deploy the change", planVersion: 1, loopSessionId: s.initial.sessionId,
     checkRuns: before.results, checkAttestations: { [manual]: attestation } };
   assert.deepEqual(qualify(state).checks, before.checks);
   for (const patch of [{ planVersion: 2 }, { currentPlan: "Deploy  the change" }]) {
     assert.deepEqual(qualify({ ...state, ...patch }).checks.map(c => c.status), ["stale-plan", "stale-plan"]);
   }
-  await s.dispatch();
-  await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+  const other = await start([engine, manual]);
+  await other.step("record_blind", { blindVerdict: "VERDICT: REQUEST_CHANGES\n- [ops] Missing rollback" });
+  await other.step("dispatch_peers");
+  const reopened = await authorized(s.step);
+  assert.equal(reopened.status, "await_adjudication");
+  await s.step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ id: reopened.ledger[0].id, action: "accept" }] });
   await s.step("submit_revision", { revisedPlan: "Deploy to TenantA" });
+  revisionReview = { ...approval, settled: [{ id: reopened.ledger[0].id, agree: true, reason: "Verified rollback" }] };
   const end = await s.converge();
   assert.deepEqual(end.checks.map(c => c.status), ["stale-plan", "stale-plan"]);
   assert.equal(end.signedOff, false);
   assert.ok(end.missing.includes("checks-evidence"));
-  const rerun = await s.step("run_checks");
+  const rerun = await authorized(s.step);
   assert.equal(rerun.results[0].planVersion, 2);
   assert.equal(rerun.results[0].planHash, hash("Deploy to TenantA"));
   const next = await s.step("attest_check", { check: manual, evidence: "Rolled back" });

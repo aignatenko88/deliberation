@@ -269,9 +269,16 @@ The server-side `consensus` tool stays advisory. The following rules apply to si
 
 Use `check:<id>` in `requiredChecks` for an engine check, for example
 `check:npm-check` in this repository. All other strings name manual checks.
-At sign-off init and on `run_checks`, the engine resolves the reviewed repository's
-local `origin/HEAD`, then `origin/master`, then `origin/main`. It reads
-`.github/consensus/checks.json` with `git cat-file blob` at that commit.
+Sign-off init uses the first name in `consensus.policyRemote` present in the
+review repository. A string counts as one name. With no match or no preference,
+the sole remote wins. Several return `policy-remote-ambiguous` with available
+and configured names. A selected remote with a broken HEAD stops init.
+The symbolic `refs/remotes/<remote>/HEAD` must point to that remote's
+tracking branch. On `policy-ref-missing`, verify the URL and run
+`git remote set-head <remote> -a`. Init pins `policy` as
+`{repository, remote, ref, commit}`. Without a remote, manual-only reviews
+can reach agreement but cannot verify signatures or qualify.
+The engine reads `.github/consensus/checks.json` with `git cat-file blob` at that commit.
 Neither the worktree nor the plugin repository supplies a fallback. A missing
 or invalid file disables all engine checks. An unavailable id returns
 `unknown-check` with the missing ids and available choices or file problem.
@@ -285,26 +292,32 @@ nonempty `passPatterns`, optional `failPatterns` (default `[]`) and a positive
 integer `minMatches` (default 1). Both pattern lists use JavaScript regular
 expression sources with the multiline flag.
 
-Use the original loop id for both actions at any live sign-off status with
-material, including after convergence. A concurrent dispatch returns
-`dispatch-in-flight`.
+Use the original loop id. A concurrent dispatch returns `dispatch-in-flight`.
 
-- `run_checks` runs the engine entries in order in the init review root,
-  without a shell or stdin, with 16 MiB of combined output at most. Each run
-  gets fresh temporary `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and
-  `XDG_STATE_HOME` directories, removed afterwards. Outside Windows the command
-  runs in its own process group, and a timeout kills the whole group.
-  It removes environment names matching `/(_KEY|_TOKEN|_SECRET|PASSWORD|CREDENTIAL)S?$/i`
-  or beginning with `AWS_`, `GH_`, `GITHUB_`, `OPENAI`, `ANTHROPIC`, `GEMINI`,
-  `GOOGLE`, `XAI` or `OPENROUTER`. Commands can still read files, use the
-  network and execute worktree code such as npm scripts with your permissions.
-  Run them only in a trusted checkout.
+- `run_checks` requires convergence (`checks-before-agreement`). For each
+  engine check in order, it returns a `check-run` signing request. Inspect
+  the payload before signing. It binds the session, policy commit, check id,
+  literal argv, material hash, plan version, plan hash, exported Git tree, working
+  directory prefix, dependency path and a single-use nonce. Repeat the call
+  with `signaturePath` and `principal` for that execution. The reply includes
+  the next request if another check remains. Reruns need new signatures.
+- A temporary Git index starts at `diff.head` or the snapshot's `gitHead`.
+  The engine overlays reviewed bytes including any generated `review.diff`,
+  exports raw blobs, and verifies the file hashes (`checks-tree-mismatch` on
+  failure). It links the review root's `node_modules` if present. Its contents
+  remain mutable and outside the signed tree. Commands run from the matching
+  directory in the export without a shell or stdin, with at most 16 MiB
+  combined output. Only `PATH`, `LANG`, `LC_ALL`, `TERM` and `TZ` are inherited.
+  Each run gets temporary `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`,
+  `XDG_DATA_HOME` and `XDG_STATE_HOME`. Outside Windows a timeout kills
+  the process group. Code still has your filesystem and network permissions.
+  Only authorize trusted scripts and dependencies or use an isolated environment.
 - A pass requires exit zero within the timeout, at least `minMatches` matches
   per pass pattern in stdout followed by stderr, and zero fail matches.
   The engine snapshots material before and after each command. A changed
   hash fails that run with `material-changed`. The reply includes `results`
   and `needsAttestation`. The live loop appends each result to `checkRuns` as
-  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, planVersion, planHash, materialHash, checksSource, ranAt}`.
+  `{id, argv, exitCode, signal, timedOut, durationMs, outputDigest, tail, passed, reason, materialHash, planVersion, planHash, tree, prefix, dependencies, nonce, policyCommit, signature, checksSource, ranAt}`.
   The digest is SHA-256 of the combined output before redaction. The tail
   retains up to 4,000 characters after best-effort secret scrubbing.
   `checksSource` records `<repo>@<ref> <commit>`. The latest run per id wins.
@@ -313,17 +326,22 @@ material, including after convergence. A concurrent dispatch returns
   `{payloadPath, digest, command}`. The user inspects and signs the payload
   in their own terminal. Call again with `check`, `signaturePath` and
   `principal`. The engine reconstructs the payload from the pending text,
-  session id, check, plan version, plan hash, material hash and lineage id. Verification uses
+  session id, policy commit, check, plan version, plan hash, current material hash and lineage id. Verification uses
   the same signers as scope. Success records `checkAttestations[check]` as
-  `{evidence, signature, planVersion, planHash, materialHash}`. An engine entry returns `engine-check`.
+  `{evidence, signature, planVersion, planHash, materialHash, policyCommit}`. An engine entry returns `engine-check`.
 
 Qualification returns `checks` in frame order with `check`, `kind` (`engine`
 or `manual`), `status` and a plain-language `detail`. Engine statuses are
 `not-run`, `passed` and `failed`. Manual statuses are `needs-attestation` and
 `attested`. Either kind becomes `stale` when the material hash changes.
+Qualification re-resolves the policy, definitions and signer keys. It compares
+a hash of the fetch URL to detect a host change even for the same owner and name. A changed
+policy identity or commit, missing definition or missing signer makes evidence
+`stale-policy`. Scope and claim signatures also cease to qualify. Restart
+sign-off after any policy rotation, even if the files were unchanged.
 With unchanged material, either becomes `stale-plan` if `planVersion` or
 `planHash` (SHA-256 of the exact UTF-8 plan text) differs or is missing.
-Rerun checks and obtain new evidence signatures after a revision. If a
+Rerun checks and obtain new evidence signatures after a plan or material revision. If a
 post-convergence evidence update detects changed material, the result becomes
 `unresolved` with `converged: false`, `convergedOnEarlierMaterial: true` and
 `stopReason: "material-changed"`. Start a new review of the current material. A failed
@@ -336,13 +354,26 @@ The host prints the command for the user to run in a separate terminal.
 
 | Key | Default | Meaning |
 |---|---|---|
+| `consensus.policyRemote` | `null` | Remote name or ordered list for the review policy. Config only. |
+| `consensus.signersFallback` | `null` | Optional `{repo, remote}` naming an absolute checkout root and exact remote for signer keys. Config only. |
 | `consensus.signingKey` | `~/.deliberation-signing/deliberation_sk` | Key path in the printed command. The engine expands a leading `~/`. Config only. |
 
-The engine reads `.github/consensus/allowed_signers` from the reviewed
-repository's remote default branch (`origin/HEAD`, then `origin/master`, then
-`origin/main`). If the file is absent, the engine checks the remote
-upstream of the current branch in the plugin checkout. Local branches, the working tree and config
-cannot supply signer lists. An absent or empty list yields `no-signers`.
+The engine reads `.github/consensus/allowed_signers` at the primary policy commit.
+Only a missing file permits the configured fallback. An empty file, a read
+failure or an unrecognized signer never triggers a second lookup. Without
+a signer list, verification returns `no-signers` naming the selected ref.
+
+For a fallback, init requires the named remote's symbolic HEAD and pins
+`signersPolicy` as `{repository, remote, ref, commit}` alongside the checkout
+path and `signersPolicyUrlHash`. Init shows both policies. Verification and
+qualification recheck both identities, fetch URL hashes and commits. A change
+to either or loss of the signing key makes evidence `stale-policy`. A signature's
+`policyCommit` identifies the signer commit and `signersSource` reads
+`<repository>@<ref> (configured fallback for <primary repository>)`.
+Check payloads, runs and attestations keep the primary `policyCommit`.
+Fallback keys can authorize checks across repositories, but only the primary
+commit supplies check definitions. Tool arguments cannot select either policy.
+
 Any process running as the same user can move local Git refs, so the local
 check is advisory against a hostile local process. The separate certification
 workflow reads the signer list from the pull request's base commit on GitHub.
@@ -371,7 +402,7 @@ A signature alone cannot prove passphrase use or local engine integrity.
   `signaturePath` and enrolled `principal`. The verifier reconstructs the payload
   from live state. Failure returns `signature-invalid` with verification details.
   Success records `scopeSignature` or `unverifiedAccepted` as
-  `{principal, keyFingerprint, digest, keyType, hardware, signersSource}`. Only matching digests qualify.
+  `{principal, keyFingerprint, digest, keyType, hardware, signersSource, policyCommit}`. Only matching digests qualify.
   The reply includes updated qualification and, after convergence, the full
   terminal report. These actions and the two check actions remain available after convergence until
   the normal 30-minute idle timeout, eviction or restart. Restoring a record
@@ -381,7 +412,7 @@ A signature alone cannot prove passphrase use or local engine integrity.
 Payloads use canonical UTF-8 JSON and lowercase SHA-256 digests. The directory
 `$XDG_CACHE_HOME/deliberation/signoff/<loopSessionId>/` (fallback under
 `~/.cache`) has mode 0700. The engine writes `scope.json`,
-`check-evidence-<digest>.json`, `unverified-acceptance.json` when needed and any `receipt.json` with mode 0600.
+`check-run-<digest>.json`, `check-evidence-<digest>.json`, `unverified-acceptance.json` when needed and any `receipt.json` with mode 0600.
 The user writes each signature beside the payload with an added `.sig` suffix.
 When a request changes at the same path, the engine moves its old signature
 to `.sig.<uuid>` so the new request appears unsigned.
@@ -398,8 +429,8 @@ estimate. It keeps the last payload signed there per kind in
 text. Any process running as the owner can change these local files.
 
 Only a signed-off run with an engine-built `diff` writes a local receipt and
-returns `receipt: {payloadPath, digest}`. It binds the origin's `owner/name`
-(or repository directory name), loop `sessionId`, target branch `targetRef`,
+returns `receipt: {payloadPath, digest}`. It binds the pinned policy repository's `owner/name`
+(or an opaque remote URL hash), loop `sessionId`, target branch `targetRef`,
 target commit `targetSha`, merge base, head commit, diff SHA-256, frame
 hash, converged outcome, sign-off flag, empty missing list, condition ids and
 lineage id. The receipt and terminal reply include `signerHardware`, true

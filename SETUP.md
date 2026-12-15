@@ -563,8 +563,30 @@ Set `consensus.qualifyQuorum` in `config.json` to require distinct known approvi
 
 [Enrol a hardware key or a passphrase-protected Ed25519 key](docs/dev/signing.md)
 to sign the scope and, after convergence, accept any unverified claims.
-Deliberation reads `.github/consensus/allowed_signers` from the remote default
-branch. If the file is absent, it checks the plugin's remote upstream.
+Verify fetch URLs with `git remote -v`. In your user config, set
+`consensus.policyRemote` to one name such as `"fork"` or an ordered list.
+Deliberation selects the first name present in each checkout. With no match,
+it selects the sole remote or reports `policy-remote-ambiguous` for several.
+If the selected remote lacks HEAD, run `git remote set-head <remote> -a`.
+
+For example, to prefer `fork` over `origin` and share signer keys across
+repositories that lack `.github/consensus/allowed_signers`, use
+
+```json
+{
+  "consensus": {
+    "policyRemote": ["fork", "origin"],
+    "signersFallback": { "repo": "/home/me/trusted-keys", "remote": "origin" }
+  }
+}
+```
+
+Omit `signersFallback` unless you trust those keys to authorize commands
+across repositories. Use an absolute checkout path and verify the named
+remote and its HEAD there too. An existing signer file, even an empty one,
+takes precedence. Only the review repository supplies `.github/consensus/checks.json`.
+Inspect `policy` and any `signersPolicy` at init. Restart if either changes.
+
 Set `consensus.signingKey` if your key is elsewhere than
 `~/.deliberation-signing/deliberation_sk`. Keep software keys outside `~/.ssh`
 and out of SSH agents. Inspect each payload and run the printed command in
@@ -611,8 +633,11 @@ For infrastructure, security and data decisions, show the owner the decision, ba
 exclusions and checks first. Set `frameConfirmed` to true only for explicit confirmation.
 The engine records this as host-reported. Agreement can converge in every class.
 After convergence, call `run_checks` with the original loop id. Use `check:<id>`
-for [commands defined on the remote default branch](TECHNICAL.md#required-checks-and-completion-evidence).
-Run them only in a trusted checkout. For each manual check above, supply evidence
+for [commands defined at the selected policy commit](TECHNICAL.md#required-checks-and-completion-evidence).
+Inspect each returned command and tree. Sign the printed request yourself
+only if you trust the code with your permissions. The temporary export links
+local `node_modules` when present. The host repeats `run_checks` with your
+signature path and principal per command. Restart on `stale-policy`. For each manual check above, supply evidence
 through `attest_check`, inspect and sign the payload in your own terminal, then
 have the host repeat `attest_check` with the check, signature path and principal.
 Renew both kinds of evidence after a plan revision. Start a new review if
