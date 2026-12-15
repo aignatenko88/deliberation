@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const readline = require("node:readline");
 const { startBridge, send, collectResponses, readArgv } = require("./_helpers.js");
 
 // --- argv mapping ---
@@ -420,15 +421,12 @@ test("M1e: a --model pin agy rejects is retried without the pin, then omitted fo
   const responsesP = collectResponses(child);
   send(child, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   send(child, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "gemini", arguments: { prompt: "hi", model: "auto-gemini-3" } } });
-  let output = "";
-  let sent = false;
-  child.stdout.on("data", (d) => {
-    output += d.toString();
-    if (!sent && /"id":2\b/.test(output)) {
-      sent = true;
-      send(child, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "gemini", arguments: { prompt: "again", model: "auto-gemini-3" } } });
-    }
-    if (/"id":3\b/.test(output)) child.stdin.end();
+  const deadline = setTimeout(() => child.kill("SIGKILL"), 20000);
+  child.once("close", () => clearTimeout(deadline));
+  readline.createInterface({ input: child.stdout }).on("line", (line) => {
+    const { id } = JSON.parse(line);
+    if (id === 2) send(child, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "gemini", arguments: { prompt: "again", model: "auto-gemini-3" } } });
+    if (id === 3) child.stdin.end();
   });
   const responses = await responsesP;
   const r2 = responses.find((x) => x.id === 2);

@@ -74,6 +74,8 @@ Fan-out and single-provider:
   needs a reason) -> `submit_revision` (your revised plan), looping until a terminal status. State is held server-side by `sessionId` (ephemeral).
   Raw `init` defaults to `mode: "advisory"`. Its terminal notice reads “Advisory run: not a sign-off.”
   Use sign-off only when the user asks for it by name or the run continues an earlier sign-off.
+  If you do not know the mode of an earlier review, ask. In an advisory run Codex and `agy`-backed
+  Gemini can read the live project folder, including files Git ignores. Sign-off gives them a snapshot.
   For sign-off pass `mode: "signoff"`, `decision`, `bar`
   and `requiredChecks` (a nonempty array of checks to execute, or `unknown: <why>`).
   Include `userRequest`, the user's unedited message asking for the decision (up to
@@ -216,12 +218,11 @@ Fan-out and single-provider:
   The reply that ends a run carries `confidence` and `evidence`. The label follows the
   evidence (which approving voices had the material under review, conditions, material not
   given), not the number of rounds: `high` takes two approving voices that had the material.
-  Before `init` on a diff, a host that can start a subagent without this conversation
-  should let one on its own model review the diff first, with the frame and without the
-  host's verdict, and fix what it can reproduce (or list it as open, when the change is not
-  the host's to edit): the author of a change reads it as its author. Skip it for a quick run, when the user says to leave it out, for a diff under about
-  50 changed lines, and in a follow-up run whose earlier run had one. That reader is not a
-  vote and never another vendor's model.
+  Only when the user asks for a fresh reader, a host that can start a subagent without this
+  conversation lets one on its own model review the plan or diff before `init`, with the frame
+  and without the host's verdict. The host fixes what it can reproduce, or lists it as open when
+  the change is not the host's to edit. Skip it in a follow-up run whose earlier run had one.
+  That reader is not a vote and never another vendor's model.
   A voice that cannot read the repo judges only the plan text and the `files` you pass.
   When it lacks material, its opinion carries `needs[]`: attach it by passing the whole
   file list again as `files` on `submit_revision`, or answer it in the revised plan.
