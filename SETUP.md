@@ -726,10 +726,10 @@ still running when the budget ends is cut and reported as a timeout. The `consen
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
 reviewers take, not the time Claude spends between rounds. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
-`/consensus` starts with a fresh read on Claude Fable 5.2 for plans of about 30 lines
-or more and diffs of about 50 changed lines or more. It uses the host model if Fable
-is unavailable. Ask for a quick run to skip this step. A follow-up skips it if the
-earlier run already had one.
+Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.5
+reader checks the plan or diff before round 1, in about 1–3 minutes; ask for Fable to use
+Claude Fable 5.2 instead (5–10 minutes). It uses the host model if the requested one is
+unavailable. A follow-up skips it if the earlier run already had one.
 
 After `init`, the command names the models and prints the estimated review time and cost.
 Each round shows who is checking the plan, which problems need a decision and what

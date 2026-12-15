@@ -34,7 +34,7 @@ test("RO4: rules/ holds the consensus rule alone, and it runs only on request", 
   assert.doesNotMatch(rule, /PROACTIVE|every message|automatically/i);
 });
 
-test("RO5: the pre-review of /consensus runs only on request, on Fable or the host model, hides the host's verdict and asks for a reproduction", () => {
+test("RO5: the pre-review of /consensus runs only on request, on Opus, Fable or the host model, hides the host's verdict and asks for a reproduction", () => {
   const cmd = read("commands/consensus.md");
   const at = cmd.indexOf("7. **Pre-review with a fresh reader, only when the user asks.**");
   const end = cmd.indexOf("\n8. Print:", at);
@@ -43,7 +43,7 @@ test("RO5: the pre-review of /consensus runs only on request, on Fable or the ho
   // Each sentence is matched from its start, so a negation in front of it fails the test.
   assert.match(step, /^7\. \*\*Pre-review with a fresh reader, only when the user asks\.\*\* Run this step only when the user asked for it /);
   assert.match(step, /\. Otherwise skip it without a line: /);
-  assert.match(step, /Start ONE fresh reader with the Agent tool's `model: "fable"`\. It is not a vote and replaces no round\. Only if the host cannot start Fable, start it on your own model /);
+  assert.match(step, /Start ONE fresh reader with the Agent tool's `model: "opus"`, or `model: "fable"` when the user asked for Fable .* It is not a vote and replaces no round\. Only if the host cannot start that model, start it on your own model /);
   assert.match(step, /\. Never use another vendor's model for it: the external reviewers are the only other models in a run, and they are called only by `dispatch_peers`\./);
   assert.match(step, /Give the subagent: - .* - NOT your blind verdict, your opinion of the change, or what you expect it to find\. Its task/);
   assert.match(step, /, and run it\. A finding counts only with the input, the result it gave and the result it should give\./);
@@ -53,4 +53,15 @@ test("RO5: the pre-review of /consensus runs only on request, on Fable or the ho
   assert.doesNotMatch(step, /mcp__deliberation__/);
   // The rule that starts a run is unchanged: the pre-review is part of a run the user asked for.
   assert.match(read("rules/consensus.md"), /Start a consensus run only when the user asks for it in the current session/);
+});
+
+test("RO6: /consensus asks Claude to check each blocker against the material before ruling, and to defer what it cannot check", () => {
+  const cmd = read("commands/consensus.md");
+  const at = cmd.indexOf("### `await_adjudication` → `submit_adjudication`");
+  const end = cmd.indexOf("### `await_revision` → `submit_revision`", at);
+  assert.ok(at > 0 && end > at);
+  const section = cmd.slice(at, end).replace(/\s+/g, " ");
+  assert.match(section, /\*\*Check a blocker before you rule on it\.\*\* A reviewer's blocker is a claim\. Before you `accept` or `dismiss` it, open the file and line it cites, or run the smallest command that shows the failure/);
+  assert.match(section, /and say in `reason` what you checked\./);
+  assert.match(section, /`accept` it unchecked only when the failure it names would be costly, and otherwise `defer` it to the step where it can be checked\./);
 });
