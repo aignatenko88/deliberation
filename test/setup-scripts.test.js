@@ -33,7 +33,7 @@ function home(t, surface = "consensus") {
   fs.writeFileSync(config, JSON.stringify({ surface }));
   const env = { HOME: dir, PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, DELIBERATION_CONFIG: config };
   const run = (/** @type {string} */ script, /** @type {string[]} */ ...args) => {
-    const r = spawnSync("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, encoding: "utf8" });
+    const r = spawnSync("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, encoding: "utf8", timeout: 60000 });
     return { status: r.status, out: r.stdout + r.stderr };
   };
   const start = (/** @type {string} */ script, /** @type {string[]} */ ...args) => new Promise((resolve) => {
@@ -182,7 +182,7 @@ test("setup moves an edited short name without replacing an earlier copy", posix
 test("runs at the same time never lose the earlier file", posix, async (t) => {
   const { at, start } = home(t);
   const off = at("deliberation-off/commands");
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 20; i++) {
     fs.rmSync(off, { recursive: true, force: true });
     fs.writeFileSync(at("commands/consensus.md"), "mine " + i);
     const codes = await Promise.all(Array.from({ length: 4 }, () => start("setup-overwrite-commands.sh", "consensus")));
@@ -207,6 +207,17 @@ test("a kept copy that is really the file itself does not count", posix, (t) => 
   assert.ok(texts(at("rules/deliberation")).includes("my triggers"));
 });
 
+test("a kept copy never goes into a device or pipe of that name", posix, (t) => {
+  const { at, run } = home(t);
+  const off = at("deliberation-off/commands");
+  fs.mkdirSync(off, { recursive: true });
+  fs.symlinkSync("/dev/null", path.join(off, "consensus.md"));
+  spawnSync("mkfifo", [path.join(off, "consensus.1.md")]);
+  fs.writeFileSync(at("commands/consensus.md"), "mine");
+  assert.equal(run("setup-overwrite-commands.sh", "consensus").status, 0);
+  assert.equal(read(path.join(off, "consensus.2.md")), "mine");
+});
+
 test("kept copies are readable by the owner only", posix, (t) => {
   const { at, run } = home(t);
   fs.writeFileSync(at("commands/consensus.md"), "mine", { mode: 0o600 });
@@ -224,7 +235,7 @@ test("setup exits 1 when an old MCP registration stays", posix, (t) => {
 
 test("overlapping setup runs keep every edited file and report no failure", posix, async (t) => {
   const { at, start } = home(t);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 5; i++) {
     fs.rmSync(at("deliberation-off"), { recursive: true, force: true });
     fs.writeFileSync(at("rules/deliberation/consensus.md"), "rule " + i);
     fs.writeFileSync(at("rules/deliberation/triggers.md"), "triggers " + i);

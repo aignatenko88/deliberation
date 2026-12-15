@@ -178,7 +178,7 @@ if [ "$SURFACE" != "all" ]; then
     elif grep -q "^name: $c\$" "$dest" 2>/dev/null && grep -q "mcp__deliberation" "$dest" 2>/dev/null; then
       if keep_copy "$dest" "$ALIAS_BACKUP" && rm -f "$dest"; then ALIASES_MOVED="$ALIASES_MOVED /$c"
       elif [ -e "$dest" ]; then ALIASES_FAILED="$ALIASES_FAILED /$c"; fi
-    else
+    elif [ -e "$dest" ]; then
       ALIASES_KEPT="$ALIASES_KEPT /$c"
     fi
   done
