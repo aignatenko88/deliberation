@@ -97,7 +97,8 @@ mismatch counts as a response and blocks agreement.
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
   (`effectiveVerdict`), whatever the arbiter decides about that blocker.
-- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`;
+- **Ledger.** `addOpinions` gives every blocker of a responding peer that is still a blocker
+  after the stop rule an id (`R<round>-<n>`;
   in a follow-up run the round part counts on, see Follow-up runs).
   `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
@@ -112,7 +113,8 @@ mismatch counts as a response and blocks agreement.
   blocker only when the point concerns something that changed since the previous round,
   or states the concrete failure it causes; every other new point goes under `NOTES:`.
   This is an instruction to the reviewer, not a filter: the engine records whatever
-  blockers the reply lists, and the arbiter rules on them. A fresh run of one round gets
+  blockers the reply lists, except those the stop rule moves to the notes, and the arbiter
+  rules on them. A fresh run of one round gets
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
   that is not the closing round still asks for every blocker. A closing round never

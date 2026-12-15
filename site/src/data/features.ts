@@ -75,7 +75,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
 <p>${c('/deliberation:consensus')} is the heavy command. The host agent writes the review prompt, votes, and rules on objections, so the engine holds it to three rules.</p>
 <ul class="rules">
 <li><b>Blind verdict first.</b> The host agent records its own verdict before the panel is revealed. The engine does not reveal the panel until it is recorded.</li>
-<li><b>No self-approval.</b> A round converges only when enough reviewers answered, every reviewer that answered approves, none rejects, no accepted issue is left open, and the host approves. The host's own vote cannot close a round.</li>
+<li><b>No self-approval.</b> A round converges only when enough reviewers answered, every reviewer that answered approves (in ${c('/consensus')}, a request for changes counts as an approval when the stop rule moved all its blockers to the notes), none rejects, no accepted issue is left open, and the host approves. The host's own vote cannot close a round.</li>
 <li><b>No silent dismissal.</b> Every dismissed or deferred issue carries a written reason in the final report. The engine refuses an adjudication that dismisses an issue without one.</li>
 </ul>
 ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it controls'], [

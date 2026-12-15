@@ -962,3 +962,11 @@ test("SR10: through the server, a free-text reply after the rule starts keeps an
   assert.equal(d3.closing, true);
   assert.deepEqual([d3.opinions[0].criticalIssues.length, d3.opinions[0].countsAs, d3.opinions[0].demotedFrom], [1, "REQUEST_CHANGES", undefined], JSON.stringify(d3.opinions[0]));
 });
+
+test("SR11: a returning structured reviewer's request for changes with no blockers stays a request for changes", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [])]);
+  assert.deepEqual([r.results[0].verdict, r.results[0].demotedFrom, loop.effectiveVerdict(r.results[0])], ["REQUEST_CHANGES", undefined, "REQUEST_CHANGES"]);
+  assert.notEqual(loop.submitAdjudication(r, { verdict: "APPROVE", decisions: [] }).status, "converged");
+});
