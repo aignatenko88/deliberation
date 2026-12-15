@@ -1877,8 +1877,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             attempts: next.attempts, freshVoice: next.freshVoice, freshSameVendor: next.freshSameVendor, freshPass: next.freshPass,
             ledger: next.ledger, risks: next.risks.filter((/** @type {any} */ r) => !r.action),
             needs: next.needs.filter((/** @type {any} */ n) => !n.how), ...signoff.binding(next), ...stepMetrics(next, !waiting),
-            note: waiting ? "Print progressLine and call dispatch_fresh with sessionId and cwd"
-              : "Adjudicate new blockers and risks without a ruling. Answer open needs on revision." };
+            note: waiting ? "Print progressLine and call dispatch_fresh with sessionId and cwd. Until then do not change the reviewed files or commit: either ends the run"
+              : "Adjudicate new blockers and risks without a ruling. Answer open needs on revision. Until you submit the rulings do not change the reviewed files or commit: either ends the run." };
         }
         if (next.status === "converged" || next.status === "unresolved") {
           const converged = next.status === "converged";
@@ -2161,10 +2161,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           // Running totals of the reviewer calls: time, tokens, and price where `pricing` has the model.
           ...(stopped ? await terminateLoop(sid, next, next.stopReason) : stepMetrics(next, true)),
           note: stopped ? "Stop rule reached. Report the open blockers. No adjudication follows." : next.closing
-            ? full ? "Closing round. Adjudicate every current blocker and risk. Until then do not change the reviewed files: a change ends the run. Check signedOff on the terminal reply."
+            ? full ? "Closing round. Adjudicate every current blocker and risk. Until then do not change the reviewed files or commit: either ends the run. Check signedOff on the terminal reply."
               : "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker the action 'condition' with its id, or the run does not converge"
             : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)"
-              + (full ? ". Until then do not change the reviewed files: a change ends the run" : ""),
+              + (full ? ". Until then do not change the reviewed files or commit: either ends the run" : ""),
         };
         } finally {
           // Any exit without a recorded round (an error return, a throw) releases the reservation,

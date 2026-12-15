@@ -18,7 +18,7 @@ const reasons = {
   frame: { what: "The decision or its review requirements are incomplete.", who: "restart", next: "Start again with the original request, decision, blocking criteria and required checks." },
   "stopped-by-stop-rule": { what: "The review stopped with objections outstanding.", who: "restart", next: "Address the remaining objections and start a follow-up." },
   "resumed-from-disk": { what: "A saved session cannot receive sign-off.", who: "restart", next: "Start a new live review and keep the server running through signing." },
-  independence: { what: "Too few models approved the final work.", who: "restart", next: "Get the final version approved in a follow-up run. The panel has enough models." },
+  independence: { what: "Too few known panel models approve the final version.", who: "restart", next: "Get enough known panel models to approve it in a follow-up run. Failed calls, open objections, unnamed models and the final fresh review do not count." },
   "independent-frame": { what: "An independent first-round assessment is missing.", who: "restart", next: "Restart and have each reviewer define the decision and checks before seeing the host’s proposal." },
   "verifier-disagreement": { what: "The engine and its independent verifier disagree about this result.", who: "restart", next: "Do not rely on this result. Keep the record file and report it as a bug." },
   "inline-delivery": { what: "Delivery of every reviewed file to every approver is unconfirmed.", who: "restart", next: "Restart with reviewers that can receive all file contents in their prompts." },
@@ -26,13 +26,8 @@ const reasons = {
 
 /** @param {string[]} missing @param {ReturnType<typeof import("./qualify.js").modelCounts>} [models] */
 function explain(missing, models) {
-  return Object.keys(reasons).filter(code => missing.includes(code)).map(code => {
-    if (code !== "independence" || !models) return { code, ...reasons[code] };
-    const what = `${models.approved} of ${models.needed} needed model${models.needed === 1 ? "" : "s"} approved the final work.`;
-    return models.known < models.needed
-      ? { code, ...reasons[code], what, next: `Only ${models.known} known model${models.known === 1 ? "" : "s"} answered. Restart with more reviewers or lower consensus.qualifyQuorum.` }
-      : { code, ...reasons[code], what };
-  });
+  return Object.keys(reasons).filter(code => missing.includes(code)).map(code => ({ code, ...reasons[code],
+    ...(code === "independence" && models && { what: `Known panel models that approve the final version: ${models.approved}. Needed: ${models.needed}.` }) }));
 }
 
 /** @param {ReturnType<typeof explain>} entries @param {import("./qualify.js").CheckStatus[]} checks */

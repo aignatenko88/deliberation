@@ -36,11 +36,10 @@ function currentVoices(state) {
   });
 }
 
-/** Distinct known models among all voices and among those that approve the current version. @param {State} state */
+/** Distinct known panel models that approve the current version, and how many sign-off needs. @param {State} state */
 function modelCounts(state) {
-  const distinct = (/** @type {VoiceState[]} */ voices) => new Set(voices.map(v => normalizeIdentity(v.identity)).filter(Boolean)).size;
-  const voices = currentVoices(state);
-  return { known: distinct(voices), approved: distinct(voices.filter(v => !v.openObjection)), needed: Math.max(1, state.qualifyQuorum ?? 1) };
+  const voters = currentVoices(state).filter(v => !v.openObjection);
+  return { approved: new Set(voters.map(v => normalizeIdentity(v.identity)).filter(Boolean)).size, needed: Math.max(1, state.qualifyQuorum ?? 1) };
 }
 
 /**

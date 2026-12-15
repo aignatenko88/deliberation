@@ -19,8 +19,8 @@ Start a consensus run only when the user asks for it in the current session:
 
 Every other run is advisory, except a follow-up of an earlier sign-off. An advisory run needs
 no signatures or required checks and skips the extra steps of a sign-off, such as the final
-fresh review. In an advisory run GPT can read the live project folder, including files Git
-ignores such as `.env`.
+fresh review. In an advisory run GPT, and Gemini through `agy`, can read the live
+project folder, including files Git ignores such as `.env`.
 
 A task that another model could help with is not an ask. Plans, code and security reviews,
 architecture decisions, repeated failed fixes and prose drafts stay with you until the user

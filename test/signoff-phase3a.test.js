@@ -224,30 +224,30 @@ test("a new identity cannot clear its predecessor's objection or inherit its sto
   }
 });
 
-test("the report counts approving models and asks for more only when the panel is too small", async () => {
-  const opening = { maxRounds: 1 };
-  const enough = "0 of 1 needed model approved the final work. Next: Get the final version approved in a follow-up run. The panel has enough models.";
-  const short = "1 of 2 needed models approved the final work. Next: Only 1 known model answered. Restart with more reviewers or lower consensus.qualifyQuorum.";
-  for (const [replies, consensus, text, decisions] of [
-    [{ codex: [{ ...dissent, identity: "one" }] }, opening, enough, [dismiss("R1-1")]],
-    [{ codex: [{ identity: "one" }], gemini: [{ identity: "openai/one" }] }, { ...opening, qualifyQuorum: 2 }, short, []],
-    [{ codex: [{ ...dissent, identity: "one" }], gemini: [{ identity: "two" }] }, { ...opening, qualifyQuorum: 2 },
-      "1 of 2 needed models approved the final work. Next: Get the final version approved", [dismiss("R1-1")]],
+test("the report counts the known panel models that approve", async () => {
+  const one = { maxRounds: 1 }, two = { ...one, qualifyQuorum: 2 };
+  for (const [name, replies, consensus, approved, needed, decisions] of [
+    ["objection", { codex: [{ ...dissent, identity: "one" }] }, one, 0, 1, [dismiss("R1-1")]],
+    ["unnamed model", { codex: [{ identity: null }] }, one, 0, 1, []],
+    ["aliases", { codex: [{ identity: "one" }], gemini: [{ identity: "openai/one" }] }, two, 1, 2, []],
+    ["one of two", { codex: [{ ...dissent, identity: "one" }], gemini: [{ identity: "two" }] }, two, 1, 2, [dismiss("R1-1")]],
   ]) {
     process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
     const s = await start(replies, {}, consensus);
     await s.dispatch();
     const end = await s.rule({ decisions });
-    assert.ok(end.finalReport.includes("- " + text), end.finalReport);
-    assert.ok(fs.readFileSync(end.summaryPath, "utf8").includes("- " + text));
+    const line = `- Known panel models that approve the final version: ${approved}. Needed: ${needed}. Next: Get enough known panel models`;
+    assert.ok(end.finalReport.includes(line), name + "\n" + end.finalReport);
+    assert.ok(fs.readFileSync(end.summaryPath, "utf8").includes(line), name);
   }
 });
 
-test("sign-off replies that ask for rulings say not to change the reviewed files", async () => {
+test("sign-off replies that ask for rulings say not to change files or commit", async () => {
+  const warning = /do not change the reviewed files or commit: either ends the run/;
   for (const [init, maxRounds, warns] of [[{}, 3, true], [{}, 1, true], [{ mode: "advisory" }, 3, false]]) {
     process.env.XDG_CACHE_HOME = fs.mkdtempSync(path.join(cwd, "attempt-"));
     const s = await start({ codex: [dissent] }, { ...init, files: files("app") }, { maxRounds });
-    assert.equal(/do not change the reviewed files: a change ends the run/.test((await s.dispatch()).note), warns);
+    assert.equal(warning.test((await s.dispatch()).note), warns);
   }
 });
 
