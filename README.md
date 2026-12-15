@@ -214,7 +214,7 @@ The setup script installs the current rule file. It also removes what an older v
 
 An earlier version of this guide suggested a `/consensus` line for `~/.claude/CLAUDE.md`. Remove that line if you want reviews only on request.
 
-To remove everything, run `/deliberation:uninstall` in Claude Code. It keeps `~/.config/deliberation/config.json`. Delete that file for a full wipe. Then remove the plugin:
+To remove it, run `/deliberation:uninstall` in Claude Code. It keeps your settings in `~/.config/deliberation/`, your sign-off records, sessions and run history in `~/.cache/deliberation/`, and copies of rules you edited in `~/.claude/deliberation-off/`. Delete these three folders for a full wipe. Then remove the plugin:
 
 ```bash
 claude plugin uninstall deliberation@antonbabenko-deliberation
