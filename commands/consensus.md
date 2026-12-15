@@ -303,7 +303,9 @@ reason for **each** ruling. In sign-off, take every current-round entry without 
 and `defer` also give `evidence` in the form `checked <path>:<line>` or
 `ran <command> -> <result>`. Only `defer` allows `unchecked: <why>`.
 For every unrated entry in `risks[]`, include a `riskDecisions` entry
-`{id, action: "blocker"|"noted", reason, evidence?}`. A blocker is accepted for revision.
+`{id, action: "blocker"|"noted"|"duplicate", reason, evidence?, of?}`. A blocker is accepted for revision.
+When a risk restates one already noted, rule it `duplicate` with `of` set to the noted risk's id:
+the reviewer's acknowledgement of that ruling covers it, so it does not reopen the run.
 Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
 Use this round's exact blocker IDs (numbering continues
 after `carry`). Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each

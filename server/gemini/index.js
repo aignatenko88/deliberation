@@ -1235,7 +1235,8 @@ if (require.main === module) {
   // generic message below sends the user off to reinstall something they already have.
   // With the API key path selected agy is optional (needed only for workspace-write), so a
   // missing agy is a warning, not a reason to exit.
-  const agyOptional = apiSelected();
+  // Under the consensus surface this bridge lists no tools, so it must start without agy or a key.
+  const agyOptional = apiSelected() || readSurface() === "consensus";
   const bootShimErr = agyShimError(AGY_TARGET, AGY_BIN);
   if (bootShimErr) {
     console.error(bootShimErr.message);

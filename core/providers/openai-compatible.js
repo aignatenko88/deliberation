@@ -29,6 +29,7 @@ const STREAM_DEFAULTS = Object.freeze({ gemini: true, openrouter: true, bedrock:
  *   is still sent when the variable is set.
  * @param {{health: () => ({ok:boolean, reason?:string}), sign: (r:{method:string, url:string, body:string}) => Promise<Record<string,string>>}} [opts.auth]
  *   signs each request in place of the Bearer key (Bedrock with AWS credentials).
+ * @param {boolean} [opts.leanReviewSchema]  send the review schema without length limits; the reply is still validated against them.
  * @param {number} [opts.timeoutMs]  construction-time default per-call ceiling (ms), from
  *   providers.openrouter.timeout / providers.defaults.timeout. A pinned alias's
  *   models.<alias>.timeout still wins - registry.js merges it into req.timeoutMs first.
@@ -84,7 +85,7 @@ function makeOpenAICompatibleProvider(opts) {
           messages: bridge.buildMessages(turns),
           stream: req.stream ?? opts.stream ?? STREAM_DEFAULTS[name] ?? false,
           ...(req.reviewMode === "signoff" ? { reportModel: true } : {}),
-          ...(isStructuredReview(req) ? { response_format: reviewResponseFormat(req) } : {}),
+          ...(isStructuredReview(req) ? { response_format: reviewResponseFormat(req, { lean: opts.leanReviewSchema === true }) } : {}),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,
           hostBudgetRemainingMs: req.hostBudgetRemainingMs,signal:req.signal,

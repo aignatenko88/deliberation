@@ -67,7 +67,7 @@ function makeGeminiApiProvider(opts) {
   const geminiBridge = { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, label: "Gemini", reasoningParam: "reasoning_effort" }) };
   const inner = makeOpenAICompatibleProvider({
     name: "gemini", apiBase: opts.apiBase || process.env.GEMINI_API_BASE || GEMINI_API_BASE, apiKeyEnv: "",
-    resolveModel: () => model, bridge: geminiBridge, timeoutMs: opts.timeoutMs, stream: opts.stream,
+    resolveModel: () => model, bridge: geminiBridge, timeoutMs: opts.timeoutMs, stream: opts.stream, leanReviewSchema: true,
   });
   return {
     ...inner,

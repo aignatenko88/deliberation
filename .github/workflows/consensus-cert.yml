@@ -1,0 +1,79 @@
+name: Consensus certification
+
+# Informational until the gate switch. Only base code runs with the status token.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  statuses: write
+  contents: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: consensus-cert-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  certify:
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+    steps:
+      - name: Resolve current commits and set pending
+        id: pull
+        run: |
+          set -euo pipefail
+          pull="$(gh api "repos/$REPO/pulls/$PR")"
+          head="$(jq -er '.head.sha' <<<"$pull")"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          gh api -X POST "repos/$REPO/statuses/$head" -f context=consensus-cert \
+            -f state=pending -f description="Checking certification for ${head:0:7}" --silent
+          base="$(jq -er '.base.sha' <<<"$pull")"
+          ref="$(jq -er '.base.ref' <<<"$pull")"
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pull.outputs.base }}
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - name: Fetch commit objects and verify the certification
+        env:
+          HEAD_SHA: ${{ steps.pull.outputs.head }}
+          BASE_SHA: ${{ steps.pull.outputs.base }}
+          BASE_REF: ${{ steps.pull.outputs.ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --unshallow origin "$BASE_SHA" "$HEAD_SHA"
+          MERGE_BASE="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          export MERGE_BASE
+          if result="$(node scripts/verify-certs.js)"; then
+            state="$(jq -er 'select(.ok == true and .state == "success") | .state' <<<"$result")"
+          else
+            state="$(jq -er '.state | select(. == "failure" or . == "error")' <<<"$result")"
+          fi
+          description="$(jq -er '.description' <<<"$result")"
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=consensus-cert \
+            -f state="$state" -f description="$description" --silent
+          echo "$result"
+
+      - name: Report workflow errors
+        if: failure() && steps.pull.outputs.head
+        env:
+          HEAD_SHA: ${{ steps.pull.outputs.head }}
+        run: |
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=consensus-cert \
+            -f state=error -f description="Certification check failed. Re-run the workflow." --silent

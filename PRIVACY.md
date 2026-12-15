@@ -102,6 +102,10 @@ What each one holds:
   even with session persistence off. The report can show the signing principal,
   public key fingerprint, key type, signer repository and ref, and local paths.
   The engine never reads your private key. Keep your passphrase out of chat.
+  If you [publish a certification](docs/dev/signing.md#certify-a-pull-request),
+  GitHub receives the full receipt, attestation and SSH signature in a PR
+  comment and the comment digest in a commit status. Anyone who can read
+  the comment can decode both payloads and see the public signing key.
 - **Sign-off attempts** keep loop ids, timestamps, material hashes, status and
   unredacted open findings until you delete the registry. Later reviews of the
   same lineage can send those findings to reviewers, even across projects that

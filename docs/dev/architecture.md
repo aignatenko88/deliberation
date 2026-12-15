@@ -106,6 +106,10 @@ It resolves the committed signer list from the reviewed remote default branch
 or, if absent, the plugin's remote upstream. The driver prints commands for
 the user and verifies the returned signatures through `core/attest.js`, which
 identifies the key type and checks user presence for hardware keys.
+`scripts/certify.js` and `scripts/verify-certs.js` share the GitHub API,
+certification chain and base signer checks in `scripts/certification.js`.
+The separate `consensus-cert` workflow runs the verifier from the base commit
+and calls the engine's `gitDiff` in `core/review-material.js` on fetched objects.
 Only the two signature actions can use a converged sign-off loop until expiry.
 They update the report and saved qualification without
 repeating the terminal transition. Reading a sign-off record through

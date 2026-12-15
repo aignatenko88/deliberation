@@ -56,7 +56,7 @@ const STRUCTURED_FILE_BLIND_NOTE =
 function jsonFormat(full, closing) {
   const schema = full ? SIGNOFF_REVIEW_SCHEMA : REVIEW_SCHEMA;
   const notes = full
-    ? "Include residualRisks as an array of strings. Each note has kind risk or suggestion and text. Put blockers only in blockers. Risks require a disposition."
+    ? "Include residualRisks as an array of strings. Each note has kind risk or suggestion and text. Put blockers only in blockers. Risks require a disposition. Do not repeat a risk that already has a ruling: agree or disagree with that ruling in settled, and list only new risks."
     : "Put all other points in notes, which never block.";
   const format = `Return only one JSON object matching the ${schema.title} schema. Use verdict ${VERDICTS.join(", ")}. Include blockers, notes and needs as arrays, empty when appropriate. A blocker makes the decision wrong or unsafe unless fixed first. Give one point per blocker. In text name the plan step or file and place (section, function or line). Set category to one of ${CATEGORIES.join(", ")}. ${notes} List missing material needed for the decision and why in needs.`;
   if (!closing) return format + " Set condition to false for every blocker. With a blocker the verdict cannot be APPROVE.";
@@ -1324,7 +1324,8 @@ function finalizeDecision(state) {
       renderEvidence(evidence, true),
       signoff.renderReport(details),
       signoff.renderSignatures(state, details.missing),
-      diff && (details.signedOff ? "The receipt is local." : "No receipt was issued.") + " Receipts are not yet published or checked by CI.",
+      diff && (details.signedOff ? "The receipt is local. See docs/dev/signing.md to certify the pull request."
+        : "No receipt was issued. At this stage of the review, receipts are not yet published or checked by CI."),
       state.history.filter(h => h.diffSummary).map(h => `R${h.round} ${signoff.revisionSummary(h)}`).join("\n"),
       material?.files.length ? "**Material (engine-verified SHA-256)**\n" + material.files.map(f => `- ${f.path} ${f.sha256 || "unavailable"}`).join("\n") : "**Material**: plan text only",
       material?.gitHead && "Git HEAD (engine-verified): " + material.gitHead,
