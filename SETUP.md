@@ -583,8 +583,10 @@ outside the main panel. On `await_fresh`, print the progress line and call
 `dispatch_fresh` with the same session id and working directory. Check for
 `await_adjudication` again. The server can reopen a review for fresh findings
 or unresolved points from this user's [local registry](TECHNICAL.md#sign-off-lineage-and-attempts).
-On follow-ups with `carry`, include the reviewers who raised outstanding blockers
-so they can acknowledge the new rulings.
+This includes interrupted attempts. Evidence updates can reopen adjudication.
+On follow-ups with `carry`, include the original providers and models to confirm
+rulings and answers. Check for conditions, risks and needs even after rewording
+the decision. Pass a token across projects only to share findings deliberately.
 After the joined panel approves, repeat `dispatch_fresh` on `await_fresh`.
 A second objection ends the run unresolved.
 If the call fails or the reply is invalid, the run ends unresolved. Read
@@ -902,8 +904,8 @@ unless you turn it on. Enable it with a `sessions` block in the config:
 - `maxAgeDays` (default `30`) - delete records older than this. Use `-1` for unlimited
   (never delete by age).
 - `captureText` (boolean, default `false`) - when true (and `persist` on), the record also
-  stores each provider's raw **response body**. Default off keeps only the question and the
-  verdict/issue summaries. Captured bodies are secret-scrubbed (mandatory) plus a best-effort
+  stores each provider's raw **response body**. With capture off, records keep the question,
+  verdicts, issue summaries and any sign-off plan with its version and hash. Captured bodies are secret-scrubbed (mandatory) plus a best-effort
   email-PII strip; they are plaintext on local disk, and the metrics-only debug log never
   receives body text. Forward-gating: turning it off stops new capture but does not purge
   records already written.

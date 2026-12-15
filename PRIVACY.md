@@ -92,7 +92,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 |------|---------|-------|--------------|
 | Config file | Created by setup | `~/.config/deliberation/config.json`, or `DELIBERATION_CONFIG` | `/deliberation:setup`, or you create it |
 | Sign-off payloads | On for sign-off | `<cache>/signoff/<loopSessionId>/` | Sign-off mode |
-| Sign-off attempts | On for sign-off | `<cache>/lineage/<lineageId>/attempts.jsonl` | Sign-off mode |
+| Sign-off attempts | On for sign-off | `<cache>/lineage/<lineageId>/attempts.jsonl` and `<session>.open.json` | Sign-off mode |
 | Sign-off follow-ups | On at the end of a sign-off run | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
@@ -118,20 +118,23 @@ What each one holds:
 - **Sign-off attempts** keep loop ids, timestamps, material hashes, status and
   unredacted open findings in every lineage the run visited until you delete
   the registry. Later reviews of the same lineage can send those findings to
-  reviewers, even across projects that share a decision and path list. This
-  history is local to this machine and user.
+  reviewers even after a restart. For plan and file reviews, clones with the
+  same normalized remote share a project. Without a recognizable remote,
+  the real review root identifies it. Passing a carry token explicitly can
+  transfer findings to another project's reviewers.
 - **Sign-off snapshots** keep unredacted copies of the files and generated diffs under
   review, even with session persistence off. Later rounds send changes against the
   previous snapshot to reviewers, including removed text. Snapshots remain until you
   delete them. Clear the snapshots directory between runs. Advisory runs skip this store.
 - **Sign-off follow-ups** store the decision, full blocker descriptions, impact,
-  rulings, reasons, acknowledgement status and run metadata even with sessions
+  rulings, reasons, reviewer identities, acknowledgement status, open risks,
+  needs and run metadata even with sessions
   off. The local key authenticates these plaintext records. Anyone with the
   key can forge them. Deleting a record
   invalidates its token. Deleting the key invalidates all prior tokens.
 - **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. Sign-off
-  records also keep the independent frames and any frame pass errors. With
+  records also keep the final plan, its hash and version, the independent frames and any frame pass errors. With
   `sessions.captureText: true` it also keeps each provider's response text. Before
   writing, Deliberation removes text that looks like a secret (common API key formats,
   private keys, JWTs, `key=value` secrets), and from response text also likely personal
