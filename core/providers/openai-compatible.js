@@ -82,7 +82,7 @@ function makeOpenAICompatibleProvider(opts) {
         ? [...prior, { role: "user", text: req.prompt, inlineBlocks: blocks }]
         : bridge.buildInitialTurns(req.developerInstructions, req.prompt, blocks);
       try {
-        const { text, usage, model: served, modelVersion } = await bridge.callOpenRouter({
+        const { text, unusable, usage, model: served, modelVersion } = await bridge.callOpenRouter({
           apiBase, apiKey: auth ? undefined : (req && req.apiKey) || (apiKeyEnv ? process.env[apiKeyEnv] : undefined), sign: auth ? auth.sign : undefined, model, preset,
           messages: bridge.buildMessages(turns),
           stream: req.stream ?? opts.stream ?? STREAM_DEFAULTS[name] ?? false,
@@ -107,7 +107,7 @@ function makeOpenAICompatibleProvider(opts) {
         // request before this runs. (The global `openrouter.defaults` block applies only
         // on the standalone /ask-openrouter bridge, not here.) So echoing it is correct.
         const identity = name === "gemini" ? (typeof modelVersion === "string" && modelVersion.trim() ? modelVersion : model) : served;
-        return { provider: name, model: effectiveModel, ...(req.reviewMode === "signoff" ? { identity: identity ?? null } : {}), text, threadId, isError: false, ms: Date.now() - started, reasoningEffort: req.reasoningEffort ?? null, usage,
+        return { provider: name, model: effectiveModel, ...(req.reviewMode === "signoff" ? { identity: identity ?? null } : {}), text, ...(unusable ? { unusable: true } : {}), threadId, isError: false, ms: Date.now() - started, reasoningEffort: req.reasoningEffort ?? null, usage,
           ...(fileDelivery ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };
       } catch (e) {
         return toErrorResult(name, effectiveModel, started, /** @type {any} */ (e), bridge.classifyError, { reasoningEffort: req.reasoningEffort ?? null });

@@ -707,7 +707,8 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
     }
     function timeoutError() {
       const tail = stderr && stderr.trim() ? "; last agy stderr: " + stderr.trim().slice(-500) : "";
-      const err = new Error("Gemini (agy) timed out after " + Math.round(t / 1000) + "s" + tail);
+      const said = opts.consensus && stdout.trim() ? "\n" + stdout.trim() : "";
+      const err = new Error("Gemini (agy) timed out after " + Math.round(t / 1000) + "s" + tail + said);
       err.code = "timeout";
       return annotateTimeout(err, hostClamp);
     }

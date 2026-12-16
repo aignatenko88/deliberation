@@ -824,7 +824,9 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       }
     }
   } catch (err) {
-    throw annotateTimeout(fetchFailureError("Grok", err, t), hostClamp);
+    const failure = annotateTimeout(fetchFailureError("Grok", err, t), hostClamp);
+    if (err?.said) failure.message += "\n" + err.said;
+    throw failure;
   } finally {
     clearTimeout(timer); signal?.removeEventListener("abort",abort);
   }
@@ -838,10 +840,10 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
 
   const review = !!response_format || consensus;
   const signoff = ["frame_v1", "review_v2"].includes(response_format?.json_schema?.name);
-  let data, text;
+  let data, text, said;
   if (streamed) {
     if (streamed.failure) {
-      const e = new Error(`xAI stream failed: ${truncate(JSON.stringify(streamed.failure), 300)}`);
+      const e = new Error(`xAI stream failed: ${truncate(JSON.stringify(streamed.failure), 300)}` + (review && streamed.deltas.trim() ? "\n" + streamed.deltas.trim() : ""));
       // An aborted generation is the upstream's problem, not the request's - worth the
       // one retry `upstream` gets, unlike a parse error.
       e.code = "upstream";
@@ -884,8 +886,10 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     || (Array.isArray(data.output) ? data.output.some(item => invalidCompletion(item)
       || (Array.isArray(item?.content) && item.content.some(invalidCompletion))) : signoff);
   if (review && cut) {
-    if (response_format) text = "";
-    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "refused" });
+    // For the reader of the round: it is no review, so it must not count as one.
+    said = text || streamed?.deltas.trim() || "";
+    if (response_format) text = signoff ? "" : said;
+    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished" + (said ? "\n" + said : "")), { code: "refused" });
   }
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {
@@ -895,7 +899,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   }
   // `output` is captured so grok-reply can replay the server's own items verbatim.
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text, ...(reportModel ? { model: data.model } : {}), output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
+  return { text, ...(said !== undefined ? { unusable: true } : {}), ...(reportModel ? { model: data.model } : {}), output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
 }
 
 function cachedTokensOf(u) {
@@ -975,7 +979,7 @@ async function runWithFiles(args) {
       model: args.model,
       reasoningEffort: args.reasoningEffort,
       response_format: args.response_format, reportModel: args.reportModel,
-      consensus: args.consensus,
+      consensus: args.consensus, noRetry: args.noRetry,
       hostBudgetRemainingMs: spendHostBudget(args.hostBudgetRemainingMs, Date.now() - startedMs),
     });
   }

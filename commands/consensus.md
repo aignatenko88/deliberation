@@ -56,9 +56,8 @@ $ARGUMENTS
    - On `failed`, `unavailable`, error or unknown status, name GPT once with the message
      and continue. When the user skips GPT, or a needed login did not complete, choose no
      GPT voice in step 4 (its first bullet says which voices count as GPT, delegates included).
-     Pass `exclude` on every `init` of this run with `codex` and the full name of every other such
-     voice in the panel, e.g. `["codex", "openrouter:fast"]`. Pass `voices` too, always, with the voices
-     that you saw in the panel and that are not GPT, so that one which joins later is not asked. On `no-reviewer-left` tell the user that nothing was sent and stop.
+     Pass `exclude: ["codex"]` on every `init` of this run. It covers every voice with a GPT model, also a
+     delegate and one that joins the panel later. Only a record with a preset and no model needs its full name in the list. On `no-reviewer-left` tell the user that nothing was sent and stop.
 
 4. **Choose one reviewer** from that panel's `providers` and `models` (null means CLI
    default). For a whole-panel request omit `voices`. Otherwise honor a named reviewer
@@ -76,8 +75,7 @@ $ARGUMENTS
      - If unsure or only one is available, take the most capable available.
        Judge other models by ID, treating built-in `codex` as capable when unclear.
    - Otherwise choose `gemini` if available. If neither is available, use the full
-     configured panel by omitting `voices`. After a skipped GPT login name its other voices in `voices`
-     instead. With none left tell the user that no reviewer is available and stop.
+     configured panel by omitting `voices` (`exclude` still applies).
 
    For one voice pass `voices: ["<name>"]` at `init`. Use canonical IDs in tool calls,
    `or:<alias>` for display. Print the choice, model and short reason, e.g.

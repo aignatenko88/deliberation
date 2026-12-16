@@ -318,8 +318,15 @@ function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
     // A SIGKILL'd codex usually writes nothing, so classifyCodex(stderr) would map the
     // kill to `unknown` (or worse, to `auth` - "author" contains "auth"). Report the
     // kill explicitly instead of inferring it from a stream that may be empty.
-    const abort=()=>{timedOut=true;killTree(child);};
-    const timer = timeoutMs ? setTimeout(abort, timeoutMs) : null;
+    const expire=()=>{timedOut=true;killTree(child);};
+    const timer = timeoutMs ? setTimeout(expire, timeoutMs) : null;
+    // The caller is gone when its signal fires, so what has been read goes out now, not when the child closes.
+    const abort=()=>{
+      expire();
+      if (settled) return; settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ code: 1, stdout, stderr, timedOut });
+    };
     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
     if (timer) timer.unref(); // never hold the event loop open on the timeout timer
     child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));

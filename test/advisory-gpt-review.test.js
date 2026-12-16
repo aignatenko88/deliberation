@@ -480,7 +480,7 @@ test("G39: the carried list loses no status, no words and no link", () => {
   const chain = ["- R1-1 [ops] first " + "f".repeat(16000) + " -> accepted", "- R2-1 [ops] R1-1: again " + "g".repeat(16000) + " -> accepted"].join("\n");
   assert.doesNotMatch(loop.initConsensusLoop({ plan: "v1", quorumFloor: 1, frame: {}, carry: chain }).carry || "", /R1-1|R2-1/);
   // Lines of an older version, which did not quote a text with an arrow.
-  for (const [text, outcome, isOpen] of /** @type {[string, string, boolean][]} */ ([["parser turns A -> B twice", "open when the run ended; arbiter: accepted", true], ["a -> b", "accepted; answered: c -> open when the run ended", false]])) {
+  for (const [text, outcome, isOpen] of /** @type {[string, string, boolean][]} */ ([["parser turns A -> B twice", "open when the run ended; arbiter: accepted", true], ["pending -> accepted twice pays twice", "open when the run ended; arbiter: accepted", true], ["a -> b", "accepted; answered: c", false]])) {
     const out = cut(answered(begin({ carry: `- R1-1 [correctness] ${text} -> ${outcome}` }), [{ ...failed }]));
     assert.deepEqual(out.openBlockers.map((/** @type {any} */ b) => b.description), isOpen ? [text] : []);
   }
@@ -503,4 +503,73 @@ test("G41: an expired run promises nothing, and advisory init takes no continue"
   assert.equal(r.error, "session-expired");
   assert.doesNotMatch(r.note, /interrupted/);
   assert.equal((await s.call("init", { prompt: "p", continue: false })).error, "continue-invalid");
+});
+
+test("G42: an advisory Grok round with files makes one request, and an error in a completed event is a failure", async () => {
+  const grok = require("../server/grok/index.js");
+  const { makeGrokProvider } = require("../core/providers/grok.js");
+  const good = { status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: APPROVE }] }] };
+  const sse = (/** @type {any} */ e) => new Response(e ? "data: " + JSON.stringify(e) + "\n\n" : "", { headers: { "Content-Type": "text/event-stream" } });
+  for (const first of [undefined, { type: "response.completed", error: { code: 500 }, response: good }]) {
+    let calls = 0;
+    const fetchImpl = async () => ++calls === 1 ? sse(first) : new Response(JSON.stringify(good), { headers: { "Content-Type": "application/json" } });
+    const g = makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runWithFiles: (/** @type {any} */ a) => grok.runWithFiles({ ...a, apiKey: "test", fetchImpl }) } });
+    const r = /** @type {any} */ (await g.ask(/** @type {any} */ ({ prompt: "p", context: "consensus", noRetry: true, structuredReview: true, cwd: __dirname, files: [{ path: "_helpers.js" }] })));
+    assert.deepEqual([calls, r.isError || r.unusable === true || r.text === ""], [1, true], JSON.stringify(r));
+  }
+});
+
+test("G43: only a file that is gone counts as deleted", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const cwd = folder(t, ["b.js"]);
+  fs.mkdirSync(path.join(cwd, "in"));
+  fs.writeFileSync(path.join(cwd, "in", "a.js"), "v1");
+  const s = server([voice("codex", (n) => n === 1 ? bug : APPROVE)]);
+  await s.init({ cwd, files: [{ path: "in/a.js" }, { path: "b.js" }] });
+  await s.round();
+  await s.rule("REQUEST_CHANGES", [accept]);
+  fs.chmodSync(path.join(cwd, "in"), 0);
+  const r = await s.call("submit_revision", { revisedPlan: "PLAN", files: [{ path: "b.js" }] });
+  fs.chmodSync(path.join(cwd, "in"), 0o755);
+  assert.equal(r.error, "revision-unchanged");
+  fs.rmSync(path.join(cwd, "in"), { recursive: true });
+  fs.rmSync(path.join(cwd, "b.js"));
+  assert.equal((await s.call("submit_revision", { revisedPlan: "PLAN", files: [] })).status, "await_blind", "deleting the files was the fix");
+});
+
+test("G44: excluding codex excludes every GPT model, whoever serves it", async () => {
+  const of = (/** @type {string} */ name, /** @type {string} */ model) => voice(name, APPROVE, { provider: { resolveSettings: () => ({ model }) } });
+  for (const [model, left] of [["openai/gpt-6.2-sol", false], ["us.openai.gpt-6", false], ["gpt-6.2", false], ["gemini-4-neon", true], ["vendor/notgpt-like", true]]) {
+    const r = await server([of("codex", "gpt-6.3-astra"), of("gemini", /** @type {string} */ (model))], { consensus: { quorumFloor: 1 } }).init({ exclude: ["codex"] });
+    assert.equal(r.error ?? "started", left ? "started" : "no-reviewer-left", String(model));
+  }
+});
+
+test("G45: text of a cut, broken or unusable answer reaches the host and the report, and never approves", { skip: process.platform === "win32" }, async (t) => {
+  const event = (/** @type {any} */ e) => "data: " + JSON.stringify(e) + "\n\n";
+  const stream = (/** @type {string} */ body, broken = false) => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(body)); if (!broken) c.close(); }, pull(c) { c.error(new TypeError("terminated")); } }, { highWaterMark: 0 }), { headers: { "Content-Type": "text/event-stream" } });
+  const compatible = (/** @type {() => Response} */ reply) => ({ ...makeOpenAICompatibleProvider(/** @type {any} */ ({ name: "grok", stream: true, structuredReplies: true, apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+    bridge: { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, apiKey: "test", fetchImpl: async () => reply() }) } })), async health() { return { ok: true }; } });
+  const grok = require("../server/grok/index.js");
+  const { makeGrokProvider } = require("../core/providers/grok.js");
+  const xai = (/** @type {() => Response} */ reply) => ({ ...makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runGrok: (/** @type {any} */ a) => grok.runGrok({ ...a, apiKey: "test", fetchImpl: async () => reply() }) } }), async health() { return { ok: true }; } });
+  const part = (/** @type {string} */ content, finish_reason = /** @type {string|null} */ (null)) => event({ choices: [{ index: 0, delta: { content }, finish_reason }] });
+  const text = (/** @type {string} */ delta) => event({ type: "response.output_text.delta", delta });
+  const bin = path.join(folder(t), "codex");
+  fs.writeFileSync(bin, `#!${process.execPath}\nprocess.stdin.resume().on("end", () => { process.stdout.write(${JSON.stringify(bug)}); setTimeout(() => {}, 60000); });`, { mode: 0o755 });
+  const { makeCodexProvider } = require("../core/providers/codex.js");
+  const stalled = { ...makeCodexProvider(/** @type {any} */ ({ deviceLogin: false, env: { ...process.env, CODEX_BIN: bin }, timeoutMs: 1500 })), structuredReplies: true, async health() { return { ok: true }; } };
+  const cases = /** @type {[string, any][]} */ ([
+    ["stream cut", compatible(() => stream(part(bug)))], ["length", compatible(() => stream(part(bug, "length")))], ["filtered", compatible(() => stream(part(bug, "content_filter")))],
+    ["stream broken", compatible(() => stream(part(bug), true))], ["malformed event", compatible(() => stream(part(bug) + "data: {\n\n"))],
+    ["xai incomplete", xai(() => stream(text(bug) + event({ type: "response.incomplete", response: { status: "incomplete", output: [] } })))], ["xai failed", xai(() => stream(text(bug) + event({ type: "response.failed", response: { error: "x" } })))], ["xai broken", xai(() => stream(text(bug), true))],
+    ["codex stalled", stalled], ["invalid", voice("codex", "VERDICT: REQUEST_CHANGES\n- [ops] pays twice")],
+  ]);
+  for (const [name, provider] of cases) {
+    const s = server([provider], { consensus: { quorumFloor: 1 } });
+    await s.init();
+    const [o] = (await s.round()).opinions;
+    assert.match(`${o.message} ${o.answer}`, /pays twice/, name);
+    assert.equal((await s.rule("APPROVE")).status, "await_revision", name);
+    assert.match((await s.call("submit_revision", { end: true })).finalReport, /pays twice/, name);
+  }
 });

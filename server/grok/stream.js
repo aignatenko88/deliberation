@@ -51,13 +51,13 @@ async function readResponsesStream(body, signal) {
   let sawEvent = false;
   let incomplete = false;
 
-  await readSseStream(body, (ev) => {
+  const reading = readSseStream(body, (ev) => {
     /** @type {any} */
     let payload = null;
     try { payload = JSON.parse(ev.data); } catch { payload = null; }
     const type = (payload && typeof payload.type === "string" && payload.type) || ev.event;
     if (type === "response.incomplete" || type?.startsWith("response.refusal.")) incomplete = true;
-    if (!type && payload?.error) { failure = payload.error; sawEvent = true; }
+    if (payload?.error) { failure = payload.error; sawEvent = true; }
     if (!type) return;
     if (type === "response.output_text.delta") {
       const d = payload && payload.delta;
@@ -83,6 +83,7 @@ async function readResponsesStream(body, signal) {
     // are reading a stream we understand.
     if (typeof type === "string" && type.startsWith("response.")) sawEvent = true;
   }, signal);
+  try { await reading; } catch (e) { throw Object.assign(/** @type {any} */ (e), { said: deltas.trim() }); }
 
   return { final, deltas, failure, sawEvent, incomplete };
 }

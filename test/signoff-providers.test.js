@@ -186,13 +186,14 @@ test("advisory Grok reviews do not take a refused or incomplete reply as an appr
     const ask = async (data, events) => {
       const fetchImpl = async () => new Response(events ? sse(events) : JSON.stringify(data), { headers: { "Content-Type": events ? "text/event-stream" : "application/json" } });
       try {
-        return (await grok.runGrok({ turns: [], apiKey: "test", consensus: true, fetchImpl, ...(structured ? { response_format: reviewResponseFormat({ reviewMode: "advisory" }) } : {}) })).text;
-      } catch (e) { return "error: " + e.message; }
+        const r = await grok.runGrok({ turns: [], apiKey: "test", consensus: true, fetchImpl, ...(structured ? { response_format: reviewResponseFormat({ reviewMode: "advisory" }) } : {}) });
+        return r.unusable ? "unusable" : r.text;
+      } catch (e) { return e.code; }
     };
     const complete = { status: "completed", output: [assistant] };
     assert.equal(await ask(complete), content[0].text);
     for (const data of [{ ...complete, status: "incomplete" }, { output: [{ ...assistant, content: [...content, { type: "refusal" }] }] }]) {
-      for (const events of [undefined, [{ type: "response.completed", response: data }]]) assert.doesNotMatch(await ask(data, events), /APPROVE/);
+      for (const events of [undefined, [{ type: "response.completed", response: data }]]) assert.equal(await ask(data, events), structured ? "unusable" : "refused");
     }
   }
 });

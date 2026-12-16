@@ -651,7 +651,11 @@ function readCarryLine(line) {
   if (!m) return null;
   let [, id, category, text, outcome] = m;
   if (text.startsWith('"')) try { text = JSON.parse(text); } catch { /* written by an older version */ }
-  else for (let at; !OUTCOME_RE.test(outcome) && (at = outcome.indexOf(" -> ")) >= 0;) {
+  else if (`${text} -> ${outcome}`.includes(` -> ${OPEN_OUTCOME}`)) {
+    // Two readings are possible when the old text holds an arrow too. Open is the one that loses nothing.
+    const all = `${text} -> ${outcome}`, at = all.lastIndexOf(` -> ${OPEN_OUTCOME}`);
+    [text, outcome] = [all.slice(0, at), all.slice(at + 4)];
+  } else for (let at; !OUTCOME_RE.test(outcome) && (at = outcome.indexOf(" -> ")) >= 0;) {
     text += " -> " + outcome.slice(0, at);
     outcome = outcome.slice(at + 4);
   }
@@ -1051,7 +1055,7 @@ function addDecisionOpinions(state, owned) {
   }
   const failures = results.filter(r => r.isError || r.invalidReply).map(r => ({
     round: state.round, source: r.source, reason: r.invalidReply ? "invalidReply" : r.errorKind || "error",
-    ...(!full && r.isError && r.message ? { message: r.message } : {}),
+    ...(full ? {} : { message: (r.isError ? r.message : r.text) || undefined }),
   }));
   return limitOpen(signoff.limitLedger({
     ...state,
@@ -1681,7 +1685,7 @@ function finalizeDecision(state) {
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
     openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
     !converged && (state.results || []).some(notReview) ? `**Answers that are no valid review** (not counted as approval):\n${(state.results || []).filter(notReview).map(r => `${r.source}:\n${String(r.text || "").trim()}`).join("\n\n")}` : "",
-    state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}${f.message ? `: ${sanitizeDesc(f.message, Infinity)}` : ""}`).join("\n")}` : "",
+    state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}${f.message ? `: ${sanitizeDesc(f.message, 4000)}` : ""}`).join("\n")}` : "",
     unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
     earlier ? `**Raised in earlier runs**:\n${earlier}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",

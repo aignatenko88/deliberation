@@ -753,7 +753,7 @@ function buildRevisionPrompt(state, results) {
 
 /** Resolve a provider reply to non-empty text, or null. */
 function okText(/** @type {any} */ res) {
-  return res && res.isError === false && typeof res.text === "string" && res.text.trim() ? res.text : null;
+  return res && res.isError === false && !res.unusable && typeof res.text === "string" && res.text.trim() ? res.text : null;
 }
 
 /**

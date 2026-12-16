@@ -175,8 +175,8 @@ Fan-out and single-provider:
   `submit_revision` and `end: true`, which works in any status and keeps the findings open. Do not edit reviewed files
   between your blind verdict and the rulings: `blind-outdated` asks for a new blind
   verdict and `material-changed` ends the run.
-  When the user does not want GPT, pass `exclude` with `codex` and the name of every
-  other voice that runs a GPT model. `opinions[].answer` holds the whole text of a free-text
+  When the user does not want GPT, pass `exclude: ["codex"]`, which covers every
+  voice with a GPT model. `opinions[].answer` holds the whole text of a free-text
   reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with

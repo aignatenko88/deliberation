@@ -81,7 +81,7 @@ function refused(message) {
 async function readChatStream(body, signal, label, signed) {
   const choices = new Map();
   let usage, model, modelVersion, closed = false;
-  await readSseDataLines(body, (line) => {
+  const reading = readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
     if (chunk?.error) {
       const { code, message } = Object(chunk.error);
@@ -106,8 +106,11 @@ async function readChatStream(body, signal, label, signed) {
     model = chunk?.model ?? model;
     modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
   }, signal, () => { closed = true; });
+  try { await reading; } catch (e) { throw Object.assign(e, { said: [...choices.values()].map((c) => c.message.content).join("\n").trim() }); }
   return { closed, choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
 }
+
+const written = (data) => (Array.isArray(data?.choices) ? data.choices : []).map((c) => contentText(c?.message?.content) ?? "").join("\n").trim();
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
 // A refused or filtered reply, or one that ended for another reason than its own stop, is no review
@@ -216,8 +219,9 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
       bodyText = "";
     }
   } catch (err) {
-    if (err && ["missing-auth", "parse", "api"].includes(err.code)) throw err;
-    throw annotateTimeout(fetchFailureError(label, err, t), hostClamp);
+    const failure = err && ["missing-auth", "parse", "api"].includes(err.code) ? err : annotateTimeout(fetchFailureError(label, err, t), hostClamp);
+    if (err?.said) failure.message += "\n" + err.said;
+    throw failure;
   } finally { clearTimeout(timer); signal?.removeEventListener("abort",abort); }
 
   if (!res.ok) {
@@ -231,11 +235,15 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   // `usage` is normalized for the debug log only (token counts); never displayed.
   const usage = normalizeUsage(data?.usage);
   try {
-    return { text: multiple ? "" : parseCompletion(data, !!response_format, signoff, !!response_format || consensus === true), usage,
+    const text = multiple ? "" : parseCompletion(data, !!response_format, signoff, !!response_format || consensus === true);
+    // What an unusable reply said, for the reader of the round. It must not count as a review.
+    const said = !text && response_format && !signoff ? written(data) : "";
+    return { text: said || text, ...(said ? { unusable: true } : {}), usage,
       ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
   } catch (e) {
     // Keep the token counts on a failed parse: they show whether the output limit was spent.
     if (usage) /** @type {any} */ (e).usage = usage;
+    if (consensus && written(data)) e.message += "\n" + written(data);
     throw e;
   }
 }

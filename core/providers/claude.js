@@ -120,7 +120,7 @@ function makeClaudeProvider(opts = {}) {
         /** @type {any} */ let reply;
         try { reply = JSON.parse(stdout); } catch { /* reported below */ }
         /** What Claude wrote, for a reader: it is no review. */
-        const written = () => typeof reply?.result === "string" && reply.result.trim() ? reply.result.trim() : reply?.structured_output ? JSON.stringify(reply.structured_output) : "";
+        const written = () => [typeof reply?.result === "string" && reply.result.trim(), reply?.structured_output && JSON.stringify(reply.structured_output)].filter(Boolean).join("\n");
         // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
         if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", [`Claude exited with code ${code}.`, stderr, written()].filter(Boolean).join("\n"));
         if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");

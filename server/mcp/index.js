@@ -258,7 +258,7 @@ function consensusStepInputSchema() {
       diffSummary: { type: "string", description: "submit_revision only: one line summarizing what changed." },
       answers: { type: "array", description: "submit_revision only: optional, the change that answers each accepted blocker, each { id, change } in one line. The next round shows it to the reviewer next to the blocker. Default: diffSummary.", items: { type: "object", required: ["id", "change"], properties: { id: { type: "string" }, change: { type: "string" } } } },
       closing: { type: "boolean", description: "submit_revision only: true makes the next round the closing round (the last one), before the round limit. Use it when the loop has stalled." },
-      exclude: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "init only: voices that this run must not call, also not as the fresh sign-off reviewer. A name covers its `name:<id>` voices: [\"codex\"] excludes every GPT voice on the Codex login. A GPT model behind another provider (for example openrouter:fast) needs its own name in the list." },
+      exclude: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "init only: voices that this run must not call, also not as the fresh sign-off reviewer. A name covers its `name:<id>` voices: [\"codex\"] excludes every voice with a GPT model, also one behind another provider." },
       end: { type: "boolean", description: "submit_revision, advisory only: true ends the run now as unresolved and keeps every open finding. Allowed in any status except during a dispatch. Use it for a review whose findings are not fixed in this run, or to leave a run that you cannot continue." },
       cwd: { type: "string", description: "init: the review root, required when `files` is given (files resolve against it). dispatch_peers and dispatch_fresh: working directory the peer providers run in; with review files it must be the review root (omit it to use that root). submit_revision: the review root, needed with `files` only when the loop has no files yet." },
       files: {
@@ -1326,10 +1326,12 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
   /** @param {import("../../core/review-files.js").ReviewBlock[]} files @returns {Record<string,string>} */
   const hashesOf = (files) => Object.fromEntries(files.map((f) => [f.path, require("node:crypto").createHash("sha256").update(f.text).digest("hex")]));
+  /** @param {string} file */
+  const isGone = (file) => { try { fs.lstatSync(file); return false; } catch (e) { return ["ENOENT", "ENOTDIR"].includes(/** @type {any} */ (e).code); } };
   /** Whether a file of the last dispatch has new content on disk or is gone. One that cannot be read proves no change. Joining or leaving the list fixes nothing. @param {string} root @param {Record<string,string>} [sent] */
   const rewritten = (root, sent) => Object.entries(sent || {}).some(([path, sha]) => {
     const now = fileHashes(root, [path])?.[path];
-    return now === undefined ? !fs.existsSync(require("node:path").resolve(root, path)) : now !== sha;
+    return now === undefined ? isGone(require("node:path").resolve(root, path)) : now !== sha;
   });
   /** Paths that were added, removed, changed or became unreadable. @param {Record<string,string>} [a] @param {Record<string,string>} [b] */
   const changedFiles = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((path) => a?.[path] !== b?.[path]);
@@ -1346,6 +1348,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
 
   const isCodexVoice = (/** @type {Provider} */ p) => p.name === "codex" || p.name.startsWith("codex:");
+
+  /** A model ID of the GPT family, under any provider's naming: openai/gpt-…, us.openai.gpt-…, gpt-…. */
+  const GPT_MODEL_RE = /(?:^|[^a-z])(?:openai[./]|gpt-)/i;
 
   /**
    * The model id a voice is configured to run, or null when the config names none.
@@ -1857,7 +1862,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const mode = args.mode === undefined ? "advisory" : args.mode;
         if (!["advisory", "signoff"].includes(mode)) return { error: "mode-invalid" };
         if (args.continue !== undefined && (typeof args.continue !== "boolean" || mode !== "signoff" || args.carry !== undefined)) {
-          return { error: "continue-invalid", detail: "Use continue without carry: true or false for sign-off, false only for advisory." };
+          return { error: "continue-invalid", detail: "Use a boolean continue only for sign-off init without carry. Leave it out of an advisory init." };
         }
         if (args.diff !== undefined && mode !== "signoff") return { error: "diff-signoff-only" };
         // Files under review: validated (and read once) here, snapshotted again at every dispatch.
@@ -1907,7 +1912,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const known = new Set([...providers, ...panel, ...excludedAtInit].map((/** @type {any} */ p) => p.name.split(":")[0]).concat("codex", "gemini", "grok", "claude", "openrouter"));
         const strange = skip.filter((/** @type {string} */ v) => !known.has(v.split(":")[0]));
         if (strange.length) return { error: "exclude-invalid", unknown: strange, note: "no reviewer has this name; GPT is codex. Known: " + [...known].join(", ") };
-        const eligible = panel.filter((/** @type {Provider} */ p) => !skip.some((/** @type {string} */ v) => p.name === v || p.name.startsWith(v + ":")));
+        // "No GPT" means the model, whoever serves it, also a voice that joins the panel later.
+        const noGpt = skip.includes("codex");
+        const eligible = panel.filter((/** @type {Provider} */ p) => !skip.some((/** @type {string} */ v) => p.name === v || p.name.startsWith(v + ":")) && !(noGpt && GPT_MODEL_RE.test(String(voiceModel(p) || ""))));
         if (skip.length && !eligible.length) return { error: "no-reviewer-left", note: "every available reviewer is excluded, so nothing was sent. Tell the user" };
         /** @type {string[]|null} */
         let voices = null;
@@ -2398,8 +2405,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         if (!full && review) {
           const now = reviewFiles.snapshotReviewFiles(review.root, review.paths);
           if ("error" in now) return { ...now, note: "a file under review cannot be read. If you removed it on purpose, send files without it, or files: [] when none is left" };
-          materialChanged = rewritten(review.root, cur.sentHashes);
         }
+        if (!full) materialChanged = rewritten(cur.reviewRoot, cur.sentHashes);
         let blindFiles;
         if (full && review && cur.status === "await_revision") {
           const snap = reviewMaterial.snapshot(review.root, review.paths, cur.diff);
