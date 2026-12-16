@@ -26,6 +26,8 @@ const { readSseStream } = require("../../core/sse.js");
  *   terminal object arrives, and the safety net when one arrives unparseable.
  * @property {(any|null)} failure  a generation the upstream itself aborted.
  * @property {boolean} incomplete
+ * @property {boolean} repeated  more than one final response arrived, so none can be trusted as the answer
+ * @property {string} said  every text that arrived, for a reader
  * @property {boolean} sawEvent  true when ANY recognized event arrived. Distinguishes
  *   "the model produced nothing" from "we did not understand this stream at all",
  *   which is what lets the caller fall back to a non-streaming request.
@@ -50,6 +52,9 @@ async function readResponsesStream(body, signal) {
   let failure = null;
   let sawEvent = false;
   let incomplete = false;
+  let repeated = false;
+  /** @type {Set<string>} */
+  const finals = new Set();
 
   const reading = readSseStream(body, (ev) => {
     /** @type {any} */
@@ -71,7 +76,12 @@ async function readResponsesStream(body, signal) {
       // `incomplete` is a TRUNCATED answer (max tokens, content filter), not a failure:
       // the non-streaming path returned its partial output happily, and throwing here
       // would discard a usable answer the caller already paid for.
-      if (payload && payload.response) { final = payload.response; sawEvent = true; }
+      if (payload && payload.response) {
+        repeated ||= final !== null;
+        final = payload.response;
+        sawEvent = true;
+        finals.add(textOf(final));
+      }
       return;
     }
     if (type === "response.failed" || type === "error") {
@@ -83,9 +93,16 @@ async function readResponsesStream(body, signal) {
     // are reading a stream we understand.
     if (typeof type === "string" && type.startsWith("response.")) sawEvent = true;
   }, signal);
-  try { await reading; } catch (e) { throw Object.assign(/** @type {any} */ (e), { said: deltas.trim() }); }
+  const said = () => [...new Set([deltas.trim(), ...finals])].filter(Boolean).join("\n");
+  try { await reading; } catch (e) { throw Object.assign(/** @type {any} */ (e), { said: said() }); }
 
-  return { final, deltas, failure, sawEvent, incomplete };
+  return { final, deltas, failure, sawEvent, incomplete, repeated, said: said() };
+}
+
+/** The assistant text of a final response, whatever its status. @param {any} response */
+function textOf(response) {
+  const parts = (Array.isArray(response?.output) ? response.output : []).flatMap((/** @type {any} */ item) => Array.isArray(item?.content) ? item.content : []);
+  return parts.map((/** @type {any} */ p) => typeof p?.text === "string" ? p.text : "").join("").trim();
 }
 
 module.exports = { readResponsesStream };

@@ -50,8 +50,11 @@ async function run(cmd, args, prompt, timeoutMs, signal) {
   try {
     const child = spawn(cmd, args, { cwd, env, detached: process.platform !== "win32", windowsHide: true });
     let stdout = "", stderr = "", timedOut = false;
-    const abort = () => { timedOut = true; killTree(child); };
-    const timer = setTimeout(abort, timeoutMs);
+    const expire = () => { timedOut = true; killTree(child); };
+    const timer = setTimeout(expire, timeoutMs);
+    /** @type {() => void} */ let abort = expire;
+    // The caller is gone when its signal fires, so what has been read goes out now, not when the child closes.
+    const gone = new Promise(resolve => { abort = () => { expire(); resolve([1]); }; });
     signal?.addEventListener("abort", abort, { once: true });
     try {
       child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
@@ -59,7 +62,7 @@ async function run(cmd, args, prompt, timeoutMs, signal) {
       let inputError;
       child.stdin.on("error", error => { inputError = error; });
       child.stdin.end(prompt);
-      const [code] = await once(child, "close");
+      const [code] = /** @type {[number]} */ (await Promise.race([once(child, "close"), gone]));
       if (inputError && !timedOut && code === 0) throw inputError;
       return { code, stdout, stderr, timedOut };
     } finally {
@@ -116,11 +119,11 @@ function makeClaudeProvider(opts = {}) {
         const clamp = clampToHostBudget(claudeSettings(config, req).timeoutMs, process.env, req.hostBudgetRemainingMs);
         const timeoutMs = clamp.timeoutMs ?? config.timeoutMs;
         const { code, stdout, stderr, timedOut } = await run(cmd, args, prompt, timeoutMs, req.signal);
-        if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message);
         /** @type {any} */ let reply;
         try { reply = JSON.parse(stdout); } catch { /* reported below */ }
         /** What Claude wrote, for a reader: it is no review. */
         const written = () => [typeof reply?.result === "string" && reply.result.trim(), reply?.structured_output && JSON.stringify(reply.structured_output)].filter(Boolean).join("\n");
+        if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message + (written() ? "\n" + written() : ""));
         // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
         if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", [`Claude exited with code ${code}.`, stderr, written()].filter(Boolean).join("\n"));
         if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");

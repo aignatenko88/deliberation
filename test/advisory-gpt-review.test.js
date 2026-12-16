@@ -476,11 +476,18 @@ test("G39: the carried list loses no status, no words and no link", () => {
   const settled = /** @type {any} */ (loop.finalize(loop.submitAdjudication(answered(begin({ carry: named }), [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] }))).carry;
   const long = Array.from({ length: 30 }, (_, i) => `item ${i} ` + "x".repeat(1100));
   assert.match(cut(answered(begin({ carry: settled }), [blockers(...long)])).carry, /^- R1-1 \[ops\] Back up before rollout/m);
+  // A settled text that looks like an outcome, in the line of this version and in that of an older one, comes back whole.
+  for (const text of ["a -> accepted x", "A -> B", '"q" -> accepted']) {
+    const done = loop.submitAdjudication(answered(next(answered(begin(), [blockers(text)]), "R1-1", 2), [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] });
+    const back = cut(answered(begin({ carry: /** @type {any} */ (loop.finalize(done)).carry }), [blockers("R1-1: again")]));
+    assert.equal(back.openBlockers[0].description, text);
+  }
+  assert.equal(cut(answered(begin({ carry: "- R1-1 [ops] A -> B -> accepted; answered: c" }), [blockers("R1-1: again")])).openBlockers[0].description, "A -> B");
   // All settled lines go together.
   const chain = ["- R1-1 [ops] first " + "f".repeat(16000) + " -> accepted", "- R2-1 [ops] R1-1: again " + "g".repeat(16000) + " -> accepted"].join("\n");
   assert.doesNotMatch(loop.initConsensusLoop({ plan: "v1", quorumFloor: 1, frame: {}, carry: chain }).carry || "", /R1-1|R2-1/);
   // Lines of an older version, which did not quote a text with an arrow.
-  for (const [text, outcome, isOpen] of /** @type {[string, string, boolean][]} */ ([["parser turns A -> B twice", "open when the run ended; arbiter: accepted", true], ["pending -> accepted twice pays twice", "open when the run ended; arbiter: accepted", true], ["a -> b", "accepted; answered: c", false]])) {
+  for (const [text, outcome, isOpen] of /** @type {[string, string, boolean][]} */ ([["parser turns A -> B twice", "open when the run ended; arbiter: accepted", true], ["pending -> accepted twice pays twice", "open when the run ended; arbiter: accepted", true], ["a -> b", "accepted; answered: c", false], ['"pending" -> accepted twice pays twice', "open when the run ended; arbiter: accepted", true], ['"quoted" b', "open when the run ended; arbiter: accepted", true]])) {
     const out = cut(answered(begin({ carry: `- R1-1 [correctness] ${text} -> ${outcome}` }), [{ ...failed }]));
     assert.deepEqual(out.openBlockers.map((/** @type {any} */ b) => b.description), isOpen ? [text] : []);
   }
@@ -505,7 +512,8 @@ test("G41: an expired run promises nothing, and advisory init takes no continue"
   assert.equal((await s.call("init", { prompt: "p", continue: false })).error, "continue-invalid");
 });
 
-test("G42: an advisory Grok round with files makes one request, and an error in a completed event is a failure", async () => {
+test("G42: an advisory Grok round with files makes one request, and an error in a completed event is a failure", async (t) => {
+  const cwd = folder(t, ["small.js"]);
   const grok = require("../server/grok/index.js");
   const { makeGrokProvider } = require("../core/providers/grok.js");
   const good = { status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: APPROVE }] }] };
@@ -514,8 +522,9 @@ test("G42: an advisory Grok round with files makes one request, and an error in 
     let calls = 0;
     const fetchImpl = async () => ++calls === 1 ? sse(first) : new Response(JSON.stringify(good), { headers: { "Content-Type": "application/json" } });
     const g = makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runWithFiles: (/** @type {any} */ a) => grok.runWithFiles({ ...a, apiKey: "test", fetchImpl }) } });
-    const r = /** @type {any} */ (await g.ask(/** @type {any} */ ({ prompt: "p", context: "consensus", noRetry: true, structuredReview: true, cwd: __dirname, files: [{ path: "_helpers.js" }] })));
+    const r = /** @type {any} */ (await g.ask(/** @type {any} */ ({ prompt: "p", context: "consensus", noRetry: true, structuredReview: true, cwd, files: [{ path: "small.js", mode: "inline" }] })));
     assert.deepEqual([calls, r.isError || r.unusable === true || r.text === ""], [1, true], JSON.stringify(r));
+    if (first) assert.match(r.message, /stream failed[^]*APPROVE/, "the text of the final response is there to read");
   }
 });
 
@@ -572,4 +581,49 @@ test("G45: text of a cut, broken or unusable answer reaches the host and the rep
     assert.equal((await s.rule("APPROVE")).status, "await_revision", name);
     assert.match((await s.call("submit_revision", { end: true })).finalReport, /pays twice/, name);
   }
+});
+
+test("G46: two final Grok answers cancel each other, and both can be read", async () => {
+  const grok = require("../server/grok/index.js");
+  const { makeGrokProvider } = require("../core/providers/grok.js");
+  const final = (/** @type {string} */ text, extra = {}) => "data: " + JSON.stringify({ type: "response.completed", response: { status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text }] }], ...extra } }) + "\n\n";
+  for (const [body, status] of [[final(APPROVE), "converged"], [final(bug, { error: { code: 500 } }) + final(APPROVE), "await_revision"], [final(bug) + final(APPROVE), "await_revision"]]) {
+    const g = { ...makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runGrok: (/** @type {any} */ a) => grok.runGrok({ ...a, apiKey: "test", fetchImpl: async () => new Response(body, { headers: { "Content-Type": "text/event-stream" } }) }) } }), async health() { return { ok: true }; } };
+    const s = server([g], { consensus: { quorumFloor: 1 } });
+    await s.init();
+    const [o] = (await s.round()).opinions;
+    if (status !== "converged") assert.match(o.answer, /pays twice/);
+    assert.equal((await s.rule("APPROVE")).status, status);
+  }
+});
+
+test("G47: the report keeps the whole text of an unusable answer of an earlier round", async () => {
+  const long = JSON.stringify({ verdict: "REQUEST_CHANGES", notes: [], needs: [], blockers: ["x".repeat(2001), "y".repeat(1900), "duplicate payout"].map((text) => ({ category: "correctness", text, condition: false })) });
+  const s = server([voice("codex", (n) => n === 1 ? long : APPROVE)]);
+  await s.init();
+  await s.round();
+  await s.rule("APPROVE");
+  await s.call("submit_revision", { revisedPlan: "PLAN" });
+  await s.round();
+  const end = await s.rule("APPROVE");
+  assert.equal(end.converged, true);
+  assert.match(end.finalReport, /R1 codex: invalidReply: [^]*duplicate payout/);
+});
+
+test("G48: what a stalled Claude, a failing agy and an early Codex exit wrote reaches the host", { skip: process.platform === "win32" }, async (t) => {
+  const dir = folder(t);
+  const script = (/** @type {string} */ name, /** @type {string} */ body) => { const bin = path.join(dir, name); fs.writeFileSync(bin, `#!${process.execPath}\n${body}`, { mode: 0o755 }); return bin; };
+  const { askOne } = require("../core/orchestrate.js");
+  const envelope = JSON.stringify({ subtype: "error_max_tokens", is_error: true, stop_reason: "max_tokens", result: "pays twice" });
+  const claude = makeClaudeProvider({ bin: script("claude", `process.stdin.resume().on("end", () => { process.stdout.write(${JSON.stringify(envelope)}); setTimeout(() => {}, 60000); });`) });
+  const r = /** @type {any} */ (await askOne(claude, { prompt: "p", context: "consensus", deadlineAt: Date.now() + 2500 }, {}));
+  assert.deepEqual([r.errorKind, /pays twice/.test(r.message)], ["timeout", true], r.message);
+  const { makeCodexProvider } = require("../core/providers/codex.js");
+  const early = script("codex", `process.stdin.destroy(); process.stdout.write(${JSON.stringify(bug)}, () => process.exit(0));`);
+  const c = /** @type {any} */ (await makeCodexProvider(/** @type {any} */ ({ deviceLogin: false, env: { ...process.env, CODEX_BIN: early } })).ask({ prompt: "p".repeat(4_000_000) }));
+  assert.deepEqual([c.isError, /pays twice[^]*exited before it read the whole prompt/.test(c.message)], [true, true], c.message);
+  const agy = script("agy", `process.stdout.write("VERDICT: REQUEST_CHANGES\\n- [correctness] duplicate payout", () => { process.stderr.write("connection lost", () => process.exit(1)); });`);
+  const probe = `const b=require(${JSON.stringify(path.join(__dirname, "../server/gemini/index.js"))});const {makeAntigravityProvider:m}=require(${JSON.stringify(path.join(__dirname, "../core/providers/antigravity.js"))});m({bridge:b}).ask({prompt:"p",cwd:${JSON.stringify(dir)},context:"consensus"}).then(r=>process.stdout.write(JSON.stringify([r.isError,r.message]),()=>process.exit(0)))`;
+  const out = require("node:child_process").spawnSync(process.execPath, ["-e", probe], { env: { ...process.env, AGY_BIN: agy, DELIBERATION_DISABLE_OS_SANDBOX: "1" }, encoding: "utf8" });
+  assert.match(out.stdout, /^\[true,"[^]*duplicate payout[^]*connection lost/, out.stderr);
 });

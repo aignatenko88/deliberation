@@ -652,21 +652,18 @@ can change it.
 - **Advisory follow-up runs.** `finalize` returns `carry`: the `carry` the run was given, then one
   line per blocker of this run, `- id [category] description -> outcome`. The
   description is the blocker's text as the ledger holds it, with line breaks as
-  spaces and cut at 600 characters (code points, so no cut splits a character), and the text the run was given comes first, as
-  the run kept it: no id in either is removed or replaced. To keep ids apart, the
+  spaces and nothing cut. A description that starts with a quote or holds `->` is written as a JSON string. The text the run was
+  given comes first: no id in either is removed or replaced. To keep ids apart, the
   round part of a follow-up run's ids counts on from the highest round number of
   anything shaped like an id in the text it kept (`R`, digits, `-`, a digit, wherever
   that stands): when the highest is `R5-2`, the blockers of its round 1 are `R6-1`,
   `R6-2`. Only the id counts on; `round` in every reply stays the round of this run. A line that
   starts with an id of an earlier run is therefore not recorded as raising a blocker
-  of this run again; it is a blocker of its own whose text names the earlier one. A
-  ruling or an answer counts as settled once a reviewer has returned a verdict in a
-  later round. In a run that did not converge, every other line reads `open when the
-  run ended; arbiter: ...`: the reviewer's blockers and the accepted points of the
-  arbiter from the last round with a verdict on (from round 1 when no reviewer
-  returned one), so an answer that no reviewer saw is `accepted; answer not reviewed`.
-  The final report lists its open blockers as before, by the last round that had
-  opinions. `(condition)` stands before a condition of the closing round that was
+  of this run again; it is a blocker of its own whose text names the earlier one. Which
+  lines are open follows the rule under "Open findings" below. An open line reads
+  `open when the run ended; arbiter: ...`, and an answer that no reviewer saw is
+  `accepted; answer not reviewed`.
+  The final report lists the same open blockers. `(condition)` stands before a condition of the closing round that was
   not kept. The
   server puts it on the reply that ends the run when it is not empty. `init` takes that
   text back as `carry` (decision mode only; a value that is not text, or blank, starts a

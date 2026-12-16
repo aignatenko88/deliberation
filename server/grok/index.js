@@ -843,7 +843,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   let data, text, said;
   if (streamed) {
     if (streamed.failure) {
-      const e = new Error(`xAI stream failed: ${truncate(JSON.stringify(streamed.failure), 300)}` + (review && streamed.deltas.trim() ? "\n" + streamed.deltas.trim() : ""));
+      const e = new Error(`xAI stream failed: ${truncate(JSON.stringify(streamed.failure), 300)}` + (review && streamed.said ? "\n" + streamed.said : ""));
       // An aborted generation is the upstream's problem, not the request's - worth the
       // one retry `upstream` gets, unlike a parse error.
       e.code = "upstream";
@@ -882,12 +882,12 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     }
     text = parseResponsesOutput(data, review);
   }
-  const cut = (streamed && (streamed.incomplete || !streamed.final)) || invalidCompletion(data)
+  const cut = (streamed && (streamed.incomplete || streamed.repeated || !streamed.final)) || invalidCompletion(data)
     || (Array.isArray(data.output) ? data.output.some(item => invalidCompletion(item)
       || (Array.isArray(item?.content) && item.content.some(invalidCompletion))) : signoff);
   if (review && cut) {
     // For the reader of the round: it is no review, so it must not count as one.
-    said = text || streamed?.deltas.trim() || "";
+    said = streamed?.said || text || "";
     if (response_format) text = signoff ? "" : said;
     else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished" + (said ? "\n" + said : "")), { code: "refused" });
   }

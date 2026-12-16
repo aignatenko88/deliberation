@@ -81,7 +81,7 @@ function makeAntigravityProvider(opts = {}) {
         // classifyGeminiError(errMsg, errCode): the missing-cli and upstream-abort
         // branches key off the message, so pass the real caught message - not "".
         const err = /** @type {any} */ (e);
-        return toErrorResult("gemini", model, started, err, (_status, code) =>
+        return toErrorResult("gemini", model, started, err && err.said ? { ...err, message: `${err.said}\n${err.message}` } : err, (_status, code) =>
           bridge.classifyGeminiError((err && err.message) || "", code), { reasoningEffort: null, ...(err && err.workspaceMutated ? { workspaceMutated: true } : {}) }
         );
       }

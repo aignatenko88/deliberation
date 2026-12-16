@@ -298,7 +298,7 @@ function codexHealth(o = {}) {
  * bridge resolves once at module scope instead because it also gates startup on the result.
  *
  * @param {{prompt:string, cwd?:string, timeoutMs?:number, mode?:("advisory"|"implement"), env?:Record<string,(string|undefined)>, pin?:CodexPin,signal?:AbortSignal}} args
- * @returns {Promise<{code:number, stdout:string, stderr:string, timedOut:boolean, spawnFailed?:boolean}>}
+ * @returns {Promise<{code:number, stdout:string, stderr:string, timedOut:boolean, spawnFailed?:boolean, early?:boolean}>}
  */
 function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
   return new Promise((resolve) => {
@@ -349,7 +349,7 @@ function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
       if (settled) return; settled = true;
       if (timer) clearTimeout(timer);signal?.removeEventListener("abort",abort);
       // An answer to a prompt that was cut off is not a review of it.
-      if (inputError && code === 0) return resolve({ code: 1, stdout: "", stderr: "codex exited before it read the whole prompt: " + inputError.message, timedOut });
+      if (inputError && code === 0) return resolve({ code: 1, stdout, stderr: "codex exited before it read the whole prompt: " + inputError.message, timedOut, early: true });
       resolve({ code: code == null ? 1 : code, stdout, stderr, timedOut });
     });
     child.stdin.end(prompt);
@@ -578,7 +578,7 @@ function loginMessage(prompt) {
 
 /**
  * @param {Object} [opts]
- * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:CodexPin,signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean}>} [opts.run]
+ * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:CodexPin,signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean,early?:boolean}>} [opts.run]
  * @param {() => string} [opts.execHelp]  help text for an injected runner
  * @param {string} [opts.model]  providers.codex.model; absent -> codex's own (~/.codex/config.toml)
  * @param {string} [opts.reasoningEffort]  providers.codex.reasoningEffort (none|minimal|low|medium|high|xhigh|max|ultra)
@@ -739,7 +739,7 @@ function makeCodexProvider(opts = {}) {
     const model = labelOf(req);
     const effectivePin = { model: modelOf(req), reasoningEffort: effort,
       ...(isStructuredReview(req) && structured() ? { structuredReview: true, reviewMode: req.reviewMode, ...(req.framePass ? { framePass: true } : {}) } : {}) };
-    const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
+    const { code, stdout, stderr, timedOut, spawnFailed, early } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
     if (code === 0 && !timedOut && !spawnFailed) {
       const usage = codexUsage(stderr);
       return { result: { provider: "codex", model, ...(req.reviewMode === "signoff" ? { identity: effectivePin.model ?? null } : {}), text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
@@ -755,7 +755,7 @@ function makeCodexProvider(opts = {}) {
       : spawnFailed
         ? { errorKind: "not-found", retryable: false }
         : classifyCodex(stderr, full);
-    const output = (stdout && stdout.trim()) || stderr || undefined;
+    const output = [(stdout && stdout.trim()) || stderr, early && stdout && stdout.trim() ? stderr : ""].filter(Boolean).join("\n") || undefined;
     // codex's line and the fix LEAD: codex prints its banner and echoes the whole prompt on
     // stderr first, so the line would otherwise sit far below them. Gated on `auth`, so
     // errorKind and message never disagree.

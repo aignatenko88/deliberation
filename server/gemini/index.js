@@ -855,6 +855,7 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       }
       // Otherwise leave err.code undefined and let classifyGeminiError map the
       // message text (trust / abort / unknown).
+      if (opts.consensus && out && !err.message.includes(out)) err.said = out;
       reject(err);
     });
   }).catch((err) => {

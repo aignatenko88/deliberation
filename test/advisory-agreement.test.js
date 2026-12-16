@@ -252,7 +252,7 @@ test("a saved advisory record holds the plan that was approved, and says when th
 test("exclude keeps a whole family of voices out of the run", async () => {
   /** @type {string[]} */ const called = [];
   const voice = (/** @type {string} */ name) => ({ name, structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { called.push(name); return { provider: name, model: "m", isError: false, text: json("APPROVE"), ms: 1 }; } });
-  const record = { alias: "sol", provider: "codex", model: "gpt-b", consensus: true };
+  const record = { alias: "sol", provider: "codex", model: "house-model", consensus: true };
   const start = (/** @type {string[]} */ names, /** @type {any} */ args) => {
     const srv = buildServer({ providers: /** @type {any} */ (names.map(voice)), getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [record] } }) });
     const call = async (/** @type {any} */ a) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: a } })).result.content[0].text);
