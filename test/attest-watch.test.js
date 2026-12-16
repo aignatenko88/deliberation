@@ -43,17 +43,27 @@ beforeEach(t => {
   t.after(() => fs.rmSync(cache, { recursive: true, force: true }));
   fs.writeFileSync(path.join(cache, "calls"), "");
   function stub(name, script) {
-    fs.writeFileSync(path.join(cache, name), '#!/bin/sh\necho "' + name + ' $*" >> "$PATH/calls"\n' + script, { mode: 0o700 });
+    fs.writeFileSync(path.join(cache, name), '#!/bin/sh\nprintf "%s\\n" "' + name + ' $*" >> "$PATH/calls"\n' + script, { mode: 0o700 });
   }
   stub("ssh-keygen", `case "$1" in
-    -lf) echo "fake (ED25519)" ;;
+    -lf) if test -f "$PATH/hardware"; then echo "256 SHA256:x fake (ED25519-SK)"; else echo "256 SHA256:x fake (ED25519)"; fi ;;
     -y) exit 1 ;;
-    -Y) echo "ask=$SSH_ASKPASS require=$SSH_ASKPASS_REQUIRE agent=$SSH_AUTH_SOCK" >> "$PATH/calls"
+    -Y) if test -n "$SSH_ASKPASS" && test -x "$SSH_ASKPASS"; then
+          echo "got [$("$SSH_ASKPASS" prompt)]" > "$PATH/got"
+          if test -f "$PATH/wrong"; then echo "incorrect passphrase supplied to decrypt private key" >&2; exit 255; fi
+        fi
+        echo "ask=$SSH_ASKPASS require=$SSH_ASKPASS_REQUIRE agent=$SSH_AUTH_SOCK" >> "$PATH/calls"
         /bin/cat "$7" > "$7.sig"
         if test -f "$PATH/replace"; then echo "{}" > "$PATH/deliberation/signoff/abcdef123456789/scope.json"; fi ;;
     *) exit 2 ;;
   esac`);
-  stub("zenity", 'test ! -f "$PATH/cancel"');
+  stub("zenity", `test ! -f "$PATH/cancel" || exit 1
+    case "$1" in --entry) ;; *) exit 0 ;; esac
+    if test -s "$PATH/answers"; then
+      IFS= read -r answer < "$PATH/answers"; /bin/sed -i 1d "$PATH/answers"
+    else answer="the passphrase"; fi
+    echo "$answer"
+    case "$answer" in "Show everything") exit 1 ;; esac`);
   stub("notify-send", "exit 0");
   input = new PassThrough();
   input.isTTY = true;
@@ -171,7 +181,7 @@ test("popup truncates long evidence while the terminal retains the full text", a
   put("check.json", { ...check, evidence });
   await watcher({ popup: true })();
   assert.ok(log.replaceAll("\n", "").includes(evidence));
-  assert.match(calls(), /See the full request.*FINAL.*What changed/s);
+  assert.match(calls(), /zenity --entry.*--extra-button=Show everything.*shortened.*What changed/s);
   assert.doesNotMatch(calls(), /e{2000}/);
 });
 
@@ -179,7 +189,7 @@ test("popup cancellation and missing zenity fall back safely", async () => {
   const file = put("scope.json", scope);
   fs.writeFileSync(path.join(cache, "cancel"), "");
   await watcher({ popup: true })();
-  assert.match(calls(), /zenity --question --no-markup.*Session abcdef/s);
+  assert.match(calls(), /zenity --entry --hide-text.*Session abcdef/s);
   assert.equal(fs.existsSync(file + ".sig"), false);
   fs.unlinkSync(path.join(cache, "zenity"));
   const pending = watcher({ popup: true })();
@@ -188,6 +198,82 @@ test("popup cancellation and missing zenity fall back safely", async () => {
   input.write("y\n");
   await pending;
   assert.equal(read(file + ".sig"), canonical(scope));
+});
+
+const answers = (...lines) => fs.writeFileSync(path.join(cache, "answers"), lines.join("\n") + "\n");
+const flag = name => fs.writeFileSync(path.join(cache, name), "");
+
+test("one popup shows the request and takes the passphrase, which goes to ssh-keygen over a pipe only", async () => {
+  const file = put("scope.json", { ...scope, userRequest: "my_table <b>x</b> \\n" });
+  answers(" pa ss\\_w ");
+  await watcher({ popup: true })();
+  assert.equal(read(file + ".sig"), canonical({ ...scope, userRequest: "my_table <b>x</b> \\n" }));
+  assert.equal(read(path.join(cache, "got")), "got [ pa ss\\_w ]\n");
+  assert.ok(!calls().includes("pa ss") && !log.includes("pa ss"));
+  assert.ok(calls().includes("my__table <b>x</b> \\\\n"), "marks that Zenity would read are doubled");
+  const code = /Popup code: (\w{4})\. Type/.exec(log)[1];
+  assert.ok(calls().includes("--title=Deliberation signature - " + code) && calls().includes("--text=Code " + code));
+  assert.doesNotMatch(calls(), /zenity --question/);
+  assert.match(calls(), /ask=\S*askpass-stdin\.sh require=force agent=\n/);
+});
+
+test("the popup asks again after a wrong passphrase and gives up after three", async () => {
+  const file = put("scope.json", scope);
+  flag("wrong");
+  await watcher({ popup: true })();
+  assert.equal(calls().match(/zenity --entry/g).length, 3);
+  assert.match(calls(), /Wrong passphrase, 2 tries left.*Wrong passphrase, one try left/s);
+  assert.match(log, /Wrong passphrase three times, nothing was signed/);
+  const codes = [...log.matchAll(/Popup code: (\w{4})/g)].map(m => m[1]);
+  assert.deepEqual([...calls().matchAll(/--title=Deliberation signature - (\w{4})/g)].map(m => m[1]), codes, "each popup has the code that was printed for it");
+  assert.equal(new Set(codes).size, 3);
+  assert.ok(!fs.existsSync(file + ".sig") && !fs.existsSync(history));
+});
+
+test("an empty passphrase signs nothing and is not asked again", async () => {
+  const file = put("scope.json", scope);
+  answers("");
+  const poll = watcher({ popup: true });
+  await poll();
+  await poll();
+  assert.equal(calls().match(/zenity --entry/g).length, 1);
+  assert.doesNotMatch(calls(), /-Y sign/);
+  assert.equal(fs.existsSync(file + ".sig"), false);
+});
+
+test("Show everything opens the whole request and comes back to the question", async () => {
+  const file = put("scope.json", { ...scope, paths: Array.from({ length: 60 }, (_, i) => "src/" + i) });
+  answers("Show everything", "secret");
+  await watcher({ popup: true })();
+  assert.match(calls(), /zenity --entry.*shortened.*zenity --text-info.*zenity --entry/s);
+  assert.doesNotMatch(calls(), /src\/40/);
+  assert.equal(read(path.join(cache, "got")), "got [secret]\n");
+  assert.ok(fs.existsSync(file + ".sig"));
+});
+
+test("a short request has no Show everything, so a passphrase with these words is a passphrase", async () => {
+  put("scope.json", scope);
+  answers("Show everything");
+  await watcher({ popup: true })();
+  assert.doesNotMatch(calls(), /extra-button|text-info/);
+});
+
+test("a hardware key keeps the yes or no popup and is asked for by ssh-keygen itself", async () => {
+  const file = put("scope.json", scope);
+  flag("hardware");
+  await watcher({ popup: true })();
+  assert.match(calls(), /zenity --question --no-markup/);
+  assert.doesNotMatch(calls(), /zenity --entry/);
+  assert.match(calls(), /ask= require=never agent=\n/);
+  assert.ok(fs.existsSync(file + ".sig"));
+});
+
+test("a request that changes while the popup is open is not signed", async () => {
+  const file = put("scope.json", scope);
+  flag("replace");
+  await watcher({ popup: true })();
+  assert.match(log, /Request changed before signing|Unsupported signing kind/);
+  assert.ok(!fs.existsSync(file + ".sig") && !fs.existsSync(history));
 });
 
 test("watch CLI refuses piped consent and only uses explicit popup askpass without a TTY", async t => {

@@ -120,6 +120,18 @@ test("sign refuses an unencrypted software key even without a public key file", 
     { message: "the signing key has no passphrase; set one with ssh-keygen -p -f " + keyPath });
 });
 
+test("sign takes the passphrase over a pipe and tells a wrong one apart", ssh, t => {
+  const dir = scratch(t), passphrase = ' pa\\s_s"w ö\'$x';
+  const { keyPath, text } = key(dir, "piped", passphrase);
+  const signature = sign({ payload: scope, keyPath, passphrase });
+  assert.equal(verify({ payload: scope, signature, principal, allowedSignersText: text }).ok, true);
+  for (const wrong of ["nope", "", passphrase.trim()]) {
+    assert.throws(() => sign({ payload: scope, keyPath, passphrase: wrong }), e => e.wrongPassphrase === true && !e.message.includes(passphrase), JSON.stringify(wrong));
+  }
+  fs.writeFileSync(keyPath + "-broken", "no key", { mode: 0o600 });
+  assert.throws(() => sign({ payload: scope, keyPath: keyPath + "-broken", passphrase }), e => e.wrongPassphrase === undefined);
+});
+
 test("sign removes SSH_AUTH_SOCK for every invocation and skips the passphrase probe for sk handles", t => {
   const dir = scratch(t);
   const sshKeygen = write(dir, "ssh-keygen", `#!/bin/sh

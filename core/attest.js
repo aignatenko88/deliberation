@@ -121,22 +121,33 @@ function probeKey(keyPath, sshKeygen = "ssh-keygen") {
   return { hardware, fingerprint: info.stdout.split(/\s+/)[1] };
 }
 
-/** @param {{payload:unknown, keyPath:string, askpass?:string|null, sshKeygen?:string}} args */
-function sign({ payload, keyPath, askpass, sshKeygen = "ssh-keygen" }) {
+const STDIN_ASKPASS = join(__dirname, "..", "scripts", "askpass-stdin.sh");
+
+/**
+ * `passphrase` reaches ssh-keygen over a pipe. It is never in an argument, a variable or a file,
+ * where another process could read it. A wrong one throws an error with `wrongPassphrase`.
+ * @param {{payload:unknown, keyPath:string, askpass?:string|null, passphrase?:string, sshKeygen?:string}} args
+ */
+function sign({ payload, keyPath, askpass, passphrase, sshKeygen = "ssh-keygen" }) {
   return withTempDir(directory => {
     const file = join(directory, "payload");
     fs.writeFileSync(file, canonical(payload));
     const env = { ...process.env };
     delete env.SSH_AUTH_SOCK;
+    const piped = passphrase !== undefined;
+    if (piped) askpass = STDIN_ASKPASS;
     if (askpass !== undefined) {
       env.SSH_ASKPASS_REQUIRE = askpass ? "force" : "never";
       if (askpass) env.SSH_ASKPASS = askpass;
       else delete env.SSH_ASKPASS;
     }
     probeKey(keyPath, sshKeygen);
-    const result = spawnSync(sshKeygen, ["-Y", "sign", "-f", keyPath, "-n", NAMESPACE, file], { env, stdio: "inherit" });
+    const result = spawnSync(sshKeygen, ["-Y", "sign", "-f", keyPath, "-n", NAMESPACE, file],
+      piped ? { env: { ...env, LC_ALL: "C" }, input: passphrase + "\n", stdio: ["pipe", "ignore", "pipe"], encoding: "utf8" } : { env, stdio: "inherit" });
     if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error("ssh-keygen signing failed");
+    if (result.status !== 0) {
+      throw Object.assign(new Error("ssh-keygen signing failed"), piped && /incorrect passphrase/i.test(String(result.stderr)) ? { wrongPassphrase: true } : {});
+    }
     return fs.readFileSync(file + ".sig", "utf8");
   });
 }

@@ -73,8 +73,9 @@ key establishes trust. The tool refuses a missing, empty or comment-only base.
 From a trusted checkout, start `node scripts/attest.js watch` in your own
 terminal. **Never let the host start it.** The host runs as your OS user and
 can write requests. Only trust prompts from the process you started. Check
-the request against your own inputs before answering `y`. Only `ssh-keygen`
-should ask for your passphrase.
+the request against your own inputs before answering `y`. Type your passphrase
+only for `ssh-keygen` in that terminal, or into a popup that shows the code
+which the terminal has just printed (see below).
 
 Every two seconds the window checks the sign-off cache for unsigned scopes,
 unverified claims and manual checks, newest first. It shows the fields and
@@ -88,8 +89,17 @@ It never signs. Check the request before you run the command, as with the one in
 
 Use `--key <path>` to override `~/.deliberation-signing/deliberation_sk` and
 `--dir <path>` to override `$XDG_CACHE_HOME/deliberation/signoff` (default
-`~/.cache/deliberation/signoff`). Add `--popup` for a Zenity question. Check
-the full terminal summary if the preview is shortened. Missing Zenity falls
+`~/.cache/deliberation/signoff`).
+
+Add `--popup` to sign in one Zenity window. It shows the request, takes the
+passphrase and has the buttons **Sign** and **Do not sign**. An empty
+passphrase signs nothing. A long request is shortened there, and **Show
+everything** opens all of it. Before each popup the terminal prints a new code
+of four characters, and the popup shows the same one. **Do not type your
+passphrase into a popup with another code or none:** any program of your user
+can open a window that looks like this one. The passphrase goes to
+`ssh-keygen` over a pipe and is not stored. A hardware key gets a yes or no
+popup instead, then `ssh-keygen` asks for the touch. Missing Zenity falls
 back to the terminal. Without a terminal, use `--popup --askpass <path>`
 with a trusted GUI askpass helper. Give the host your enrolled principal
 after signing. Receipts and PR certification stay separate.
