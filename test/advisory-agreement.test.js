@@ -88,6 +88,7 @@ async function run(t, script, consensus = {}) {
   const providers = Object.entries(script).map(([name, replies]) => ({ name, structuredReplies: true, capabilities: { walksFilesystem: true }, async health() { return { ok: true }; },
     async ask(/** @type {any} */ req) {
       prompts.push(req.prompt);
+      await new Promise((resolve) => setTimeout(resolve, 5));
       const text = replies.length > 1 ? replies.shift() : replies[0];
       return text === null ? { provider: name, model: "m", isError: true, errorKind: "timeout", retryable: false, message: "slow", ms: 1 } : { provider: name, model: "m", isError: false, text, ms: 1 };
     } }));
@@ -192,15 +193,13 @@ test("the host's own blind findings need a ruling and survive an early end", asy
   assert.equal((await s.call("submit_adjudication", { verdict: "APPROVE", decisions: [{ id: "R1-1", action: "dismiss", reason: "the bound is exclusive" }] })).converged, true);
 
   const cut = await run(t, { codex: [json("APPROVE")] }, { maxWallMs: 1 });
-  const first = await cut.round("VERDICT: APPROVE");
-  if (first.status === "await_adjudication") {
-    await cut.call("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
-    await cut.call("submit_revision", { revisedPlan: "PLAN 2" });
-    const end = await cut.round("VERDICT: REQUEST_CHANGES\n- [correctness] lost finding");
-    assert.equal(end.stopReason, "budget-exhausted");
-    assert.match(end.finalReport, /\*\*Open blockers\*\* \(1\):\n- R\d-\d \[correctness\] host: lost finding/);
-    assert.match(end.carry, /lost finding -> open when the run ended/);
-  }
+  assert.equal((await cut.round()).status, "await_adjudication", "the budget gates the next round");
+  await cut.call("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [] });
+  await cut.call("submit_revision", { revisedPlan: "PLAN 2" });
+  const end = await cut.round("VERDICT: REQUEST_CHANGES\n- [correctness] lost finding");
+  assert.equal(end.stopReason, "budget-exhausted");
+  assert.match(end.finalReport, /\*\*Open blockers\*\* \(1\):\n- R\d-\d \[correctness\] host: lost finding/);
+  assert.match(end.carry, /lost finding -> open when the run ended/);
 });
 
 test("open blockers reach the next round whole, however many there are; past the limit the run ends", async (t) => {
@@ -297,17 +296,26 @@ test("a saved advisory record holds the plan that was approved, and says when th
 test("exclude keeps a whole family of voices out of the run", async () => {
   /** @type {string[]} */ const called = [];
   const voice = (/** @type {string} */ name) => ({ name, structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { called.push(name); return { provider: name, model: "m", isError: false, text: json("APPROVE"), ms: 1 }; } });
+  const record = { alias: "sol", provider: "codex", model: "gpt-b", consensus: true };
   const start = (/** @type {string[]} */ names, /** @type {any} */ args) => {
-    const srv = buildServer({ providers: /** @type {any} */ (names.map(voice)), getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] } }) });
+    const srv = buildServer({ providers: /** @type {any} */ (names.map(voice)), getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [record] } }) });
     const call = async (/** @type {any} */ a) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: a } })).result.content[0].text);
     return { call, init: call({ action: "init", prompt: "p", ...args }) };
   };
-  const { call, init } = start(["codex", "codex:sol", "gemini"], { exclude: ["codex"] });
+  assert.deepEqual((await start(["codex", "gemini"], { voices: ["codex:sol"] }).init).voices, ["codex:sol"], "the second GPT voice is on the panel");
+  const { call, init } = start(["codex", "gemini"], { exclude: ["codex"] });
   const { sessionId } = await init;
   await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
   await call({ action: "dispatch_peers", sessionId });
   assert.deepEqual(called, ["gemini"]);
-  assert.equal((await start(["codex", "codex:sol"], { exclude: ["codex"] }).init).error, "no-reviewer-left");
+  assert.equal((await start(["codex"], { exclude: ["codex"] }).init).error, "no-reviewer-left");
   assert.equal((await start(["codex"], { exclude: [] }).init).error, "exclude-invalid");
   assert.equal((await start(["codex", "gemini"], { exclude: ["codex"], voices: ["codex"] }).init).error, "voices-unavailable");
+});
+
+test("the blockers of a reply without a readable verdict are recorded and stay open", () => {
+  let s = loop.initConsensusLoop({ plan: "v1", quorumFloor: 1, frame: {} });
+  s = loop.addOpinions(loop.recordBlindVerdict(s, "VERDICT: APPROVE"), [{ source: "grok", structured: false, isError: false, verdict: null, criticalIssues: [{ category: "correctness", description: "deletes all rows" }] }]);
+  assert.deepEqual([s.results[0].criticalIssues[0].id, s.ledger?.map((e) => e.description)], ["R1-1", ["deletes all rows"]]);
+  assert.match(/** @type {any} */ (loop.finalize({ ...s, status: "unresolved" })).finalReport, /\*\*Open blockers\*\* \(1\):\n- R1-1 \[correctness\] grok: deletes all rows/);
 });
