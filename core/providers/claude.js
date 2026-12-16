@@ -123,7 +123,7 @@ function makeClaudeProvider(opts = {}) {
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
         if (reply.is_error === true || reply.subtype !== "success") return fail("unknown", `Claude reported an error (subtype: ${reply.subtype}).`);
         if (reply.structured_output == null) return fail("parse", "Claude returned no structured_output.");
-        const invalid = (req.framePass || req.reviewMode === "signoff") && (reply.refusal
+        const invalid = (reply.refusal
           || ["refusal", "max_tokens", "model_context_window_exceeded", "pause_turn"].includes(reply.stop_reason)
           || (reply.terminal_reason !== undefined && reply.terminal_reason !== "completed"));
         const served = servedModel(reply.modelUsage);

@@ -322,8 +322,12 @@ function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
     const timer = timeoutMs ? setTimeout(abort, timeoutMs) : null;
     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
     if (timer) timer.unref(); // never hold the event loop open on the timeout timer
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    /** @type {Error|undefined} */
+    let inputError;
+    // A CLI that exits before it has read the prompt breaks the pipe. Unhandled, that error ends the server.
+    child.stdin.on("error", (e) => { inputError = e; });
     child.on("error", (e) => {
       if (settled) return; settled = true;
       if (timer) clearTimeout(timer);signal?.removeEventListener("abort",abort);
@@ -337,6 +341,8 @@ function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
     child.on("close", (code) => {
       if (settled) return; settled = true;
       if (timer) clearTimeout(timer);signal?.removeEventListener("abort",abort);
+      // An answer to a prompt that was cut off is not a review of it.
+      if (inputError && code === 0) return resolve({ code: 1, stdout: "", stderr: "codex exited before it read the whole prompt: " + inputError.message, timedOut });
       resolve({ code: code == null ? 1 : code, stdout, stderr, timedOut });
     });
     child.stdin.end(prompt);
@@ -411,8 +417,8 @@ function defaultSpawnLogin(env, onText) {
   // binary, and killing the launcher alone leaves the real login polling - it could still land
   // after a decline. killTree takes the whole group.
   const child = spawn(plan.cmd, plan.argv, { env: codexEnv(env), stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
-  child.stdout.on("data", (d) => onText(String(d)));
-  child.stderr.on("data", (d) => onText(String(d)));
+  child.stdout.setEncoding("utf8").on("data", onText);
+  child.stderr.setEncoding("utf8").on("data", onText);
   const reap = () => killTree(child);
   liveLogins.add(reap);
   const exit = new Promise((resolve) => {

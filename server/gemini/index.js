@@ -770,8 +770,8 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       }
     });
 
-    agyProcess.stdout.on("data", (data) => { stdout += data.toString(); });
-    agyProcess.stderr.on("data", (data) => { stderr += data.toString(); });
+    agyProcess.stdout.setEncoding("utf8").on("data", (data) => { stdout += data; });
+    agyProcess.stderr.setEncoding("utf8").on("data", (data) => { stderr += data; });
 
     agyProcess.on("close", (code) => {
       if (settled) return; // already resolved/rejected elsewhere
@@ -1223,8 +1223,8 @@ async function processLine(line) {
 
 if (require.main === module) {
   // Dispatch concurrently - do NOT await each line - so parallel tool calls overlap.
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
+  process.stdin.setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
     const lines = buffer.split("\n");
     buffer = lines.pop(); // Keep partial line in buffer
     for (const line of lines) void processLine(line);

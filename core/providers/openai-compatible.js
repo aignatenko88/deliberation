@@ -87,6 +87,7 @@ function makeOpenAICompatibleProvider(opts) {
           messages: bridge.buildMessages(turns),
           stream: req.stream ?? opts.stream ?? STREAM_DEFAULTS[name] ?? false,
           ...(req.reviewMode === "signoff" ? { reportModel: true } : {}),
+          ...(req.context === "consensus" ? { consensus: true } : {}),
           ...(isStructuredReview(req) ? { response_format: reviewResponseFormat(req, { lean: opts.leanReviewSchema === true }) } : {}),
           reasoningEffort: req.reasoningEffort, reasoningParam, temperature: req.temperature, maxTokens: req.maxTokens, label: PROVIDER_LABELS[name] || name,
           timeoutMs: typeof req.timeoutMs === "number" && req.timeoutMs > 0 ? req.timeoutMs : defaultTimeoutMs,

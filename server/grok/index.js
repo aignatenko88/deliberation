@@ -879,9 +879,13 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     }
     text = parseResponsesOutput(data, review);
   }
-  if (signoff && ((streamed && (streamed.incomplete || !streamed.final)) || invalidCompletion(data)
-    || !Array.isArray(data.output) || data.output.some(item => invalidCompletion(item)
-      || (Array.isArray(item?.content) && item.content.some(invalidCompletion))))) text = "";
+  const cut = (streamed && (streamed.incomplete || !streamed.final)) || invalidCompletion(data)
+    || (Array.isArray(data.output) ? data.output.some(item => invalidCompletion(item)
+      || (Array.isArray(item?.content) && item.content.some(invalidCompletion))) : signoff);
+  if (review && cut) {
+    if (response_format) text = "";
+    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "parse" });
+  }
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {
     const e = new Error(`Grok returned a stub, not an answer (${stub}): ${truncate(text.trim(), 200)}`);
@@ -1397,8 +1401,8 @@ if (require.main === module) {
   // and Node serializes stdout writes, so there is no reordering or frame-interleaving hazard.
   const enqueue = (line) => { void processLine(line); };
 
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
+  process.stdin.setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
     const lines = buffer.split("\n");
     buffer = lines.pop();
     for (const line of lines) enqueue(line);
