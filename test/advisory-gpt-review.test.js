@@ -701,3 +701,17 @@ test("G53: a cut free-text answer is asked again and named in the report, and a 
     assert.match((await down.round()).progressLines[0], /Grok did not answer this round/);
   }
 });
+
+test("G54: a cut Claude answer that reads as an approval is none, and a stream error in sign-off is no review", { skip: process.platform === "win32" }, async (t) => {
+  const bin = path.join(folder(t), "claude");
+  for (const [stop, status] of [["end_turn", "converged"], ["max_tokens", "await_revision"]]) {
+    fs.writeFileSync(bin, `#!${process.execPath}\nprocess.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(JSON.stringify({ subtype: "success", is_error: false, stop_reason: stop, structured_output: JSON.parse(APPROVE) }))}));`, { mode: 0o755 });
+    const s = server([{ ...makeClaudeProvider({ bin }), async health() { return { ok: true }; } }], { providers: { claude: { enabled: true } }, consensus: { quorumFloor: 1 } });
+    await s.init();
+    await s.round();
+    assert.equal((await s.rule("APPROVE")).status, status, stop);
+  }
+  const ask = (/** @type {any} */ extra) => bridge.callOpenRouter({ model: "m", messages: [], apiKey: "test", stream: true, response_format: { type: "json_schema", json_schema: { name: "review_v2" } },
+    fetchImpl: async () => new Response("data: " + JSON.stringify({ choices: [{ index: 0, delta: { content: "{}" }, finish_reason: "stop", ...extra }] }) + "\n\ndata: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } }) });
+  assert.deepEqual([(await ask({})).text, (await ask({ error: { code: 500 } })).text], ["{}", ""]);
+});
