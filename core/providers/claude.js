@@ -117,13 +117,15 @@ function makeClaudeProvider(opts = {}) {
         const timeoutMs = clamp.timeoutMs ?? config.timeoutMs;
         const { code, stdout, stderr, timedOut } = await run(cmd, args, prompt, timeoutMs, req.signal);
         if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message);
-        if (code !== 0) return fail("unknown", stderr || `Claude exited with code ${code}`);
         let reply;
-        try { reply = JSON.parse(stdout); } catch { return fail("parse", "Claude returned invalid JSON."); }
+        try { reply = JSON.parse(stdout); } catch { /* reported below */ }
+        // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
+        if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", stderr || `Claude exited with code ${code}`);
+        if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
         const stop = reply.refusal ? "refusal" : reply.stop_reason;
         const cut = ["max_tokens", "model_context_window_exceeded", "pause_turn"].includes(stop);
-        if (reply.is_error === true || reply.subtype !== "success") {
+        if (code !== 0 || reply.is_error === true || reply.subtype !== "success") {
           return fail(stop === "refusal" ? "refused" : cut ? "truncated" : "unknown", `Claude reported an error (subtype: ${reply.subtype}${stop ? `, stop_reason: ${stop}` : ""}).`);
         }
         if (reply.structured_output == null && req.context !== "consensus") return fail("parse", "Claude returned no structured_output.");

@@ -252,7 +252,7 @@ function consensusStepInputSchema() {
       outOfScope: { type: "string", description: "init only: what this run does not decide." },
       premises: { type: "array", maxItems: 10, items: { type: "string", maxLength: 300 }, description: "Signoff init only. Premises always appear in unverified." },
       continue: { type: "boolean", description: "Advisory init: false drops the findings of an interrupted run that init offered. Sign-off init without carry: true imports the latest matching review, false records a fresh start. Omit to see followUpOf first." },
-      carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and reopens outstanding blockers, conditions, risks and needs under their original ids. Include the original provider and model for each finding. Changed material restarts discovery. Advisory accepts text up to 6,000 characters, keeping the newest lines. Both preserve earlier ids and outcomes." },
+      carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and reopens outstanding blockers, conditions, risks and needs under their original ids. Include the original provider and model for each finding. Changed material restarts discovery. Advisory accepts text. Pass all of it: over 6,000 characters only the oldest settled lines are left out. Both preserve earlier ids and outcomes." },
       decisions: { type: "array", description: "submit_adjudication only: per-blocker rulings, each { id, source, category, description, action: accept|dismiss|defer|condition, reason, evidence }. Signoff requires the id of every ledger blocker including host blockers, and dismiss/defer need evidence (checked path:line, ran command -> result, or for defer only unchecked: why). Only advisory allows points without an id. dismiss/defer require a reason. `condition` is only for a blocker the reviewer marked as a condition in the closing round: every one of those needs it, or the run does not converge." },
       revisedPlan: { type: "string", description: "submit_revision only: the full revised plan addressing accepted issues." },
       diffSummary: { type: "string", description: "submit_revision only: one line summarizing what changed." },
@@ -1737,7 +1737,7 @@ const interrupted = require("../../core/interrupted.js");
     const open = openBlockers.length;
     const plan = [String(state.originalPrompt || state.currentPlan).slice(0, 200), ...(state.reviewFiles || [])].join("\n");
     if (state.continues) interrupted.clear(dir, state.continues);
-    if (open) interrupted.save(dir, { session: sid, key: state.decisionKey, round: state.round, open, carry, plan }, sessionsCfg());
+    if (open) interrupted.save(dir, { session: sid, key: state.decisionKey, round: state.round, open, carry, plan, answered: (state.answered || []).length > 0 }, sessionsCfg());
     else interrupted.clear(dir, sid);
   }
 
@@ -2000,7 +2000,9 @@ const interrupted = require("../../core/interrupted.js");
             if (lost && args.continue === false) { interrupted.clear(dir, lost.session); lost = null; }
             else if (lost && typeof args.carry === "string" && args.carry.trim()) {
               if (loop.coversCarry(args.carry, lost.carry)) {
-                loopStore.put(sid, { ...loopStore.get(sid), continues: lost.session });
+                const held = loopStore.get(sid);
+                // No reviewer of that run has answered, so this one still asks for every blocker.
+                loopStore.put(sid, { ...(lost.answered ? held : enterBlind({ ...held, discover: true }, review).state), continues: lost.session });
                 lost = null;
               } else lost = { ...lost, carry: loop.mergeCarry(args.carry, lost.carry) };
             }

@@ -331,7 +331,8 @@ names it, report and stop. Otherwise switch **once** to a different voice from
 `providers` by step 4, another GPT (exclude all codex voices for missing login),
 then Gemini. Print `Switching to <name>: <first voice> did not answer.`
 Repeat `init` unchanged except for `voices`. First end the old session with `submit_revision` and `end: true`. In the new session read the files again, publish
-and record a new blind verdict (repeat the earlier one if nothing changed) and dispatch. If no alternative exists or the replacement also errors,
+and record a new blind verdict, then dispatch. Repeat in it every blocker of your earlier blind
+verdict, also one that you now think is settled, and dismiss that one with a reason when you rule. If no alternative exists or the replacement also errors,
 stay in the current loop and let the engine end it.
 
 ### `await_adjudication` → `submit_adjudication`

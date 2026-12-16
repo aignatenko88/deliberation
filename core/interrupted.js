@@ -39,7 +39,7 @@ function read(dir) {
 
 /**
  * @param {string} dir
- * @param {{session:string, key:string, round:number, open:number, carry:string, plan?:string, pid?:number}} run
+ * @param {{session:string, key:string, round:number, open:number, carry:string, plan?:string, answered?:boolean, pid?:number}} run
  * @param {{maxRecords:number, maxAgeDays:number}} limits  those of `sessions`, -1 for none
  */
 function save(dir, run, limits) {
@@ -60,12 +60,12 @@ function save(dir, run, limits) {
 /**
  * The newest run on this decision that stopped before it ended. A run that its server still holds is not one.
  * @param {string} dir @param {string} key @param {(session:string) => boolean} held  whether this server holds a run
- * @returns {{session:string, at:number, round:number, open:number, carry:string, plan:string}|null}
+ * @returns {{session:string, at:number, round:number, open:number, carry:string, plan:string, answered:boolean}|null}
  */
 function find(dir, key, held) {
   const hit = read(dir).find(({ row }) => row.key === key && row.open > 0
     && !(row.pid === process.pid ? held(row.session) : Date.now() - row.at < DEFAULT_TTL_MS && alive(row.pid)));
-  return hit ? { session: hit.row.session, at: hit.row.at, round: hit.row.round, open: hit.row.open, carry: hit.row.carry, plan: String(hit.row.plan || "") } : null;
+  return hit ? { session: hit.row.session, at: hit.row.at, round: hit.row.round, open: hit.row.open, carry: hit.row.carry, plan: String(hit.row.plan || ""), answered: hit.row.answered !== false } : null;
 }
 
 /** Forget a run. @param {string} dir @param {string} session */

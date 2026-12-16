@@ -450,7 +450,7 @@ function opinionText({ opinions, host }, reviewer) {
     if (disqualified) return `${name} cannot approve because the workspace changed during its run.`;
     if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
     const suffix = structured === false ? " (text)" : "";
-    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} answered in free text${verdict ? " and would approve" : " without a readable verdict"}, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
+    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} answered in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
     if (!verdict) return `${name} did not answer this round.`;
     if (verdict === "APPROVE") return count ? `${name} approves${suffix} if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved${suffix}.`;
     const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";

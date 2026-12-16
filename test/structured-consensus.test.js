@@ -145,7 +145,7 @@ test("a mixed panel shows each reading path, and a text vote leaves the decision
   const s = server(peers);
   await s.start();
   const d = await s.dispatch();
-  assert.match(d.progressLine, /Grok answered in free text and would approve, which does not count as approval/);
+  assert.match(d.progressLine, /Grok answered in free text, which does not count as approval/);
   const end = await s.adjudicate();
   assert.deepEqual([end.converged, end.status, end.stopReason], [false, "stopped", "text-only-review"]);
   const { deriveDebateTrajectory } = await import("../server/dashboard/ui/telemetry.js");

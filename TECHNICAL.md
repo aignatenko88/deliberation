@@ -795,15 +795,15 @@ can change it.
   blocker besides closing conditions is an approval. Every other answer objects: a request for changes, a
   rejection, an approval with a blocker, invalid JSON, a refused, filtered or cut reply, and any free text.
   A failed call changes nothing, so an earlier objection stays. A cut or refused reply that arrives as an error
-  (`errorKind` `truncated` or `refused`) still objects. The run agrees when the quorum
+  (`errorKind` `truncated`, `refused` or `parse`) still objects. The run agrees when the quorum
   answered, every answer of the round approves, nobody objects and the host approves with no accepted
   blocker. A reviewer that objected and is then dropped by the circuit breaker ends the run with `objector-dropped`.
   The `consensus` tool and `session-revisit`, where a provider is the arbiter, do not keep this
   state: there a failed reviewer still leaves the vote and a text approval counts. Do not take their
   `converged` as proof.
 - **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
-  later round without raising it again. A blocker that a new one names by its id stays open with it, so its text is
-  never lost. A bare rejection closes nothing. A blocker carried in from an
+  later round without raising it again. A blocker that a new one names by its id stays open with it, and so do the blockers that
+  that one names, so no text is lost. A bare rejection closes nothing. A blocker carried in from an
   earlier run closes when any reviewer of this run answers in that way. In the closing round the
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen
@@ -825,7 +825,7 @@ can change it.
   `<sessions>/interrupted/` (`core/interrupted.js`), scrubbed like sessions and under the same limits.
   After a restart or the 30-minute idle limit, `init` on the same decision in the same folder returns
   `interrupted: {session, at, round, open, plan, carry}`; `plan` is the start of the reviewed text and the file names. Pass its `carry` to
-  continue from them (it is joined with a `carry` that this `init` got; a clashing id is renumbered), or `continue: false` to drop them. Any other `init` leaves them in place. The file of a run goes when it ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
+  continue from them (it is joined with a `carry` that this `init` got; a clashing id is renumbered, also where a text names it), or `continue: false` to drop them. Any other `init` leaves them in place. The file of a run goes when it ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.

@@ -74,7 +74,6 @@ const FRAME_FIELD_MAX = 2000;
 const LEDGER_PROMPT_MAX = 6000;
 const CARRY_MAX = 6000;
 const OPEN_MAX = 60000;
-const OPEN_LINE_RE = /-> (?:open when the run ended|kept as a condition of approval)/;
 /** @type {Record<string, string>} */
 const STOP_TEXT = {
   "stopped-by-stop-rule": "the reviewer still asks for changes, and none of its blockers concerns correctness or security. You decide",
@@ -303,6 +302,7 @@ const STALL_FROM_ROUND = 3;
  * @property {number} [reviewedRound]  the last round a peer answered
  * @property {number} [strictFrom]  first round eligible for the mode's stop rule
  * @property {Record<string,string>} [sentHashes]  advisory: SHA-256 of each review file in the last dispatch
+ * @property {boolean} [discover]  advisory: no reviewer has answered in the run that `carry` comes from
  * @property {string[]} [objecting]  advisory: the reviewers whose last answer is not an approval
  * @property {string[]} [answered]  the voices that have returned a verdict in this run
  * @property {number} [verdictRound]  the last round in which a peer returned a verdict
@@ -354,7 +354,7 @@ function clipCarry(v) {
   const lines = text.split("\n");
   let size = text.length + marker.length + 1;
   const kept = lines.filter((line) => {
-    if (size <= CARRY_MAX || OPEN_LINE_RE.test(line)) return true;
+    if (size <= CARRY_MAX || /^(?:open when the run ended|kept as a condition of approval)/.test(readCarryLine(line)?.outcome || "")) return true;
     size -= line.length + 1;
     return false;
   });
@@ -623,56 +623,82 @@ function isOpen(e) {
 /** @param {Pick<LoopState,"ledger">} state */
 const openEntries = (state) => (state.ledger || []).filter(isOpen);
 
-/** Whether a text names a blocker id. @param {string} text @param {string} id */
-const mentions = (text, id) => new RegExp(`(?<![\\w-])${id}(?!\\d)`).test(text);
-/** Prose that contains the status marks of a carry line must not read as one. @param {string} text */
-const inCarry = (text) => text.replace(/-> (?=(?:open when the run ended|kept as a condition|accepted|dismissed:|deferred:|not raised again|no decision recorded))/g, "=> ");
-const CARRIED_OPEN_RE = /^- (R\d+-\d+) \[([a-z]+)\] (.*?) -> open when the run ended(.*)$/;
+/** The blocker ids that a text names. @param {string} text @returns {string[]} */
+const idsIn = (text) => [...text.matchAll(/(?<![\w-])R\d+-\d+(?!\d)/g)].map((m) => m[0]);
 
 /**
- * A reviewer has read the carried blockers and answered: one that it did not raise again is settled.
- * @param {string} carry @param {LedgerEntry[]} raised  the blockers of this round
+ * The ids that new blockers name, with the ids that those blockers name in turn: "R2-1: still open"
+ * also keeps R1-1 open when R2-1 was about it.
+ * @param {string[]} texts @param {Map<string, string>} known  every earlier blocker's own text, by id
  */
-function settleCarry(carry, raised) {
+function namedIds(texts, known) {
+  const found = new Set(texts.flatMap(idsIn));
+  for (const id of found) for (const next of idsIn(known.get(id) || "")) found.add(next);
+  return found;
+}
+
+// One carry line: - <id> [<category>] <text> -> <outcome>. The text is a JSON string when it starts with a quote or contains an arrow.
+const CARRY_LINE_RE = /^- (R\d+-\d+) \[([a-z]+)\] ("(?:[^"\\]|\\.)*"|[^]*?) -> ([^]*)$/;
+const OPEN_OUTCOME = "open when the run ended";
+/** @param {string} text */
+const carryText = (text) => /^"|->/.test(text) ? JSON.stringify(text) : text;
+
+/** @param {string} line @returns {{id:string, category:string, text:string, outcome:string, open:boolean}|null} */
+function readCarryLine(line) {
+  const m = CARRY_LINE_RE.exec(line);
+  if (!m) return null;
+  let text = m[3];
+  if (text.startsWith('"')) try { text = JSON.parse(text); } catch { /* written by an older version */ }
+  return { id: m[1], category: m[2], text, outcome: m[4], open: m[4].startsWith(OPEN_OUTCOME) };
+}
+
+/** Every carried blocker's text by id. @param {string|undefined} carry @returns {Map<string, string>} */
+const carriedTexts = (carry) => new Map((carry || "").split("\n").flatMap((line) => {
+  const e = readCarryLine(line);
+  return e ? [/** @type {[string, string]} */ ([e.id, e.text])] : [];
+}));
+
+/** Give the open lines of a carry text another outcome. @param {string} carry @param {string} outcome @param {Set<string>} [except] */
+function settleCarry(carry, outcome, except = new Set()) {
   return carry.split("\n").map((line) => {
-    const m = CARRIED_OPEN_RE.exec(line);
-    if (!m) return line;
-    if (raised.some((e) => e.fromPeer && mentions(e.description, m[1]))) return line;
-    return line.replace("-> open when the run ended", "-> not raised again in a later run");
+    const e = readCarryLine(line);
+    if (!e || !e.open || except.has(e.id)) return line;
+    return line.slice(0, line.length - e.outcome.length) + outcome + e.outcome.slice(OPEN_OUTCOME.length);
   }).join("\n");
 }
 
 /**
- * One carry text for a follow-up that has its own and is offered that of an interrupted run. A line
- * of the second whose id the first uses for something else gets a new id.
+ * One carry text for a follow-up that has its own and is offered that of an interrupted run. An id
+ * that the first uses for something else is renumbered in the second, also where its texts name it.
  * @param {string} own @param {string} other
  */
 function mergeCarry(own, other) {
-  const lines = own.trim().split("\n").filter(Boolean);
-  const idOf = (/** @type {string} */ line) => /^- (R\d+-\d+) /.exec(line)?.[1];
-  const used = new Set(lines.map(idOf));
+  const used = carriedTexts(own);
+  const added = other.trim().split("\n").filter(Boolean);
+  // The same finding in both: the interrupted run has the later state of it.
+  const same = new Set(added.map(readCarryLine).filter((e) => e && used.get(e.id) === e.text).map((e) => e?.id));
+  const mine = own.trim().split("\n").filter((line) => line && !added.includes(line) && !same.has(readCarryLine(line)?.id));
   const round = BigInt(idBaseOf(own + "\n" + other)) + BigInt(1);
-  let n = 0;
-  for (const line of other.trim().split("\n").filter(Boolean)) {
-    if (lines.includes(line)) continue;
-    const id = idOf(line);
-    lines.push(id && used.has(id) ? line.replace(id, `R${round}-${++n}`) : line);
+  /** @type {Map<string, string>} */ const renamed = new Map();
+  for (const line of added) {
+    const e = readCarryLine(line);
+    if (e && used.has(e.id) && !same.has(e.id)) renamed.set(e.id, `R${round}-${renamed.size + 1}`);
   }
-  return lines.join("\n");
+  return mine.concat(added.map((line) => line.replace(/(?<![\w-])R\d+-\d+(?!\d)/g, (id) => renamed.get(id) || id))).join("\n");
 }
 
 /** Whether a carry text holds every open finding of another one, whatever their ids. @param {string} text @param {string} other */
 function coversCarry(text, other) {
-  const bare = (/** @type {string} */ line) => line.replace(/^- R\d+-\d+ /, "");
-  const has = new Set(text.split("\n").map(bare));
-  return other.split("\n").filter((line) => CARRIED_OPEN_RE.test(line)).every((line) => has.has(bare(line)));
+  const plain = (/** @type {string} */ t) => t.replace(/(?<![\w-])R\d+-\d+(?!\d)/g, "R");
+  const has = new Set(text.split("\n").map(plain));
+  return other.split("\n").filter((line) => readCarryLine(line)?.open).every((line) => has.has(plain(line)));
 }
 
 /** Blockers of earlier runs that no reviewer of this run has answered. @param {{carry?:string, round:number}} state @returns {LedgerEntry[]} */
 function carriedOpen(state) {
   return (state.carry || "").split("\n").flatMap((line) => {
-    const m = CARRIED_OPEN_RE.exec(line);
-    return m ? [{ id: m[1], round: 0, source: "earlier run", fromPeer: true, category: /** @type {any} */ (m[2]), description: m[3], action: null }] : [];
+    const e = readCarryLine(line);
+    return e?.open ? [{ id: e.id, round: 0, source: "earlier run", fromPeer: true, category: /** @type {any} */ (e.category), description: e.text, action: null }] : [];
   });
 }
 
@@ -786,7 +812,7 @@ function prepareDecisionRound(state, pass) {
   const reviewed = (state.answered || []).length > 0;
   const newBlockers = full && (reviewed || followUp) ? "For new blockers identify what changed or state the concrete failure."
     : state.round > 1 && reviewed ? lateBlockerRule("the previous round")
-    : state.carry ? lateBlockerRule("the earlier run")
+    : state.carry && !state.discover ? lateBlockerRule("the earlier run")
     : state.closing && !state.followUpOnChangedMaterial ? "" : DISCOVERY_NOTE;
   const strict = !full && strictApplies(state) && reviewed ? strictRule(/** @type {number} */ (state.strictFrom)) : "";
   const plan = `## Plan under review\n${wrap("plan", state.currentPlan)}`;
@@ -860,7 +886,7 @@ function recordBlindVerdict(state, blindVerdict) {
   // Findings of a verdict that was written again, because the files changed, stay until they get a ruling.
   const found = (state.blindIssues || []).slice();
   for (const ci of state.frame ? parseReview(blindVerdict, { notes: true }).criticalIssues : []) {
-    if (!found.some((old) => normText(old.description) === normText(ci.description))) found.push(ci);
+    if (!found.some((old) => samePlan(old.description, ci.description))) found.push(ci);
   }
   return { ...state, blindVerdict, blindIssues: found, status: "await_peers" };
 }
@@ -1028,10 +1054,12 @@ function addDecisionOpinions(state, owned) {
   if (!full) {
     // A bare rejection says nothing about the earlier blockers, so it closes none of them.
     const read = new Set(results.filter(r => !r.isError && r.structured === true && (approved(r, true) || (r.verdict && r.criticalIssues.length))).map(r => r.source));
-    if (read.size && state.carry) state = { ...state, carry: settleCarry(state.carry, ledger.filter(e => e.round === state.round)) };
-    const named = (/** @type {LedgerEntry} */ e) => results.some(r => (!e.fromPeer || r.source === e.source) && r.criticalIssues.some(ci => mentions(ci.description, e.id)));
+    const known = carriedTexts(state.carry);
+    for (const e of ledger) known.set(e.id, e.description);
+    const all = namedIds(results.flatMap(r => r.criticalIssues.map(ci => ci.description)), known);
+    if (read.size && state.carry) state = { ...state, carry: settleCarry(state.carry, "not raised again in a later run", all) };
     for (const [i, e] of ledger.entries()) {
-      if (e.round < state.round && !e.closedRound && named(e)) ledger[i] = { ...e, raisedAgain: true };
+      if (e.round < state.round && all.has(e.id)) ledger[i] = { ...e, raisedAgain: true, closedRound: undefined };
       else if (e.round < state.round && !e.closedRound && (e.fromPeer ? read.has(e.source) : read.size && e.action === "accept")) ledger[i] = { ...e, closedRound: state.round };
     }
   }
@@ -1068,7 +1096,7 @@ function addDecisionOpinions(state, owned) {
 function objectors(state, results) {
   const standing = new Set(state.objecting || []);
   for (const r of results) {
-    if (r.isError && !["truncated", "refused"].includes(String(r.errorKind))) continue;
+    if (r.isError && !["truncated", "refused", "parse"].includes(String(r.errorKind))) continue;
     if (r.structured === true && approved(r, true)) standing.delete(r.source);
     else standing.add(r.source);
   }
@@ -1160,8 +1188,8 @@ function submitAdjudication(state, adj) {
   return { ...next, status: converged ? "converged" : "await_revision" };
 }
 
-/** Two plans that differ only in letter case or white space are the same. @param {string} a @param {string} b */
-const samePlan = (a, b) => normText(a) === normText(b);
+/** Two texts that differ only in white space are the same. Letter case counts: it can be the fix. @param {string} a @param {string} b */
+function samePlan(a, b) { return a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim(); }
 
 const LEDGER_ACTIONS = Object.freeze(["accept", "dismiss", "defer", "condition"]);
 
@@ -1190,8 +1218,9 @@ function submitDecisionAdjudication(state, verdict, decisions) {
       entry = mine.find((e) => e.id === d.id);
       if (!entry) throw new Error(`submitAdjudication: decision at index ${i} names id '${d.id}', which is not a blocker of round ${state.round}`);
     } else {
-      entry = mine.find((e) => (e.action === null || state.status === "await_revision") && (e.source === d.source || (e.source === "host" && !mine.some((x) => x.fromPeer && x.source === d.source)))
+      const fits = mine.filter((e) => (e.action === null || state.status === "await_revision") && (e.source === d.source || (e.source === "host" && !mine.some((x) => x.fromPeer && x.source === d.source)))
         && normText(e.description) === normText(d.description));
+      entry = fits.find((e) => e.description === d.description) || fits[0];
     }
     if (d.action === "condition" && !(entry && entry.condition)) {
       throw new Error(`submitAdjudication: decision at index ${i} (condition) must name the id of a CONDITION line from the closing round`);
@@ -1649,15 +1678,16 @@ function finalizeDecision(state) {
     return { ...details, notSignedOff, mode: state.mode, finalReport: report.filter(Boolean).join("\n\n"), confidence, evidence, conditions, openBlockers, unmetNeeds };
   }
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, Infinity)}`;
+  const earlier = converged && state.carry ? settleCarry(state.carry, "covered by the agreement of a later run") : state.carry;
   // One line per ledger entry, with its id and its text as written: a follow-up run numbers its ids after these.
   const open = new Set(openBlockers.map(e => e.id));
   const carriedLines = ledger.map((e) => {
-    const outcome = open.has(e.id) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
+    const outcome = open.has(e.id) ? `${OPEN_OUTCOME}; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
     const whole = open.has(e.id) || e.action === "condition";
-    return `- ${e.id} [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${inCarry(sanitizeDesc(e.description, whole ? Infinity : 600))} -> ${inCarry(outcome)}`;
+    return `- ${e.id} [${e.category}] ${carryText((e.condition && e.action !== "condition" ? "(condition) " : "") + sanitizeDesc(e.description, whole ? Infinity : 600))} -> ${outcome}`;
   });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
-  const carry = clipCarry([state.carry].concat(carriedLines).join("\n"));
+  const carry = clipCarry([earlier].concat(carriedLines).join("\n"));
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,
@@ -1668,10 +1698,10 @@ function finalizeDecision(state) {
     `**Final plan**${state.planReviewed ? "" : " (no reviewer saw this version)"}:\n${state.currentPlan}`,
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
     openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
-    state.stopReason === "text-only-review" ? `**Free-text answers** (not counted as approval):\n${(state.results || []).filter(r => !r.isError && r.structured !== true).map(r => `${r.source}:\n${String(r.text || "").trim()}`).join("\n\n")}` : "",
+    !converged && (state.results || []).some(r => !r.isError && r.structured !== true) ? `**Free-text answers** (not counted as approval):\n${(state.results || []).filter(r => !r.isError && r.structured !== true).map(r => `${r.source}:\n${String(r.text || "").trim()}`).join("\n\n")}` : "",
     state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}`).join("\n")}` : "",
     unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
-    state.carry ? `**Raised in earlier runs**:\n${state.carry}` : "",
+    earlier ? `**Raised in earlier runs**:\n${earlier}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",
     notes.length ? `**Notes** (${notes.length}):\n${notes.slice(0, 40).map((x) => `- ${x.source} (R${x.round}): ${sanitizeDesc(x.text, 500)}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
