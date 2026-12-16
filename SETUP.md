@@ -635,7 +635,7 @@ Set `consensus.signingKey` if your key is elsewhere than
 and out of SSH agents. Inspect each payload and run the printed command in
 your own terminal. You can also start the [signing window](docs/dev/signing.md#signing-window)
 yourself with `node scripts/attest.js watch`. Pass `--popup` to sign in one desktop
-window ([how to tell a real one](docs/dev/signing.md#signing-window)) and `--key <path>` for a custom key.
+window ([its limits](docs/dev/signing.md#signing-window)) and `--key <path>` for a custom key.
 Never share the passphrase with the host. The host submits
 your signature and GitHub handle with `confirm_scope` or `accept_unverified`.
 Check the original request, decision class and sorted paths when signing scope.

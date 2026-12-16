@@ -124,8 +124,8 @@ function probeKey(keyPath, sshKeygen = "ssh-keygen") {
 const STDIN_ASKPASS = join(__dirname, "..", "scripts", "askpass-stdin.sh");
 
 /**
- * `passphrase` reaches ssh-keygen over a pipe. It is never in an argument, a variable or a file,
- * where another process could read it. A wrong one throws an error with `wrongPassphrase`.
+ * `passphrase` reaches ssh-keygen over a pipe, so it is never in an argument, an environment
+ * variable or a file. A wrong one throws an error with `wrongPassphrase`.
  * @param {{payload:unknown, keyPath:string, askpass?:string|null, passphrase?:string, sshKeygen?:string}} args
  */
 function sign({ payload, keyPath, askpass, passphrase, sshKeygen = "ssh-keygen" }) {

@@ -211,8 +211,6 @@ test("one popup shows the request and takes the passphrase, which goes to ssh-ke
   assert.equal(read(path.join(cache, "got")), "got [ pa ss\\_w ]\n");
   assert.ok(!calls().includes("pa ss") && !log.includes("pa ss"));
   assert.ok(calls().includes("my__table <b>x</b> \\\\n"), "marks that Zenity would read are doubled");
-  const code = /Popup code: (\w{4})\. Type/.exec(log)[1];
-  assert.ok(calls().includes("--title=Deliberation signature - " + code) && calls().includes("--text=Code " + code));
   assert.doesNotMatch(calls(), /zenity --question/);
   assert.match(calls(), /ask=\S*askpass-stdin\.sh require=force agent=\n/);
 });
@@ -224,10 +222,30 @@ test("the popup asks again after a wrong passphrase and gives up after three", a
   assert.equal(calls().match(/zenity --entry/g).length, 3);
   assert.match(calls(), /Wrong passphrase, 2 tries left.*Wrong passphrase, one try left/s);
   assert.match(log, /Wrong passphrase three times, nothing was signed/);
-  const codes = [...log.matchAll(/Popup code: (\w{4})/g)].map(m => m[1]);
-  assert.deepEqual([...calls().matchAll(/--title=Deliberation signature - (\w{4})/g)].map(m => m[1]), codes, "each popup has the code that was printed for it");
-  assert.equal(new Set(codes).size, 3);
   assert.ok(!fs.existsSync(file + ".sig") && !fs.existsSync(history));
+});
+
+test("what is typed into the terminal while the popup is open is dropped, and Ctrl-C still works", async t => {
+  put("scope.json", scope);
+  answers("secret");
+  const modes = [];
+  input.setRawMode = on => { modes.push(on); if (on) input.write("typed here"); };
+  t.after(() => { delete input.setRawMode; });
+  await watcher({ popup: true })();
+  assert.deepEqual(modes, [true, false]);
+  assert.equal(input.read(), null, "nothing is left for the next prompt");
+  assert.equal(input.listenerCount("data"), 0);
+
+  put("other.json", { ...scope, decision: "other" });
+  let stopped = 0;
+  const stop = () => { stopped++; };
+  process.once("SIGINT", stop);
+  t.after(() => process.off("SIGINT", stop));
+  input.setRawMode = on => { if (on) input.write("\x03"); };
+  await watcher({ popup: true })();
+  await delay(50);
+  assert.equal(stopped, 1);
+  assert.ok(!fs.existsSync(path.join(path.dirname(history), scope.sessionId, "other.json.sig")));
 });
 
 test("an empty passphrase signs nothing and is not asked again", async () => {

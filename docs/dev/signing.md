@@ -73,16 +73,17 @@ key establishes trust. The tool refuses a missing, empty or comment-only base.
 From a trusted checkout, start `node scripts/attest.js watch` in your own
 terminal. **Never let the host start it.** The host runs as your OS user and
 can write requests. Only trust prompts from the process you started. Check
-the request against your own inputs before answering `y`. Type your passphrase
-only for `ssh-keygen` in that terminal, or into a popup that shows the code
-which the terminal has just printed (see below).
+the request against your own inputs before you sign. Type your passphrase
+only for `ssh-keygen` in that terminal, or with `--popup` into the popup
+(see its limits below).
 
 Every two seconds the window checks the sign-off cache for unsigned scopes,
 unverified claims and manual checks, newest first. It shows the fields and
-changes since your last signature of that kind. Enter declines until the
-payload changes or you restart. The window also shows recent runs, elapsed
-time, usual reviewer times when known and final progress. With `notify-send`
-you get alerts for new requests, slow steps and finished reviews.
+changes since your last signature of that kind. In the terminal, Enter
+declines. A declined request returns when its payload changes or you restart.
+The window also shows recent runs, elapsed time, usual reviewer times when
+known and final progress. With `notify-send` you get alerts for new requests,
+slow steps and finished reviews.
 
 The [dashboard](../../SETUP.md#dashboard) can show the same signing command with a copy button.
 It never signs. Check the request before you run the command, as with the one in the chat.
@@ -92,14 +93,17 @@ Use `--key <path>` to override `~/.deliberation-signing/deliberation_sk` and
 `~/.cache/deliberation/signoff`).
 
 Add `--popup` to sign in one Zenity window. It shows the request, takes the
-passphrase and has the buttons **Sign** and **Do not sign**. An empty
-passphrase signs nothing. A long request is shortened there, and **Show
-everything** opens all of it. Before each popup the terminal prints a new code
-of four characters, and the popup shows the same one. **Do not type your
-passphrase into a popup with another code or none:** any program of your user
-can open a window that looks like this one. The passphrase goes to
-`ssh-keygen` over a pipe and is not stored. A hardware key gets a yes or no
-popup instead, then `ssh-keygen` asks for the touch. Missing Zenity falls
+passphrase and has the buttons **Sign** and **Do not sign**; Enter signs. An
+empty passphrase signs nothing, and three wrong ones count as declined. A long
+request is shortened there, and **Show everything** opens all of it. What you
+type into the terminal while the popup is open is discarded.
+
+**The popup cannot prove that it is genuine.** Any program of your user, the
+host included, can open a window that looks the same, or read the passphrase
+on its way to `ssh-keygen`. If that matters for a signature, use a hardware key.
+Type the passphrase only right after the terminal has shown the same request.
+
+A hardware key gets a yes or no popup instead, then `ssh-keygen` asks for the touch. Missing Zenity falls
 back to the terminal. Without a terminal, use `--popup --askpass <path>`
 with a trusted GUI askpass helper. Give the host your enrolled principal
 after signing. Receipts and PR certification stay separate.
