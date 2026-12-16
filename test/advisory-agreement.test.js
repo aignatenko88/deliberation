@@ -227,3 +227,87 @@ test("init names the reviewers that answer in free text", async (t) => {
   assert.deepEqual(init.textOnly, ["grok"]);
   assert.match(init.note, /grok answers in free text, so it can report findings but cannot approve/);
 });
+
+test("with sessions.persist on, the open findings of an interrupted run come back on the same decision; with it off nothing is written", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-open-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const folder = path.join(dir, "interrupted");
+  /** A new server each time, as after a restart. @param {string[]} replies @param {boolean} persist */
+  const server = (replies, persist = true) => {
+    const srv = buildServer({ sessionsDir: dir, providers: /** @type {any} */ ([{ name: "codex", structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, text: replies.length > 1 ? replies.shift() : replies[0], ms: 1 }; } }]),
+      getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] }, orientation: { enabled: false }, sessions: { persist } }) });
+    return async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
+  };
+  const init = { action: "init", prompt: "PLAN", decision: "Merge  it?", bar: "bugs", cwd: dir };
+  const secret = "AKIA" + "A1B2C3D4E5F6G7H8";
+  const leak = json("REQUEST_CHANGES", [["security", `prints ${secret}`]]);
+  for (const persist of [false, true]) {
+    const call = server([leak], persist);
+    const { sessionId } = await call(init);
+    await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+    await call({ action: "dispatch_peers", sessionId });
+    assert.equal((await call(init)).interrupted, undefined, "this server still holds the run");
+    assert.equal(fs.existsSync(folder), persist);
+  }
+  const [file] = fs.readdirSync(folder).map((name) => path.join(folder, name));
+  assert.ok(!fs.readFileSync(file, "utf8").includes(secret));
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+
+  // The other server process is gone.
+  const row = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...row, pid: 2 ** 30 }));
+  const call = server([json("APPROVE")]);
+  assert.equal((await call({ ...init, decision: "Something else?" })).interrupted, undefined);
+  const offered = await call({ ...init, decision: "merge it?" });
+  assert.deepEqual([offered.interrupted.round, offered.interrupted.open], [1, 1]);
+  assert.match(offered.note, /stopped in round 1 with 1 finding\(s\) open/);
+  const next = await call({ ...init, carry: offered.interrupted.carry });
+  assert.equal(next.interrupted, undefined);
+  assert.match(next.blindPrompt, /\[security\] prints .* -> open when the run ended/);
+  assert.equal(fs.readdirSync(folder).length, 1, "the new run carries them on");
+  await call({ action: "record_blind", sessionId: next.sessionId, blindVerdict: "VERDICT: APPROVE" });
+  await call({ action: "dispatch_peers", sessionId: next.sessionId });
+  const end = await call({ action: "submit_adjudication", sessionId: next.sessionId, verdict: "APPROVE", decisions: [] });
+  assert.equal(end.converged, true);
+  assert.deepEqual(fs.readdirSync(folder), []);
+});
+
+test("a saved advisory record holds the plan that was approved, and says when the stored text differs", async (t) => {
+  const { readSession } = require("../core/sessions.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-plan-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [plan, altered] of /** @type {[string, boolean|undefined][]} */ ([["PLAN B", undefined], ["PLAN B " + "x".repeat(110 * 1024), true]])) {
+    const replies = [bug, json("APPROVE")];
+    const srv = buildServer({ sessionsDir: dir, providers: /** @type {any} */ ([{ name: "codex", structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, text: replies.shift(), ms: 1 }; } }]),
+      getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] }, orientation: { enabled: false }, sessions: { persist: true } }) });
+    const call = async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
+    const { sessionId } = await call({ action: "init", prompt: "PLAN A", decision: "d", bar: "b" });
+    const round = async () => { await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" }); return call({ action: "dispatch_peers", sessionId }); };
+    await round();
+    await call({ action: "submit_adjudication", sessionId, verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", action: "accept", reason: "real" }] });
+    await call({ action: "submit_revision", sessionId, revisedPlan: plan });
+    await round();
+    const end = await call({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] });
+    const saved = /** @type {any} */ (readSession(end.sessionId, { dir }));
+    assert.deepEqual([saved.question, saved.converged, saved.finalPlan.startsWith("PLAN B"), saved.finalPlanAltered], ["PLAN A", true, true, altered]);
+    assert.equal(saved.finalPlanHash, require("node:crypto").createHash("sha256").update(plan).digest("hex"));
+  }
+});
+
+test("exclude keeps a whole family of voices out of the run", async () => {
+  /** @type {string[]} */ const called = [];
+  const voice = (/** @type {string} */ name) => ({ name, structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { called.push(name); return { provider: name, model: "m", isError: false, text: json("APPROVE"), ms: 1 }; } });
+  const start = (/** @type {string[]} */ names, /** @type {any} */ args) => {
+    const srv = buildServer({ providers: /** @type {any} */ (names.map(voice)), getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] } }) });
+    const call = async (/** @type {any} */ a) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: a } })).result.content[0].text);
+    return { call, init: call({ action: "init", prompt: "p", ...args }) };
+  };
+  const { call, init } = start(["codex", "codex:sol", "gemini"], { exclude: ["codex"] });
+  const { sessionId } = await init;
+  await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+  await call({ action: "dispatch_peers", sessionId });
+  assert.deepEqual(called, ["gemini"]);
+  assert.equal((await start(["codex", "codex:sol"], { exclude: ["codex"] }).init).error, "no-reviewer-left");
+  assert.equal((await start(["codex"], { exclude: [] }).init).error, "exclude-invalid");
+  assert.equal((await start(["codex", "gemini"], { exclude: ["codex"], voices: ["codex"] }).init).error, "voices-unavailable");
+});

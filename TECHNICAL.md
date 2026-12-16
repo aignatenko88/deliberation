@@ -621,15 +621,14 @@ can change it.
   returns the lines under `NOTES:` as `notes[]` and never reads them as blockers. Notes do
   not affect convergence. An APPROVE that carries a blocker counts as REQUEST_CHANGES
   (`effectiveVerdict`), whatever the arbiter decides about that blocker.
-- **Ledger.** `addOpinions` gives every blocker of a responding peer that is still a blocker
-  after the stop rule an id (`R<round>-<n>`;
+- **Ledger.** `addOpinions` gives every blocker of a responding peer an id (`R<round>-<n>`;
   in a follow-up run the round part counts on, see Follow-up runs).
   In advisory mode `submitAdjudication` writes each decision onto its entry (by `id`, else by source and
   text; a point with no entry is the arbiter's own and gets a new id) and throws on an `id`
   that is not a blocker of the round. `submitRevision` records the change that answers each
   accepted blocker (`answers`, else the diff summary). From round 2 the prompts carry the
-  whole ledger with each outcome, within 6,000 characters (the oldest entries are shortened
-  first, then dropped behind a count line), and the peer is asked to check its own earlier
+  whole ledger with each outcome. Open entries stand whole. Over 6,000 characters the oldest settled
+  entries are shortened first, then dropped behind a count line, and the peer is asked to check its own earlier
   blockers before raising new ones. A line that starts with an earlier id is recorded as
   raising that blocker again.
 - **Round 1 collects, later rounds check.** The peer prompt of round 1 asks for every
@@ -638,7 +637,7 @@ can change it.
   or states the concrete failure it causes. In sign-off a serious issue stays a blocker
   in every category. The advisory prompt puts other points under `NOTES:`.
   This is an instruction to the reviewer, not a filter: the engine records whatever
-  blockers the reply lists, except those the stop rule moves to the notes, and the arbiter
+  blockers the reply lists, and the arbiter
   rules on them. A fresh run of one round gets
   neither sentence. The arbiter's blind prompt has neither. The collecting round is the
   first one a reviewer answers: while no voice has returned a verdict, a later round
@@ -693,20 +692,20 @@ can change it.
   "no reviewer saw this version".
 - **Confidence and evidence.** `finalize` returns `evidence` and derives `confidence`
   from it (`confidenceOf`); the round the loop settled in does not enter. `none`: the loop
-  ended unresolved or stopped. `low` applies if any approval came from free text, a condition of
+  ended unresolved or stopped. `low` applies if any approval came from free text (`consensus` tool only), a condition of
   approval was kept, or a reviewer asked for
   material in the last reviewed round, or every approving voice is known not to have had
   the material. `high`: at least two approving voices had it. `medium`: everything else.
   A voice had the material by the `sawMaterial` flag on its result, which the caller sets.
-  `consensus-step` sets it per voice. With files under review it is `sawFiles`, and
+  `consensus-step` sets it per voice. With files under review it is `sawFiles`, unset for a voice with `hadAccess`, and
   `false` for every voice of a round in which any voice, errored or not, changed the
   workspace: the files may have changed under each reader. Without files the plan text is
   the material, so it is `true`, except for a voice whose own run changed the workspace.
   The `consensus` tool leaves this flag unset, so its converged runs are at most `medium`. `evidence` is
   `{rounds, approvals, unstructured, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
   {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound,
-  blind}`, plus `strict: {fromRound, demoted}` in a framed run with the stop rule on. `approvals` counts the replies that count as APPROVE (in decision mode an
-  APPROVE that lists a blocker the stop rule keeps does not) in the last round that got replies: a loop
+  blind}`. `approvals` counts the replies that count as APPROVE (in decision mode an
+  APPROVE that lists a blocker does not) in the last round that got replies: a loop
   stopped after a revision takes them from the round before. `conditions` is the number of
   conditions of approval, so it is 0 unless the loop reached agreement. `unmetNeeds` counts the
   `NEEDS:` lines of the last reviewed round, also those of a reply without a verdict.
@@ -783,21 +782,46 @@ can change it.
   correctness and security. A closing condition, an earlier id reference or a
   first verdict is exempt. The engine preserves every verdict and blocker,
   lists `openBlockers`, and includes `stopped-by-stop-rule` in `missing`.
-  Only in advisory mode, `addOpinions` records eligible blockers as a
-  note marked with its category, gives it no ledger id, and counts it in `demoted`. A
-  `REQUEST_CHANGES` whose every blocker was moved counts as `APPROVE` and carries
-  `demotedFrom`; a `REJECT` stays a rejection. A closing-round `CONDITION:` line and a
-  blocker that names any blocker id anywhere in its text (`R1-2: still open ...`, an id from
-  this run or a carried one) keep blocking whatever their category, and so does every blocker
-  of a voice giving its first verdict in the run. Only a structured reply (`structured:
-  true`) is filtered: the free-text parser drops what stands before a category tag (an id, a
-  `CONDITION:` marker) and files untagged and qualified points as `ambiguity`, so a free-text
-  reply keeps every blocker. The sentence goes only into the structured prompt, once a voice
-  has answered, and names these exceptions. A
-  moved blocker in advisory mode is added to that opinion's `notes`, and `dispatch_peers` shows
-  `demotedFrom` on an opinion whose verdict was turned into an approval.
-  `evidence.strict` (`{ fromRound, demoted }`) says how many blockers were moved, and the
-  final report has a line for it when at least one was. The `consensus` tool does not apply the rule.
+  Advisory mode ends the same way when every reviewer that still objects meets these
+  conditions, also when its reply is an `APPROVE` that lists such a blocker. The run goes on
+  while another reviewer objects on correctness or security, or objected and then failed.
+  No verdict or blocker is changed or moved. A free-text reply does not trigger the rule: its parser
+  drops what stands before a category tag (an id, a `CONDITION:` marker). The sentence about the
+  rule goes only into the structured prompt, once a voice has answered. The `consensus` tool
+  does not apply the rule.
+<a id="when-an-advisory-run-agrees"></a>
+- **When an advisory run agrees.** `consensus-step` keeps `objecting`, the reviewers whose last answer
+  is not an approval (`objectors` in `core/consensus-loop.js`). Only valid JSON with `APPROVE` and no
+  blocker besides closing conditions is an approval. Every other answer objects: a request for changes, a
+  rejection, an approval with a blocker, invalid JSON, a refused, filtered or cut reply, and any free text.
+  A failed call changes nothing, so an earlier objection stays. The run agrees when the quorum
+  answered, every answer of the round approves, nobody objects and the host approves with no accepted
+  blocker. A reviewer that objected and is then dropped by the circuit breaker ends the run with `objector-dropped`.
+  The `consensus` tool and `session-revisit`, where a provider is the arbiter, do not keep this
+  state: there a failed reviewer still leaves the vote and a text approval counts. Do not take their
+  `converged` as proof.
+- **Open findings.** A reviewer's blocker closes when that reviewer returns a readable JSON review in a later
+  round without raising it again. The host's blind blockers are ledger entries too (`source: "host"`,
+  listed as `hostFindings`): each needs a ruling, and an accepted one closes when a reviewer has seen
+  the change. The report, `openBlockers`, `carry` and the recovery file all read `openEntries`. Open entries
+  and conditions are never cut or dropped. Past 60,000 characters the run ends with `ledger-too-large`.
+- **A fix must change something.** After an accepted blocker, `submit_revision` and the next `dispatch_peers`
+  return `revision-unchanged` when the plan and the review files are the same as in the last
+  dispatch. The host can call `submit_adjudication` again before it revises to change a ruling, with
+  a reason, or pass `end: true` on `submit_revision` to end the run as `ended-by-host` with the findings open.
+- **The same files for everyone.** Advisory runs hash the review files when the blind prompt goes out. A
+  change before the dispatch returns `blind-outdated` and asks for a new blind verdict. A change
+  between the dispatch and an agreement ends the run with `material-changed`. The report lists
+  the hashes. They were equal at these points; a change made and undone in between is not seen.
+- **Free-text reviewers.** `init` lists them in `textOnly`. Their findings count and their verdict does not. When the
+  host accepts nothing and only free text stands in the way, the run ends as `stopped` with
+  `text-only-review` and the reply in the report. `structuredReplies: true` in the config changes
+  this for a model that supports JSON schemas. Codex needs a CLI with `--output-schema`, and Gemini needs `transport: "api"`.
+- **Interrupted runs.** With `sessions.persist` on, each step of an advisory run saves its open findings under
+  `<sessions>/interrupted/` (`core/interrupted.js`), scrubbed like sessions and under the same limits.
+  After a restart or the 30-minute idle limit, `init` on the same decision in the same folder returns
+  `interrupted: {session, at, round, open, carry}`. Pass its `carry` to continue from them. The file goes when the run
+  ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -922,13 +946,12 @@ It rejects fences, surrounding prose, blank blocker text, more than 20 blockers,
 or 10 needs, and text longer than 2,000 characters per entry. After validation, it trims
 entries and bounds notes and needs to 500 and 300 characters respectively, like the text
 reader. A true `condition` adds the existing `CONDITION:` prefix. Only the closing round
-of `consensus-step` can treat it as a condition. An ordinary blocker that the stop rule keeps
-overrides APPROVE.
+of `consensus-step` can treat it as a condition. An ordinary blocker overrides APPROVE.
 
 Every peer opinion carries `structured`. On a schema mismatch it has `structured: true`,
 `invalidReply: true`, `isError: false`, `verdict: null`, no issues and a short message.
 The engine never searches that reply for a verdict. It blocks agreement and resets the
-failure streak. In advisory mode a text approval counts toward agreement and makes confidence low.
+failure streak. A text approval counts only in the `consensus` tool, where it makes confidence low.
 `evidence.unstructured` counts effective text approvals in the last reviewed round.
 Journal adjudication entries and saved opinions retain the reading path.
 
@@ -1695,7 +1718,7 @@ in two lenses that are **never joined** (the debug log and the session store sha
   counting errors as latency reported the timeout ceiling as model speed (and a `0` p95
   would have made an all-error model the fastest-peer baseline).
 - **Lens B - agreement** (sessions): `aggregateAgreement` -> per model, the share of its
-  review verdicts that matched the run's FINAL verdict. A verdict the stop rule counted as an
+  review verdicts that matched the run's FINAL verdict. In records of older versions, a verdict the stop rule counted as an
   approval is compared as the model gave it (`demotedFrom`). Only consensus-loop records (which
   carry a final verdict) contribute votes; ask-all opinions are abstentions. This is the
   "uniqueness" proxy (a model that rarely dissents adds little), without reading opinion text
@@ -3182,8 +3205,8 @@ one bounded trailing line to their content text (below). A bridge whose own limi
 is full, reports the block undelivered.
 
 **Advisory flags (no effect on quorum or convergence).** Each `dispatch_peers` opinion carries
-`sawFiles`: `false` for an errored voice; `true` for a walker (`walksFilesystem: true`);
-for any other voice, `true` only when every expected review id has a row with
+`sawFiles`: `false` for an errored voice. A walker (`walksFilesystem: true`) has `sawFiles: false` and
+`hadAccess: true`: it could open the files, which does not prove that it did. For any other voice, `true` only when every expected review id has a row with
 `delivered: true` (a missing row counts as undelivered; orientation rows never count).
 Without review files, walkers are `true` and all other voices `false`. A voice whose
 read-only run changed the workspace (`workspaceMutated: true`, from Gemini on `agy`) is
@@ -3196,7 +3219,7 @@ N more", inside the per-peer size cap). The standalone OpenRouter and Grok tools
 bounded trailing line, `[attachments not delivered: ...]`, to their content text, for clients
 that forward only `content`; text fed to the consensus review parser never carries it. An opinion also
 carries `fileNotes` for its undelivered review ids. The reply always has `fileBlind`: the
-non-errored voices with `sawFiles: false`, that is, responding voices that cannot be shown to
+non-errored voices with `sawFiles: false` and no `hadAccess`, that is, responding voices that cannot be shown to
 have the files (undelivered, or tainted by a workspace mutation). It also has `reviewFiles`,
 the relative paths this round reviewed (`[]` without files), and `workspaceMutated`, every
 voice, errored or not, whose read-only run changed the workspace; those opinions carry

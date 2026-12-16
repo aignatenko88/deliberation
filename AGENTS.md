@@ -168,7 +168,8 @@ dismissed or deferred finding with its reason below it:
     consensus-review: <full-head-sha> <sessionId> converged
 
 Do not record a run that did not converge, changed the workspace (`workspaceMutated`), or has no
-structured approval from a voice with `sawFiles: true`. A new push needs a new record.
+structured approval from a voice with `sawFiles: true`. GPT opens the files itself in an advisory
+run (`hadAccess`), so recording its review takes sign-off mode. A new push needs a new record.
 
 ## What stays out of this repo
 

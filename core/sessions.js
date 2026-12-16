@@ -94,7 +94,8 @@ const DEFAULT_MAX_AGE_DAYS = 30;
  * @property {("consensus"|"ask-all")} tool
  * @property {string} question
  * @property {string} [finalPlan]
- * @property {string} [finalPlanHash]
+ * @property {string} [finalPlanHash]  of the plan as reviewed
+ * @property {boolean} [finalPlanAltered]  the stored plan was scrubbed or cut, so it does not match the hash
  * @property {number} [planVersion]
  * @property {(string|null)} [expert]
  * @property {string} [personaHash]
@@ -284,7 +285,10 @@ function sanitizeRecord(record) {
   if (record.signoffRecord) out.signoffRecord = JSON.parse(JSON.stringify(record.signoffRecord,
     (_, value) => typeof value === "string" ? scrubSecrets(value) : value));
   out.question = capText(scrubSecrets(String(record.question == null ? "" : record.question)));
-  if (typeof record.finalPlan === "string") out.finalPlan = capText(scrubSecrets(record.finalPlan));
+  if (typeof record.finalPlan === "string") {
+    out.finalPlan = capText(scrubSecrets(record.finalPlan));
+    if (out.finalPlan !== record.finalPlan) out.finalPlanAltered = true;
+  }
   if (record.checks) out.checks = record.checks.map(({ check, kind, status, detail }) => ({
     check: scrubSecrets(check), kind, status, detail: scrubSecrets(detail),
   }));

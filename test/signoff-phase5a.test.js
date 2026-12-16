@@ -319,7 +319,7 @@ test("advisory dispatch keeps the checkout, path note and original unfenced atta
   assert.equal(inlineFiles(blind.calls[0].files).blocks[0], "=== app ===\n" + read(cwd, "app"));
   for (const prompt of [s.initial.blindPrompt, walker.calls[0].prompt, blind.calls[0].prompt]) assert.doesNotMatch(prompt, /<<<DATA|DATA fences/);
   for (const opinion of round.opinions) {
-    assert.equal(opinion.sawFiles, true);
+    assert.deepEqual([opinion.sawFiles, opinion.hadAccess], opinion.source === "codex" ? [false, true] : [true, undefined]);
     assert.ok(!("walkerRoot" in opinion || "fileDelivery" in opinion));
   }
 });

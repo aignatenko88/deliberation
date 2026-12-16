@@ -141,8 +141,8 @@ test("L10: finalize labels confidence by the evidence, not by the round; unresol
   const out = done(2, [seen("gpt", true), errored("grok"), { ...review("gemini", "REQUEST_CHANGES"), sawMaterial: true }]);
   assert.deepEqual([out.evidence.rounds, out.evidence.approvals, out.evidence.withMaterial, out.evidence.materialUnknown], [2, 1, 1, 0]);
   assert.match(out.finalReport, /\*\*Evidence\*\* \(what the confidence label rests on\):\n- Approvals in the last round: 1; 1 had the material under review\n\n/);
-  assert.match(done(1, [review("gpt", "APPROVE")]).finalReport, /- Approvals in the last round: 1; whether they had the material under review is not known\n/);
-  assert.match(done(1, [seen("gpt", true), review("gemini", "APPROVE")]).finalReport, /- Approvals in the last round: 2; 1 had the material under review, 1 not known\n/);
+  assert.match(done(1, [review("gpt", "APPROVE")]).finalReport, /- Approvals in the last round: 1; whether they read the material under review is not known\n/);
+  assert.match(done(1, [seen("gpt", true), review("gemini", "APPROVE")]).finalReport, /- Approvals in the last round: 2; 1 had the material under review, for 1 it is not known whether they read it\n/);
 });
 
 test("L11: prepareRound returns peer + blind prompts that include the current plan", () => {

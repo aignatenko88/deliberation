@@ -1428,8 +1428,8 @@ function confidenceOf(ev, converged) {
  */
 function renderEvidence(ev, decisionMode) {
   const material = ev.materialUnknown === ev.approvals
-    ? "whether they had the material under review is not known"
-    : `${ev.withMaterial} had the material under review${ev.materialUnknown ? `, ${ev.materialUnknown} not known` : ""}`;
+    ? "whether they read the material under review is not known"
+    : `${ev.withMaterial} had the material under review${ev.materialUnknown ? `, for ${ev.materialUnknown} it is not known whether they read it` : ""}`;
   const lines = [`- Approvals in the last round: ${ev.approvals}${ev.approvals ? `; ${material}` : ""}`];
   if ((ev.unstructured ?? 0) > 0) lines.push(`- ${ev.unstructured} approval(s) read from free text`);
   if (decisionMode) {

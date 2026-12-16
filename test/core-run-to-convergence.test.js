@@ -371,5 +371,5 @@ test("RC-evidence: a loop stopped after a revision reports the approvals of the 
   const out = await runToConvergence([flakyTimeoutPeer("flaky"), stub("healthy", () => "**Verdict**: APPROVE")], REQ, { arbiter: arb, maxRounds: 5 });
   assert.equal(out.stopReason, "quorum-lost");
   assert.equal(out.confidence, "none");
-  assert.match(String(out.finalReport), /UNRESOLVED after 2 round\(s\)\n\n\*\*Evidence\*\* \(what the confidence label rests on\):\n- Approvals in the last round: 1; whether they had the material under review is not known\n/);
+  assert.match(String(out.finalReport), /UNRESOLVED after 2 round\(s\)\n\n\*\*Evidence\*\* \(what the confidence label rests on\):\n- Approvals in the last round: 1; whether they read the material under review is not known\n/);
 });

@@ -163,9 +163,20 @@ Fan-out and single-provider:
   From `consensus.strictFromRound` (default 3, `0` off), a returning structured
   request for changes with only blockers outside correctness and security ends
   sign-off at dispatch as `stopped`. Report `openBlockers` and stop. A closing
-  condition or earlier blocker id reference prevents that stop. Only advisory
-  mode moves eligible blockers to notes and counts a fully demoted request as
-  approval (`demotedFrom`). Free-text replies keep every blocker.
+  condition or earlier blocker id reference prevents that stop. Advisory runs stop
+  the same way once no objection left concerns correctness or security. `stopped` is not
+  agreement: show the open blockers and let the user decide.
+  An advisory run agrees only when the last answer of every reviewer in it approves in
+  valid JSON. A failed, refused, cut or free-text reply never clears an objection.
+  `init` names free-text reviewers in `textOnly`: they report findings and cannot approve.
+  Rule on your own blind blockers too (`hostFindings`). After an accepted blocker the plan
+  or a reviewed file must change (`revision-unchanged`). You may send `submit_adjudication`
+  again before revising to change a ruling, or end a review-only run with
+  `submit_revision` and `end: true`, which keeps the findings open. Do not edit reviewed files
+  between your blind verdict and the rulings: `blind-outdated` asks for a new blind
+  verdict and `material-changed` ends the run. `init` may return `interrupted`, the
+  open findings of an earlier run on the decision: repeat `init` with its `carry`.
+  Pass `exclude: ["codex"]` when the user does not want GPT.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
@@ -189,7 +200,7 @@ Fan-out and single-provider:
   `decision` the engine asks whether the plan is safe and complete enough to start its
   first step. Each reviewer separates blockers (`criticalIssues[]`, each with an `id` such
   as `R2-1`) from `notes[]`, which never block; an APPROVE that still lists a blocker
-  after the stop rule carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
+  carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.
@@ -214,7 +225,7 @@ Fan-out and single-provider:
   In both consensus loops, `opinions[].structured` indicates whether the reviewer was
   asked for schema-validated JSON. A reply with `invalidReply: true` counts as a response
   and blocks agreement. Show its message. It does not trip the circuit breaker. Mark
-  verdicts with `structured: false` as "(text)". Only advisory runs count text approvals, which make
+  verdicts with `structured: false` as "(text)". Only the `consensus` tool counts text approvals, which make
   confidence low. The final `evidence.unstructured` counts these approvals.
   The reply that ends a run carries `confidence` and `evidence`. The label follows the
   evidence (which approving voices had the material under review, conditions, material not

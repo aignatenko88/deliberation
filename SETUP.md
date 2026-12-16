@@ -925,9 +925,8 @@ still running when the budget ends is cut and reported as a timeout. The `consen
 counts wall time from its start; `/consensus` (`consensus-step`) counts only the time the
 reviewers take, not the time Claude spends between rounds. `consensus.strictFromRound`
 (integer, default `3`) is the stop rule of `/consensus`: from that round on, in a reviewer's
-second and later structured replies, advisory mode moves blockers outside correctness
-and security to notes and counts a fully demoted request as approval. In sign-off
-the same request ends the run as `stopped` with open blockers. Neither rule applies
+second and later structured replies, the run ends as `stopped`, without agreement and with the
+blockers open, when no objection left concerns correctness or security. The rule does not apply
 to a first verdict, closing condition, earlier blocker id reference or text reply.
 `0` turns the rule off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
