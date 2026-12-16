@@ -64,11 +64,12 @@ for (const structured of [true, false]) {
     assert.equal(prompt.includes(REVIEW_SCHEMA.title), structured);
     assert.match(prompt, /List every blocker/);
     const end = await s.adjudicate();
-    assert.equal(end.converged, true);
-    assert.equal(end.progressLine.includes("(text)"), !structured);
-    assert.equal(end.confidence, structured ? "medium" : "low");
-    assert.equal(end.evidence.unstructured, structured ? 0 : 1);
-    assert.equal(end.finalReport.includes("1 approval(s) read from free text"), !structured);
+    assert.equal(end.converged, structured);
+    assert.equal(end.confidence, structured ? "medium" : "none");
+    if (structured) return;
+    assert.deepEqual([end.status, end.stopReason], ["stopped", "text-only-review"]);
+    assert.ok(end.finalReport.includes("**Answers that are no valid review** (not counted as approval):\ngrok:\n" + text.trim()), end.finalReport);
+    assert.match(end.progressLine, /answered in free text, which cannot count as approval/);
   });
 }
 
@@ -139,14 +140,14 @@ test("server-side consensus applies the same parsing, blocker and confidence rul
   }
 });
 
-test("a mixed panel shows each reading path and one text vote lowers confidence", async () => {
+test("a mixed panel shows each reading path, and a text vote leaves the decision to the user", async () => {
   const peers = [voice("grok", false, text), voice("gemini", true, JSON.stringify(approve))];
   const s = server(peers);
   await s.start();
   const d = await s.dispatch();
-  assert.match(d.progressLine, /approved \(text\)/);
+  assert.match(d.progressLine, /Grok answered in free text, which does not count as approval/);
   const end = await s.adjudicate();
-  assert.deepEqual([end.converged, end.confidence, end.evidence.unstructured], [true, "low", 1]);
+  assert.deepEqual([end.converged, end.status, end.stopReason], [false, "stopped", "text-only-review"]);
   const { deriveDebateTrajectory } = await import("../server/dashboard/ui/telemetry.js");
   const { verdictLabel } = await import("../server/dashboard/ui/dom.js");
   const [round] = deriveDebateTrajectory({ workflow: "consensus-step", states: s.events.filter(e => e.kind === "state") });

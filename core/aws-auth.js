@@ -153,8 +153,8 @@ function runAwsCli(args, o = {}) {
       return;
     }
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ code: null, error: `aws ${args.slice(0, 2).join(" ")} timed out` }); }, o.timeoutMs || CLI_TIMEOUT_MS);
-    child.stdout?.on("data", (c) => { stdout += c; });
-    child.stderr?.on("data", (c) => { stderr += c; });
+    child.stdout?.setEncoding("utf8").on("data", (c) => { stdout += c; });
+    child.stderr?.setEncoding("utf8").on("data", (c) => { stderr += c; });
     child.on("error", (e) => finish({ code: null, error: /** @type {any} */ (e).code === "ENOENT" ? "the AWS CLI (aws) is not on PATH" : String(e.message || e) }));
     child.on("close", (code) => finish({ code }));
   });

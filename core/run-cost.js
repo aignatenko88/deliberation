@@ -413,7 +413,7 @@ function progressOf(state) {
   const rulings = countRulings(ledger.filter(e => e.round === undefined || e.round === round));
   const opinions = (state.results || []).map(r => ({
     ...(r.disqualified ? { disqualified: true } : {}),
-    ...(r.structured !== undefined ? { structured: r.structured } : {}),
+    ...(r.structured !== undefined && !r.isError ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
     name: voiceLabel(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
   }));
@@ -443,13 +443,14 @@ function progressOf(state) {
 /** @param {Progress} p @param {string} reviewer */
 function opinionText({ opinions, host }, reviewer) {
   if (!opinions.length) return "";
-  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified && o.structured !== false)) return `${reviewer} did not answer this round.`;
   if (opinions.every(o => o.verdict === "APPROVE" && !o.count && o.structured !== false)) return `${reviewer} approved.`;
   const mixed = opinions.length > 1;
   const reports = opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => {
     if (disqualified) return `${name} cannot approve because the workspace changed during its run.`;
     if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
     const suffix = structured === false ? " (text)" : "";
+    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} answered in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
     if (!verdict) return `${name} did not answer this round.`;
     if (verdict === "APPROVE") return count ? `${name} approves${suffix} if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved${suffix}.`;
     const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";
@@ -482,11 +483,13 @@ function stepText(p, reviewer) {
     case "converged": {
       const count = p.activeConditions ?? rulings.conditions;
       const conditions = count ? " with " + quantity(count, "condition") : "";
-      const approved = p.opinions.filter(o => o.verdict === "APPROVE").map(o => o.structured === false ? `${o.name} (text)` : o.name);
+      const approved = p.opinions.filter(o => o.verdict === "APPROVE" && o.structured !== false).map(o => o.name);
       const who = approved.length ? panelLabel(approved) : reviewer;
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
-    case "stopped": return "The stop rule ended the review with open blockers.";
+    case "stopped": return stopReason === "text-only-review"
+      ? `Stopped: ${panelLabel(p.opinions.filter(o => o.structured === false).map(o => o.name), reviewer)} answered in free text, which cannot count as approval. Read the answer and decide.`
+      : "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
         case "material-changed": return "The material changed. A new review is needed.";
@@ -495,6 +498,9 @@ function stepText(p, reviewer) {
         case "unacknowledged": return "Stopped with unacknowledged rulings.";
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
         case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;
+        case "ended-by-host": return `Ended by ${host} with ${quantity(openProblems, "finding")} open.`;
+        case "objector-dropped": return "Stopped: a reviewer that had not approved failed two rounds in a row.";
+        case "ledger-too-large": return "Stopped: the open findings no longer fit in one review.";
         case "no-providers": return "Stopped: no reviewer could answer.";
         case "quorum-lost": return "Stopped: too few models could answer.";
         case null:

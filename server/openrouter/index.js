@@ -44,6 +44,7 @@ function classifyError(status, code) {
     case "timeout": return { errorKind: "timeout", retryable: true };
     case "network": return { errorKind: "network", retryable: true };
     case "truncated": return { errorKind: "truncated", retryable: false };
+    case "refused": return { errorKind: "refused", retryable: false };
     case "parse": return { errorKind: "parse", retryable: false };
     case "config": return { errorKind: "config", retryable: false };
     case "model-not-allowed": return { errorKind: "model-not-allowed", retryable: false };
@@ -79,11 +80,11 @@ function refused(message) {
 
 async function readChatStream(body, signal, label, signed) {
   const choices = new Map();
-  let usage, model, modelVersion;
-  await readSseDataLines(body, (line) => {
+  let usage, model, modelVersion, closed = false;
+  const reading = readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
-    if (chunk?.error && typeof chunk.error === "object") {
-      const { code, message } = chunk.error;
+    if (chunk?.error) {
+      const { code, message } = Object(chunk.error);
       const status = Number.isFinite(code) ? code : undefined;
       const e = apiError(label, status, typeof message === "string" ? message : line, signed);
       e.code = "api";
@@ -96,7 +97,8 @@ async function readChatStream(body, signal, label, signed) {
       }
       const row = choices.get(index) ?? { index, message: { content: "", refusal: false }, finish_reason: null };
       row.message.refusal ||= refused(choice.delta);
-      row.abnormalFinish ||= choice.finish_reason != null && choice.finish_reason !== "stop";
+      row.badFinish ||= !!choice.error || (choice.finish_reason != null && !OWN_STOP_RE.test(choice.finish_reason));
+      row.abnormalFinish ||= !!choice.error || choice.finish_reason != null && choice.finish_reason !== "stop";
       row.message.content += contentText(choice.delta?.content) ?? "";
       if (row.finish_reason !== "length") row.finish_reason = choice.finish_reason ?? row.finish_reason;
       choices.set(index, row);
@@ -104,16 +106,33 @@ async function readChatStream(body, signal, label, signed) {
     usage = chunk?.usage ?? usage;
     model = chunk?.model ?? model;
     modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
-  }, signal);
-  return { choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
+  }, signal, () => { closed = true; });
+  try { await reading; } catch (e) { throw Object.assign(e, { said: [...choices.values()].map((c) => c.message.content).join("\n").trim() }); }
+  return { closed, choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
 }
 
+// The words that compatible servers use for "the model ended its answer itself".
+const OWN_STOP_RE = /^(?:stop|eos|eos_token|end_turn)$/i;
+
+const written = (data) => (Array.isArray(data?.choices) ? data.choices : []).map((c) => contentText(c?.message?.content) ?? "").join("\n").trim();
+
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
-function parseCompletion(data, structured = false, signoff = false) {
+// A refused or filtered reply, or one that ended for another reason than its own stop, is no review
+// even when its text reads as one. It fails, or becomes an empty reply, and
+// callOpenRouter hands its text on as unusable.
+// Sign-off also requires the finish reason itself, which some local servers leave out.
+function parseCompletion(data, structured = false, signoff = false, consensus = structured) {
   const fail = (why) => { const e = new Error(`Parse error: ${why}`); e.code = "parse"; return e; };
   if (!data || typeof data !== "object") throw fail("body was not a JSON object");
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   if (signoff && (choice?.finish_reason !== "stop" || choice.abnormalFinish || refused(choice.message))) return "";
+  const ended = choice?.finish_reason;
+  // A stream that stops with neither a finish reason nor [DONE] was cut.
+  const cut = data.closed === false && ended == null;
+  if (consensus && (data.error || choice?.error || cut || refused(choice?.message) || choice?.badFinish || (ended != null && !OWN_STOP_RE.test(ended))) && ended !== "length") {
+    if (structured) return "";
+    throw Object.assign(fail(`the reply was refused, filtered or not finished${ended ? ` (finish_reason: ${ended})` : ""}`), { code: "refused" });
+  }
   const content = choice && choice.message && choice.message.content;
   const text = contentText(content);
   if (choice?.finish_reason === "length") {
@@ -135,7 +154,7 @@ function parseCompletion(data, structured = false, signoff = false) {
 // OpenAI field (the Gemini API) instead of OpenRouter's `reasoning: {effort}` object.
 // maxTokens: output limit, sent as maxTokensParam ("max_tokens"; Bedrock uses "max_completion_tokens").
 // sign: async ({ method, url, body }) => headers, for an endpoint that signs requests (AWS SigV4).
-async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, stream = false, response_format, reportModel, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
+async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, stream = false, response_format, consensus, reportModel, reasoningEffort, temperature, maxTokens, maxTokensParam = "max_tokens", timeoutMs, fetchImpl, hostBudgetRemainingMs, signal, label = "OpenRouter", reasoningParam }) {
   const base = (apiBase || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
   const url = `${base}/chat/completions`;
   const payload = { messages, stream };
@@ -205,8 +224,9 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
       bodyText = "";
     }
   } catch (err) {
-    if (err && ["missing-auth", "parse", "api"].includes(err.code)) throw err;
-    throw annotateTimeout(fetchFailureError(label, err, t), hostClamp);
+    const failure = err && ["missing-auth", "parse", "api"].includes(err.code) ? err : annotateTimeout(fetchFailureError(label, err, t), hostClamp);
+    if (err?.said) failure.message += "\n" + err.said;
+    throw failure;
   } finally { clearTimeout(timer); signal?.removeEventListener("abort",abort); }
 
   if (!res.ok) {
@@ -220,11 +240,17 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   // `usage` is normalized for the debug log only (token counts); never displayed.
   const usage = normalizeUsage(data?.usage);
   try {
-    return { text: multiple ? "" : parseCompletion(data, !!response_format, signoff), usage,
+    const text = multiple ? "" : parseCompletion(data, !!response_format, signoff, !!response_format || consensus === true);
+    // What an unusable reply said, for the reader of the round. It must not count as a review.
+    const said = !text && response_format && !signoff ? written(data) : "";
+    return { text: said || text, ...(said ? { unusable: true } : {}), usage,
       ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
   } catch (e) {
     // Keep the token counts on a failed parse: they show whether the output limit was spent.
     if (usage) /** @type {any} */ (e).usage = usage;
+    // Free text that was cut can still object, so its reader gets it. It must not approve.
+    if (consensus && e.code === "refused" && written(data)) return { text: written(data), unusable: true, usage };
+    if (consensus && written(data)) e.message += "\n" + written(data);
     throw e;
   }
 }
@@ -615,7 +641,7 @@ if (require.main === module) {
   // and catches internally; JSON-RPC correlates replies by id and Node serializes stdout
   // writes, so parallel tool calls overlap without reordering or frame-interleaving hazard.
   const enqueue = (line) => { void processLine(line); };
-  process.stdin.on("data", (chunk) => { buffer += chunk.toString(); const lines = buffer.split("\n"); buffer = lines.pop(); for (const l of lines) enqueue(l); });
+  process.stdin.setEncoding("utf8").on("data", (chunk) => { buffer += chunk; const lines = buffer.split("\n"); buffer = lines.pop(); for (const l of lines) enqueue(l); });
   process.stdin.on("end", () => { if (buffer) { enqueue(buffer); buffer = ""; } });
   if (typeof globalThis.fetch !== "function") { console.error("OpenRouter bridge requires Node 18+ (global fetch unavailable)."); process.exit(1); }
 }

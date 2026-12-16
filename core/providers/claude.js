@@ -50,8 +50,11 @@ async function run(cmd, args, prompt, timeoutMs, signal) {
   try {
     const child = spawn(cmd, args, { cwd, env, detached: process.platform !== "win32", windowsHide: true });
     let stdout = "", stderr = "", timedOut = false;
-    const abort = () => { timedOut = true; killTree(child); };
-    const timer = setTimeout(abort, timeoutMs);
+    const expire = () => { timedOut = true; killTree(child); };
+    const timer = setTimeout(expire, timeoutMs);
+    /** @type {() => void} */ let abort = expire;
+    // The caller is gone when its signal fires, so what has been read goes out now, not when the child closes.
+    const gone = new Promise(resolve => { abort = () => { expire(); resolve([1]); }; });
     signal?.addEventListener("abort", abort, { once: true });
     try {
       child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
@@ -59,7 +62,7 @@ async function run(cmd, args, prompt, timeoutMs, signal) {
       let inputError;
       child.stdin.on("error", error => { inputError = error; });
       child.stdin.end(prompt);
-      const [code] = await once(child, "close");
+      const [code] = /** @type {[number]} */ (await Promise.race([once(child, "close"), gone]));
       if (inputError && !timedOut && code === 0) throw inputError;
       return { code, stdout, stderr, timedOut };
     } finally {
@@ -116,16 +119,24 @@ function makeClaudeProvider(opts = {}) {
         const clamp = clampToHostBudget(claudeSettings(config, req).timeoutMs, process.env, req.hostBudgetRemainingMs);
         const timeoutMs = clamp.timeoutMs ?? config.timeoutMs;
         const { code, stdout, stderr, timedOut } = await run(cmd, args, prompt, timeoutMs, req.signal);
-        if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message);
-        if (code !== 0) return fail("unknown", stderr || `Claude exited with code ${code}`);
-        let reply;
-        try { reply = JSON.parse(stdout); } catch { return fail("parse", "Claude returned invalid JSON."); }
+        /** @type {any} */ let reply;
+        try { reply = JSON.parse(stdout); } catch { /* reported below */ }
+        /** What Claude wrote, for a reader: it is no review. */
+        const written = () => [typeof reply?.result === "string" && reply.result.trim(), reply?.structured_output && JSON.stringify(reply.structured_output)].filter(Boolean).join("\n");
+        if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message + (written() ? "\n" + written() : ""));
+        // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
+        if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", [`Claude exited with code ${code}.`, stderr, written()].filter(Boolean).join("\n"));
+        if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
-        if (reply.is_error === true || reply.subtype !== "success") return fail("unknown", `Claude reported an error (subtype: ${reply.subtype}).`);
-        if (reply.structured_output == null) return fail("parse", "Claude returned no structured_output.");
-        const invalid = (req.framePass || req.reviewMode === "signoff") && (reply.refusal
-          || ["refusal", "max_tokens", "model_context_window_exceeded", "pause_turn"].includes(reply.stop_reason)
-          || (reply.terminal_reason !== undefined && reply.terminal_reason !== "completed"));
+        const stop = reply.refusal ? "refusal" : reply.stop_reason;
+        const cut = ["max_tokens", "model_context_window_exceeded", "pause_turn"].includes(stop);
+        if (code !== 0 || reply.is_error === true || reply.subtype !== "success") {
+          return fail(stop === "refusal" ? "refused" : cut ? "truncated" : "unknown", [`Claude reported an error (subtype: ${reply.subtype}${stop ? `, stop_reason: ${stop}` : ""}).`, written()].filter(Boolean).join("\n"));
+        }
+        if (reply.structured_output == null) return fail("parse", ["Claude returned no structured_output.", written()].filter(Boolean).join("\n"));
+        // A cut or refused answer is no review, even when it reads as one.
+        const invalid = stop === "refusal" || cut
+          || (reply.terminal_reason !== undefined && reply.terminal_reason !== "completed");
         const served = servedModel(reply.modelUsage);
         const { input_tokens, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens } = reply.usage || {};
         const promptTokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens;
@@ -133,7 +144,7 @@ function makeClaudeProvider(opts = {}) {
         const fileNotes = fileDelivery.filter(row => !row.delivered);
         return { provider: name, model: served ?? model, servedModel: served,
           ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
-          isError: false, text: repeatsKey(stdout) || invalid ? "" : JSON.stringify(reply.structured_output), ms: Date.now() - started,
+          isError: false, ...(repeatsKey(stdout) || (invalid && (req.context === "consensus" || req.framePass || req.reviewMode === "signoff")) ? { text: req.reviewMode === "signoff" ? "" : written(), unusable: true } : { text: JSON.stringify(reply.structured_output) }), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),
           ...(fileDelivery.length ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };

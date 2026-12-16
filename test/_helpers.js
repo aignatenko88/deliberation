@@ -87,4 +87,28 @@ function frameReply(provider, identity) {
   return { provider, identity, model: "stub", ms: 1, isError: false, text: JSON.stringify(frame) };
 }
 
-module.exports = { frameReply, startBridge, send, collectResponses, readArgv };
+/** A review written as text, as the JSON that a structured reviewer returns. Text without a verdict stays as it is. */
+function asJson(text) {
+  if (text.trim().startsWith("{")) return text;
+  const r = require("../core/provider.js").parseReview(text, { notes: true });
+  if (!r.verdict) return text;
+  const blockers = r.criticalIssues.map(({ category, description }) => ({ category,
+    text: description.replace(/^\s*CONDITION\s*[:-]\s*/i, ""), condition: /^\s*CONDITION\s*[:-]/i.test(description) }));
+  return JSON.stringify({ verdict: r.verdict, blockers, notes: r.notes || [], needs: r.needs || [] });
+}
+
+/** The same test reviewer, answering in schema-checked JSON. Advisory runs take an approval only from such a reviewer. */
+function jsonVoice(provider) {
+  return { ...provider, structuredReplies: true, async ask(req) {
+    const r = await provider.ask(req);
+    return r.isError || typeof r.text !== "string" ? r : { ...r, text: asJson(r.text) };
+  } };
+}
+
+/** buildServer whose reviewers answer in JSON unless they set structuredReplies themselves. */
+function jsonServer(opts) {
+  const voices = opts.providers.map((p) => (p.structuredReplies === undefined ? jsonVoice(p) : p));
+  return require("../server/mcp/index.js").buildServer({ ...opts, providers: voices });
+}
+
+module.exports = { asJson, jsonVoice, jsonServer, frameReply, startBridge, send, collectResponses, readArgv };

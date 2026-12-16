@@ -24,7 +24,7 @@ A risky change is not a request: run advisory and say in one line that sign-off 
 In an advisory run Codex and `agy`-backed Gemini can read the live project folder, including
 files Git ignores. Only sign-off gives them a snapshot. Sign-off needs valid structured JSON from every
 selected voice in the deciding round. Tell the user if a selected voice is text-only.
-You cannot self-approve. Consensus requires a quorum and every responding peer's approval, as counted after the stop rule.
+You cannot self-approve. Consensus requires a quorum and every peer's approval in its last answer.
 
 ## Input
 
@@ -54,8 +54,10 @@ $ARGUMENTS
      Ask at most twice in total. If still pending after the second Done, continue and
      say GPT can answer from the next run once login completes.
    - On `failed`, `unavailable`, error or unknown status, name GPT once with the message
-     and continue. If login was needed and did not complete, exclude `codex` and all
-     `codex:<id>` from single-voice selection only. Full panels may still dispatch them.
+     and continue. When the user skips GPT, or a needed login did not complete, choose no
+     GPT voice in step 4 (its first bullet says which voices count as GPT, delegates included).
+     Pass `exclude: ["codex"]` on every `init` of this run. It covers every voice with a GPT model, also a
+     delegate and one that joins the panel later. It also covers a delegate whose model its record does not tell. On `no-reviewer-left` tell the user that nothing was sent and stop.
 
 4. **Choose one reviewer** from that panel's `providers` and `models` (null means CLI
    default). For a whole-panel request omit `voices`. Otherwise honor a named reviewer
@@ -73,7 +75,7 @@ $ARGUMENTS
      - If unsure or only one is available, take the most capable available.
        Judge other models by ID, treating built-in `codex` as capable when unclear.
    - Otherwise choose `gemini` if available. If neither is available, use the full
-     configured panel by omitting `voices`.
+     configured panel by omitting `voices` (`exclude` still applies).
 
    For one voice pass `voices: ["<name>"]` at `init`. Use canonical IDs in tool calls,
    `or:<alias>` for display. Print the choice, model and short reason, e.g.
@@ -191,7 +193,8 @@ facts, sources and as-of dates in `prompt`.
   once per head inside the repo, e.g.
   `git diff master...HEAD > .review/pr-$(git rev-parse --short HEAD).diff`.
   Use gitignored `.review/`, never `.git/` (advisory Gemini cannot read it or run git).
-  Never rewrite during dispatch. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
+  Never rewrite during dispatch. After a fix say in the revised plan what you fixed: a new diff file
+  beside an unchanged plan does not count as a change. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
   and pass every part covering the whole diff. If it cannot fit, report and stop.
 - In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory built from committed blobs with reviewed files overlaid. Instruction files stay inline only. In advisory runs Codex and `agy`-backed Gemini get paths to open.
   File-blind reviewers (including API-key Gemini) depend on the prompt and attachments.
@@ -227,7 +230,9 @@ and their enrolled `principal`.
 print every entry of `progressLines` word for word, one per line, even on terminal replies.**
 Never rebuild either set of lines.
 
-Report any `consensus-step` `error` and stop the run. Recovery after `session-expired`
+These errors leave a started run alive, so follow their note and go on: `blind-outdated`,
+`revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
+reason. Report any other `consensus-step` `error` and stop the run. Recovery after `session-expired`
 (timeout or server restart) requires a new `init` in the same mode with the latest plan and the
 latest `files` and `diff` that run used. List every unresolved finding from the lost run in `prompt` and follow
 step 6. The one setup retry is for `voices-unavailable`. Report it, reselect from `available` by
@@ -276,7 +281,7 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 - On `status: "stopped"` show the open blockers and go straight to Final output.
 - On `status: "unresolved"` report `stopReason` and any `unavailableProviders[]` names
   and reasons. Go straight to Final output with `finalReport` and `spent`. No further
-  call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
+  call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost`, `objector-dropped` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
 In sign-off, read each voice's `challenge`, `coverage`, `assumptions` and `frame`. A frame objection blocks.
@@ -292,9 +297,14 @@ Every voice must agree in `settled` to each accepted, dismissed or deferred bloc
 and noted risk on the final plan and material. Disagreement reopens the same id.
 Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
 `voice-failed`. A circuit breaker drop ends `voice-dropped`. An oversized ledger ends
-`ledger-too-large`. In advisory mode exclude `isError: true` from the vote. A voice with `invalidReply: true`
+`ledger-too-large`. In advisory mode a call with `isError: true` blocks
+agreement until that voice approves. When nothing else is open, resubmit the plan unchanged so
+that the next round asks it again. Two failed rounds in a row end the run at the next dispatch
+(`objector-dropped`, `quorum-lost` or `all-providers-circuit-broken`), or the closing round does.
+Then tell the user and offer a new run without that voice. A voice with `invalidReply: true`
 responded and blocks agreement. Show its message. Add "(text)" after a voice's verdict
-when `structured: false`. Only advisory runs count text approvals and assign low confidence.
+when `structured: false`. Free text gives findings and never counts as approval. Tell the
+user when `init` returns `textOnly`.
 
 - If `opinions[]` has more than three voices in round 1, print
   `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`
@@ -311,25 +321,37 @@ when `structured: false`. Only advisory runs count text approvals and assign low
   certification. In sign-off this list covers the whole run. Exclude those voices'
   approvals even in later rounds. Report `workspaceScanCapped` when the engine reached
   the 5,000-path fingerprint limit. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
-  respondents without confirmed file coverage. See `fileNotes` for delivery gaps.
+  respondents without the files. Read `opinions[].answer`, the whole text of a free-text reviewer,
+  and rule on its points. See `fileNotes` for delivery gaps. `hadAccess: true` means
+  that the voice could open the files itself, which does not prove that it read them.
 
-**Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
-names it, report and stop. Otherwise switch **once** to a different voice from
-`providers` by step 4, another GPT (exclude all codex voices for missing login),
-then Gemini. Print `Switching to <name>: <first voice> did not answer.`
-Repeat `init` unchanged except for `voices`. Use the new session, record the **same**
-blind verdict and dispatch. If no alternative exists or the replacement also errors,
-stay in the current loop and let the engine end it.
+**Advisory run, a voice errors.** After any login message, if `workspaceMutated[]` names it, report
+and stop. Read its `message` and `answer`. When review text stands there, rule on those points as findings of
+your own. Nothing is repeated inside a round: with nothing else open, adjudicate, resubmit the
+plan unchanged, and the next round asks that voice again.
+
+Switch to another voice in two cases only.
+- The only voice cannot answer at all: `errorKind` is `auth`, `not-found`, `missing-cli`, `config` or
+  `disabled`, and neither its `message` nor its `answer` holds review text. First end the session with `submit_revision` and `end: true`.
+- The run ended because it failed two rounds in a row.
+
+Take the next voice by step 4, another GPT (exclude all codex voices for missing login), then
+Gemini. Print `Switching to <name>: <first voice> did not answer.` Repeat `init` with the new
+`voices`. When the old run was given a `carry`, a reviewer answered in it, or you ruled on review
+text of a failed call, pass the `carry` that it returned at its end. Otherwise omit `carry`, so that the new voice looks for every problem. Either way
+repeat every blocker of your earlier blind verdict in the new one, also one that you now think is
+settled, and dismiss that one with a reason when you rule. Switch once. If no other voice exists
+or that one fails too, report it.
 
 ### `await_adjudication` → `submit_adjudication`
 
 Decide every responding voice's `criticalIssues[]` and every blocker from your blind
-verdict. Use `excerpt` to address dissent without parsed bullets. Read `notes[]`
+verdict (advisory lists those in `hostFindings` with ids). Use `excerpt` to address dissent without parsed bullets. Read `notes[]`
 for useful suggestions and leave them out of adjudication.
 
 - For any panel size, an APPROVE with an ordinary blocker counts as REQUEST_CHANGES
   (`countsAs`) regardless of your ruling.
-- With review files, weigh `sawFiles: false` approvals as plan-only. If an approval
+- With review files, weigh an approval with `sawFiles: false` and no `hadAccess` as plan-only. If an approval
   carries `needs[]`, say in the result that it covers only what the reviewer saw.
 - For each need, attach the material next round, put the requested fact in the revised
   plan or explain in the blocker decision why it is unnecessary. Never substitute a
@@ -345,13 +367,15 @@ For every unrated entry in `risks[]`, include a `riskDecisions` entry
 When a risk restates one already noted, rule it `duplicate` with `of` set to the noted risk's id.
 The reviewer who raised the duplicate must acknowledge its own id in a later round.
 Disagreement reopens that id as a blocker. A duplicate first ruled at closing ends the run unresolved.
-Changes to reviewed files between dispatch and adjudication end the run with `material-changed`.
+Do not change reviewed files between your blind verdict and the rulings. On `blind-outdated` read
+them again and record a new blind verdict. A change after dispatch ends sign-off, and ends an
+advisory run that would agree, with `material-changed`.
 Use this round's exact blocker IDs. In sign-off, rule on every open
 `carried: true` entry using its original id. These include unruled, deferred and
 unacknowledged blockers and earlier conditions even if the decision changed.
 Rule on reopened risks and answer open needs. Include the original providers
 and models so they can acknowledge the new rulings. New ids continue after `carry`.
-Only in advisory mode may you omit `id` for your own points. No silent dismissal. Record each
+Only in advisory mode may you omit `id`, and only for a new point that was not in your blind verdict. No silent dismissal. Record each
 retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs fail the call.
 
 - `accept` only when the bar is met and proceeding without a fix would be wrong or unsafe.
@@ -379,9 +403,9 @@ even in closing or if nobody answered round 1. Follow-ups on unchanged material 
 
 **Stop rule.** From `consensus.strictFromRound` (default 3), a returning reviewer's
 structured request for changes with only blockers outside correctness and security
-ends sign-off as `stopped`. Keep every verdict and blocker. A closing condition or
-reference to an earlier blocker id prevents this stop. Only advisory mode moves
-eligible blockers to notes and counts a fully demoted request as approval.
+ends sign-off as `stopped`. An advisory run stops the same way once every objection left is
+of this kind. Keep every verdict and blocker. A closing condition or
+reference to an earlier blocker id prevents this stop. It is not agreement: the user decides.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
@@ -389,15 +413,16 @@ is insufficient.
 
 **Closing round (`closing: true` at the cap or on early close).** Follow the
 returned status even here. Sign-off can reopen after a fresh pass or lineage check.
-Only a reviewer's `CONDITION:` line (`condition: true`) can take `condition`. Give every
+Only a `CONDITION:` line (`condition: true`) can take `condition`. Give every
 condition you agree to that action with its ID. Dismiss disagreements with reasons.
 Dropping, deferring or otherwise failing to keep even one leaves the run unresolved.
 For open blockers give your position in `reason`, including the proposed fix for an
-`accept` (proposed, unreviewed).
+`accept` (proposed, unreviewed). In an advisory run your own blind `CONDITION:` blocker can take
+`condition` too.
 
 Call `submit_adjudication` with those `decisions` and `verdict` (`APPROVE`,
 `REQUEST_CHANGES` or `REJECT`). Approve only with zero accepted blockers.
-On `converged` or `unresolved` go to Final output.
+On `converged`, `unresolved` or `stopped` go to Final output.
 
 ### `await_fresh` → `dispatch_fresh`
 
@@ -418,6 +443,10 @@ data and the missing facts.
 
 ### `await_revision` → `submit_revision`
 
+In advisory mode you may first call `submit_adjudication` again to change a ruling, with its id
+(see `rulings`) and the reason. When you were asked only to review, or cannot fix an accepted blocker now, call
+`submit_revision` with `end: true`: the run ends with the findings open. Otherwise an accepted
+blocker needs a changed plan or file, else the call returns `revision-unchanged`.
 When only acknowledgements are pending, resubmit the unchanged plan for review.
 Make the smallest change settling accepted blockers. Avoid unrelated additions.
 Say what you deliberately left unchanged. Print revised plans only for material changes.
@@ -497,7 +526,8 @@ line from `finalReport` when present. Unknown checks or gaps in approving covera
 For any sign-off stop without convergence, report every entry in `openBlockers[]`,
 including earlier rulings that still need acknowledgement and reopened risks.
 
-- **STOPPED** means the stop rule ended review with unresolved objections.
+- **STOPPED** means that review ended with unresolved objections (the stop rule), or that only a
+  free-text reviewer was left (`text-only-review`): show its answer and let the user decide.
 - **CONVERGED** means agreement. Only the engine can report `signedOff: true`.
 - **Conditional agreement** holds only if every listed condition is met before
   its named step. Include every `conditions[]` entry with its ID, source and step.

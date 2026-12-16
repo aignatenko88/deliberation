@@ -57,20 +57,20 @@ function makeGrokProvider(opts = {}) {
         // runGrok takes pre-built turns. Both return { text, output }.
         const out = (req && req.files && req.files.length)
           ? await bridge.runWithFiles({
-              ...format, ...(isConsensus ? { consensus: true } : {}),
+              ...format, ...(isConsensus ? { consensus: true } : {}), ...(req.noRetry ? { noRetry: true } : {}),
               files: scopeFiles(req.files), prompt: req.prompt, "developer-instructions": req.developerInstructions,
               apiKey, apiBase, model, reasoningEffort, timeout: timeoutMs, cwd: req.cwd,
               hostBudgetRemainingMs: req.hostBudgetRemainingMs,signal:req.signal,deadlineAt:req.deadlineAt,
             })
           : await bridge.runGrok({
-              ...format, ...(isConsensus ? { consensus: true } : {}),
+              ...format, ...(isConsensus ? { consensus: true } : {}), ...(req.noRetry ? { noRetry: true } : {}),
               turns: bridge.buildInitialTurns(req && req.developerInstructions, req && req.prompt, []),
               model, apiKey, apiBase, reasoningEffort, timeoutMs, hostBudgetRemainingMs: req && req.hostBudgetRemainingMs,signal:req.signal,
             });
         // Files the bridge could not attach ride as structured rows, not as reply text.
         const fileDelivery = Array.isArray(out.fileDelivery) ? out.fileDelivery : undefined;
         const fileNotes = fileDelivery ? fileDelivery.filter((/** @type {any} */ r) => !r.delivered) : [];
-        return { provider: "grok", model, ...(req.reviewMode === "signoff" ? { identity: out.model ?? null } : {}), text: out.text || "", isError: false, ms: Date.now() - started, reasoningEffort: reasoningEffort ?? null, usage: out.usage,
+        return { provider: "grok", model, ...(req.reviewMode === "signoff" ? { identity: out.model ?? null } : {}), text: out.text || "", ...(out.unusable ? { unusable: true } : {}), isError: false, ms: Date.now() - started, reasoningEffort: reasoningEffort ?? null, usage: out.usage,
           ...(fileDelivery ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };
       } catch (e) {
         return toErrorResult("grok", model, started, /** @type {any} */ (e), bridge.classifyGrokError, { reasoningEffort: reasoningEffort ?? null });

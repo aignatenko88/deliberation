@@ -166,9 +166,21 @@ Fan-out and single-provider:
   From `consensus.strictFromRound` (default 3, `0` off), a returning structured
   request for changes with only blockers outside correctness and security ends
   sign-off at dispatch as `stopped`. Report `openBlockers` and stop. A closing
-  condition or earlier blocker id reference prevents that stop. Only advisory
-  mode moves eligible blockers to notes and counts a fully demoted request as
-  approval (`demotedFrom`). Free-text replies keep every blocker.
+  condition or earlier blocker id reference prevents that stop. Advisory runs stop
+  the same way once no objection left concerns correctness or security. `stopped` is not
+  agreement: show the open blockers and let the user decide.
+  An advisory run agrees only when the last answer of every reviewer in it approves in
+  valid JSON. A failed, refused, cut or free-text reply never clears an objection.
+  `init` names free-text reviewers in `textOnly`: they report findings and cannot approve.
+  Rule on your own blind blockers too (`hostFindings`). After an accepted blocker the plan
+  or a reviewed file must change (`revision-unchanged`). You may send `submit_adjudication`
+  again before revising to change a ruling, or end a review-only run with
+  `submit_revision` and `end: true`, which works in any status and keeps the findings open. Do not edit reviewed files
+  between your blind verdict and the rulings: `blind-outdated` asks for a new blind
+  verdict and `material-changed` ends the run.
+  When the user does not want GPT, pass `exclude: ["codex"]`, which covers every
+  voice with a GPT model. `opinions[].answer` holds the whole text of a free-text
+  reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
@@ -192,7 +204,7 @@ Fan-out and single-provider:
   `decision` the engine asks whether the plan is safe and complete enough to start its
   first step. Each reviewer separates blockers (`criticalIssues[]`, each with an `id` such
   as `R2-1`) from `notes[]`, which never block; an APPROVE that still lists a blocker
-  after the stop rule carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
+  carries `countsAs: "REQUEST_CHANGES"` and does not converge. Pass each blocker's `id` in
   your decision, accept only what blocks the decision, `defer` what belongs to a later
   step, and keep a revision to the smallest change; `submit_revision` takes `answers`
   (`[{id, change}]`), which the next round shows next to each blocker.
@@ -217,7 +229,7 @@ Fan-out and single-provider:
   In both consensus loops, `opinions[].structured` indicates whether the reviewer was
   asked for schema-validated JSON. A reply with `invalidReply: true` counts as a response
   and blocks agreement. Show its message. It does not trip the circuit breaker. Mark
-  verdicts with `structured: false` as "(text)". Only advisory runs count text approvals, which make
+  verdicts with `structured: false` as "(text)". Only the `consensus` tool counts text approvals, which make
   confidence low. The final `evidence.unstructured` counts these approvals.
   The reply that ends a run carries `confidence` and `evidence`. The label follows the
   evidence (which approving voices had the material under review, conditions, material not
@@ -246,7 +258,8 @@ Fan-out and single-provider:
   `dispatch_peers` may report `droppedProviders[]` - peers the circuit breaker removed
   after 2 consecutive failed rounds, so they are no longer dispatched or billed; print
   them once, and stop listing them as errored. It can also return a TERMINAL
-  `status: "unresolved"` with `stopReason` `all-providers-circuit-broken` (every peer
+  `status: "unresolved"` with `stopReason` `objector-dropped` (a reviewer failed 2 rounds in a
+  row and never approved since; offer a new run without it), `quorum-lost`, `all-providers-circuit-broken` (every peer
   dropped), `no-providers`, or `budget-exhausted` (the reviewers' time reached `consensus.maxWallMs`; your own time between rounds does not count) - report the reason and
   the `finalReport`, then stop; there is no session left to step.
   When the review is about files, pass the artifact and its sources on `init` as
@@ -375,7 +388,7 @@ Records include the question, verdict, issue summaries and any sign-off plan. Se
 plus a best-effort PII pass). The metrics-only debug log never stores body text either way:
 
 - `session-get { sessionId }` - fetch a recorded run (opinions, verdict, annotations).
-  Sign-off includes `finalPlan`, `planVersion` and `finalPlanHash` alongside `question`.
+  Advisory runs include `finalPlan`. Sign-off includes `finalPlan`, `planVersion` and `finalPlanHash` alongside `question`.
 - `session-revisit { sessionId }` - re-run the recorded question with the current
   providers/config and save a linked child record. A `consensus` record replays its
   mode (the loop, or a synthesize pass). A `consensus-step` record keeps its files under
@@ -463,6 +476,7 @@ These apply to every MCP host, not just Claude Code:
 - **Retries** - a failed call is retried once, and only for `network`, `rate-limit` (waiting
   for the upstream's `Retry-After`), and `empty` (a provider that exited clean but returned a
   stub instead of an answer). `timeout` and auth/config errors are not retried.
+  An advisory `consensus-step` round never retries: the failure counts as an objection and the next round asks again.
 - **Debug log** - set `"debug": { "enabled": true }` in `config.json` to append one JSON
   line per provider call and per consensus round to `<XDG cache>/deliberation/debug.jsonl`
   (override with `DELIBERATION_DEBUG_LOG`). It records latency, reasoning effort, HTTP

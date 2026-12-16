@@ -298,7 +298,7 @@ function codexHealth(o = {}) {
  * bridge resolves once at module scope instead because it also gates startup on the result.
  *
  * @param {{prompt:string, cwd?:string, timeoutMs?:number, mode?:("advisory"|"implement"), env?:Record<string,(string|undefined)>, pin?:CodexPin,signal?:AbortSignal}} args
- * @returns {Promise<{code:number, stdout:string, stderr:string, timedOut:boolean, spawnFailed?:boolean}>}
+ * @returns {Promise<{code:number, stdout:string, stderr:string, timedOut:boolean, spawnFailed?:boolean, early?:boolean}>}
  */
 function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
   return new Promise((resolve) => {
@@ -318,12 +318,23 @@ function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
     // A SIGKILL'd codex usually writes nothing, so classifyCodex(stderr) would map the
     // kill to `unknown` (or worse, to `auth` - "author" contains "auth"). Report the
     // kill explicitly instead of inferring it from a stream that may be empty.
-    const abort=()=>{timedOut=true;killTree(child);};
-    const timer = timeoutMs ? setTimeout(abort, timeoutMs) : null;
+    const expire=()=>{timedOut=true;killTree(child);};
+    const timer = timeoutMs ? setTimeout(expire, timeoutMs) : null;
+    // The caller is gone when its signal fires, so what has been read goes out now, not when the child closes.
+    const abort=()=>{
+      expire();
+      if (settled) return; settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ code: 1, stdout, stderr, timedOut });
+    };
     signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
     if (timer) timer.unref(); // never hold the event loop open on the timeout timer
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+    /** @type {Error|undefined} */
+    let inputError;
+    // A CLI that exits before it has read the prompt breaks the pipe. Unhandled, that error ends the server.
+    child.stdin.on("error", (e) => { inputError = e; });
     child.on("error", (e) => {
       if (settled) return; settled = true;
       if (timer) clearTimeout(timer);signal?.removeEventListener("abort",abort);
@@ -337,6 +348,8 @@ function defaultRun({ prompt, cwd, timeoutMs, mode, env, pin, signal }) {
     child.on("close", (code) => {
       if (settled) return; settled = true;
       if (timer) clearTimeout(timer);signal?.removeEventListener("abort",abort);
+      // An answer to a prompt that was cut off is not a review of it.
+      if (inputError && code === 0) return resolve({ code: 1, stdout, stderr: "codex exited before it read the whole prompt: " + inputError.message, timedOut, early: true });
       resolve({ code: code == null ? 1 : code, stdout, stderr, timedOut });
     });
     child.stdin.end(prompt);
@@ -411,8 +424,8 @@ function defaultSpawnLogin(env, onText) {
   // binary, and killing the launcher alone leaves the real login polling - it could still land
   // after a decline. killTree takes the whole group.
   const child = spawn(plan.cmd, plan.argv, { env: codexEnv(env), stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
-  child.stdout.on("data", (d) => onText(String(d)));
-  child.stderr.on("data", (d) => onText(String(d)));
+  child.stdout.setEncoding("utf8").on("data", onText);
+  child.stderr.setEncoding("utf8").on("data", onText);
   const reap = () => killTree(child);
   liveLogins.add(reap);
   const exit = new Promise((resolve) => {
@@ -565,7 +578,7 @@ function loginMessage(prompt) {
 
 /**
  * @param {Object} [opts]
- * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:CodexPin,signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean}>} [opts.run]
+ * @param {(args:{prompt:string,cwd?:string,timeoutMs?:number,mode?:("advisory"|"implement"),env?:Record<string,(string|undefined)>,pin?:CodexPin,signal?:AbortSignal})=>Promise<{code:number,stdout:string,stderr:string,timedOut?:boolean,spawnFailed?:boolean,early?:boolean}>} [opts.run]
  * @param {() => string} [opts.execHelp]  help text for an injected runner
  * @param {string} [opts.model]  providers.codex.model; absent -> codex's own (~/.codex/config.toml)
  * @param {string} [opts.reasoningEffort]  providers.codex.reasoningEffort (none|minimal|low|medium|high|xhigh|max|ultra)
@@ -707,7 +720,7 @@ function makeCodexProvider(opts = {}) {
    * One `codex exec` run, mapped to a result.
    * @param {DelegationRequest} req
    * @param {number} started
-   * @returns {Promise<{result: object, refreshLine?: string}>}
+   * @returns {Promise<{result: object, refreshLine?: string, wrote?: boolean}>}
    */
   async function runOnce(req, started) {
     // Two-lock gate: write only when constructed write-capable AND this call explicitly asks.
@@ -726,8 +739,8 @@ function makeCodexProvider(opts = {}) {
     const model = labelOf(req);
     const effectivePin = { model: modelOf(req), reasoningEffort: effort,
       ...(isStructuredReview(req) && structured() ? { structuredReview: true, reviewMode: req.reviewMode, ...(req.framePass ? { framePass: true } : {}) } : {}) };
-    const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
-    if (code === 0 && !(req.framePass && (timedOut || spawnFailed))) {
+    const { code, stdout, stderr, timedOut, spawnFailed, early } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
+    if (code === 0 && !timedOut && !spawnFailed) {
       const usage = codexUsage(stderr);
       return { result: { provider: "codex", model, ...(req.reviewMode === "signoff" ? { identity: effectivePin.model ?? null } : {}), text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
     }
@@ -742,13 +755,15 @@ function makeCodexProvider(opts = {}) {
       : spawnFailed
         ? { errorKind: "not-found", retryable: false }
         : classifyCodex(stderr, full);
-    const output = (stdout && stdout.trim()) || stderr || undefined;
+    const output = [(stdout && stdout.trim()) || stderr, early && stdout && stdout.trim() ? stderr : ""].filter(Boolean).join("\n") || undefined;
     // codex's line and the fix LEAD: codex prints its banner and echoes the whole prompt on
     // stderr first, so the line would otherwise sit far below them. Gated on `auth`, so
     // errorKind and message never disagree.
     const refreshLine = errorKind === "auth" ? refreshFailureLine(stderr, full) : undefined;
+    const wrote = !!(stdout && stdout.trim());
     return {
       refreshLine,
+      wrote,
       result: {
         provider: "codex",
         model,
@@ -757,8 +772,8 @@ function makeCodexProvider(opts = {}) {
         retryable,
         // Error results carry no text; surface stdout/stderr diagnostics in message.
         message: timedOut
-          ? annotateTimeout({ code: "timeout", message: `codex timed out after ${Math.round(timeoutMs / 1000)}s` }, clamp).message
-          : refreshLine ? `${refreshLine}\n${CODEX_REFRESH_HINT}\n\n${output}` : output,
+          ? annotateTimeout({ code: "timeout", message: `codex timed out after ${Math.round(timeoutMs / 1000)}s` }, clamp).message + (stdout && stdout.trim() ? `\n${stdout.trim()}` : "")
+          : refreshLine ? (req.noRetry && wrote ? [output, refreshLine] : [`${refreshLine}\n${CODEX_REFRESH_HINT}`, output]).join("\n\n") : output,
         ms: Date.now() - started,
         reasoningEffort: effort || null,
       },
@@ -792,7 +807,8 @@ function makeCodexProvider(opts = {}) {
         return /** @type {any} */ ((await runOnce(afterWait(req, started), started)).result);
       }
       const first = await runOnce(req, started);
-      if (req.framePass || !(mayLogin && first.refreshLine)) return /** @type {any} */ (first.result);
+      // A run that wrote something before its login failed is reported as it is. The next round logs in.
+      if (req.framePass || (req.noRetry && first.wrote) || !(mayLogin && first.refreshLine)) return /** @type {any} */ (first.result);
       // A spent login (a copied auth.json that another machine refreshed first): replace it, retry once.
       const blocked = await signIn(req, started, first.refreshLine);
       if (blocked) return /** @type {any} */ (blocked);

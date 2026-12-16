@@ -464,7 +464,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   //                The request was fine; the other side failed.
   // NEVER retry timeout (may have burned tokens / risks the slow-but-good case) or
   // auth/config (won't self-heal). One extra attempt, no exponential backoff.
-  if (!req.framePass && r.isError && RETRY_ONCE_KINDS.has(r.errorKind)) {
+  if (!req.framePass && !req.noRetry && r.isError && RETRY_ONCE_KINDS.has(r.errorKind)) {
     // Log the FAILED first attempt before retrying. Only the final result is logged
     // below, so without this a retry that succeeds erases every trace of the
     // rate-limit / stub - and the debug log is exactly how provider health is
@@ -510,9 +510,11 @@ async function boundedAsk(provider,req) {
     if(controller.signal.aborted)return /** @type {DelegationResult} */ (await stopped);
     const asked=provider.ask({...req,timeoutMs:req.deadlineAt!==undefined&&Number.isFinite(left)?Math.max(1,left):req.timeoutMs,signal:controller.signal});
     const first=/** @type {DelegationResult} */ (await Promise.race([asked,stopped]));
-    // A cut adapter that stops at once on the signal may still report that its run changed the workspace.
+    // A cut adapter that stops at once on the signal may still report what it had read, or that its run changed the workspace.
     const late=/** @type {any} */ (await Promise.race([asked.then(r=>r,()=>null),new Promise(resolve=>setImmediate(resolve,null))]));
-    return late?.workspaceMutated?{...first,workspaceMutated:true}:first;
+    const said=first.isError&&late!==first&&late?.isError&&late.message?{message:`${first.message}\n${late.message}`}:{};
+    const marks={...said,...(late?.workspaceMutated?{workspaceMutated:true}:{})};
+    return Object.keys(marks).length?/** @type {DelegationResult} */({...first,...marks}):first;
   }finally{clearTimeout(timer);req.signal?.removeEventListener('abort',finish);}
 }
 /**
@@ -751,7 +753,7 @@ function buildRevisionPrompt(state, results) {
 
 /** Resolve a provider reply to non-empty text, or null. */
 function okText(/** @type {any} */ res) {
-  return res && res.isError === false && typeof res.text === "string" && res.text.trim() ? res.text : null;
+  return res && res.isError === false && !res.unusable && typeof res.text === "string" && res.text.trim() ? res.text : null;
 }
 
 /**
@@ -771,24 +773,25 @@ function peerOpinion(r, voice, mode) {
     ...base, isError: true, verdict: null, criticalIssues: [], errorKind: r.errorKind, message: plainMessage(r.message),
   };
   const text = typeof r.text === "string" ? r.text : "";
+  const unusable = /** @type {any} */ (r).unusable === true;
   const parsed = structured || mode === "signoff" ? parseStructuredReview(text, mode) : parseReview(text, { notes: true });
-  if (!parsed || (mode === "signoff" && !structured)) return {
+  if (unusable && !structured && parsed?.verdict === "APPROVE") parsed.verdict = parsed.criticalIssues.length ? "REQUEST_CHANGES" : null;
+  if (!parsed || (unusable && structured) || (mode === "signoff" && !structured)) return {
     ...base, isError: false, invalidReply: true, verdict: null, criticalIssues: [],
     message: "The review reply did not match the JSON schema.",
   };
-  return { ...base, ...parsed, isError: false };
+  return { ...base, ...parsed, isError: false, ...(unusable ? { cut: true, message: "This answer was cut, filtered or refused, so it can object but not approve." } : {}) };
 }
 
 /** @param {import("./consensus-loop.js").ReviewResult} r */
 function journalVerdict(r) {
-  // The journal keeps the review as the reviewer gave it; countsAs carries what the stop rule made of it.
-  const given = /** @type {any} */ (r).demotedFrom ?? r.verdict;
+  const given = r.verdict;
   return {
     provider: r.source, verdict: given,
     ...(r.structured !== undefined ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
     ...(loop.effectiveVerdict(r) !== given ? { countsAs: loop.effectiveVerdict(r) } : {}),
-    categories: r.criticalIssues.map((ci) => ci.category).concat(/** @type {any} */ (r).demotedCategories || []),
+    categories: r.criticalIssues.map((ci) => ci.category),
   };
 }
 

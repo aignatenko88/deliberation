@@ -262,6 +262,7 @@ function classifyGrokError(status, errCode) {
     case "upstream":        return { errorKind: "upstream",        retryable: true };
     case "empty":           return { errorKind: "empty",           retryable: true };
     case "parse":           return { errorKind: "parse",           retryable: false };
+    case "refused":         return { errorKind: "refused",         retryable: false };
     case "file-too-large":  return { errorKind: "file-too-large",  retryable: false };
     case "file-read":       return { errorKind: "file-read",       retryable: false };
     case "file-upload":     return { errorKind: "file-upload",     retryable: true };
@@ -749,7 +750,7 @@ const { readResponsesStream } = require("./stream.js");
 
 // One /v1/responses call returning the assistant text. Errors carry `.code`
 // and/or `.status`. `fetchImpl` is injectable for tests.
-async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream, hostBudgetRemainingMs, signal }) {
+async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, noRetry, forceNoStream, hostBudgetRemainingMs, signal }) {
   const legStartedMs = Date.now();
   // A call that arrived unstamped (the standalone /ask-grok handler) still spends ONE
   // budget across its legs: seed it here so the fallback below cannot start the cap over.
@@ -823,7 +824,9 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       }
     }
   } catch (err) {
-    throw annotateTimeout(fetchFailureError("Grok", err, t), hostClamp);
+    const failure = annotateTimeout(fetchFailureError("Grok", err, t), hostClamp);
+    if (err?.said) failure.message += "\n" + err.said;
+    throw failure;
   } finally {
     clearTimeout(timer); signal?.removeEventListener("abort",abort);
   }
@@ -837,10 +840,10 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
 
   const review = !!response_format || consensus;
   const signoff = ["frame_v1", "review_v2"].includes(response_format?.json_schema?.name);
-  let data, text;
+  let data, text, said;
   if (streamed) {
     if (streamed.failure) {
-      const e = new Error(`xAI stream failed: ${truncate(JSON.stringify(streamed.failure), 300)}`);
+      const e = new Error(`xAI stream failed: ${truncate(JSON.stringify(streamed.failure), 300)}` + (review && streamed.said ? "\n" + streamed.said : ""));
       // An aborted generation is the upstream's problem, not the request's - worth the
       // one retry `upstream` gets, unlike a parse error.
       e.code = "upstream";
@@ -852,7 +855,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // vocabulary ever changes, every call would fail. Retry once without streaming so a
     // contract drift degrades to the old behavior instead of taking Grok offline (and,
     // inside /consensus, silently getting it dropped by the circuit breaker).
-    if (!signoff && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
+    if (!signoff && !noRetry && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
       return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }
@@ -879,9 +882,16 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     }
     text = parseResponsesOutput(data, review);
   }
-  if (signoff && ((streamed && (streamed.incomplete || !streamed.final)) || invalidCompletion(data)
-    || !Array.isArray(data.output) || data.output.some(item => invalidCompletion(item)
-      || (Array.isArray(item?.content) && item.content.some(invalidCompletion))))) text = "";
+  const cut = (streamed && (streamed.incomplete || streamed.repeated || !streamed.final)) || invalidCompletion(data)
+    || (Array.isArray(data.output) ? data.output.some(item => invalidCompletion(item)
+      || (Array.isArray(item?.content) && item.content.some(invalidCompletion))) : signoff);
+  if (review && cut) {
+    // For the reader of the round: it is no review, so it must not count as one.
+    said = streamed?.said || text || "";
+    // Free text that was cut can still object. It must not approve.
+    if (response_format || said) text = signoff ? "" : said;
+    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "refused" });
+  }
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {
     const e = new Error(`Grok returned a stub, not an answer (${stub}): ${truncate(text.trim(), 200)}`);
@@ -890,7 +900,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   }
   // `output` is captured so grok-reply can replay the server's own items verbatim.
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text, ...(reportModel ? { model: data.model } : {}), output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
+  return { text, ...(said !== undefined ? { unusable: true } : {}), ...(reportModel ? { model: data.model } : {}), output: Array.isArray(data.output) ? data.output : null, usage: normalizeUsage(data.usage) };
 }
 
 function cachedTokensOf(u) {
@@ -970,7 +980,7 @@ async function runWithFiles(args) {
       model: args.model,
       reasoningEffort: args.reasoningEffort,
       response_format: args.response_format, reportModel: args.reportModel,
-      consensus: args.consensus,
+      consensus: args.consensus, noRetry: args.noRetry,
       hostBudgetRemainingMs: spendHostBudget(args.hostBudgetRemainingMs, Date.now() - startedMs),
     });
   }
@@ -1397,8 +1407,8 @@ if (require.main === module) {
   // and Node serializes stdout writes, so there is no reordering or frame-interleaving hazard.
   const enqueue = (line) => { void processLine(line); };
 
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
+  process.stdin.setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
     const lines = buffer.split("\n");
     buffer = lines.pop();
     for (const line of lines) enqueue(line);

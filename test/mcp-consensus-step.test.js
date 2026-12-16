@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { buildServer } = require("../server/mcp/index.js");
+const { jsonServer: buildServer } = require("./_helpers.js");
 const sessions = require("../core/sessions.js");
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "delib-cs-"));
@@ -69,7 +69,7 @@ test("CS2: full happy path converges in round 1", async () => {
 
 test("CS2b: a dissent with no [category] bullets carries a bounded excerpt; tagged or approving voices do not", async () => {
   const prose = "The plan skips the rollback step entirely. " + "z".repeat(2000) + "\nVERDICT: REQUEST_CHANGES";
-  const srv = buildServer({ providers: [peer("codex", () => prose), revSensitive("grok"), approve("gemini")], getConfig: () => config });
+  const srv = buildServer({ providers: [{ ...peer("codex", () => prose), structuredReplies: false }, revSensitive("grok"), approve("gemini")], getConfig: () => config });
   const init = await step(srv, { action: "init", prompt: "ship it" }, 2);
   const sid = init.sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 3);
@@ -342,7 +342,7 @@ async function runRound(srv, sid, n) {
   return dp;
 }
 
-test("CS-CB1: a peer failing two rounds is dropped from round 3 and reported once", async () => {
+test("CS-CB1: a peer failing two rounds is dropped, and the run ends because it never approved", async () => {
   const dead = deadPeer("grok", "network");
   const srv = buildServer({ providers: [reject("codex"), reject("gemini"), dead], getConfig: () => configCap(9) });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 300)).sessionId;
@@ -354,13 +354,12 @@ test("CS-CB1: a peer failing two rounds is dropped from round 3 and reported onc
   const r2 = await runRound(srv, sid, 320);
   assert.equal(r2.opinions.length, 3, "still dispatched on its second failing round");
 
-  const r3 = await runRound(srv, sid, 330);
-  assert.deepEqual(r3.droppedProviders, ["grok"]);
-  assert.deepEqual(r3.opinions.map((o) => o.source).sort(), ["codex", "gemini"]);
-  // 2 rounds x 2 attempts: `network` is retried once per round. The point is that
-  // round 3 adds nothing - and that a NETWORK failure trips the breaker at all, which
-  // the old timeout-only condition never did.
-  assert.equal(dead.calls, 4, "the dead peer is never asked again");
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "v" }, 330);
+  const r3 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 331);
+  assert.deepEqual([r3.status, r3.stopReason, r3.droppedProviders], ["unresolved", "objector-dropped", ["grok"]]);
+  assert.match(r3.finalReport, /failed two rounds in a row/);
+  // One call per round: the next round asks again, so a failed call is not repeated inside one.
+  assert.equal(dead.calls, 2, "the dead peer is never asked again");
 });
 
 test("CS-CB2: one success resets the streak (a flaky peer is not punished)", async () => {
@@ -607,9 +606,9 @@ test("CS-CB11: droppedProviders never names a peer that is not on the panel", as
   await runRound(srv, sid, 1060);
   await runRound(srv, sid, 1070);                       // grok is now tripped
   cfg = { ...cfg, providers: { grok: { enabled: false } } };  // and now removed entirely
-  const r3 = await runRound(srv, sid, 1080);
-  assert.deepEqual(r3.droppedProviders, ["grok"], "grok remains in the pinned panel and leaves via breaker");
-  assert.deepEqual(r3.opinions.map((o) => o.source).sort(), ["codex", "gemini"]);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "v" }, 1080);
+  const r3 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1081);
+  assert.deepEqual([r3.stopReason, r3.droppedProviders], ["objector-dropped", ["grok"]], "grok remains in the pinned panel and leaves via breaker");
 });
 
 test("CS-ID1: mid-session peer substitution / identity drift is prevented across rounds", async () => {
@@ -729,17 +728,16 @@ test("CS-V4: a subset loop neither dispatches nor reports the rest of the panel,
   assert.notEqual(adj.converged, true, "an errored lone voice is no approval");
 });
 
-test("CS-V5: a lone voice that stops answering after init ends the loop naming it, not as an empty config", async () => {
+test("CS-V5: a voice whose health check fails after init is asked all the same, and its failure is no approval", async () => {
   let up = true;
-  const gemini = { ...approve("gemini"), async health() { return up ? { ok: true } : { ok: false, reason: "no key" }; } };
+  const gemini = { ...approve("gemini"), async ask() { return { provider: "gemini", model: "m", isError: true, errorKind: "auth", retryable: false, message: "no key", ms: 1 }; }, async health() { return up ? { ok: true } : { ok: false, reason: "no key" }; } };
   const srv = buildServer({ providers: [approve("codex"), gemini], getConfig: () => config });
   const sid = (await step(srv, { action: "init", prompt: "x", voices: ["gemini"] }, 1340)).sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 1341);
   up = false;
   const out = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1342);
-  assert.equal(out.status, "unresolved");
-  assert.equal(out.stopReason, "no-providers");
-  assert.deepEqual(out.unavailableProviders, [{ name: "gemini", reason: "no key" }]);
+  assert.deepEqual(out.opinions.map((/** @type {any} */ o) => [o.source, o.errorKind, o.message]), [["gemini", "auth", "no key"]]);
+  assert.equal((await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] }, 1343)).status, "await_revision");
 });
 
 // --- estimate (init) and spent (dispatch_peers and the reply that ends the run) ---
@@ -932,7 +930,7 @@ test("CS-TC6: only the end of a long debug log is read for the estimate", async 
   assert.deepEqual(init.estimate.voices, [{ source: "codex", model: "gpt-x", calls: 2, ms: { low: 60000, high: 90000 }, tokens: null, costUsd: null, unpriced: "no-split" }]);
 });
 
-test("CS-TC7: a retried call shows both attempts in spent", async () => {
+test("CS-TC7: a failed call is not repeated inside a round, and the next round asks again", async () => {
   let n = 0;
   const flaky = { ...metered("gemini", "gem-x", [{ ms: 25 }]), async ask() {
     return n++ === 0
@@ -942,7 +940,11 @@ test("CS-TC7: a retried call shows both attempts in spent", async () => {
   const srv = buildServer({ providers: [flaky], getConfig: () => priced() });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 1500)).sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1501);
-  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1502);
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId: sid }, 1502)).opinions[0].isError, true);
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] }, 1504);
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "ship it" }, 1505);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "x" }, 1506);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1507);
   assert.equal(dp.opinions[0].isError, false);
   assert.deepEqual(dp.spent.voices.map((/** @type {any} */ v) => [v.calls, v.errors, v.ms]), [[2, 1, 100]]);
   // The answer, not the failed attempt, is what the next estimate goes by.

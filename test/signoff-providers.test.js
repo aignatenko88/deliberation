@@ -158,3 +158,42 @@ test("R1-9: Grok sign-off reviews reject refusals and incomplete responses despi
     assert.equal(await request(null, [{ type }, { type: "response.completed", response: complete }]), null);
   }
 });
+
+const advisory = JSON.stringify({ verdict: "APPROVE", blockers: [], notes: [], needs: [] });
+const sse = events => events.map(e => "data: " + JSON.stringify(e) + "\n\n").join("");
+
+test("advisory reviews do not take a refused, filtered or unfinished reply as an approval", async () => {
+  for (const structuredReplies of [true, false]) {
+    const content = structuredReplies ? advisory : "VERDICT: APPROVE";
+    for (const stream of [false, true]) {
+      for (const [reason, message] of [["stop"], [undefined], ["stop", { content, refusal: "no" }], ["content_filter"], ["tool_calls"], ["length"]]) {
+        const body = { choices: [{ [stream ? "delta" : "message"]: message ?? { content }, finish_reason: reason }] };
+        const fetchImpl = async () => new Response(stream ? sse([body]) + "data: [DONE]\n\n" : JSON.stringify(body));
+        const p = makeOpenAICompatibleProvider({ stream, structuredReplies, apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+          bridge: { ...bridge, callOpenRouter: args => bridge.callOpenRouter({ ...args, fetchImpl }) } });
+        const opinion = peerOpinion(await askOne(p, { prompt: "review", structuredPrompt: "json", context: "consensus", reviewMode: "advisory", apiKey: "test" }), p, "advisory");
+        assert.equal(opinion.verdict === "APPROVE", !message && (reason === "stop" || reason === undefined), JSON.stringify(body));
+      }
+    }
+  }
+});
+
+test("advisory Grok reviews do not take a refused or incomplete reply as an approval", async () => {
+  const grok = require("../server/grok/index.js");
+  for (const structured of [true, false]) {
+    const content = [{ type: "output_text", text: structured ? advisory : "VERDICT: APPROVE" }];
+    const assistant = { type: "message", role: "assistant", content };
+    const ask = async (data, events) => {
+      const fetchImpl = async () => new Response(events ? sse(events) : JSON.stringify(data), { headers: { "Content-Type": events ? "text/event-stream" : "application/json" } });
+      try {
+        const r = await grok.runGrok({ turns: [], apiKey: "test", consensus: true, fetchImpl, ...(structured ? { response_format: reviewResponseFormat({ reviewMode: "advisory" }) } : {}) });
+        return r.unusable ? "unusable" : r.text;
+      } catch (e) { return e.code; }
+    };
+    const complete = { status: "completed", output: [assistant] };
+    assert.equal(await ask(complete), content[0].text);
+    for (const data of [{ ...complete, status: "incomplete" }, { output: [{ ...assistant, content: [...content, { type: "refusal" }] }] }]) {
+      for (const events of [undefined, [{ type: "response.completed", response: data }]]) assert.equal(await ask(data, events), "unusable");
+    }
+  }
+});

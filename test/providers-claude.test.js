@@ -271,7 +271,7 @@ test("Claude rejects repeated keys before reserializing structured_output", asyn
   }
 });
 
-test("R1-9: Claude sign-off approvals require a successful completion without refusal", async t => {
+test("R1-9: Claude approvals require a successful completion without refusal", async t => {
   for (const patch of [{ refusal: "refused" }, { stop_reason: "refusal" }, { stop_reason: "max_tokens" },
     { stop_reason: "model_context_window_exceeded" }, { stop_reason: "pause_turn" }, { terminal_reason: "max_turns" },
     { stop_reason: "end_turn" }, { stop_reason: "tool_use", terminal_reason: "completed" }]) {
@@ -281,5 +281,8 @@ test("R1-9: Claude sign-off approvals require a successful completion without re
     const opinion = peerOpinion(result, provider, "signoff");
     if (["end_turn", "tool_use"].includes(patch.stop_reason)) assert.equal(opinion.verdict, "APPROVE");
     else assert.deepEqual([opinion.invalidReply, opinion.verdict], [true, null]);
+    const advisory = makeClaudeProvider({ bin: fixture(t, { ...success, structured_output: { verdict: "APPROVE", blockers: [], notes: [], needs: [] }, ...patch }).bin });
+    const given = peerOpinion(await advisory.ask({ prompt: "review", context: "consensus" }), advisory, "advisory");
+    assert.deepEqual([given.invalidReply, given.verdict], [opinion.invalidReply, opinion.verdict], "advisory follows the same rule");
   }
 });

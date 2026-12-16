@@ -707,7 +707,8 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
     }
     function timeoutError() {
       const tail = stderr && stderr.trim() ? "; last agy stderr: " + stderr.trim().slice(-500) : "";
-      const err = new Error("Gemini (agy) timed out after " + Math.round(t / 1000) + "s" + tail);
+      const said = opts.consensus && stdout.trim() ? "\n" + stdout.trim() : "";
+      const err = new Error("Gemini (agy) timed out after " + Math.round(t / 1000) + "s" + tail + said);
       err.code = "timeout";
       return annotateTimeout(err, hostClamp);
     }
@@ -770,8 +771,8 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       }
     });
 
-    agyProcess.stdout.on("data", (data) => { stdout += data.toString(); });
-    agyProcess.stderr.on("data", (data) => { stderr += data.toString(); });
+    agyProcess.stdout.setEncoding("utf8").on("data", (data) => { stdout += data; });
+    agyProcess.stderr.setEncoding("utf8").on("data", (data) => { stderr += data; });
 
     agyProcess.on("close", (code) => {
       if (settled) return; // already resolved/rejected elsewhere
@@ -854,6 +855,7 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       }
       // Otherwise leave err.code undefined and let classifyGeminiError map the
       // message text (trust / abort / unknown).
+      if (opts.consensus && out && !err.message.includes(out)) err.said = out;
       reject(err);
     });
   }).catch((err) => {
@@ -1223,8 +1225,8 @@ async function processLine(line) {
 
 if (require.main === module) {
   // Dispatch concurrently - do NOT await each line - so parallel tool calls overlap.
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
+  process.stdin.setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
     const lines = buffer.split("\n");
     buffer = lines.pop(); // Keep partial line in buffer
     for (const line of lines) void processLine(line);
