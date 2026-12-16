@@ -402,3 +402,13 @@ test("G28: the words of a named blocker are read back whole, from any text that 
   const quoting = begin({ carry: "- R1-1 [ops] the report prints [R9-9: \"x\"] -> accepted" });
   assert.equal(/** @type {any} */ (loop.finalize({ ...answered(quoting, [blockers("R1-1: again")]), status: "unresolved" })).openBlockers[0].description, `R1-1: again [R1-1: ${JSON.stringify('the report prints [R9-9: "x"]')}]`);
 });
+
+test("G29: an objection stands over a round that did not ask its reviewer, and a finding holds the words of one from its own round", () => {
+  const gemini = { source: "gemini" };
+  let s = answered(begin(), [{ verdict: "APPROVE" }, { ...gemini, verdict: "REJECT" }]);
+  s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] }), "v2", "x");
+  s = loop.submitAdjudication(answered(s, [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] });
+  assert.deepEqual([s.status, s.objecting], ["await_revision", ["gemini"]]);
+  const one = answered(begin(), [blockers("pays twice", "R1-1 also hits refunds")]);
+  assert.equal(one.ledger?.[1].description, 'R1-1 also hits refunds [R1-1: "pays twice"]');
+});

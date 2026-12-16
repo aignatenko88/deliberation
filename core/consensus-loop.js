@@ -1313,11 +1313,9 @@ function submitDecisionAdjudication(state, verdict, decisions) {
  */
 function textOnly(state) {
   if (state.mode === "signoff" || state.hostVerdict?.verdict !== "APPROVE" || acceptedIn(state)) return false;
-  const results = state.results || [];
-  const text = new Set(results.filter((r) => !r.isError && r.structured !== true).map((r) => r.source));
+  const text = new Set((state.results || []).filter((r) => !r.isError && r.structured !== true).map((r) => r.source));
   if ((state.ledger || []).some((e) => e.round === state.round && !e.action)) return false;
-  return text.size > 0 && (state.objecting || []).every((source) => text.has(source))
-    && results.every((r) => text.has(r.source) || approved(r, true));
+  return text.size > 0 && (state.objecting || []).every((source) => text.has(source));
 }
 
 /** Accepted blockers of this round. @param {LoopState} state */
