@@ -758,9 +758,11 @@ can change it.
   Prices come from [`pricing`](#pricing) at `init`, except when Claude reports its cost
   directly for `spent`. Neither object covers
   the host model's own tokens, which the server never sees.
-- **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`
-  and `progressLines`, including on terminal replies. The first line describes the
-  current step. An indented second line gives timing when available. For older hosts,
+- **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`,
+  `card` and `progressLines`, including on terminal replies. `card` is one fenced code block
+  for the chat: a row per finished round, the current step, what comes next and the time. It is
+  missing when the progress cannot be shown. `progressLines` says the same in one or two lines:
+  the current step, then timing when available. For older hosts,
   `estimateLine` and `progressLine` join each array with a single space.
   `progress` gives `round`, `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`,
   `blockers`, `leftMs`, `roundMs`, `step` (the resulting status), `host`, `reviewer`

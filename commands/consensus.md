@@ -227,8 +227,9 @@ with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig
 and their enrolled `principal`.
 
 **Immediately after each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`,
-print every entry of `progressLines` word for word, one per line, even on terminal replies.**
-Never rebuild either set of lines.
+print `card` exactly as given, even on terminal replies.** It is a complete code block: add no
+fence, box or comment of your own inside it. Without a `card` print every entry of
+`progressLines` word for word, one per line. Never rebuild the card or either set of lines.
 
 These errors leave a started run alive, so follow their note and go on: `blind-outdated`,
 `revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
@@ -308,7 +309,7 @@ user when `init` returns `textOnly`.
 
 - If `opinions[]` has more than three voices in round 1, print
   `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`
-- Only on multi-voice panels, add a line for each voice whose status `progressLines`
+- Only on multi-voice panels, add a line for each voice whose status the card
   leaves incomplete. Give source and round, then just the missing details (verdict
   or ERRORED with `errorKind`, nonzero problem, condition and note counts).
   Label approval subject only to closing conditions APPROVE WITH CONDITIONS.
