@@ -513,7 +513,8 @@ async function boundedAsk(provider,req) {
     const first=/** @type {DelegationResult} */ (await Promise.race([asked,stopped]));
     // A cut adapter that stops at once on the signal may still report that its run changed the workspace, or that a part of the answer had arrived.
     const late=/** @type {any} */ (await Promise.race([asked.then(r=>r,()=>null),new Promise(resolve=>setImmediate(resolve,null))]));
-    return {...first,...(late?.workspaceMutated?{workspaceMutated:true}:{}),...(first.isError&&late?.partial?{partial:true}:{})};
+    const marks={...(late?.workspaceMutated?{workspaceMutated:true}:{}),...(first.isError&&late?.partial?{partial:true}:{})};
+    return Object.keys(marks).length?{...first,...marks}:first;
   }finally{clearTimeout(timer);req.signal?.removeEventListener('abort',finish);}
 }
 /**
