@@ -365,3 +365,77 @@ test("MJ21: consensus-step submit_adjudication journals per-issue decisions as m
   const adj = events().find((e) => e.kind === "arbiter" && e.action === "submit_adjudication");
   assert.deepEqual(adj.decisions, [{ source: "codex", category: "correctness", action: "accept" }, { source: "grok", category: "correctness", action: "dismiss" }]);
 });
+
+/** A structured reviewer whose replies come from `replies`, one per review. */
+function reviewer(/** @type {any[]} */ replies) {
+  const { frameReply } = require("./_helpers.js");
+  const { CHECKLIST } = require("../core/review-schema.js");
+  const base = { verdict: "APPROVE", blockers: [], notes: [], needs: [] };
+  const full = { ...base, assumptions: [], residualRisks: [], settled: [], challenge: "None found.", frame: { ok: true, reason: "ok" },
+    coverage: Object.fromEntries(CHECKLIST.map((/** @type {string} */ k) => [k, { status: "checked", detail: k }])) };
+  let n = 0;
+  return /** @type {any} */ ({
+    name: "codex", structuredReplies: true, capabilities: { walksFilesystem: false }, health: async () => ({ ok: true }),
+    async ask(/** @type {any} */ req) {
+      if (req.framePass) return frameReply("codex", "m1");
+      return { provider: "codex", model: "m1", identity: "m1", isError: false, ms: 1, text: JSON.stringify({ ...(req.reviewMode === "signoff" ? full : base), ...replies[n++] }) };
+    },
+  });
+}
+
+test("MJ30: an advisory run journals each step, the findings and their rulings; texts only under content", async () => {
+  for (const capture of ["metadata", "content"]) {
+    const { journal, events } = setup({ enabled: true, capture, maxRuns: -1, maxAgeDays: -1 });
+    const blocker = { category: "correctness", condition: false, text: "Breaks the parser SENTINEL" };
+    const srv = buildServer({ providers: [reviewer([{ verdict: "REQUEST_CHANGES", blockers: [blocker] }, {}])], getConfig: () => config, journal });
+    const step = (/** @type {string} */ action, /** @type {any} */ args = {}) => callTool(srv, "consensus-step", { action, sessionId: sid, ...args });
+    /** @type {string|undefined} */ let sid;
+    sid = (await step("init", { prompt: "plan" })).sessionId;
+    await step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+    const [issue] = (await step("dispatch_peers")).opinions[0].criticalIssues;
+    await step("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: [{ ...issue, source: "codex", action: "accept", reason: "It does" }] });
+    await step("submit_revision", { revisedPlan: "fixed" });
+    await step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+    await step("dispatch_peers");
+    assert.equal((await step("submit_adjudication", { verdict: "APPROVE", decisions: [] })).status, "converged");
+    const all = events();
+    assert.deepEqual(all.map((e) => e.seq), all.map((_, i) => i), "one gapless sequence");
+    assert.equal(all.at(-1).kind, "run_end");
+    const progress = all.filter((e) => e.kind === "progress");
+    assert.deepEqual(progress.map((e) => e.step), ["await_blind", "await_peers", "reviewing", "processing", "await_adjudication", "await_revision",
+      "await_blind", "await_peers", "reviewing", "processing", "await_adjudication", "converged"]);
+    const reviewing = progress.find((e) => e.step === "reviewing");
+    assert.equal(reviewing.reviewer, "GPT");
+    assert.equal(typeof reviewing.stepStartedAt, "number");
+    assert.ok(progress.every((e) => e.mode === "advisory" && !e.waiting.length && !e.reasons.length));
+    const open = progress.find((e) => e.step === "await_adjudication").findings[0];
+    assert.deepEqual([open.id, open.source, open.category, open.action, open.round], ["R1-1", "codex", "correctness", null, 1]);
+    const ruled = progress.at(-1).findings[0];
+    assert.equal(ruled.action, "accept");
+    assert.equal(ruled.description, capture === "content" ? blocker.text : undefined);
+    assert.equal(ruled.reason, capture === "content" ? "It does" : undefined);
+    assert.deepEqual(progress.map((e) => e.findings.filter((/** @type {any} */ f) => f.open).length), [0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0], "open until the next round sees the fix");
+    assert.equal(JSON.stringify(all).includes("SENTINEL"), capture === "content");
+  }
+});
+
+test("MJ31: an advisory run that ends without agreement keeps its accepted finding open", async () => {
+  const { journal, events } = setup();
+  const blocker = { category: "correctness", condition: false, text: "Breaks the parser" };
+  const srv = buildServer({ providers: [reviewer([{ verdict: "REQUEST_CHANGES", blockers: [blocker] }])], getConfig: () => ({ ...config, consensus: { maxRounds: 1 } }), journal });
+  const { sessionId } = await callTool(srv, "consensus-step", { action: "init", prompt: "plan" });
+  await callTool(srv, "consensus-step", { action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+  const [issue] = (await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId })).opinions[0].criticalIssues;
+  const end = await callTool(srv, "consensus-step", { action: "submit_adjudication", sessionId, verdict: "REQUEST_CHANGES", decisions: [{ ...issue, source: "codex", action: "accept", reason: "It does" }] });
+  assert.equal(end.status, "unresolved");
+  const last = events().filter((e) => e.kind === "progress").at(-1);
+  assert.deepEqual([last.step, last.findings.map((/** @type {any} */ f) => [f.id, f.action, f.open])], ["unresolved", [["R1-1", "accept", true]]]);
+});
+
+test("MJ32: identical facts are journaled once", async () => {
+  const { journal, events } = setup();
+  const srv = buildServer({ providers: [reviewer([{}])], getConfig: () => config, journal });
+  const { sessionId } = await callTool(srv, "consensus-step", { action: "init", prompt: "plan" });
+  for (let i = 0; i < 3; i++) await callTool(srv, "consensus-step", { action: "dispatch_peers", sessionId });
+  assert.equal(events().filter((e) => e.kind === "progress").length, 1);
+});

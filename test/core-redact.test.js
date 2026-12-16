@@ -56,3 +56,8 @@ test("RD6: version strings and timestamps left alone", () => {
   assert.equal(redact(null), null);
   assert.equal(redact(true), true);
 });
+
+test("a signing command is served as written, other text is masked", () => {
+  const signCommand = "node ~/x.js --payload ~/123456789012/scope.json";
+  assert.deepEqual(redact({ signCommand, note: signCommand }), { signCommand, note: "node ~/x.js --payload ~/[account-id]/scope.json" });
+});

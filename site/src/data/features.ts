@@ -151,7 +151,7 @@ ${tbl('Expert personas', ['Expert', 'Tool', 'Used', 'Ask it'], experts.map((x) =
       html: `
 <p>An opt-in local page that draws each run as a timeline with one lane per voice. It is read-only and never changes Deliberation state. Nothing is recorded until ${c('dashboard.enabled')} is ${c('true')}.</p>
 ${tbl('Dashboard views', ['View', 'What it shows'], [
-  ['Live', 'The run in progress, one lane per voice on a shared time axis.'],
+  ['Live', 'The run in progress, one lane per voice on a shared time axis. For /consensus also the current step with its usual time, a signature you owe, each finding with its ruling, and why a run is not signed off.'],
   ['Runs', 'Past runs with status, tool, tokens and duration. Open one for its rounds, per-provider latency and event table.'],
   ['Config', 'Provider health and the effective config after defaults.'],
   ['Stats', 'Latency and tokens per model, verdict agreement, runs per day.'],

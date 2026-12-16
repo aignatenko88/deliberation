@@ -1421,9 +1421,85 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     return { progress, progressLines, progressLine: progressLines.join(" "), ...(includeSpent ? { spent } : {}) };
   }
 
-  /** @param {any} state @param {any} reply @param {string} [phase] @param {Provider[]} [panel] */
-  function publishProgress(state, reply, phase, panel) {
-    if (state?.mode !== "signoff") return;
+  /**
+   * A signing request for the dashboard. The home folder becomes `~`. A command that needs
+   * shell quotes, or that still holds something redaction masks, is left out: the page must
+   * show the exact command or none.
+   * @param {any} r  a signing request or a reply that carries one
+   * @returns {{kind:string, payloadPath:string, signCommand?:string}[]}
+   */
+  function signRequest(r) {
+    const kind = typeof r?.command === "string" && / --kind ([\w-]+) /.exec(r.command)?.[1];
+    if (!kind) return [];
+    const home = require("node:os").homedir() + path.sep;
+    const signCommand = r.command.split(" ").map((/** @type {string} */ w) => (w.startsWith(home) ? "~/" + w.slice(home.length) : w)).join(" ");
+    // The session id and the digest in a file name are no personal data, whatever digits they hold.
+    const rest = signCommand.replace(/[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "id");
+    const exact = !r.command.includes("'") && require("../../core/redact.js").redactString(rest) === rest;
+    return [{ kind, payloadPath: r.payloadPath, ...(exact ? { signCommand } : {}) }];
+  }
+
+  /**
+   * The signatures a sign-off waits for. Whether one is still owed is read from what the engine
+   * stored; only the request texts are kept here, with the plan and files they were made for.
+   * @param {any} state @param {any} reply @param {any} args  the call that led to `reply`
+   */
+  function owedSignatures(state, reply, args) {
+    const clock = state.progressClock;
+    const bound = JSON.stringify(signoff.binding(state));
+    const asked = new Map((clock.asked || []).filter((/** @type {any} */ a) => a.bound === bound).map((/** @type {any} */ a) => [a.id, a]));
+    for (const { request, check } of [{ request: reply?.unverifiedAcceptance }, { request: reply, check: args?.check }]) {
+      for (const w of signRequest(request)) asked.set(w.kind + ":" + (check ?? ""), { ...w, id: w.kind + ":" + (check ?? ""), check, digest: request.digest, bound });
+    }
+    clock.asked = [...asked.values()];
+    if (state.status === "unresolved" || state.status === "stopped" || !signing.currentPolicy(state)) return [];
+    const agreed = state.status === "converged";
+    /** @type {Record<string, (a: any) => boolean>} */
+    const owed = {
+      "check-evidence": (a) => Object.hasOwn(state.pendingCheckEvidence || {}, a.check),
+      "check-run": () => agreed && !!state.pendingRun,
+      "unverified-acceptance": (a) => agreed && state.unverifiedAccepted?.digest !== a.digest,
+    };
+    return [...(state.scopeSignature?.digest === state.scope?.digest ? [] : signRequest(state.scope)),
+      ...clock.asked.filter((/** @type {any} */ a) => owed[a.kind]?.(a))]
+      .map(({ kind, signCommand }) => ({ kind, signCommand }));
+  }
+
+  /**
+   * Journal what the dashboard's review panel shows. Identical facts are written again after a
+   * minute, because each call renews the loop and the dashboard counts its age from the file.
+   * @param {any} state @param {any} reply  its openBlockers decide what an ended run left open
+   * @param {{step:string, reviewer?:string, expectedMs?:any}} now @param {any} [args]
+   */
+  function journalProgress(state, reply, now, args) {
+    if (!state.journaled) return;
+    const full = state.mode === "signoff";
+    const unconfirmed = new Set(full ? signoff.unacknowledged(state) : []);
+    const left = reply?.openBlockers ?? state.terminalReply?.openBlockers;
+    const ended = ["converged", "unresolved", "stopped"].includes(state.status);
+    if (ended && left) state.progressClock.left = left.map((/** @type {any} */ b) => b.id);
+    const open = new Set(ended ? state.progressClock.left : []);
+    const fields = {
+      step: now.step, reviewer: now.reviewer, usualMs: now.expectedMs, host: state.host,
+      mode: full ? "signoff" : "advisory", round: state.round, maxRounds: state.maxRounds,
+      stepStartedAt: Date.parse(state.progressClock.started),
+      // An accepted finding stays open until the next round has seen the fix.
+      findings: (state.ledger || []).map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
+        open: !e.action || unconfirmed.has(e.id) || (ended ? open.has(e.id) : e.action === "accept" && e.round === state.round) })),
+      waiting: full ? owedSignatures(state, reply, args) : [],
+      reasons: reply?.notSignedOff ?? state.terminalReply?.notSignedOff ?? [],
+    };
+    const text = JSON.stringify(fields);
+    const { journaled } = state.progressClock;
+    if (text === journaled?.text && Date.now() - journaled.at < 60_000) return;
+    state.progressClock.journaled = { text, at: Date.now() };
+    journal.emit(state.journalId, "progress", fields);
+  }
+
+  /** @param {any} state @param {any} reply @param {string} [phase] @param {Provider[]} [panel] @param {any} [args] */
+  function publishProgress(state, reply, phase, panel, args) {
+    if (state?.mode !== "signoff" && !state?.journaled) return;
+    if (reply?.error === "dispatch-in-flight") return;
     try {
       const { loopSessionId: sessionId, status, round, maxRounds, closing, progressClock } = state;
       if (state.dispatching && !phase) {
@@ -1438,6 +1514,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       }
       const metrics = stepMetrics(panel ? { ...state, results: [], pinnedProviders: panel } : state);
       const expectedMs = panel ? estimateFor(panel, maxRounds).roundMs : null;
+      journalProgress(state, reply, { step, reviewer: metrics.progress.reviewer, expectedMs }, args);
+      if (state.mode !== "signoff") return;
       const dir = path.join(resolveSignoffDir(), sessionId);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       signing.writePrivate(path.join(dir, "progress.json"), JSON.stringify({
@@ -1568,6 +1646,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           if (!verified.signature) return verified;
           state = { ...state, pendingRun: undefined };
           loopStore.put(sid, state);
+          try {
+            Object.assign(state.progressClock, { step: "checking", started: new Date().toISOString() });
+            journalProgress(state, null, { step: "checking" });
+          } catch { /* Progress is best effort. */ }
           const run = await checks.run(state, definition, prepared, payload, verified.signature);
           results.push(run);
           state = { ...state, checkRuns: [...(state.checkRuns || []), run] };
@@ -1663,7 +1745,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     const { id, persisted, errorCode } = taken
       ? persistConsensusStep(terminal, sid, report)
       : { id: null, persisted: false, errorCode: null };
-    if (taken && state.journaled) endStepRun(sid, terminal, { status, stopReason, finalReport, droppedProviders: dropped });
+    if (taken && state.journaled) endStepRun(sid, terminal, { status, stopReason, finalReport, droppedProviders: dropped, notSignedOff: /** @type {any} */ (report).notSignedOff, openBlockers: report.openBlockers });
     const reply = {
       ...terminalFields(terminal, report),
       sessionId: id || undefined, loopSessionId: sid, persisted,
@@ -1685,10 +1767,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    * loop ends at most once in the journal too, and only for a loop journaled since init.
    * @param {string} sid
    * @param {any} state  the terminal LoopState
-   * @param {{status:string, stopReason?:string, finalReport?:string, droppedProviders?:string[]}} f
+   * @param {{status:string, stopReason?:string, finalReport?:string, droppedProviders?:string[], notSignedOff?:any[], openBlockers?:any[]}} f
    */
   function endStepRun(sid, state, f) {
     const trace = { journal, runId: sid };
+    publishProgress({ ...state, status: f.status }, { notSignedOff: f.notSignedOff, openBlockers: f.openBlockers });
     journal.emit(sid, "state", { state: f.status, round: state.round, status: f.status });
     const dropped = (Array.isArray(state.announcedDropped) ? state.announcedDropped : []).concat(f.droppedProviders || []);
     endRun(trace, { status: f.status, stopReason: f.stopReason, rounds: state.round, droppedProviders: [...new Set(dropped)], finalReport: f.finalReport });
@@ -1855,7 +1938,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing, mode === "signoff", entered.state.freshProvider), budgetMs: wallBudgetMs(cfg) };
         const host = runCost.hostLabel(args.host);
         const estimateLines = runCost.formatEstimateLines(estimate, host);
-        loopStore.put(sid, { ...entered.state, host, roundMs: estimate.roundMs, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt, journaled, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
+        loopStore.put(sid, { ...entered.state, host, roundMs: estimate.roundMs, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt, journaled, journalId: sid, progressClock: entered.state.progressClock ?? {}, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
         if (journaled) {
           // The panel as config sees it (no health probe): dispatch_peers re-selects each round.
           /** @type {string[]} */ let names = [];
@@ -1918,7 +2001,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           // double-persist. take==null => already finalized; return non-durable.
           const taken = loopStore.take(sid);
           const { id, persisted, errorCode } = taken ? persistConsensusStep(next, sid, report) : { id: null, persisted: false, errorCode: null };
-          if (taken && cur.journaled) endStepRun(sid, next, { status: next.status, ...(converged ? {} : { stopReason }), finalReport });
+          if (taken && cur.journaled) endStepRun(sid, next, { status: next.status, ...(converged ? {} : { stopReason }), finalReport, notSignedOff: /** @type {any} */ (report).notSignedOff, openBlockers });
           const brief = (/** @type {any[]} */ list) => list.map((e) => ({ id: e.id, source: e.source, category: e.category,
             description: e.description, ...(full && e.impact ? { impact: e.impact } : {}) }));
           // persistError (content-free) lets the host tell "write failed" from "persistence off" (both persisted:false).
@@ -2075,7 +2158,6 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         async function review(request, prompts) {
           const req = withPersona(request, ex);
           const opts = { ...options, peerPrompts: prompts };
-          if (!full) return askAll(selected, req, opts);
           const phase = request.framePass ? "framing" : discovery ? "fresh" : "reviewing";
           const pending = new Set(/** @type {Provider[]} */ (selected));
           publishProgress(dispatch, null, phase, selected);
@@ -2572,7 +2654,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const reply = await runConsensusStep(args, expert, toolStartedAt);
       const sid = args.action === "init" ? reply.loopSessionId ?? reply.sessionId : args.sessionId;
       const state = sid && loopStore.get(sid);
-      if (state) publishProgress(state, reply);
+      if (state) publishProgress(state, reply, undefined, undefined, args);
       if (state?.mode === "signoff" && reply.finalReport) {
         try { reply.summaryPath = require("../../core/signoff-summary.js").writeSummary(state, reply, sessionsDir); }
         catch { delete reply.summaryPath; }

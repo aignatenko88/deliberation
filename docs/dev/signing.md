@@ -83,6 +83,9 @@ payload changes or you restart. The window also shows recent runs, elapsed
 time, usual reviewer times when known and final progress. With `notify-send`
 you get alerts for new requests, slow steps and finished reviews.
 
+The [dashboard](../../SETUP.md#dashboard) can show the same signing command with a copy button.
+It never signs. Check the request before you run the command, as with the one in the chat.
+
 Use `--key <path>` to override `~/.deliberation-signing/deliberation_sk` and
 `--dir <path>` to override `$XDG_CACHE_HOME/deliberation/signoff` (default
 `~/.cache/deliberation/signoff`). Add `--popup` for a Zenity question. Check

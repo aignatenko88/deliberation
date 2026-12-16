@@ -212,8 +212,8 @@ test("state: verdicts (per-peer, categories only) round-trips under metadata cap
   assert.deepEqual(line.verdicts, verdicts);
 });
 
-test("JOURNAL_KEYS matches the spec table for all six kinds", () => {
-  assert.deepEqual(Object.keys(JOURNAL_KEYS).sort(), ["arbiter", "call_end", "call_start", "run_end", "run_start", "state"].sort());
+test("JOURNAL_KEYS matches the spec table for all seven kinds", () => {
+  assert.deepEqual(Object.keys(JOURNAL_KEYS).sort(), ["arbiter", "call_end", "call_start", "progress", "run_end", "run_start", "state"].sort());
   assert.deepEqual(JOURNAL_KEYS.run_start.meta, ["tool", "pid", "procStartedAt", "expert", "workflow", "providers", "configId", "activationId", "runtimeId", "firstSeenAt", "activatedAt", "snapshot", "configLoadState", "project"]);
   assert.deepEqual(JOURNAL_KEYS.run_start.content, ["prompt"]);
   assert.deepEqual(JOURNAL_KEYS.state.meta, ["state", "round", "status", "verdicts"]);
@@ -264,9 +264,40 @@ test("J-seq: run_end releases the run's seq counter (the map cannot grow for the
   const j = createJournal({ dir, getSettings: () => settings() });
   j.emit("run-s", "run_start", { tool: "ask-all", workflow: "single", providers: ["grok"] });
   j.emit("run-s", "run_end", { status: "done" });
-  // Nothing is written after a run_end in practice; a stray one starts a fresh counter.
+  // A signature asked for after run_end goes on from the file, without holding a counter again.
   j.emit("run-s", "state", { state: "late" });
-  assert.deepEqual(readLines(dir, "run-s").map((e) => e.seq), [0, 1, 0]);
+  j.emit("run-s", "state", { state: "later" });
+  createJournal({ dir, getSettings: () => settings() }).emit("run-s", "state", { state: "after a restart" });
+  assert.deepEqual(readLines(dir, "run-s").map((e) => e.seq), [0, 1, 2, 3, 4]);
+  j.emit("run-r", "state", { state: "a" });
+  j.emit("run-r", "run_end", { status: "done" });
+  fs.rmSync(path.join(dir, "run-r.jsonl"));
+  j.emit("run-r", "state", { state: "b" });
+  assert.deepEqual(readLines(dir, "run-r").map((e) => e.seq), [0], "no counter is held after run_end");
+  fs.writeFileSync(path.join(dir, "run-torn.jsonl"), '{"seq":0}\n{"seq":1}\n{"se\n');
+  j.emit("run-torn", "state", { state: "a" });
+  assert.match(fs.readFileSync(path.join(dir, "run-torn.jsonl"), "utf8"), /"seq":3,[^\n]*\n$/);
+  fs.writeFileSync(path.join(dir, "run-gap.jsonl"), '{"seq":0}\n{"seq":3}\n');
+  j.emit("run-gap", "state", { state: "late" });
+  assert.equal(readLines(dir, "run-gap").at(-1).seq, 4, "the last seq counts, not the number of lines");
+});
+
+test("progress: nested fields are rebuilt, finding texts are scrubbed and kept only under content", () => {
+  const finding = { id: "R1-1", source: "codex", category: "ops", action: "accept", round: 1, open: true, unconfirmed: false, extra: "EXTRA",
+    description: "key sk-ant-api03-" + "a".repeat(40), reason: "why" };
+  const emit = (/** @type {"metadata"|"content"} */ capture) => {
+    const dir = tmpDir();
+    createJournal({ dir, getSettings: () => settings({ capture }) }).emit("r-prog", "progress", { step: "reviewing", plan: "EXTRA", usualMs: { low: 5, high: 1 },
+      waiting: [{ kind: "scope", signCommand: "node x", payloadPath: "/EXTRA" }], reasons: [{ what: "a", next: "b", extra: "EXTRA" }], findings: [finding, null, "x"] });
+    return readLines(dir, "r-prog")[0];
+  };
+  const meta = emit("metadata");
+  assert.ok(!JSON.stringify([meta, emit("content")]).includes("EXTRA"));
+  assert.deepEqual([meta.usualMs, meta.waiting, meta.reasons], [undefined, [{ kind: "scope", signCommand: "node x" }], [{ what: "a", next: "b" }]]);
+  assert.deepEqual(meta.findings, [{ id: "R1-1", source: "codex", category: "ops", action: "accept", round: 1, open: true, unconfirmed: false }]);
+  const [full] = emit("content").findings;
+  assert.equal(full.reason, "why");
+  assert.ok(!full.description.includes("a".repeat(40)), full.description);
 });
 
 test("arbiter: decisions keep source/category/action as metadata; description/reason only under content", () => {

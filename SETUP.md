@@ -1039,7 +1039,10 @@ same machine as the MCP server, so it does not work from Claude Code on the web.
    browser. The token is a per-start credential: keep that line to yourself. Running the
    command again while it is up reprints the same URL.
 
-3. Run `/consensus` or `/ask-all` and watch the graph fill in.
+3. Run `/consensus` or `/ask-all` and watch the graph fill in. For `/consensus`, a panel above
+   the graph shows the current step with its usual time, a signature you owe with the command to
+   copy, each finding with its ruling, and why a run is not signed off. Finding texts need
+   `dashboard.capture: "content"`.
 
 Each run records the project it was called from: the git repo of the tool call's `cwd`
 (or the MCP server's directory), grouped by its git remote as `org/repo`, so every clone
