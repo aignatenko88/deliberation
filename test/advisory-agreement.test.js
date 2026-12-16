@@ -429,3 +429,16 @@ test("an interrupted run stays on offer until its own carry is used or the user 
   assert.equal((await call({ ...init, continue: false })).interrupted, undefined);
   assert.equal((await call(init)).interrupted, undefined);
 });
+
+test("only its own reviewer closes a blocker", () => {
+  let s = answered(begin(), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "correctness", description: "deletes the wrong table" }] }, { source: "gemini", verdict: "APPROVE" }]);
+  s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id: "R1-1", action: "accept", reason: "real" }]) }), "v2", "x");
+  const out = /** @type {any} */ (loop.finalize({ ...answered(s, [{ isError: true, errorKind: "timeout", verdict: null }, { source: "gemini", verdict: "APPROVE" }]), status: "unresolved" }));
+  assert.deepEqual(out.openBlockers.map((/** @type {any} */ b) => b.id), ["R1-1"]);
+});
+
+test("a text reviewer's blocker needs a ruling before the run can end on its text", () => {
+  const s = answered(begin(), [{ source: "gemini", structured: false, verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "security", description: "leaks the key" }] }]);
+  assert.equal(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] }).status, "await_revision");
+  assert.equal(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R1-1", action: "dismiss", reason: "the key is public" }]) }).stopReason, "text-only-review");
+});
