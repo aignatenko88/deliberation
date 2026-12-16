@@ -709,11 +709,8 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       const tail = stderr && stderr.trim() ? "; last agy stderr: " + stderr.trim().slice(-500) : "";
       const err = new Error("Gemini (agy) timed out after " + Math.round(t / 1000) + "s" + tail);
       err.code = "timeout";
-      err.partial = hasVerdict();
       return annotateTimeout(err, hostClamp);
     }
-    // agy prints preambles too, so only a stated verdict shows that a review had arrived.
-    function hasVerdict() { return /^\W*VERDICT\s*:/im.test(stdout); }
     function finishTimeout() {
       if (settled) return;
       settled = true;
@@ -857,7 +854,6 @@ async function runGeminiOnce(args, cwd, timeoutMs, recoveryGraceMs, opts = {}) {
       }
       // Otherwise leave err.code undefined and let classifyGeminiError map the
       // message text (trust / abort / unknown).
-      err.partial = hasVerdict();
       reject(err);
     });
   }).catch((err) => {

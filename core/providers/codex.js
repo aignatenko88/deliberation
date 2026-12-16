@@ -761,8 +761,6 @@ function makeCodexProvider(opts = {}) {
         isError: true,
         errorKind,
         retryable,
-        // codex prints only its answer on stdout; a login failure can land there too.
-        ...(stdout && stdout.trim() && ["timeout", "unknown"].includes(errorKind) ? { partial: true } : {}),
         // Error results carry no text; surface stdout/stderr diagnostics in message.
         message: timedOut
           ? annotateTimeout({ code: "timeout", message: `codex timed out after ${Math.round(timeoutMs / 1000)}s` }, clamp).message

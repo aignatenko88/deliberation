@@ -2208,7 +2208,7 @@ const interrupted = require("../../core/interrupted.js");
           if (dropped.length) return await terminateLoop(sid, dispatch, "voice-dropped", dropped);
         }
         const silent = full ? [] : dropped.filter((/** @type {string} */ name) => (cur.objecting || []).includes(name));
-        if (silent.length && selected.length) return await terminateLoop(sid, dispatch, "objector-dropped", dropped);
+        if (silent.length && selected.length >= cur.quorumFloor) return await terminateLoop(sid, dispatch, "objector-dropped", dropped);
         const budgetMs = wallBudgetMs(dispatchConfig());
         const reviewerMs = (cur.spent && cur.spent.reviewerMs) || 0;
         if (budgetMs !== null && reviewerMs >= budgetMs) {

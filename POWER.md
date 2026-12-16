@@ -260,7 +260,8 @@ Fan-out and single-provider:
   `dispatch_peers` may report `droppedProviders[]` - peers the circuit breaker removed
   after 2 consecutive failed rounds, so they are no longer dispatched or billed; print
   them once, and stop listing them as errored. It can also return a TERMINAL
-  `status: "unresolved"` with `stopReason` `all-providers-circuit-broken` (every peer
+  `status: "unresolved"` with `stopReason` `objector-dropped` (a reviewer failed 2 rounds in a
+  row and never approved since; offer a new run without it), `quorum-lost`, `all-providers-circuit-broken` (every peer
   dropped), `no-providers`, or `budget-exhausted` (the reviewers' time reached `consensus.maxWallMs`; your own time between rounds does not count) - report the reason and
   the `finalReport`, then stop; there is no session left to step.
   When the review is about files, pass the artifact and its sources on `init` as

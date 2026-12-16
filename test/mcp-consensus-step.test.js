@@ -342,7 +342,7 @@ async function runRound(srv, sid, n) {
   return dp;
 }
 
-test("CS-CB1: a peer failing two rounds is dropped from round 3 and reported once", async () => {
+test("CS-CB1: a peer failing two rounds is dropped, and the run ends because it never approved", async () => {
   const dead = deadPeer("grok", "network");
   const srv = buildServer({ providers: [reject("codex"), reject("gemini"), dead], getConfig: () => configCap(9) });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 300)).sessionId;
@@ -354,9 +354,10 @@ test("CS-CB1: a peer failing two rounds is dropped from round 3 and reported onc
   const r2 = await runRound(srv, sid, 320);
   assert.equal(r2.opinions.length, 3, "still dispatched on its second failing round");
 
-  const r3 = await runRound(srv, sid, 330);
-  assert.deepEqual(r3.droppedProviders, ["grok"]);
-  assert.deepEqual(r3.opinions.map((o) => o.source).sort(), ["codex", "gemini"]);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "v" }, 330);
+  const r3 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 331);
+  assert.deepEqual([r3.status, r3.stopReason, r3.droppedProviders], ["unresolved", "objector-dropped", ["grok"]]);
+  assert.match(r3.finalReport, /failed two rounds in a row/);
   // 2 rounds x 2 attempts: `network` is retried once per round. The point is that
   // round 3 adds nothing - and that a NETWORK failure trips the breaker at all, which
   // the old timeout-only condition never did.
@@ -607,9 +608,9 @@ test("CS-CB11: droppedProviders never names a peer that is not on the panel", as
   await runRound(srv, sid, 1060);
   await runRound(srv, sid, 1070);                       // grok is now tripped
   cfg = { ...cfg, providers: { grok: { enabled: false } } };  // and now removed entirely
-  const r3 = await runRound(srv, sid, 1080);
-  assert.deepEqual(r3.droppedProviders, ["grok"], "grok remains in the pinned panel and leaves via breaker");
-  assert.deepEqual(r3.opinions.map((o) => o.source).sort(), ["codex", "gemini"]);
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "v" }, 1080);
+  const r3 = await step(srv, { action: "dispatch_peers", sessionId: sid }, 1081);
+  assert.deepEqual([r3.stopReason, r3.droppedProviders], ["objector-dropped", ["grok"]], "grok remains in the pinned panel and leaves via breaker");
 });
 
 test("CS-ID1: mid-session peer substitution / identity drift is prevented across rounds", async () => {

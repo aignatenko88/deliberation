@@ -794,17 +794,15 @@ can change it.
   is not an approval (`objectors` in `core/consensus-loop.js`). Only valid JSON with `APPROVE` and no
   blocker besides closing conditions is an approval. Every other answer objects: a request for changes, a
   rejection, an approval with a blocker, invalid JSON, a refused, filtered or cut reply, and any free text.
-  A failed call changes nothing, so an earlier objection stays. A reply that arrives as an error still objects when it was
-  cut, refused or unreadable (`errorKind` `truncated`, `refused` or `parse`), or when a part of the answer had arrived before the
-  call failed (`partial`: a broken stream, a deadline, an exit code after the answer). The run agrees when the quorum
+  A failed call objects too, whatever the error: it may have held an objection that nobody saw. The next round asks that reviewer again. The run agrees when the quorum
   answered, every answer of the round approves, nobody objects and the host approves with no accepted
-  blocker. A reviewer that objected and is then dropped by the circuit breaker ends the run with `objector-dropped`.
+  blocker. A reviewer that fails two rounds in a row ends the run with `objector-dropped`. Start again, with `exclude` when it stays down.
   The `consensus` tool and `session-revisit`, where a provider is the arbiter, do not keep this
   state: there a failed reviewer still leaves the vote and a text approval counts. Do not take their
   `converged` as proof.
 - **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
   later round. A blocker that names earlier ones by id gets their words behind its own
-  (`R1-1: still open [R1-1: pays twice]`), so it can be read, carried and merged alone, and only the new one stays open. A bare rejection closes nothing. A blocker carried in from an
+  (`R1-1: still open [R1-1: "pays twice"]`), so it can be read, carried and merged alone, and only the new one stays open. A bare rejection closes nothing. A blocker carried in from an
   earlier run closes when any reviewer of this run answers in that way. In the closing round the
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen
@@ -826,7 +824,7 @@ can change it.
   `<sessions>/interrupted/` (`core/interrupted.js`), scrubbed like sessions and under the same limits.
   After a restart or the 30-minute idle limit, `init` on the same decision in the same folder returns
   `interrupted: {session, at, round, open, plan, carry}`; `plan` is the start of the reviewed text and the file names. Pass its `carry` to
-  continue from them (it is joined with a `carry` that this `init` got; a clashing id is renumbered, also where a text names it), or `continue: false` to drop them. Any other `init` leaves them in place. The file of a run goes when it ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
+  continue from them (it is joined with a `carry` that this `init` got; each id of the interrupted run that this `carry` uses is renumbered, wherever it stands), or `continue: false` to drop them. Any other `init` leaves them in place. The file of a run goes when it ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -2692,7 +2690,8 @@ Key rules and invariants pinned here:
   value at the selected panel size at init (`Math.min(panel, quorumFloor)`, at least 1), so a
   one-peer panel is still valid and needs that peer to respond. When circuit breaks drop
   surviving active providers below the quorum floor, the loop terminates with
-  `stopReason: "quorum-lost"`.
+  `stopReason: "quorum-lost"`. With enough providers left, an advisory `consensus-step` run ends
+  with `objector-dropped`: the last calls of the dropped one failed, and a failed call is no approval.
 - **Mid-session peer substitution / identity drift prevention.** In `consensus-step`, round 1
   locks in `initialPeerNames`. Subsequent rounds strictly restrict candidates to this
   initial set, preventing unexpected provider injection mid-session.

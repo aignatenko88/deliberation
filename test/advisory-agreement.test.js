@@ -31,10 +31,10 @@ const REPLIES = {
   invalid: [{ verdict: null, invalidReply: true }, false],
   textApprove: [{ verdict: "APPROVE", structured: false }, false],
   truncated: [{ verdict: null, isError: true, errorKind: "truncated" }, false],
-  timeout: [{ verdict: null, isError: true, errorKind: "timeout" }, null],
+  timeout: [{ verdict: null, isError: true, errorKind: "timeout" }, false],
 };
 
-test("no generated run agrees while a reviewer's last answer is not an approval", () => {
+test("no generated run agrees while a reviewer's last call did not bring an approval", () => {
   const kinds = Object.keys(REPLIES);
   let agreed = 0, other = 0;
   for (let seed = 1; seed <= 4000; seed++) {
@@ -47,7 +47,7 @@ test("no generated run agrees while a reviewer's last answer is not an approval"
     while (s.status === "await_blind") {
       const round = voices.map((source) => [source, next() < 0.5 ? "approve" : pick(kinds)]);
       trace.push(round);
-      for (const [source, kind] of round) if (REPLIES[kind][1] !== null) last.set(source, /** @type {boolean} */ (REPLIES[kind][1]));
+      for (const [source, kind] of round) last.set(source, /** @type {boolean} */ (REPLIES[kind][1]));
       s = loop.recordBlindVerdict(s, pick(["VERDICT: APPROVE", "VERDICT: REQUEST_CHANGES\n- [scope] own point"]));
       s = loop.addOpinions(s, round.map(([source, kind]) => ({ source, structured: true, isError: false, criticalIssues: [], ...REPLIES[kind][0] })));
       if (s.status !== "await_adjudication") break;
@@ -353,7 +353,7 @@ test("carried blockers are open until a reviewer of the new run answers, and eve
 
   const again = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry }), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "ops", description: "R1-2: still no rollback" }] }]), status: "unresolved" }));
   assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.id), ["R2-1"]);
-  assert.equal(again.openBlockers[0].description, "R1-2: still no rollback [R1-2: no rollback]", "a blocker holds the words of the one that it names");
+  assert.equal(again.openBlockers[0].description, "R1-2: still no rollback [R1-2: \"no rollback\"]", "a blocker holds the words of the one that it names");
   assert.match(again.carry, /R1-1 .* -> not raised again in a later run/);
   assert.match(again.carry, /R1-2 \[ops\] no rollback -> named again in R2-1/);
 });

@@ -25,7 +25,7 @@ const { readSseStream } = require("../../core/sse.js");
  * @property {string} deltas  concatenated `output_text` deltas - the fallback when no
  *   terminal object arrives, and the safety net when one arrives unparseable.
  * @property {(any|null)} failure  a generation the upstream itself aborted.
- * @property {boolean} incomplete  the model refused, or the server cut the answer
+ * @property {boolean} incomplete
  * @property {boolean} sawEvent  true when ANY recognized event arrived. Distinguishes
  *   "the model produced nothing" from "we did not understand this stream at all",
  *   which is what lets the caller fall back to a non-streaming request.
@@ -51,7 +51,7 @@ async function readResponsesStream(body, signal) {
   let sawEvent = false;
   let incomplete = false;
 
-  const read = readSseStream(body, (ev) => {
+  await readSseStream(body, (ev) => {
     /** @type {any} */
     let payload = null;
     try { payload = JSON.parse(ev.data); } catch { payload = null; }
@@ -82,7 +82,6 @@ async function readResponsesStream(body, signal) {
     // are reading a stream we understand.
     if (typeof type === "string" && type.startsWith("response.")) sawEvent = true;
   }, signal);
-  try { await read; } catch (e) { throw Object.assign(/** @type {any} */ (e), { partial: !!deltas.trim() || incomplete }); }
 
   return { final, deltas, failure, sawEvent, incomplete };
 }

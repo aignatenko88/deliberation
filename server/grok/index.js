@@ -332,8 +332,6 @@ function invalidCompletion(item) {
     || (item?.finish_reason !== undefined && item.finish_reason !== "stop");
 }
 
-const notFinished = () => Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "refused" });
-
 // Extract the assistant text from a /v1/responses body. Throws `.code="parse"`
 // on a malformed shape. Tolerates the convenience `output_text` field and the
 // nested output[].content[].text shape.
@@ -826,7 +824,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       }
     }
   } catch (err) {
-    throw Object.assign(annotateTimeout(fetchFailureError("Grok", err, t), hostClamp), { partial: err?.partial === true });
+    throw annotateTimeout(fetchFailureError("Grok", err, t), hostClamp);
   } finally {
     clearTimeout(timer); signal?.removeEventListener("abort",abort);
   }
@@ -847,11 +845,9 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       // An aborted generation is the upstream's problem, not the request's - worth the
       // one retry `upstream` gets, unlike a parse error.
       e.code = "upstream";
-      e.partial = !!streamed.deltas.trim() || streamed.incomplete;
       throw e;
     }
     const trimmedDeltas = streamed.deltas.trim();
-    if (review && streamed.incomplete && !streamed.final && !response_format) throw notFinished();
     // A stream we did not UNDERSTAND is a different failure from a stream that carried
     // no answer, and it is the one real hazard of streaming by default: if the event
     // vocabulary ever changes, every call would fail. Retry once without streaming so a
@@ -889,7 +885,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       || (Array.isArray(item?.content) && item.content.some(invalidCompletion))) : signoff);
   if (review && cut) {
     if (response_format) text = "";
-    else throw notFinished();
+    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "refused" });
   }
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {

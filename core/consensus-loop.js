@@ -81,7 +81,7 @@ const STOP_TEXT = {
   "ended-by-host": "the host ended the run and left the findings open",
   "material-changed": "a reviewed file changed after it was sent to the reviewer",
   "ledger-too-large": "the open findings no longer fit in one review",
-  "objector-dropped": "a reviewer that asked for changes stopped answering",
+  "objector-dropped": "a reviewer that had not approved failed two rounds in a row. Start again, without it if it stays down",
   "budget-exhausted": "the reviewers used up the time limit",
 };
 const DISCOVERY_NOTE = "List every blocker you can find in this round. The rounds after it check the answers; a new blocker then has to concern something that changed since the round before, or state the concrete failure it causes.";
@@ -164,7 +164,6 @@ const STALL_FROM_ROUND = 3;
  * @property {string} [message]
  * @property {string} [text]
  * @property {string} [errorKind]
- * @property {boolean} [partial]  a part of the answer had arrived before the call failed
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
  * @property {import("./review-schema.js").Coverage} [coverage]
@@ -303,7 +302,7 @@ const STALL_FROM_ROUND = 3;
  * @property {number} [strictFrom]  first round eligible for the mode's stop rule
  * @property {Record<string,string>} [sentHashes]  advisory: SHA-256 of each review file in the last dispatch
  * @property {boolean} [discover]  advisory: no reviewer has answered in the run that `carry` comes from
- * @property {string[]} [objecting]  advisory: the reviewers whose last answer is not an approval
+ * @property {string[]} [objecting]  advisory: the reviewers whose last call did not bring an approval
  * @property {string[]} [answered]  the voices that have returned a verdict in this run
  * @property {number} [verdictRound]  the last round in which a peer returned a verdict
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
@@ -354,7 +353,7 @@ function clipCarry(v) {
   const lines = text.split("\n");
   let size = text.length + marker.length + 1;
   const kept = lines.filter((line) => {
-    if (size <= CARRY_MAX || /^(?:open when the run ended|kept as a condition of approval)/.test(readCarryLine(line)?.outcome || "")) return true;
+    if (size <= CARRY_MAX || staysInCarry(readCarryLine(line))) return true;
     size -= line.length + 1;
     return false;
   });
@@ -445,7 +444,7 @@ function initConsensusLoop(opts) {
  */
 function sanitizeDesc(text, max = 120) {
   if (typeof text !== "string") return "";
-  const clean = text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ").trim();
+  const clean = text.replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/g, " ").trim();
   if (clean.length <= max) return clean;
   // Counted in code points, so a cut never leaves half of a character.
   const points = Array.from(clean);
@@ -606,7 +605,7 @@ function renderLedger(ledger) {
 /** The host's blind findings as ledger entries of this round, numbered after `n`. @param {Pick<LoopState,"blindIssues"|"round"|"idBase"|"ledger"> & {closing?:boolean, carry?:string}} state @param {number} n @returns {LedgerEntry[]} */
 function hostFindings(state, n) {
   return (state.blindIssues || []).map((ci, i) => ({ id: `R${idRound(state)}-${n + i + 1}`, round: state.round, source: "host", fromPeer: false,
-    category: ci.category, description: withNamed(state.closing ? ci.description.replace(CONDITION_RE, "").trim() || ci.description : ci.description, textsById(state)), action: null,
+    category: ci.category, description: withNamed(state.closing ? ci.description.replace(CONDITION_RE, "").trim() || ci.description : ci.description, wordsById(state)), action: null,
     ...(state.closing && CONDITION_RE.test(ci.description) ? { condition: true } : {}) }));
 }
 
@@ -624,23 +623,47 @@ function isOpen(e) {
 /** @param {Pick<LoopState,"ledger">} state */
 const openEntries = (state) => (state.ledger || []).filter(isOpen);
 
+const ID_RE = /(?<![\w-])R\d+-\d+(?!\d)/g;
 /** The blocker ids that a text names. @param {string} text @returns {string[]} */
-const idsIn = (text) => [...text.matchAll(/(?<![\w-])R\d+-\d+(?!\d)/g)].map((m) => m[0]);
+const idsIn = (text) => [...text.matchAll(ID_RE)].map((m) => m[0]);
+
+// The words of a blocker that a text names stand at its end, flat and readable by program: [<id>: "<its own words>"].
+const SAID_RE = / \[(R\d+-\d+): ("(?:[^"\\]|\\.)*")\]/g;
+const SAID_END_RE = new RegExp(`(?:${SAID_RE.source})+$`);
+/**
+ * A blocker text as its own words and those of the blockers that it names. A block at the end that
+ * the text does not name is the writer's own.
+ * @param {string} text @returns {{own:string, said:Map<string, string>}}
+ */
+function splitText(text) {
+  const end = SAID_END_RE.exec(text);
+  /** @type {Map<string, string>} */ const said = new Map();
+  if (!end) return { own: text, said };
+  try { for (const m of end[0].matchAll(SAID_RE)) said.set(m[1], JSON.parse(m[2])); } catch { return { own: text, said: new Map() }; }
+  const own = text.slice(0, end.index);
+  const named = new Set(idsIn(own));
+  for (const id of named) for (const next of idsIn(said.get(id) || "")) named.add(next);
+  return Array.from(said.keys()).every((id) => named.has(id)) ? { own, said } : { own: text, said: new Map() };
+}
+/** @param {string} own @param {Iterable<[string, string]>} said */
+const joinText = (own, said) => own + Array.from(said, ([id, words]) => ` [${id}: ${JSON.stringify(words)}]`).join("");
 
 /**
- * A blocker that names earlier ones gets their words behind its own: "R1-1: still open [R1-1: pays
- * twice]". It can then be read, carried and merged alone, whatever becomes of the earlier ones.
- * @param {string} text @param {Map<string, string>} known  blocker texts by id
+ * A blocker that names earlier ones gets their words: 'R1-1: still open [R1-1: "pays twice"]'. It can
+ * then be read, carried and merged alone, whatever becomes of the earlier ones.
+ * @param {string} text @param {Map<string, string>} known  the own words of blockers, by id
  */
 function withNamed(text, known) {
-  const ids = new Set(idsIn(text));
+  const { own, said } = splitText(text);
+  const ids = new Set(idsIn(own).concat(...said.keys()));
+  /** @type {Map<string, string>} */ const named = new Map();
   for (const id of ids) {
-    if (!known.has(id)) continue;
-    const said = ` [${id}: ${sanitizeDesc(/** @type {string} */ (known.get(id)), Infinity)}]`;
-    if (!text.includes(said)) text += said;
-    for (const next of idsIn(said)) ids.add(next);
+    const words = known.get(id) ?? said.get(id);
+    if (words === undefined) continue;
+    named.set(id, words);
+    for (const next of idsIn(words)) ids.add(next);
   }
-  return text;
+  return joinText(own, named);
 }
 
 // One carry line: - <id> [<category>] <text> -> <outcome>. The text is a JSON string when it starts with a quote or contains an arrow.
@@ -664,11 +687,17 @@ const carriedTexts = (carry) => new Map((carry || "").split("\n").flatMap((line)
   return e ? [/** @type {[string, string]} */ ([e.id, e.text])] : [];
 }));
 
-/** Every blocker's text by id, of this run and of the runs before it. @param {{carry?:string, ledger?:LedgerEntry[]}} state @returns {Map<string, string>} */
-function textsById(state) {
-  const texts = carriedTexts(state.carry);
-  for (const e of state.ledger || []) texts.set(e.id, e.description);
-  return texts;
+/** The own words of every blocker that this run or its carry shows, by id. @param {{carry?:string, ledger?:LedgerEntry[]}} state @returns {Map<string, string>} */
+function wordsById(state) {
+  const texts = [...carriedTexts(state.carry), ...(state.ledger || []).map((e) => /** @type {[string, string]} */ ([e.id, e.description]))]
+    .map(([id, text]) => ({ id, ...splitText(sanitizeDesc(text, Infinity)) }));
+  const words = new Map(texts.map(({ id, own }) => [id, own]));
+  // A settled line can be gone or cut, while another text still has all of its words.
+  for (const { said } of texts) for (const [id, all] of said) {
+    const now = words.get(id);
+    if (now === undefined || (now.endsWith("...") && all.startsWith(now.slice(0, -3)))) words.set(id, all);
+  }
+  return words;
 }
 
 /** Settle the open lines of a carry text. @param {string} carry @param {Map<string, string>} namedIn  the new blocker that names each carried one and holds its words */
@@ -681,31 +710,34 @@ function settleCarry(carry, namedIn) {
   }).join("\n");
 }
 
+/** Open lines and kept conditions are never left out. @param {ReturnType<typeof readCarryLine>} e */
+const staysInCarry = (e) => !!e && (e.open || e.outcome.startsWith("kept as a condition of approval"));
+
 /**
- * One carry text for a follow-up that has its own and is offered that of an interrupted run. An id
- * that the first uses for something else is renumbered in the second, also where its texts name it.
+ * One carry text for a follow-up that has its own and is offered that of an interrupted run. A run
+ * that went on from `own` already holds its findings. Otherwise both stand whole, and every id of
+ * the second that the first uses gets a new number, wherever it stands.
  * @param {string} own @param {string} other
  */
 function mergeCarry(own, other) {
-  const used = carriedTexts(own);
-  const added = other.trim().split("\n").filter(Boolean);
-  // The same finding in both: the interrupted run has the later state of it.
-  const same = new Set(added.map(readCarryLine).filter((e) => e && used.get(e.id) === e.text).map((e) => e?.id));
-  const mine = own.trim().split("\n").filter((line) => line && !added.includes(line) && !same.has(readCarryLine(line)?.id));
+  own = own.trim();
+  other = other.trim();
+  const theirs = carriedTexts(other);
+  if (own.split("\n").map(readCarryLine).every((e) => !e || !staysInCarry(e) || theirs.get(e.id) === e.text)) return other;
+  const taken = new Set(idsIn(own));
   const round = BigInt(idBaseOf(own + "\n" + other)) + BigInt(1);
   /** @type {Map<string, string>} */ const renamed = new Map();
-  for (const line of added) {
-    const e = readCarryLine(line);
-    if (e && used.has(e.id) && !same.has(e.id)) renamed.set(e.id, `R${round}-${renamed.size + 1}`);
-  }
-  return mine.concat(added.map((line) => line.replace(/(?<![\w-])R\d+-\d+(?!\d)/g, (id) => renamed.get(id) || id))).join("\n");
+  for (const id of idsIn(other)) if (taken.has(id) && !renamed.has(id)) renamed.set(id, `R${round}-${renamed.size + 1}`);
+  return own + "\n" + other.replace(ID_RE, (id) => renamed.get(id) || id);
 }
 
-/** Whether a carry text holds every open finding of another one, whatever their ids. @param {string} text @param {string} other */
+/** Whether a carry text holds every open line of another one, as it is or as `mergeCarry` joined it. @param {string} text @param {string} other */
 function coversCarry(text, other) {
-  const plain = (/** @type {string} */ t) => t.replace(/(?<![\w-])R\d+-\d+(?!\d)/g, "R");
-  const has = new Set(text.split("\n").map(plain));
-  return other.split("\n").filter((line) => readCarryLine(line)?.open).every((line) => has.has(plain(line)));
+  const lines = text.trim().split("\n");
+  const theirs = other.trim().split("\n");
+  if (theirs.every((line) => !readCarryLine(line)?.open || lines.includes(line))) return true;
+  const own = lines.slice(0, -theirs.length).join("\n");
+  return !!own && mergeCarry(own, other) === lines.join("\n");
 }
 
 /** Blockers of earlier runs that no reviewer of this run has answered. @param {{carry?:string, round:number}} state @returns {LedgerEntry[]} */
@@ -1054,7 +1086,7 @@ function addDecisionOpinions(state, owned) {
       ledger.push({ ...issue, id: prefix + ++n, round: state.round, raisedRound: state.round, source: "host", fromPeer: false, action: null });
     }
   } else if (!full) {
-    const texts = textsById({ carry: state.carry, ledger });
+    const texts = wordsById({ carry: state.carry, ledger });
     for (const e of ledger.filter((x) => x.round === state.round)) {
       for (const id of idsIn(e.description)) if (!namedIn.has(id)) namedIn.set(id, e.id);
       e.description = withNamed(e.description, texts);
@@ -1105,17 +1137,16 @@ function addDecisionOpinions(state, owned) {
 }
 
 /**
- * Advisory runs: the reviewers whose last answer is not an approval. Only valid JSON can approve:
- * free text, an unreadable, refused or cut reply, and an approval with a blocker all object. A call
- * that failed changes nothing, so an earlier objection stays.
+ * Advisory runs: the reviewers whose last call did not bring an approval. Only valid JSON can approve:
+ * free text, an unreadable, refused or cut reply, an approval with a blocker and a failed call all
+ * object. A failed call may have held an objection that nobody saw.
  * @param {LoopState} state @param {ReviewResult[]} results  this round's, with their conditions marked
  * @returns {string[]}
  */
 function objectors(state, results) {
   const standing = new Set(state.objecting || []);
   for (const r of results) {
-    if (r.isError && !r.partial && !["truncated", "refused", "parse"].includes(String(r.errorKind))) continue;
-    if (r.structured === true && approved(r, true)) standing.delete(r.source);
+    if (!r.isError && r.structured === true && approved(r, true)) standing.delete(r.source);
     else standing.add(r.source);
   }
   return [...standing];
@@ -1226,7 +1257,7 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   const ledger = (state.ledger || []).map((e) => ({ ...e }));
   const mine = ledger.filter((e) => e.round === state.round);
   let n = mine.length;
-  const texts = textsById(state);
+  const texts = wordsById(state);
   const described = (/** @type {Decision} */ d) => withNamed(typeof d.description === "string" ? d.description : "", texts);
   decisions.forEach((d, i) => {
     /** @type {LedgerEntry|undefined} */
@@ -1699,7 +1730,8 @@ function finalizeDecision(state) {
   const carriedLines = ledger.map((e) => {
     const outcome = open.has(e.id) ? `${OPEN_OUTCOME}; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
     const whole = open.has(e.id) || e.action === "condition";
-    return `- ${e.id} [${e.category}] ${carryText((e.condition && e.action !== "condition" ? "(condition) " : "") + sanitizeDesc(e.description, whole ? Infinity : 600))} -> ${outcome}`;
+    const { own, said } = splitText(sanitizeDesc(e.description, Infinity));
+    return `- ${e.id} [${e.category}] ${carryText((e.condition && e.action !== "condition" ? "(condition) " : "") + joinText(sanitizeDesc(own, whole ? Infinity : 600), said))} -> ${outcome}`;
   });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
   const carry = clipCarry([state.carry].concat(carriedLines).join("\n"));

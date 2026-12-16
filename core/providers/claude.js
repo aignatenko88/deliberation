@@ -96,12 +96,8 @@ function makeClaudeProvider(opts = {}) {
     },
     async ask(req) {
       const started = Date.now();
-      /** @type {any} */ let reply;
-      let stdout = "";
-      // Claude prints one JSON envelope at the end: a review in it, or a cut envelope, is an answer that had arrived.
-      const partial = () => reply === undefined ? stdout.trimStart().startsWith("{") : reply?.structured_output != null;
       const fail = (/** @type {string} */ errorKind, /** @type {string} */ message) =>
-        toErrorResult(name, model, started, { message, partial: partial() }, () => ({ errorKind, retryable: errorKind === "timeout" }), { reasoningEffort: effort });
+        toErrorResult(name, model, started, { message }, () => ({ errorKind, retryable: errorKind === "timeout" }), { reasoningEffort: effort });
       if (req.mode !== undefined && req.mode !== "advisory") return fail("config", "Claude is read-only and refuses workspace-write.");
       if (req.signal?.aborted) return fail("timeout", "Claude call cancelled.");
       const { cmd, shim } = target();
@@ -119,11 +115,10 @@ function makeClaudeProvider(opts = {}) {
         const prompt = [req.developerInstructions, groundingNote(), ...blocks, req.prompt].filter(Boolean).join("\n\n");
         const clamp = clampToHostBudget(claudeSettings(config, req).timeoutMs, process.env, req.hostBudgetRemainingMs);
         const timeoutMs = clamp.timeoutMs ?? config.timeoutMs;
-        const ran = await run(cmd, args, prompt, timeoutMs, req.signal);
-        const { code, stderr, timedOut } = ran;
-        stdout = ran.stdout || "";
-        try { reply = JSON.parse(stdout); } catch { /* reported below */ }
+        const { code, stdout, stderr, timedOut } = await run(cmd, args, prompt, timeoutMs, req.signal);
         if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message);
+        let reply;
+        try { reply = JSON.parse(stdout); } catch { /* reported below */ }
         // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
         if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", stderr || `Claude exited with code ${code}`);
         if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");

@@ -446,10 +446,10 @@ test("CSF21: the terminal reply carries the evidence, and the label counts the a
 
   // A voice that changed the workspace may have changed the files under every reader of that round.
   const dirty = { name: "gemini", capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; },
-    async ask() { return { provider: "gemini", model: "m", isError: true, errorKind: "timeout", retryable: false, message: "slow", ms: 1, workspaceMutated: true }; } };
+    async ask() { return { provider: "gemini", model: "m", isError: false, text: APPROVE, ms: 1, workspaceMutated: true }; } };
   const moved = await settled(buildServer({ providers: [fake("codex", { walks: true }).provider, fake("grok").provider, /** @type {any} */ (dirty)], getConfig: () => baseConfig() }), { cwd: root, files: FILES });
   assert.equal(moved.converged, true, JSON.stringify(moved));
-  assert.deepEqual([moved.confidence, moved.evidence.approvals, moved.evidence.withMaterial, moved.evidence.materialUnknown], ["low", 2, 0, 0]);
+  assert.deepEqual([moved.confidence, moved.evidence.approvals, moved.evidence.withMaterial, moved.evidence.materialUnknown], ["low", 3, 0, 0]);
 
   // A reviewer that asks for material and gives no verdict has not approved, so the run goes on and says what is missing.
   const asks = "I cannot sign this off without the migration script.\nNEEDS:\n- db/migrate.sql, the plan's step 2 runs it";

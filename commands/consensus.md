@@ -285,7 +285,7 @@ Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 - On `status: "stopped"` show the open blockers and go straight to Final output.
 - On `status: "unresolved"` report `stopReason` and any `unavailableProviders[]` names
   and reasons. Go straight to Final output with `finalReport` and `spent`. No further
-  call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost` or
+  call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost`, `objector-dropped` or
   `budget-exhausted` (only reviewer time counts toward `consensus.maxWallMs`).
 
 In sign-off, read each voice's `challenge`, `coverage`, `assumptions` and `frame`. A frame objection blocks.
@@ -301,8 +301,10 @@ Every voice must agree in `settled` to each accepted, dismissed or deferred bloc
 and noted risk on the final plan and material. Disagreement reopens the same id.
 Missing votes at closing end `unacknowledged`. Any failed or invalid voice blocks agreement. A closing failure ends
 `voice-failed`. A circuit breaker drop ends `voice-dropped`. An oversized ledger ends
-`ledger-too-large`. In advisory mode a call with `isError: true` gives no vote, and an earlier
-objection of that voice stays open. A voice with `invalidReply: true`
+`ledger-too-large`. In advisory mode a call with `isError: true` blocks
+agreement until that voice approves. When nothing else is open, resubmit the plan unchanged so
+that the next round asks it again. Two failed rounds in a row end the run as `objector-dropped`.
+Then tell the user and offer a new run without that voice. A voice with `invalidReply: true`
 responded and blocks agreement. Show its message. Add "(text)" after a voice's verdict
 when `structured: false`. Free text gives findings and never counts as approval. Tell the
 user when `init` returns `textOnly`.
@@ -327,7 +329,9 @@ user when `init` returns `textOnly`.
   that the voice could open the files itself, which does not prove that it read them.
 
 **Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
-names it, report and stop. Otherwise switch **once** to a different voice from
+names it, report and stop. When `message` holds review text, or `errorKind` is `truncated`, `refused`
+or `parse`, the voice did answer: do not switch. Stay in the loop, and rule on every point that you
+can read in `message` as a finding of your own. Otherwise switch **once** to a different voice from
 `providers` by step 4, another GPT (exclude all codex voices for missing login),
 then Gemini. Print `Switching to <name>: <first voice> did not answer.`
 Repeat `init` unchanged except for `voices`. First end the old session with `submit_revision` and `end: true`. In the new session read the files again, publish
