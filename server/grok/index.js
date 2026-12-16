@@ -888,8 +888,9 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
   if (review && cut) {
     // For the reader of the round: it is no review, so it must not count as one.
     said = streamed?.said || text || "";
-    if (response_format) text = signoff ? "" : said;
-    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished" + (said ? "\n" + said : "")), { code: "refused" });
+    // Free text that was cut can still object. It must not approve.
+    if (response_format || said) text = signoff ? "" : said;
+    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "refused" });
   }
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {

@@ -133,9 +133,9 @@ function makeClaudeProvider(opts = {}) {
         if (code !== 0 || reply.is_error === true || reply.subtype !== "success") {
           return fail(stop === "refusal" ? "refused" : cut ? "truncated" : "unknown", [`Claude reported an error (subtype: ${reply.subtype}${stop ? `, stop_reason: ${stop}` : ""}).`, written()].filter(Boolean).join("\n"));
         }
-        if (reply.structured_output == null && req.context !== "consensus") return fail("parse", "Claude returned no structured_output.");
-        // An answer that cannot be read as a review still is one: it comes back empty, and an empty review approves nothing.
-        const invalid = stop === "refusal" || cut || reply.structured_output == null
+        if (reply.structured_output == null) return fail("parse", ["Claude returned no structured_output.", written()].filter(Boolean).join("\n"));
+        // A cut or refused answer is no review, even when it reads as one.
+        const invalid = stop === "refusal" || cut
           || (reply.terminal_reason !== undefined && reply.terminal_reason !== "completed");
         const served = servedModel(reply.modelUsage);
         const { input_tokens, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens } = reply.usage || {};
@@ -144,7 +144,7 @@ function makeClaudeProvider(opts = {}) {
         const fileNotes = fileDelivery.filter(row => !row.delivered);
         return { provider: name, model: served ?? model, servedModel: served,
           ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
-          isError: false, ...(repeatsKey(stdout) || invalid ? { text: req.reviewMode === "signoff" ? "" : written(), unusable: true } : { text: JSON.stringify(reply.structured_output) }), ms: Date.now() - started,
+          isError: false, ...(repeatsKey(stdout) || (invalid && (req.context === "consensus" || req.framePass || req.reviewMode === "signoff")) ? { text: req.reviewMode === "signoff" ? "" : written(), unusable: true } : { text: JSON.stringify(reply.structured_output) }), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),
           ...(fileDelivery.length ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };

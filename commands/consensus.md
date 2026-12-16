@@ -57,7 +57,7 @@ $ARGUMENTS
      and continue. When the user skips GPT, or a needed login did not complete, choose no
      GPT voice in step 4 (its first bullet says which voices count as GPT, delegates included).
      Pass `exclude: ["codex"]` on every `init` of this run. It covers every voice with a GPT model, also a
-     delegate and one that joins the panel later. Only a record with a preset and no model needs its full name in the list. On `no-reviewer-left` tell the user that nothing was sent and stop.
+     delegate and one that joins the panel later. It also covers a delegate whose model its record does not tell. On `no-reviewer-left` tell the user that nothing was sent and stop.
 
 4. **Choose one reviewer** from that panel's `providers` and `models` (null means CLI
    default). For a whole-panel request omit `voices`. Otherwise honor a named reviewer
@@ -193,7 +193,8 @@ facts, sources and as-of dates in `prompt`.
   once per head inside the repo, e.g.
   `git diff master...HEAD > .review/pr-$(git rev-parse --short HEAD).diff`.
   Use gitignored `.review/`, never `.git/` (advisory Gemini cannot read it or run git).
-  Never rewrite during dispatch. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
+  Never rewrite during dispatch. After a fix say in the revised plan what you fixed: a new diff file
+  beside an unchanged plan does not count as a change. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
   and pass every part covering the whole diff. If it cannot fit, report and stop.
 - In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory built from committed blobs with reviewed files overlaid. Instruction files stay inline only. In advisory runs Codex and `agy`-backed Gemini get paths to open.
   File-blind reviewers (including API-key Gemini) depend on the prompt and attachments.
@@ -229,7 +230,7 @@ and their enrolled `principal`.
 print every entry of `progressLines` word for word, one per line, even on terminal replies.**
 Never rebuild either set of lines.
 
-These errors leave the run alive, so follow their note and go on: `blind-outdated`,
+These errors leave a started run alive, so follow their note and go on: `blind-outdated`,
 `revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
 reason. Report any other `consensus-step` `error` and stop the run. Recovery after `session-expired`
 (timeout or server restart) requires a new `init` in the same mode with the latest plan and the
@@ -336,8 +337,8 @@ Switch to another voice in two cases only.
 
 Take the next voice by step 4, another GPT (exclude all codex voices for missing login), then
 Gemini. Print `Switching to <name>: <first voice> did not answer.` Repeat `init` with the new
-`voices`. When the old run was given a `carry`, or a reviewer answered in it, pass the `carry` that it
-returned at its end. Otherwise omit `carry`, so that the new voice looks for every problem. Either way
+`voices`. When the old run was given a `carry`, a reviewer answered in it, or you ruled on review
+text of a failed call, pass the `carry` that it returned at its end. Otherwise omit `carry`, so that the new voice looks for every problem. Either way
 repeat every blocker of your earlier blind verdict in the new one, also one that you now think is
 settled, and dismiss that one with a reason when you rule. Switch once. If no other voice exists
 or that one fails too, report it.

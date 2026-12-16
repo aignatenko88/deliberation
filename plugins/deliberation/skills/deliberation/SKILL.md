@@ -385,7 +385,7 @@ Records include the question, verdict, issue summaries and any sign-off plan. Se
 plus a best-effort PII pass). The metrics-only debug log never stores body text either way:
 
 - `session-get { sessionId }` - fetch a recorded run (opinions, verdict, annotations).
-  Sign-off includes `finalPlan`, `planVersion` and `finalPlanHash` alongside `question`.
+  Advisory runs include `finalPlan`. Sign-off includes `finalPlan`, `planVersion` and `finalPlanHash` alongside `question`.
 - `session-revisit { sessionId }` - re-run the recorded question with the current
   providers/config and save a linked child record. A `consensus` record replays its
   mode (the loop, or a synthesize pass). A `consensus-step` record keeps its files under

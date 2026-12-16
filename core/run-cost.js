@@ -443,7 +443,7 @@ function progressOf(state) {
 /** @param {Progress} p @param {string} reviewer */
 function opinionText({ opinions, host }, reviewer) {
   if (!opinions.length) return "";
-  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified && o.structured !== false)) return `${reviewer} did not answer this round.`;
   if (opinions.every(o => o.verdict === "APPROVE" && !o.count && o.structured !== false)) return `${reviewer} approved.`;
   const mixed = opinions.length > 1;
   const reports = opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => {
@@ -488,7 +488,7 @@ function stepText(p, reviewer) {
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
     case "stopped": return stopReason === "text-only-review"
-      ? `Stopped: ${reviewer} answered in free text, which cannot count as approval. Read the answer and decide.`
+      ? `Stopped: ${panelLabel(p.opinions.filter(o => o.structured === false).map(o => o.name), reviewer)} answered in free text, which cannot count as approval. Read the answer and decide.`
       : "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
@@ -499,7 +499,7 @@ function stepText(p, reviewer) {
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
         case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;
         case "ended-by-host": return `Ended by ${host} with ${quantity(openProblems, "finding")} open.`;
-        case "objector-dropped": return "Stopped: a reviewer that asked for changes no longer answers.";
+        case "objector-dropped": return "Stopped: a reviewer that had not approved failed two rounds in a row.";
         case "ledger-too-large": return "Stopped: the open findings no longer fit in one review.";
         case "no-providers": return "Stopped: no reviewer could answer.";
         case "quorum-lost": return "Stopped: too few models could answer.";

@@ -547,7 +547,7 @@ test("G43: only a file that is gone counts as deleted", { skip: process.platform
 
 test("G44: excluding codex excludes every GPT model, whoever serves it", async () => {
   const of = (/** @type {string} */ name, /** @type {string} */ model) => voice(name, APPROVE, { provider: { resolveSettings: () => ({ model }) } });
-  for (const [model, left] of [["openai/gpt-6.2-sol", false], ["us.openai.gpt-6", false], ["gpt-6.2", false], ["gemini-4-neon", true], ["vendor/notgpt-like", true]]) {
+  for (const [model, left] of [["openai/gpt-6.2-sol", false], ["us.openai.gpt-6", false], ["gpt-6.2", false], ["chatgpt-4o-latest", false], ["azure/gpt5", false], ["o4-mini", false], ["codex-mini-latest", false], ["x-ai/grok-4", true], ["deepseek/deepseek-r1", true], ["gemini-4-neon", true], ["vendor/notgpt-like", true]]) {
     const r = await server([of("codex", "gpt-6.3-astra"), of("gemini", /** @type {string} */ (model))], { consensus: { quorumFloor: 1 } }).init({ exclude: ["codex"] });
     assert.equal(r.error ?? "started", left ? "started" : "no-reviewer-left", String(model));
   }
@@ -626,4 +626,61 @@ test("G48: what a stalled Claude, a failing agy and an early Codex exit wrote re
   const probe = `const b=require(${JSON.stringify(path.join(__dirname, "../server/gemini/index.js"))});const {makeAntigravityProvider:m}=require(${JSON.stringify(path.join(__dirname, "../core/providers/antigravity.js"))});m({bridge:b}).ask({prompt:"p",cwd:${JSON.stringify(dir)},context:"consensus"}).then(r=>process.stdout.write(JSON.stringify([r.isError,r.message]),()=>process.exit(0)))`;
   const out = require("node:child_process").spawnSync(process.execPath, ["-e", probe], { env: { ...process.env, AGY_BIN: agy, DELIBERATION_DISABLE_OS_SANDBOX: "1" }, encoding: "utf8" });
   assert.match(out.stdout, /^\[true,"[^]*duplicate payout[^]*connection lost/, out.stderr);
+});
+
+test("G49: a delegate whose model cannot be told is no reviewer after codex is excluded", async () => {
+  for (const [model, left] of /** @type {[any, boolean][]} */ ([[{ model: "google/gemini-4" }, true], [{ preset: "fast" }, false], [{ model: "openrouter/auto" }, false], [{ model: "arn:aws:bedrock:us-east-1:1:application-inference-profile/abc" }, false]])) {
+    const record = { alias: "fast", consensus: true, ...model };
+    const base = { ...voice("openrouter", APPROVE), resolveSettings: () => ({ model: "" }) };
+    const srv = server([voice("codex", APPROVE), base], { openrouter: { models: [record] }, consensus: { quorumFloor: 1 } });
+    const r = await srv.init({ exclude: ["codex"] });
+    assert.equal(r.error ?? "started", left ? "started" : "no-reviewer-left", JSON.stringify(model));
+  }
+});
+
+test("G50: a carried finding stays open while a reviewer of the run has not answered", () => {
+  const carry = "- R1-1 [security] token leaks in the log -> open when the run ended; arbiter: accepted";
+  let s = next(answered(begin({ carry, quorumFloor: 2 }), [{ verdict: "APPROVE" }, { ...gemini, ...failed }]), "", 2);
+  s = answered(s, [{ verdict: "APPROVE" }, { ...gemini, ...failed }]);
+  assert.deepEqual(ids(cut(s)), ["R1-1"]);
+  assert.match(cut(s).carry, /token leaks in the log -> open when the run ended/);
+  s = next(s, "", 3);
+  assert.deepEqual(ids(cut(answered(s, [{ verdict: "APPROVE" }, { ...gemini, verdict: "APPROVE" }]))), []);
+});
+
+test("G51: cut free text can object and cannot approve, also in the consensus tool", async () => {
+  const { peerOpinion } = require("../core/orchestrate.js");
+  const grok = require("../server/grok/index.js");
+  const { makeGrokProvider } = require("../core/providers/grok.js");
+  const sse = (/** @type {any[]} */ events) => new Response(events.map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""), { headers: { "Content-Type": "text/event-stream" } });
+  for (const [text, verdict] of [["VERDICT: REQUEST_CHANGES\n- [security] token leaks into the log", "REQUEST_CHANGES"], ["VERDICT: APPROVE", null]]) {
+    const g = makeGrokProvider({ structuredReplies: false, bridge: { ...grok, runGrok: (/** @type {any} */ a) => grok.runGrok({ ...a, apiKey: "test", fetchImpl: async () => sse([{ type: "response.output_text.delta", delta: text }, { type: "response.incomplete", response: { status: "incomplete", output: [{ type: "message", role: "assistant", status: "incomplete", content: [{ type: "output_text", text }] }] } }]) }) } });
+    const p = makeOpenAICompatibleProvider(/** @type {any} */ ({ name: "openrouter", structuredReplies: false, apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+      bridge: { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, apiKey: "test", fetchImpl: async () => new Response(JSON.stringify({ choices: [{ finish_reason: "content_filter", message: { content: text } }] }), { headers: { "Content-Type": "application/json" } }) }) } }));
+    for (const provider of [g, p]) {
+      const o = /** @type {any} */ (peerOpinion(/** @type {any} */ (await provider.ask({ prompt: "p", context: "consensus" })), /** @type {any} */ (provider), undefined));
+      assert.deepEqual([o.isError, o.verdict, o.criticalIssues.length], [false, verdict, verdict ? 1 : 0], provider.name);
+    }
+  }
+  for (const reason of ["stop", "eos", "end_turn"]) {
+    const p = makeOpenAICompatibleProvider(/** @type {any} */ ({ name: "grok", structuredReplies: true, apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+      bridge: { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, apiKey: "test", fetchImpl: async () => new Response(JSON.stringify({ choices: [{ finish_reason: reason, message: { content: APPROVE } }] }), { headers: { "Content-Type": "application/json" } }) }) } }));
+    const s = server([{ ...p, async health() { return { ok: true }; } }], { consensus: { quorumFloor: 1 } });
+    await s.init();
+    await s.round();
+    assert.equal((await s.rule("APPROVE")).status, "converged", reason);
+  }
+});
+
+test("G52: Claude without structured output is a failed call, and the progress line names only the text reviewers", { skip: process.platform === "win32" }, async (t) => {
+  const bin = path.join(folder(t), "claude");
+  fs.writeFileSync(bin, `#!${process.execPath}\nprocess.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(JSON.stringify({ subtype: "success", is_error: false, result: "I could not finish" }))}));`, { mode: 0o755 });
+  const r = /** @type {any} */ (await makeClaudeProvider({ bin }).ask({ prompt: "p", context: "consensus", reviewMode: "signoff" }));
+  assert.deepEqual([r.errorKind, r.message], ["parse", "Claude returned no structured_output.\nI could not finish"]);
+  const s = server([voice("codex", APPROVE), voice("grok", "VERDICT: APPROVE", { provider: { structuredReplies: false } })]);
+  await s.init();
+  await s.round();
+  const end = await s.rule("APPROVE");
+  assert.equal(end.stopReason, "text-only-review");
+  assert.match(end.progressLines[0], /Stopped: Grok answered in free text/);
 });

@@ -800,7 +800,7 @@ can change it.
 - **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
   later round. It stays open as long as an open blocker names it by id, also through a chain
   (`openIds` in `core/consensus-loop.js`), because "R1-1: still open" says nothing without R1-1. A bare rejection closes nothing. A blocker carried in from an
-  earlier run closes when any reviewer of this run answers in that way. In the closing round the
+  earlier run closes in a round in which every reviewer answers in that way, because its line does not say who raised it. In the closing round the
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen
   the change. The report, `openBlockers` and `carry` take them from `finalizeDecision`. `carry` holds
@@ -3295,7 +3295,7 @@ converged, stopped or unresolved - via `persistConsensusStep`. It takes the loop
 atomic `loopStore.take()` BEFORE the synchronous write, so a concurrent/retried terminal
 call cannot repeat finalization. Evidence updates recheck lineage and update the same saved record.
 The record keeps the original `init` prompt in `question` throughout revisions.
-Sign-off records also expose `finalPlan`, `planVersion` and `finalPlanHash` through
+Advisory records expose `finalPlan`. Sign-off records also expose `finalPlan`, `planVersion` and `finalPlanHash` through
 `session-get`. The hash covers the full UTF-8 plan before secret scrubbing and
 the same 100 KiB cap applied to the question. On a write
 failure it emits a CONTENT-FREE `persist_failed` event to the debug log (fs errno or

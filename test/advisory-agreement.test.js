@@ -289,8 +289,8 @@ test("a refused free-text reply objects, so the others cannot agree without it",
   const { sessionId } = await call({ action: "init", prompt: "p", decision: "d", bar: "b" });
   await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
   const d = await call({ action: "dispatch_peers", sessionId });
-  assert.equal(d.opinions[2].errorKind, "refused");
-  assert.equal((await call({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] })).status, "await_revision");
+  assert.deepEqual([d.opinions[2].verdict, d.opinions[2].criticalIssues[0].description], ["REQUEST_CHANGES", "leaks the key"]);
+  assert.equal((await call({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [{ id: "R1-1", action: "dismiss", reason: "false" }] })).stopReason, "text-only-review");
 });
 
 /** A run up to the adjudication of one round, on the pure loop. @param {any} state @param {any[]} results @param {string} [blind] */

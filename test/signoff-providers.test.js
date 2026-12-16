@@ -193,7 +193,7 @@ test("advisory Grok reviews do not take a refused or incomplete reply as an appr
     const complete = { status: "completed", output: [assistant] };
     assert.equal(await ask(complete), content[0].text);
     for (const data of [{ ...complete, status: "incomplete" }, { output: [{ ...assistant, content: [...content, { type: "refusal" }] }] }]) {
-      for (const events of [undefined, [{ type: "response.completed", response: data }]]) assert.equal(await ask(data, events), structured ? "unusable" : "refused");
+      for (const events of [undefined, [{ type: "response.completed", response: data }]]) assert.equal(await ask(data, events), "unusable");
     }
   }
 });

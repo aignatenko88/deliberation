@@ -83,6 +83,8 @@ const STOP_TEXT = {
   "ledger-too-large": "the open findings no longer fit in one review",
   "objector-dropped": "a reviewer that had not approved failed two rounds in a row. Start again, without it if it stays down",
   "budget-exhausted": "the reviewers used up the time limit",
+  "quorum-lost": "too few reviewers could answer",
+  "all-providers-circuit-broken": "every reviewer failed two rounds in a row",
 };
 const DISCOVERY_NOTE = "List every blocker you can find in this round. The rounds after it check the answers; a new blocker then has to concern something that changed since the round before, or state the concrete failure it causes.";
 const CARRY_NOTE = "This run continues an earlier review of the same material. First check each point under \"Raised in earlier runs\" against the plan and the files as they are now, and raise one again only if it is not settled.";
@@ -1054,7 +1056,8 @@ function addDecisionOpinions(state, owned) {
   if (!full) {
     // A bare rejection says nothing about the earlier blockers, so it closes none of them.
     const read = new Set(results.filter(r => !r.isError && r.structured === true && (approved(r, true) || (r.verdict && r.criticalIssues.length))).map(r => r.source));
-    if (read.size && state.carry) state = { ...state, carry: settleCarry(state.carry) };
+    // A carried line does not say who raised it, so it is settled only when every reviewer of the round has answered.
+    if (results.length && results.every((r) => read.has(r.source)) && state.carry) state = { ...state, carry: settleCarry(state.carry) };
     for (const [i, e] of ledger.entries()) {
       if (e.round < state.round && !e.closedRound && (e.fromPeer ? read.has(e.source) : read.size && e.action === "accept")) ledger[i] = { ...e, closedRound: state.round };
     }

@@ -97,6 +97,7 @@ async function readChatStream(body, signal, label, signed) {
       }
       const row = choices.get(index) ?? { index, message: { content: "", refusal: false }, finish_reason: null };
       row.message.refusal ||= refused(choice.delta);
+      row.badFinish ||= !!choice.error || (choice.finish_reason != null && !OWN_STOP_RE.test(choice.finish_reason));
       row.abnormalFinish ||= !!choice.error || choice.finish_reason != null && choice.finish_reason !== "stop";
       row.message.content += contentText(choice.delta?.content) ?? "";
       if (row.finish_reason !== "length") row.finish_reason = choice.finish_reason ?? row.finish_reason;
@@ -109,6 +110,9 @@ async function readChatStream(body, signal, label, signed) {
   try { await reading; } catch (e) { throw Object.assign(e, { said: [...choices.values()].map((c) => c.message.content).join("\n").trim() }); }
   return { closed, choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
 }
+
+// The words that compatible servers use for "the model ended its answer itself".
+const OWN_STOP_RE = /^(?:stop|eos|eos_token|end_turn)$/i;
 
 const written = (data) => (Array.isArray(data?.choices) ? data.choices : []).map((c) => contentText(c?.message?.content) ?? "").join("\n").trim();
 
@@ -124,7 +128,7 @@ function parseCompletion(data, structured = false, signoff = false, consensus = 
   const ended = choice?.finish_reason;
   // A stream that stops with neither a finish reason nor [DONE] was cut.
   const cut = data.closed === false && ended == null;
-  if (consensus && (data.error || choice?.error || cut || refused(choice?.message) || choice?.abnormalFinish || (ended != null && ended !== "stop")) && ended !== "length") {
+  if (consensus && (data.error || choice?.error || cut || refused(choice?.message) || choice?.badFinish || (ended != null && !OWN_STOP_RE.test(ended))) && ended !== "length") {
     if (structured) return "";
     throw Object.assign(fail(`the reply was refused, filtered or not finished${ended ? ` (finish_reason: ${ended})` : ""}`), { code: "refused" });
   }
@@ -243,6 +247,8 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   } catch (e) {
     // Keep the token counts on a failed parse: they show whether the output limit was spent.
     if (usage) /** @type {any} */ (e).usage = usage;
+    // Free text that was cut can still object, so its reader gets it. It must not approve.
+    if (consensus && e.code === "refused" && written(data)) return { text: written(data), unusable: true, usage };
     if (consensus && written(data)) e.message += "\n" + written(data);
     throw e;
   }
