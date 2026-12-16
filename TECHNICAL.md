@@ -794,20 +794,21 @@ can change it.
   is not an approval (`objectors` in `core/consensus-loop.js`). Only valid JSON with `APPROVE` and no
   blocker besides closing conditions is an approval. Every other answer objects: a request for changes, a
   rejection, an approval with a blocker, invalid JSON, a refused, filtered or cut reply, and any free text.
-  A failed call objects too, whatever the error: it may have held an objection that nobody saw. The next round asks that reviewer again. The run agrees when the quorum
+  A failed call objects too, whatever the error: it may have held an objection that nobody saw. It is not repeated inside the round: the next round asks that reviewer again. The reviewers of `init` stay the reviewers, also when a health check fails later. The run agrees when the quorum
   answered, every answer of the round approves, nobody objects and the host approves with no accepted
   blocker. A reviewer that fails two rounds in a row ends the run with `objector-dropped`. Start again, with `exclude` when it stays down.
   The `consensus` tool and `session-revisit`, where a provider is the arbiter, do not keep this
   state: there a failed reviewer still leaves the vote and a text approval counts. Do not take their
   `converged` as proof.
 - **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
-  later round. A blocker that names earlier ones by id gets their words behind its own
-  (`R1-1: still open [R1-1: "pays twice"]`), so it can be read, carried and merged alone, and only the new one stays open. A bare rejection closes nothing. A blocker carried in from an
+  later round. It stays open as long as an open blocker names it by id, also through a chain
+  (`openIds` in `core/consensus-loop.js`), because "R1-1: still open" says nothing without R1-1. A bare rejection closes nothing. A blocker carried in from an
   earlier run closes when any reviewer of this run answers in that way. In the closing round the
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen
-  the change. The report, `openBlockers`, `carry` and the recovery file all take them from `finalizeDecision`. Open entries
-  and conditions are never cut or dropped. Past 60,000 characters, `carry` included, the run ends with `ledger-too-large`.
+  the change. The report, `openBlockers` and `carry` take them from `finalizeDecision`. `carry` holds
+  every blocker word for word. Over 6,000 characters the oldest settled lines go, whole. Open entries, kept
+  conditions and what they name never do. Past 60,000 characters, `carry` included, the run ends with `ledger-too-large`.
 - **A fix must change something.** After an accepted blocker, `submit_revision` and the next `dispatch_peers`
   return `revision-unchanged` when the plan and the content of the review files are the same as in the last
   dispatch. A file that only joins or leaves the list is no change. `files: []` clears the list. The reply to `submit_adjudication` lists `rulings` with ids. The host can call `submit_adjudication` again before it revises to change a ruling, with
@@ -818,13 +819,8 @@ can change it.
   the hashes. They were equal at these points; a change made and undone in between is not seen.
 - **Free-text reviewers.** `init` lists them in `textOnly`. Their findings count and their verdict does not. When the
   host accepts nothing and only free text stands in the way, the run ends as `stopped` with
-  `text-only-review` and the whole reply in the report. `dispatch_peers` returns the text as `opinions[].answer`. `structuredReplies: true` in the config changes
+  `text-only-review` and the whole reply in the report. `dispatch_peers` returns the text as `opinions[].answer`. The note of `init` says per voice how to get JSON. `structuredReplies: true` in the config changes
   this for a model that supports JSON schemas. Codex needs a CLI with `--output-schema`, and Gemini needs `transport: "api"`.
-- **Interrupted runs.** With `sessions.persist` on, each step of an advisory run saves its open findings under
-  `<sessions>/interrupted/` (`core/interrupted.js`), scrubbed like sessions and under the same limits.
-  After a restart or the 30-minute idle limit, `init` on the same decision in the same folder returns
-  `interrupted: {session, at, round, open, plan, carry}`; `plan` is the start of the reviewed text and the file names. Pass its `carry` to
-  continue from them (it is joined with a `carry` that this `init` got; each id of the interrupted run that this `carry` uses is renumbered, wherever it stands), or `continue: false` to drop them. Any other `init` leaves them in place. The file of a run goes when it ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.
@@ -2655,7 +2651,9 @@ token count. There is no hard spend cap - the warning is informational only.
 ### Retries
 
 `callProvider` (`core/orchestrate.js`) retries a failed call **exactly once**, and only
-for the kinds that actually self-heal:
+for the kinds that actually self-heal. An advisory `consensus-step` round does not retry (`noRetry`):
+the failed attempt may have held an objection that an approval on the second attempt would hide, so
+the failure counts and the next round asks again.
 
 | errorKind | Retried | Pause before the retry |
 |-----------|---------|------------------------|

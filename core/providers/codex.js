@@ -763,7 +763,7 @@ function makeCodexProvider(opts = {}) {
         retryable,
         // Error results carry no text; surface stdout/stderr diagnostics in message.
         message: timedOut
-          ? annotateTimeout({ code: "timeout", message: `codex timed out after ${Math.round(timeoutMs / 1000)}s` }, clamp).message
+          ? annotateTimeout({ code: "timeout", message: `codex timed out after ${Math.round(timeoutMs / 1000)}s` }, clamp).message + (stdout && stdout.trim() ? `\n${stdout.trim()}` : "")
           : refreshLine ? `${refreshLine}\n${CODEX_REFRESH_HINT}\n\n${output}` : output,
         ms: Date.now() - started,
         reasoningEffort: effort || null,

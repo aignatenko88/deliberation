@@ -174,9 +174,7 @@ Fan-out and single-provider:
   again before revising to change a ruling, or end a review-only run with
   `submit_revision` and `end: true`, which works in any status and keeps the findings open. Do not edit reviewed files
   between your blind verdict and the rulings: `blind-outdated` asks for a new blind
-  verdict and `material-changed` ends the run. `init` may return `interrupted`, the
-  open findings of an earlier run on the same decision text: if `interrupted.plan` is the same
-  change, repeat `init` with `interrupted.carry`, else continue.
+  verdict and `material-changed` ends the run.
   When the user does not want GPT, pass `exclude` with `codex` and the name of every
   other voice that runs a GPT model. `opinions[].answer` holds the whole text of a free-text
   reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
@@ -475,6 +473,7 @@ These apply to every MCP host, not just Claude Code:
 - **Retries** - a failed call is retried once, and only for `network`, `rate-limit` (waiting
   for the upstream's `Retry-After`), and `empty` (a provider that exited clean but returned a
   stub instead of an answer). `timeout` and auth/config errors are not retried.
+  An advisory `consensus-step` round never retries: the failure counts as an objection and the next round asks again.
 - **Debug log** - set `"debug": { "enabled": true }` in `config.json` to append one JSON
   line per provider call and per consensus round to `<XDG cache>/deliberation/debug.jsonl`
   (override with `DELIBERATION_DEBUG_LOG`). It records latency, reasoning effort, HTTP

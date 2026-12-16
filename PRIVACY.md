@@ -100,7 +100,6 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | Sign-off follow-ups | On at the end of a sign-off run | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
-| Open findings of interrupted advisory runs | Off | `<cache>/sessions/interrupted/<loopSessionId>.json` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
 | Problems log | Off | `<cache>/problems.jsonl`, `debug.problems.path`, or `DELIBERATION_PROBLEMS_LOG` | `debug.problems.enabled: true` |
 | Run journal (dashboard) | Off | `<cache>/runs/<runId>.jsonl`, or `DELIBERATION_RUNS` | `dashboard.enabled: true` |
@@ -140,9 +139,6 @@ What each one holds:
   off. The local key authenticates these plaintext records. Anyone with the
   key can forge them. Deleting a record
   invalidates its token. Deleting the key invalidates all prior tokens.
-- **Open findings of interrupted advisory runs** keep the blockers and rulings of a run that has not
-  ended, after the same removal of secrets and under the same limits as sessions. The file is deleted when the run
-  ends. A later run on the same decision can send these findings to its reviewers.
 - **Session store**: the question, the paths of attached files, sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. Sign-off
   records also keep plan versions, parsed reviews, independent frames, lineage findings,

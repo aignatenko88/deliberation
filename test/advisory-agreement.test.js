@@ -224,51 +224,7 @@ test("init names the reviewers that answer in free text", async (t) => {
   const srv = buildServer({ providers: /** @type {any} */ ([voice]), getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] } }) });
   const init = JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: { action: "init", prompt: "p" } } })).result.content[0].text);
   assert.deepEqual(init.textOnly, ["grok"]);
-  assert.match(init.note, /grok answers in free text, so it can report findings but cannot approve/);
-});
-
-test("with sessions.persist on, the open findings of an interrupted run come back on the same decision; with it off nothing is written", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-open-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const folder = path.join(dir, "interrupted");
-  /** A new server each time, as after a restart. @param {string[]} replies @param {boolean} persist */
-  const server = (replies, persist = true) => {
-    const srv = buildServer({ sessionsDir: dir, providers: /** @type {any} */ ([{ name: "codex", structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, text: replies.length > 1 ? replies.shift() : replies[0], ms: 1 }; } }]),
-      getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] }, orientation: { enabled: false }, sessions: { persist } }) });
-    return async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
-  };
-  const init = { action: "init", prompt: "PLAN", decision: "Merge  it?", bar: "bugs", cwd: dir };
-  const secret = "AKIA" + "A1B2C3D4E5F6G7H8";
-  const leak = json("REQUEST_CHANGES", [["security", `prints ${secret}`]]);
-  for (const persist of [false, true]) {
-    const call = server([leak], persist);
-    const { sessionId } = await call(init);
-    await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
-    await call({ action: "dispatch_peers", sessionId });
-    assert.equal((await call(init)).interrupted, undefined, "this server still holds the run");
-    assert.equal(fs.existsSync(folder), persist);
-  }
-  const [file] = fs.readdirSync(folder).map((name) => path.join(folder, name));
-  assert.ok(!fs.readFileSync(file, "utf8").includes(secret));
-  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-
-  // The other server process is gone.
-  const row = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...row, pid: 2 ** 30 }));
-  const call = server([json("APPROVE")]);
-  assert.equal((await call({ ...init, decision: "Something else?" })).interrupted, undefined);
-  const offered = await call({ ...init, decision: "merge it?" });
-  assert.deepEqual([offered.interrupted.round, offered.interrupted.open], [1, 1]);
-  assert.match(offered.note, /stopped in round 1 with 1 finding\(s\) open/);
-  const next = await call({ ...init, carry: offered.interrupted.carry });
-  assert.equal(next.interrupted, undefined);
-  assert.match(next.blindPrompt, /\[security\] prints .* -> open when the run ended/);
-  assert.equal(fs.readdirSync(folder).length, 1, "the new run carries them on");
-  await call({ action: "record_blind", sessionId: next.sessionId, blindVerdict: "VERDICT: APPROVE" });
-  await call({ action: "dispatch_peers", sessionId: next.sessionId });
-  const end = await call({ action: "submit_adjudication", sessionId: next.sessionId, verdict: "APPROVE", decisions: [] });
-  assert.equal(end.converged, true);
-  assert.deepEqual(fs.readdirSync(folder), []);
+  assert.match(init.note, /cannot approve: grok \(set structuredReplies: true/);
 });
 
 test("a saved advisory record holds the plan that was approved, and says when the stored text differs", async (t) => {
@@ -352,10 +308,9 @@ test("carried blockers are open until a reviewer of the new run answers, and eve
   assert.doesNotMatch(settled.carry + settled.finalReport, /open when the run ended/);
 
   const again = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry }), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "ops", description: "R1-2: still no rollback" }] }]), status: "unresolved" }));
-  assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.id), ["R2-1"]);
-  assert.equal(again.openBlockers[0].description, "R1-2: still no rollback [R1-2: \"no rollback\"]", "a blocker holds the words of the one that it names");
+  assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.id), ["R1-2", "R2-1"], "a blocker stays open with the one that names it");
   assert.match(again.carry, /R1-1 .* -> not raised again in a later run/);
-  assert.match(again.carry, /R1-2 \[ops\] no rollback -> named again in R2-1/);
+  assert.match(again.carry, /R1-2 \[ops\] no rollback -> open when the run ended/);
 });
 
 test("a bare rejection leaves the earlier blockers open", () => {
@@ -405,33 +360,6 @@ test("a removed review file or an extra one in the list is no fix, and end: true
   assert.equal((await s.call("submit_revision", { revisedPlan: "PLAN 2", files: [{ path: "other.js" }] })).status, "await_blind");
   const end = await s.call("submit_revision", { end: true });
   assert.deepEqual([end.stopReason, end.openBlockers.map((/** @type {any} */ b) => b.id)], ["ended-by-host", ["R1-1"]]);
-});
-
-test("an interrupted run stays on offer until its own carry is used or the user drops it", async (t) => {
-  const interrupted = require("../core/interrupted.js");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-offer-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const folder = path.join(dir, "interrupted");
-  const carry = "- R1-1 [correctness] finding A -> open when the run ended; arbiter: accepted\n- R2-1 [correctness] finding B -> open when the run ended; arbiter: accepted";
-  const lose = () => interrupted.save(folder, { session: "00000000-0000-4000-8000-000000000001", key: interrupted.keyOf(dir, "Merge?"), round: 1, open: 2, carry, plan: "PR 1", pid: 2 ** 30 }, { maxRecords: 10, maxAgeDays: 30 });
-  const srv = buildServer({ sessionsDir: dir, providers: /** @type {any} */ ([{ name: "codex", structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, text: json("APPROVE"), ms: 1 }; } }]),
-    getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] }, orientation: { enabled: false }, sessions: { persist: true } }) });
-  const call = async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
-  const init = { action: "init", prompt: "PR 2", decision: "Merge?", bar: "b", cwd: dir };
-  lose();
-  const older = await call({ ...init, carry: carry.split("\n")[0] });
-  assert.deepEqual([older.interrupted.open, older.interrupted.plan], [2, "PR 1"], "an older carry does not settle the newer finding");
-  const { sessionId } = await call(init);
-  await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
-  await call({ action: "dispatch_peers", sessionId });
-  assert.equal((await call({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] })).converged, true);
-  assert.equal((await call(init)).interrupted.open, 2, "another review with the same question does not settle them");
-  assert.equal((await call({ ...init, continue: true })).error, "continue-invalid");
-  assert.equal((await call({ ...init, continue: false })).interrupted, undefined);
-  const fresh = await call(init);
-  assert.equal(fresh.interrupted, undefined);
-  await call({ action: "record_blind", sessionId: fresh.sessionId, blindVerdict: "VERDICT: REQUEST_CHANGES\n- [correctness] my own finding" });
-  assert.match(JSON.parse(fs.readFileSync(path.join(folder, fresh.sessionId + ".json"), "utf8")).carry, /my own finding -> open when the run ended/, "kept before any reviewer answers");
 });
 
 test("only its own reviewer closes a blocker", () => {

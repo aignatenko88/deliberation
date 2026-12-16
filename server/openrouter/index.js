@@ -97,7 +97,7 @@ async function readChatStream(body, signal, label, signed) {
       }
       const row = choices.get(index) ?? { index, message: { content: "", refusal: false }, finish_reason: null };
       row.message.refusal ||= refused(choice.delta);
-      row.abnormalFinish ||= choice.finish_reason != null && choice.finish_reason !== "stop";
+      row.abnormalFinish ||= !!choice.error || choice.finish_reason != null && choice.finish_reason !== "stop";
       row.message.content += contentText(choice.delta?.content) ?? "";
       if (row.finish_reason !== "length") row.finish_reason = choice.finish_reason ?? row.finish_reason;
       choices.set(index, row);
@@ -121,7 +121,7 @@ function parseCompletion(data, structured = false, signoff = false, consensus = 
   const ended = choice?.finish_reason;
   // A stream that stops with neither a finish reason nor [DONE] was cut.
   const cut = data.closed === false && ended == null;
-  if (consensus && (cut || refused(choice?.message) || choice?.abnormalFinish || (ended != null && ended !== "stop")) && ended !== "length") {
+  if (consensus && (data.error || choice?.error || cut || refused(choice?.message) || choice?.abnormalFinish || (ended != null && ended !== "stop")) && ended !== "length") {
     if (structured) return "";
     throw Object.assign(fail(`the reply was refused, filtered or not finished${ended ? ` (finish_reason: ${ended})` : ""}`), { code: "refused" });
   }

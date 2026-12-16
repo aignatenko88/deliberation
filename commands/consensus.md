@@ -121,12 +121,7 @@ $ARGUMENTS
    ask to start over, call `init` again with the same arguments and `continue: true`
    before showing the estimate or signing command. Use the new session only.
    If only a notice appears, check the original report before proceeding.
-   Advisory follow-ups still use the earlier text `carry`. When an advisory `init` returns
-   `interrupted`, an earlier run on the same decision text was cut off. Compare `interrupted.plan`
-   with this review. If it is the same change, say so, call `init` again with the same
-   arguments and `carry: interrupted.carry` (it already includes a `carry` that you passed), and
-   use the new session only. If not, go on and
-   tell the user. `continue: false` on `init` drops the offered findings: only when the user says so.
+   Advisory follow-ups still use the earlier text `carry`.
    On a follow-up print
    `/consensus: follow-up of the earlier run ([n] earlier blockers carried over)`.
 
@@ -328,16 +323,22 @@ user when `init` returns `textOnly`.
   and rule on its points. See `fileNotes` for delivery gaps. `hadAccess: true` means
   that the voice could open the files itself, which does not prove that it read them.
 
-**Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`
-names it, report and stop. When `message` holds review text, or `errorKind` is `truncated`, `refused`
-or `parse`, the voice did answer: do not switch. Stay in the loop, and rule on every point that you
-can read in `message` as a finding of your own. Otherwise switch **once** to a different voice from
-`providers` by step 4, another GPT (exclude all codex voices for missing login),
-then Gemini. Print `Switching to <name>: <first voice> did not answer.`
-Repeat `init` unchanged except for `voices`. First end the old session with `submit_revision` and `end: true`. In the new session read the files again, publish
-and record a new blind verdict, then dispatch. Repeat in it every blocker of your earlier blind
-verdict, also one that you now think is settled, and dismiss that one with a reason when you rule. If no alternative exists or the replacement also errors,
-stay in the current loop and let the engine end it.
+**Advisory run, a voice errors.** After any login message, if `workspaceMutated[]` names it, report
+and stop. Read its `message`. When review text stands in it, rule on those points as findings of
+your own. Nothing is repeated inside a round: with nothing else open, adjudicate, resubmit the
+plan unchanged, and the next round asks that voice again.
+
+Switch to another voice in two cases only.
+- The only voice cannot answer at all: `errorKind` is `auth`, `not-found`, `missing-cli`, `config` or
+  `disabled`, and its `message` holds no review text. First end the session with `submit_revision` and `end: true`.
+- The run ended because it failed two rounds in a row.
+
+Take the next voice by step 4, another GPT (exclude all codex voices for missing login), then
+Gemini. Print `Switching to <name>: <first voice> did not answer.` Repeat `init` with the new
+`voices`. When a reviewer had answered in the old run, pass its `carry`. Otherwise omit `carry` and
+repeat every blocker of your earlier blind verdict in the new one, also one that you now think is
+settled, and dismiss that one with a reason when you rule. Switch once. If no other voice exists
+or that one fails too, report it.
 
 ### `await_adjudication` → `submit_adjudication`
 

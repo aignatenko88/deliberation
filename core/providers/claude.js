@@ -120,7 +120,7 @@ function makeClaudeProvider(opts = {}) {
         let reply;
         try { reply = JSON.parse(stdout); } catch { /* reported below */ }
         // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
-        if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", stderr || `Claude exited with code ${code}`);
+        if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", [`Claude exited with code ${code}.`, stderr, typeof reply?.result === "string" && reply.result, reply?.structured_output && JSON.stringify(reply.structured_output)].filter(Boolean).join("\n"));
         if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
         const stop = reply.refusal ? "refusal" : reply.stop_reason;

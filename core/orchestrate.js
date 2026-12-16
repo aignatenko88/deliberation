@@ -464,7 +464,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   //                The request was fine; the other side failed.
   // NEVER retry timeout (may have burned tokens / risks the slow-but-good case) or
   // auth/config (won't self-heal). One extra attempt, no exponential backoff.
-  if (!req.framePass && r.isError && RETRY_ONCE_KINDS.has(r.errorKind)) {
+  if (!req.framePass && !req.noRetry && r.isError && RETRY_ONCE_KINDS.has(r.errorKind)) {
     // Log the FAILED first attempt before retrying. Only the final result is logged
     // below, so without this a retry that succeeds erases every trace of the
     // rate-limit / stub - and the debug log is exactly how provider health is

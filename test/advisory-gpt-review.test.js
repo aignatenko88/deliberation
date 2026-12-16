@@ -81,14 +81,14 @@ test("G3: taking a file off the list is no fix", async (t) => {
   assert.equal((await s.call("submit_revision", { revisedPlan: "PLAN", files: [{ path: "b.js" }] })).status, "await_blind");
 });
 
-test("G4: a whitespace change does not stand in for a fix that was undone", async (t) => {
+test("G4: the same plan with space around it does not stand in for a fix that was undone", async (t) => {
   const cwd = folder(t, ["a.js"]);
   const s = server([voice("codex", (n) => n === 1 ? bug : APPROVE)]);
   await s.init({ cwd, prompt: "Review this", files: [{ path: "a.js" }] });
   await s.round();
   await s.rule("REQUEST_CHANGES", [accept]);
   fs.writeFileSync(path.join(cwd, "a.js"), "fixed");
-  assert.equal((await s.call("submit_revision", { revisedPlan: "Review  this" })).status, "await_blind");
+  assert.equal((await s.call("submit_revision", { revisedPlan: "Review this\n" })).status, "await_blind");
   fs.writeFileSync(path.join(cwd, "a.js"), "a.js v1");
   assert.equal((await s.round()).error, "blind-outdated");
   assert.equal((await s.round()).error, "revision-unchanged");
@@ -108,8 +108,8 @@ test("G5: the host's blind findings survive a repeated blind verdict", async (t)
   await again.call("record_blind", { blindVerdict: "VERDICT: REQUEST_CHANGES\n- [correctness] off by one" });
   fs.writeFileSync(path.join(cwd, "a.js"), "v3");
   await again.call("dispatch_peers");
-  const d = await again.round("VERDICT: REQUEST_CHANGES\n- [correctness] off by  one\n- [ops] no log");
-  assert.deepEqual(d.hostFindings.map((/** @type {any} */ f) => f.description), ["off by one", "no log"]);
+  const d = await again.round("VERDICT: REQUEST_CHANGES\n- [correctness] off by one\n- [correctness] off by  one\n- [ops] no log");
+  assert.deepEqual(d.hostFindings.map((/** @type {any} */ f) => f.description), ["off by one", "off by  one", "no log"], "inner space can be what the finding is about");
 });
 
 /** @param {any} state @param {any[]} results */
@@ -122,12 +122,12 @@ test("G6: a blocker that is raised again by its id keeps its own text in view", 
   s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([accept]) }), "v2", "x");
   s = answered(s, [blockers("R1-1: still open", ...Array.from({ length: 10 }, (_, i) => `item ${i} ` + "x".repeat(720)))]);
   const cut = /** @type {any} */ (loop.finalize({ ...s, status: "unresolved" }));
-  assert.match(cut.carry, /the duplicate payout defect"\] -> open when the run ended/);
-  assert.equal(cut.openBlockers[0].description, "R1-1: still open [R1-1: \"the duplicate payout defect\"]");
+  assert.match(cut.carry, /the duplicate payout defect -> open when the run ended/);
+  assert.deepEqual(cut.openBlockers.slice(0, 2).map((/** @type {any} */ b) => b.id), ["R1-1", "R2-1"]);
   s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id: "R2-1", action: "accept", reason: "r" }]) }), "v3", "x");
   assert.match(loop.prepareRound(s).structuredPrompt, /the duplicate payout defect/);
-  const follow = answered(begin({ carry: cut.carry }), [blockers("R2-1: still open")]);
-  assert.match(/** @type {any} */ (loop.finalize({ ...follow, status: "unresolved" })).carry, /the duplicate payout defect"\] -> open when the run ended/);
+  const follow = answered(begin({ carry: cut.carry }), [blockers("R1-1: still open")]);
+  assert.match(/** @type {any} */ (loop.finalize({ ...follow, status: "unresolved" })).carry, /the duplicate payout defect -> open when the run ended/);
   const done = answered(s, [{ verdict: "APPROVE" }]);
   assert.doesNotMatch(/** @type {any} */ (loop.finalize(loop.submitAdjudication(done, { verdict: "APPROVE", decisions: [] }))).carry, /-> open when the run ended/);
 });
@@ -145,24 +145,6 @@ test("G7/G8: every free-text answer reaches the host whole and is never announce
   const end = await alone.rule("APPROVE");
   assert.deepEqual([end.stopReason, end.evidence.approvals], ["text-only-review", 0]);
   assert.match(end.finalReport, /a{700} payment repeats twice b{700}/);
-});
-
-test("G9: an interrupted run and an earlier carry are offered together, with ids that do not clash", async (t) => {
-  const interrupted = require("../core/interrupted.js");
-  const dir = folder(t);
-  interrupted.save(path.join(dir, "interrupted"), { session: "00000000-0000-4000-8000-000000000001", key: interrupted.keyOf(dir, "Merge?"), round: 1, open: 1, carry: "- R1-1 [ops] no timeout -> open when the run ended; arbiter: accepted", pid: 2 ** 30 }, { maxRecords: 10, maxAgeDays: 30 });
-  /** @type {string[]} */ const seen = [];
-  const s = server([voice("codex", APPROVE, { seen })], { sessions: { persist: true } }, dir);
-  const first = await s.init({ cwd: dir, carry: "- R1-1 [correctness] overcharges -> open when the run ended; arbiter: accepted" });
-  const ids = [...first.interrupted.carry.matchAll(/^- (R\d+-\d+) /gm)].map((m) => m[1]);
-  assert.equal(new Set(ids).size, 2, first.interrupted.carry);
-  const second = await s.init({ cwd: dir, carry: first.interrupted.carry });
-  assert.equal(second.interrupted, undefined);
-  await s.round();
-  assert.match(seen[0], /overcharges/);
-  assert.match(seen[0], /no timeout/);
-  await s.rule("APPROVE");
-  assert.deepEqual(fs.readdirSync(path.join(dir, "interrupted")), [], "no superseded start is left to be offered again");
 });
 
 test("G11: carried findings keep their status and text whatever characters they hold", () => {
@@ -229,10 +211,10 @@ test("G16: a blocker stays open through a chain of blockers that name each other
   s = next(answered(s, [blockers("R1-1: still open")]), "R2-1", 3);
   s = answered(s, [blockers("R2-1: still open", ...Array.from({ length: 10 }, (_, i) => `item ${i} ` + "x".repeat(720)))]);
   const cut = /** @type {any} */ (loop.finalize({ ...s, status: "unresolved" }));
-  assert.match(cut.carry, /pays twice"\] -> open when the run ended/);
-  const follow = answered(begin({ carry: cut.carry }), [blockers("R3-1: still open")]);
+  assert.match(cut.carry, /pays twice -> open when the run ended/);
+  const follow = answered(begin({ carry: cut.carry }), [blockers("R2-1: still open")]);
   const out = /** @type {any} */ (loop.finalize({ ...follow, status: "unresolved" }));
-  assert.match(out.carry, /pays twice"\] -> open when the run ended/);
+  assert.match(out.carry, /pays twice -> open when the run ended/);
   assert.doesNotMatch(out.carry, /item 3 x+ -> open/);
 });
 
@@ -245,37 +227,10 @@ test("G17: free-text answers are in the reply when the dispatch itself ends the 
   assert.match(end.finalReport, /\*\*Free-text answers\*\* \(not counted as approval\):\ngrok:\nVERDICT: REJECT\nPayouts repeated twice in retry\./);
 });
 
-test("G18: joined carries keep the references of each, and one finding in both appears once", () => {
-  const open = " -> open when the run ended; arbiter: accepted";
-  const own = "- R1-1 [correctness] overcharges" + open;
-  const merged = loop.mergeCarry(own, `- R1-1 [ops] no timeout${open}\n- R2-1 [ops] R1-1: still open${open}`);
-  assert.deepEqual(merged.split("\n"), [own, `- R3-1 [ops] no timeout${open}`, `- R2-1 [ops] R3-1: still open${open}`]);
-  const later = "- R1-1 [correctness] overcharges -> not raised again in a later run; arbiter: accepted\n- R2-1 [ops] new" + open;
-  assert.equal(loop.mergeCarry(own, later), later);
-  assert.equal(loop.coversCarry(merged, `- R1-1 [ops] no timeout${open}\n- R2-1 [ops] R1-1: still open${open}`), true);
-  assert.equal(loop.coversCarry(own, later), false);
-});
-
-test("G19: a run that continues one without any reviewer answer still asks for every blocker", async (t) => {
-  const dir = folder(t);
-  const interrupted = require("../core/interrupted.js");
-  for (const heard of [false, true]) {
-    interrupted.save(path.join(dir, "interrupted"), { session: "00000000-0000-4000-8000-000000000001", key: interrupted.keyOf(dir, "Merge?"), round: 1, open: 1, carry: "- R1-1 [ops] no timeout -> open when the run ended; arbiter: no decision recorded", answered: heard, pid: 2 ** 30 }, { maxRecords: 10, maxAgeDays: 30 });
-    /** @type {string[]} */ const seen = [];
-    const s = server([voice("codex", APPROVE, { seen })], { sessions: { persist: true } }, dir);
-    const { interrupted: lost } = await s.init({ cwd: dir });
-    await s.init({ cwd: dir, carry: lost.carry });
-    await s.round();
-    assert.equal(/List every blocker you can find in this round/.test(seen[0]), !heard);
-    assert.match(seen[0], /no timeout/);
-  }
-});
-
 test("G20: an agreement leaves no carried blocker open, also one that a kept condition names", () => {
   const s = answered(begin({ maxRounds: 1, carry: "- R1-1 [ops] payouts run twice -> open when the run ended; arbiter: accepted" }), [{ verdict: "APPROVE", criticalIssues: [{ category: "ops", description: "CONDITION: R1-1: disable payouts before step 2" }] }]);
   const out = /** @type {any} */ (loop.finalize(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R2-1", action: "condition", reason: "agreed" }]) })));
-  assert.match(out.carry, /^- R1-1 \[ops\] payouts run twice -> named again in R2-1/);
-  assert.equal(out.conditions[0].description, "R1-1: disable payouts before step 2 [R1-1: \"payouts run twice\"]");
+  assert.match(out.carry, /payouts run twice -> not raised again in a later run/);
   assert.doesNotMatch(out.carry + out.finalReport, /open when the run ended/);
 });
 
@@ -287,73 +242,13 @@ test("G21: an open condition whose text holds an arrow stays open in the carry t
   assert.match(next.openBlockers[0].description, /write -> accepted to the log first$/);
 });
 
-test("G24: a ruling without an id fits only a finding with the same letter case", async () => {
-  const s = server([voice("codex", APPROVE)]);
-  await s.init();
-  await s.round("VERDICT: REQUEST_CHANGES\n- [correctness] fails to copy src/Key.js");
-  await s.rule("REQUEST_CHANGES", [{ id: "R1-1", action: "accept", reason: "real" }]);
-  const r = await s.rule("APPROVE", [{ source: "host", category: "correctness", description: "fails to copy src/key.js", action: "dismiss", reason: "the installer covers it" }]);
-  assert.notEqual(r.status, "converged");
-});
-
-test("G25: a blocker that names another one holds its words, whoever raised it and however the other one ends", () => {
-  const two = { source: "gemini" };
-  const six = Array.from({ length: 6 }, (_, i) => `item ${i} ` + "x".repeat(1100));
-  const next = (/** @type {any} */ s, /** @type {string} */ id, /** @type {number} */ n) => loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id, action: "accept", reason: "r" }]) }), "v" + n, "x");
-  let s = next(answered(begin(), [blockers("pays twice"), { ...two, verdict: "APPROVE" }]), "R1-1", 2);
-  s = next(answered(s, [{ verdict: "APPROVE" }, { ...two, ...blockers("R1-1: still open") }]), "R2-1", 3);
-  s = answered(s, [blockers(...six), { ...two, isError: true, errorKind: "timeout", verdict: null }]);
-  const end = /** @type {any} */ (loop.finalize({ ...s, status: "unresolved" }));
-  assert.equal(end.openBlockers.filter((/** @type {any} */ b) => /pays twice/.test(b.description)).length, 1);
-  assert.match(end.carry, /R2-1 \[correctness\] R1-1: still open .*pays twice.* -> open when the run ended/);
-  let f = begin({ carry: "- R1-1 [correctness] pays twice -> open when the run ended; arbiter: accepted", quorumFloor: 2 });
-  f = next(answered(f, [{ verdict: "APPROVE", criticalIssues: [] }, { ...two, isError: true, errorKind: "timeout", verdict: null }]), "", 2);
-  f = answered(f, [{ verdict: "APPROVE" }, { ...two, ...blockers("R1-1: still open", ...six) }]);
-  const later = /** @type {any} */ (loop.finalize({ ...f, status: "unresolved" }));
-  assert.match(later.carry, /R1-1: still open .*pays twice.* -> open when the run ended/);
-  assert.ok(later.openBlockers.some((/** @type {any} */ b) => /pays twice/.test(b.description)));
-});
-
-test("G26: joined carries tell findings apart by what their references say", () => {
-  const chain = (/** @type {string[]} */ ...rounds) => {
-    let s = begin();
-    rounds.forEach((text, i) => {
-      if (i) s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id: `R${i}-1`, action: "accept", reason: "r" }]) }), "v" + (i + 1), "x");
-      s = answered(s, [blockers(...text.split("|"))]);
-    });
-    return /** @type {any} */ (loop.finalize({ ...s, status: "unresolved" })).carry;
-  };
-  const merged = loop.mergeCarry(chain("pays twice", "R1-1: still open", "R2-1: still open"), chain("drops refund", "R1-1: still open"));
-  const out = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry: merged }), [blockers("R3-1: still open")]), status: "unresolved" }));
-  assert.match(out.openBlockers[0].description, /pays twice/);
-  assert.doesNotMatch(out.openBlockers[0].description, /drops refund/);
-  assert.equal(loop.coversCarry(chain("A|B", "Reverting R1-1 breaks R1-2"), chain("A|B", "Reverting R1-2 breaks R1-1")), false);
-  assert.equal(loop.coversCarry(chain("A|B|Reverting R1-1 breaks R1-2"), chain("A|B|Reverting R1-2 breaks R1-1")), false);
-  const [one, two] = ["R1-1 breaks R1-2", "R1-2 breaks R1-1"].map((t) => chain("A|B|R1-1 and R1-2 interact. Reverting " + t));
-  assert.equal(loop.coversCarry(one, two), false);
-  const joined = loop.mergeCarry(one, two);
-  assert.equal(loop.coversCarry(joined, two), true);
-  assert.equal(joined.split("\n").length, 6);
-});
-
-test("G30: the host's own findings hold the words that they name, and the host reads a reviewer's blocker with them", () => {
-  let s = answered(begin(), [blockers("pays twice")]);
-  s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([accept]) }), "v2", "x");
-  s = loop.addOpinions(loop.recordBlindVerdict(s, "VERDICT: REQUEST_CHANGES\n- [correctness] R1-1 is not fixed"), /** @type {any} */ ([{ source: "codex", structured: true, isError: false, ...blockers("R1-1: still open") }]));
-  assert.equal(s.results[0].criticalIssues[0].description, "R1-1: still open [R1-1: \"pays twice\"]");
-  assert.equal(s.ledger?.[2].description, "R1-1 is not fixed [R1-1: \"pays twice\"]");
-  s = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id: "R2-1", action: "accept", reason: "r" }, { id: "R2-2", action: "accept", reason: "r" }, { source: "claude", category: "ops", description: "R1-1 needs a refund job", action: "accept" }]) });
-  assert.equal(s.ledger?.[3].description, "R1-1 needs a refund job [R1-1: \"pays twice\"]");
-});
-
 test("G22: a failed call of any kind prevents agreement until that reviewer approves, and two in a row end the run", async () => {
   for (const errorKind of ["timeout", "network", "empty", "upstream", "auth", "unknown", "parse"]) {
     const failing = (/** @type {number} */ times) => {
       let n = 0;
       return voice("gemini", "", { provider: { async ask() { return ++n <= times ? { provider: "gemini", model: "m", isError: true, errorKind, retryable: false, message: bug, ms: 1 } : { provider: "gemini", model: "m", isError: false, text: APPROVE, ms: 1 }; } } });
     };
-    const retried = ["network", "empty", "upstream"].includes(errorKind) ? 2 : 1;
-    for (const [times, end] of /** @type {[number, string][]} */ ([[retried, "converged"], [99, "objector-dropped"]])) {
+    for (const [times, end] of /** @type {[number, string][]} */ ([[1, "converged"], [99, "objector-dropped"]])) {
       const s = server([voice("codex", APPROVE), voice("grok", APPROVE), failing(times)], { consensus: { quorumFloor: 2 } });
       await s.init();
       await s.round();
@@ -370,45 +265,124 @@ test("G22: a failed call of any kind prevents agreement until that reviewer appr
   }
 });
 
-test("G27: an id that a reader sees in an open finding can be looked up in the next run", () => {
-  const six = Array.from({ length: 6 }, (_, i) => `item ${i} ` + "x".repeat(1100));
-  const refund = "drops refund " + "r".repeat(700) + " in step 4";
-  let s = loop.submitRevision(loop.submitAdjudication(answered(begin(), [blockers(refund)]), { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([accept]) }), "v2", "x");
-  s = answered(s, [blockers("R1-1: still open", ...six)]);
-  const { carry } = /** @type {any} */ (loop.finalize({ ...s, status: "unresolved" }));
-  const next = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry }), [blockers("R1-1: still open")]), status: "unresolved" }));
-  assert.equal(next.openBlockers[0].description, `R1-1: still open [R1-1: "${refund}"]`);
-  // Joined with another run's R1-1, the two do not mix.
-  const other = /** @type {any} */ (loop.finalize({ ...answered(begin(), [blockers("pays twice")]), status: "unresolved" })).carry;
-  const merged = loop.mergeCarry(other, carry);
-  const id = /^- (R\d+-\d+) .*still open/m.exec(merged)?.[1];
-  const out = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry: merged }), [blockers(`${id}: still open`)]), status: "unresolved" }));
-  assert.match(out.openBlockers[0].description, /drops refund/);
-  assert.doesNotMatch(out.openBlockers[0].description, /pays twice/);
+test("G24: a ruling without an id fits only a finding with the same letter case", async () => {
+  const s = server([voice("codex", APPROVE)]);
+  await s.init();
+  await s.round("VERDICT: REQUEST_CHANGES\n- [correctness] fails to copy src/Key.js");
+  await s.rule("REQUEST_CHANGES", [{ id: "R1-1", action: "accept", reason: "real" }]);
+  const r = await s.rule("APPROVE", [{ source: "host", category: "correctness", description: "fails to copy src/key.js", action: "dismiss", reason: "the installer covers it" }]);
+  assert.notEqual(r.status, "converged");
 });
 
-test("G28: the words of a named blocker are read back whole, from any text that still has them", () => {
-  const refund = `drops "refund" \u0007\t[R9-9: "x"] \\ -> step ${"4".repeat(700)} end`;
-  const clean = refund.replace("\u0007\t", " ");
-  let s = loop.submitRevision(loop.submitAdjudication(answered(begin(), [blockers(refund)]), { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([accept]) }), "v2", "x");
-  s = answered(s, [blockers("R1-1: still open")]);
-  const { carry } = /** @type {any} */ (loop.finalize({ ...s, status: "unresolved" }));
-  assert.match(carry, /^- R1-1 .*\.\.\./, "the settled line itself is cut");
-  const again = (/** @type {string} */ from, /** @type {string} */ id) => /** @type {any} */ (loop.finalize({ ...answered(begin({ carry: from }), [blockers(`${id}: again`)]), status: "unresolved" })).openBlockers[0].description;
-  const words = JSON.stringify(clean);
-  assert.ok(again(carry, "R1-1").includes(`[R1-1: ${words}]`), again(carry, "R1-1"));
-  assert.ok(again(carry.split("\n").slice(1).join("\n"), "R1-1").includes(`[R1-1: ${words}]`), "also without its own line");
-  // A block that the text does not name is the writer's own, also at the end.
-  const quoting = begin({ carry: "- R1-1 [ops] the report prints [R9-9: \"x\"] -> accepted" });
-  assert.equal(/** @type {any} */ (loop.finalize({ ...answered(quoting, [blockers("R1-1: again")]), status: "unresolved" })).openBlockers[0].description, `R1-1: again [R1-1: ${JSON.stringify('the report prints [R9-9: "x"]')}]`);
+const failed = { isError: true, errorKind: "timeout", verdict: null };
+const gemini = { source: "gemini" };
+/** Accept a blocker and go on. @param {any} s @param {string} id @param {number} n */
+const next = (s, id, n) => loop.submitRevision(loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ (id ? [{ id, action: "accept", reason: "r" }] : []) }), "v" + n, "x");
+/** @param {any} s @returns {any} */
+const cut = (s) => loop.finalize({ ...s, status: "unresolved" });
+const ids = (/** @type {any} */ out) => out.openBlockers.map((/** @type {any} */ b) => b.id);
+const six = Array.from({ length: 6 }, (_, i) => `item ${i} ` + "x".repeat(1100));
+
+test("G25: a finding is open as long as an open one names it, whoever raised it, over a chain and over a follow-up", () => {
+  let s = next(answered(begin(), [blockers("pays twice"), { ...gemini, verdict: "APPROVE" }]), "R1-1", 2);
+  s = next(answered(s, [{ verdict: "APPROVE" }, { ...gemini, ...blockers("_R1-1_ still open") }]), "R2-1", 3);
+  const end = cut(answered(s, [blockers(...six), { ...gemini, ...failed }]));
+  assert.deepEqual(ids(end).slice(0, 2), ["R1-1", "R2-1"]);
+  assert.match(end.carry, /^- R1-1 \[correctness\] pays twice -> open when the run ended/m);
+  // The follow-up raises only the last link, beside enough text to push settled lines out.
+  const later = cut(answered(begin({ carry: end.carry }), [blockers("R2-1: again", ...six)]));
+  assert.deepEqual(ids(later).slice(0, 3), ["R1-1", "R2-1", "R4-1"]);
+  assert.match(later.carry, /^- R1-1 \[correctness\] pays twice -> open when the run ended; a later finding names it/m);
+  // One reviewer settles what was carried in, the other one names it a round later.
+  let f = begin({ carry: "- R1-1 [correctness] pays twice -> open when the run ended; arbiter: accepted", quorumFloor: 2 });
+  f = next(answered(f, [{ verdict: "APPROVE" }, { ...gemini, ...failed }]), "", 2);
+  assert.deepEqual(ids(cut(answered(f, [{ verdict: "APPROVE" }, { ...gemini, ...blockers("R1-1: still open", ...six) }]))).slice(0, 2), ["R1-1", "R3-1"]);
 });
 
-test("G29: an objection stands over a round that did not ask its reviewer, and a finding holds the words of one from its own round", () => {
-  const gemini = { source: "gemini" };
-  let s = answered(begin(), [{ verdict: "APPROVE" }, { ...gemini, verdict: "REJECT" }]);
-  s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] }), "v2", "x");
-  s = loop.submitAdjudication(answered(s, [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] });
-  assert.deepEqual([s.status, s.objecting], ["await_revision", ["gemini"]]);
-  const one = answered(begin(), [blockers("pays twice", "R1-1 also hits refunds")]);
-  assert.equal(one.ledger?.[1].description, 'R1-1 also hits refunds [R1-1: "pays twice"]');
+test("G26: a finding keeps every character, settled or open, and a line that names one that is gone goes with it", () => {
+  const refund = `drops "refund" [R9-9: "x"] -> step ${"4".repeat(700)} end`;
+  const s = next(answered(begin(), [blockers(refund)]), "R1-1", 2);
+  const { carry } = cut(answered(s, [{ verdict: "APPROVE" }]));
+  const again = cut(answered(begin({ carry }), [blockers("R1-1: again")]));
+  assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.description), [refund, "R1-1: again"]);
+  const open = " -> open when the run ended; arbiter: accepted";
+  const long = ["- R1-1 [ops] first -> accepted", "- R2-1 [ops] R1-1: again -> accepted", ...six.map((t, i) => `- R3-${i + 1} [ops] ${t}${open}`)].join("\n");
+  assert.doesNotMatch(cut(answered(begin({ carry: long }), [{ ...failed }])).carry, /R1-1|R2-1/);
+  assert.match(cut(answered(begin({ carry: long + "\n- R4-1 [ops] R2-1: again" + open }), [{ ...failed }])).carry, /first[^]*R1-1: again/, "both stay when an open line leads to them");
+});
+
+test("G27: every reviewer chosen at init is asked, also when its health check fails later", async () => {
+  let up = true, asked = 0;
+  const flaky = voice("gemini", null, { provider: { async health() { return { ok: up }; } } });
+  const ask = flaky.ask;
+  flaky.ask = async (req) => { asked++; return ask(req); };
+  const s = server([voice("codex", APPROVE), voice("grok", APPROVE), flaky], { consensus: { quorumFloor: 2 } });
+  await s.init();
+  up = false;
+  await s.round();
+  assert.equal((await s.rule("APPROVE")).status, "await_revision");
+  assert.equal(asked, 1);
+});
+
+test("G28: a completion that reports an error is no approval", async () => {
+  const choice = { index: 0, finish_reason: "stop", message: { content: APPROVE } };
+  const event = (/** @type {any} */ c) => "data: " + JSON.stringify({ choices: [c] }) + "\n\n";
+  const bodies = [[JSON.stringify({ choices: [choice] }), "json", "converged"], [JSON.stringify({ error: { code: 500, message: "x" }, choices: [choice] }), "json", "await_revision"], [JSON.stringify({ choices: [{ ...choice, error: { code: 500 } }] }), "json", "await_revision"],
+    [event({ index: 0, delta: { content: APPROVE }, finish_reason: "stop", error: { code: 500 } }) + "data: [DONE]\n\n", "event-stream", "await_revision"]];
+  for (const [body, type, status] of bodies) {
+    const p = makeOpenAICompatibleProvider(/** @type {any} */ ({ name: "grok", stream: true, structuredReplies: true, apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+      bridge: { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, apiKey: "test", fetchImpl: async () => new Response(body, { headers: { "Content-Type": type === "json" ? "application/json" : "text/event-stream" } }) }) } }));
+    const s = server([{ ...p, async health() { return { ok: true }; } }], { consensus: { quorumFloor: 1 } });
+    await s.init();
+    await s.round();
+    assert.equal((await s.rule("APPROVE")).status, status, body);
+  }
+});
+
+test("G29: a failed call is not repeated inside the round, and its message holds what the reviewer wrote", { skip: process.platform === "win32" }, async (t) => {
+  const { makeCodexProvider } = require("../core/providers/codex.js");
+  let calls = 0;
+  const codex = { ...makeCodexProvider(/** @type {any} */ ({ deviceLogin: false, run: async () => ++calls === 1 ? { code: 1, stdout: bug, stderr: "rate limit", timedOut: false } : { code: 0, stdout: APPROVE, stderr: "", timedOut: false } })), structuredReplies: true, async health() { return { ok: true }; } };
+  const s = server([/** @type {any} */ (codex)], { consensus: { quorumFloor: 1 } });
+  await s.init();
+  const d = await s.round();
+  assert.equal(calls, 1);
+  assert.match(d.opinions[0].message, /pays twice/);
+  assert.equal((await s.rule("APPROVE")).status, "await_revision");
+  const late = makeCodexProvider(/** @type {any} */ ({ deviceLogin: false, run: async () => ({ code: null, stdout: bug, stderr: "", timedOut: true }) }));
+  assert.match(/** @type {any} */ (await late.ask({ prompt: "p" })).message, /timed out[^]*pays twice/);
+  const bin = path.join(folder(t), "claude");
+  fs.writeFileSync(bin, `#!${process.execPath}\nprocess.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(JSON.stringify({ subtype: "success", is_error: false, result: "VERDICT: REJECT\n- [correctness] pays twice" }))}, () => process.exit(1)));`, { mode: 0o755 });
+  assert.match(/** @type {any} */ (await makeClaudeProvider({ bin }).ask({ prompt: "p", context: "consensus" })).message, /code 1[^]*pays twice/);
+});
+
+test("G30: the host's own closing condition must be kept or dismissed", () => {
+  const closing = () => loop.addOpinions(loop.recordBlindVerdict(begin({ maxRounds: 1 }), "VERDICT: APPROVE\n- [ops] CONDITION: back up first"), /** @type {any} */ ([{ source: "codex", structured: true, isError: false, verdict: "APPROVE", criticalIssues: [] }]));
+  for (const [action, status] of [["condition", "converged"], ["dismiss", "converged"], ["defer", "unresolved"]]) {
+    assert.equal(loop.submitAdjudication(closing(), { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R1-1", action, reason: "r" }]) }).status, status, action);
+  }
+});
+
+test("G31: the limit for open findings also holds for what the host adds in its rulings", () => {
+  const s = loop.submitAdjudication(answered(begin(), [{ verdict: "APPROVE" }]), { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ source: "claude", category: "ops", description: "y".repeat(60100), action: "accept" }]) });
+  assert.deepEqual([s.status, s.stopReason], ["unresolved", "ledger-too-large"]);
+});
+
+test("G32: the report lists the files of the last call, not of a round that asked nobody", async (t) => {
+  const cwd = folder(t, ["a.js"]);
+  const s = server([voice("codex", APPROVE), voice("grok", APPROVE), voice("gemini", null)], { consensus: { quorumFloor: 2 } });
+  await s.init({ cwd, files: [{ path: "a.js" }] });
+  for (let i = 0; i < 2; i++) { await s.round(); await s.rule("APPROVE"); await s.call("submit_revision", { revisedPlan: "PLAN" }); }
+  const sent = require("node:crypto").createHash("sha256").update("a.js v1").digest("hex");
+  fs.writeFileSync(path.join(cwd, "a.js"), "never sent");
+  assert.equal((await s.round()).error, "blind-outdated");
+  const end = await s.round();
+  assert.equal(end.stopReason, "objector-dropped");
+  assert.ok(end.finalReport.includes(sent), end.finalReport);
+});
+
+test("G33: init says per reviewer how it can answer in JSON", async () => {
+  const text = { provider: { structuredReplies: false } };
+  const { note } = await server([voice("codex", APPROVE, text), voice("gemini", APPROVE, text), voice("grok", APPROVE, text)]).init();
+  assert.match(note, /codex \(update the Codex CLI[^)]*\); gemini \(set providers\.gemini\.transport to "api"[^)]*\); grok \(set structuredReplies: true/);
 });
