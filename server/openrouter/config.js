@@ -208,6 +208,15 @@ function validateConfig(raw, env = {}) {
   const { dashboard, warnings: dashboardWarnings } = resolveDashboard(raw.dashboard);
   const { pricing, warnings: pricingWarnings } = resolvePricing(raw.pricing);
   const surfaceWarnings = raw.surface === undefined || isSurface(raw.surface) ? [] : [`surface must be "all" or "consensus" (got ${JSON.stringify(raw.surface)}); ignored`];
+  const providers = resolveProviders(providersRaw, defaultsWarnings);
+  const bedrock = resolveBedrock(providersRaw.bedrock);
+  if (bedrock.region) providers.bedrock.region = bedrock.region;
+  if (bedrock.defaults) {
+    providers.bedrock.defaults = bedrock.defaults;
+    // providers.bedrock.timeout beats defaults.timeout, which beats providers.defaults.timeout.
+    const own = positiveInt(isObject(providersRaw.bedrock) ? providersRaw.bedrock.timeout : undefined);
+    if (own === undefined && bedrock.defaults.timeout !== undefined) providers.bedrock.timeout = bedrock.defaults.timeout;
+  }
 
   return {
     ok: true,
@@ -217,7 +226,7 @@ function validateConfig(raw, env = {}) {
       ...(isSurface(raw.surface) ? { surface: raw.surface } : {}),
       timeoutPolicy,
       orientation: resolveOrientation(raw.orientation),
-      providers: resolveProviders(providersRaw, defaultsWarnings),
+      providers,
       openrouter: { enabled, apiKeyEnv, apiBase, allowRawModel, maxFanout, defaultModel, preset, defaults, models, invalidModels },
       consensus,
       sessions,
@@ -227,7 +236,7 @@ function validateConfig(raw, env = {}) {
       // Defaults-, sessions-, debug-, dashboard-, pricing- and models-validation warnings ride the same
       // consensusWarnings channel the bridge already surfaces, so a dropped/degraded
       // value is visible, not silent.
-      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...pricingWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings],
+      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...pricingWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings, ...bedrock.warnings],
     },
   };
 }
@@ -275,10 +284,11 @@ function resolvePricing(raw) {
 //   - path: optional non-empty string (an absolute file path). Invalid -> dropped
 //     + warning; the server then falls back to the canonical cache-dir default.
 // @param {*} raw  the raw debug block (untrusted)
-// @returns {{debug:{enabled:boolean, path:(string|null)}, warnings:string[]}}
+//   - problems: optional { enabled: boolean, path: string } for the problems log; same rules.
+// @returns {{debug:{enabled:boolean, path:(string|null), problems:{enabled:boolean, path:(string|null)}}, warnings:string[]}}
 function resolveDebug(raw) {
   const warnings = [];
-  const out = { enabled: false, path: null };
+  const out = { enabled: false, path: null, problems: { enabled: false, path: null } };
   if (raw === undefined) return { debug: out, warnings };
   if (!isObject(raw)) {
     warnings.push(`debug must be an object (got ${JSON.stringify(raw)}); debug logging disabled`);
@@ -291,6 +301,18 @@ function resolveDebug(raw) {
   if (raw.path !== undefined) {
     if (typeof raw.path === "string" && raw.path.trim()) out.path = raw.path.trim();
     else warnings.push(`debug.path must be a non-empty string (got ${JSON.stringify(raw.path)}); using the default cache-dir path`);
+  }
+  const pr = raw.problems;
+  if (pr !== undefined && !isObject(pr)) warnings.push(`debug.problems must be an object (got ${JSON.stringify(pr)}); problems log disabled`);
+  else if (pr !== undefined) {
+    if (pr.enabled !== undefined) {
+      if (typeof pr.enabled === "boolean") out.problems.enabled = pr.enabled;
+      else warnings.push(`debug.problems.enabled must be a boolean (got ${JSON.stringify(pr.enabled)}); using false`);
+    }
+    if (pr.path !== undefined) {
+      if (typeof pr.path === "string" && pr.path.trim()) out.problems.path = pr.path.trim();
+      else warnings.push(`debug.problems.path must be a non-empty string (got ${JSON.stringify(pr.path)}); using the default cache-dir path`);
+    }
   }
   return { debug: out, warnings };
 }
@@ -472,9 +494,9 @@ function resolveDefaults(raw, shared) {
 // models.<id>.timeout still wins - registry.js merges that into the
 // request itself. `defaults` is a shared block, NOT a provider: it never becomes an
 // entry in the resolved map.
-// apiModel / transport: providers.gemini only; auth / region / profile: providers.bedrock only
+// apiModel / transport: providers.gemini only; auth / profile: providers.bedrock only; resolveBedrock adds region and defaults
 // (the schema keeps them off the other blocks).
-const PINNABLE_KEYS = ["model", "reasoningEffort", "consensusReasoningEffort", "apiBase", "apiKeyEnv", "apiModel", "transport", "auth", "region", "profile"];
+const PINNABLE_KEYS = ["model", "reasoningEffort", "consensusReasoningEffort", "apiBase", "apiKeyEnv", "apiModel", "transport", "auth", "profile"];
 const KNOWN_PROVIDERS = ["claude", "codex", "gemini", "grok", "openrouter", "ollama", "lmstudio", "bedrock"];
 const positiveInt = (/** @type {any} */ v) => (Number.isInteger(v) && v > 0 ? v : undefined);
 function resolveProviders(providersRaw, warnings) {
@@ -533,6 +555,52 @@ function resolveProviders(providersRaw, warnings) {
     }
     out[name] = resolved;
   }
+  return out;
+}
+
+// An AWS region code such as eu-west-1 or us-gov-west-1. It becomes part of the endpoint
+// host, so anything else is dropped rather than spliced into the URL.
+const AWS_REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+
+// Resolve providers.bedrock.region and providers.bedrock.defaults. Defaults apply to every
+// bedrock model record unless the record or the call sets the value. Same camelCase -> wire
+// mapping as resolveDefaults, but no preset (an OpenRouter feature) and no inheritance of
+// providers.defaults efforts: an effort one Bedrock model rejects should not arrive unasked.
+// A bad value is dropped with a warning.
+// @param {*} block  providers.bedrock
+// @returns {{region?: string, defaults?: object, warnings: string[]}}
+function resolveBedrock(block) {
+  const warnings = [];
+  /** @type {{region?: string, defaults?: object, warnings: string[]}} */
+  const out = { warnings };
+  if (!isObject(block)) return out;
+  if (block.region !== undefined) {
+    const r = typeof block.region === "string" ? block.region.trim() : "";
+    if (AWS_REGION_RE.test(r)) out.region = r;
+    else warnings.push(`providers.bedrock.region must be an AWS region code such as eu-west-1 (got ${JSON.stringify(block.region)}); dropped`);
+  }
+  if (block.defaults === undefined) return out;
+  if (!isObject(block.defaults)) {
+    warnings.push(`providers.bedrock.defaults must be an object (got ${JSON.stringify(block.defaults)}); dropped`);
+    return out;
+  }
+  const d = block.defaults;
+  const def = {};
+  for (const [key, wire] of [["reasoningEffort", "reasoning_effort"], ["consensusReasoningEffort", "consensus_reasoning_effort"]]) {
+    if (d[key] === undefined) continue;
+    if (typeof d[key] === "string" && d[key].trim()) def[wire] = d[key].trim();
+    else warnings.push(`providers.bedrock.defaults.${key} must be a non-empty string (got ${JSON.stringify(d[key])}); dropped`);
+  }
+  if (d.temperature !== undefined) {
+    if (typeof d.temperature === "number" && Number.isFinite(d.temperature)) def.temperature = d.temperature;
+    else warnings.push(`providers.bedrock.defaults.temperature must be a finite number (got ${JSON.stringify(d.temperature)}); dropped`);
+  }
+  for (const key of ["maxTokens", "timeout"]) {
+    if (d[key] === undefined) continue;
+    if (positiveInt(d[key]) !== undefined) def[key] = d[key];
+    else warnings.push(`providers.bedrock.defaults.${key} must be a positive integer (got ${JSON.stringify(d[key])}); dropped`);
+  }
+  out.defaults = def;
   return out;
 }
 
@@ -909,6 +977,7 @@ function isCustomApiBase(apiBase) {
 }
 
 module.exports = {
+  AWS_REGION_RE,
   validateConfig, makeConfigReader, resolveSessions, resolveDashboard, EXPERT_KEYS, RESERVED_ALIAS,
   DEFAULT_API_BASE, DEFAULT_API_KEY_ENV, BUILTIN_OPENROUTER_MODELS, isCustomApiBase,
 };

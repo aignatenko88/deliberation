@@ -50,11 +50,13 @@ A fresh reviewer can be outside the selected panel and receive the request,
 frame, final plan and reviewed material. Set `consensus.freshVoice` to choose it.
 
 Outside sign-off, Deliberation adds an orientation bundle by default to requests
-for file-blind providers including Claude, Grok, OpenRouter and Bedrock. It includes
+for file-blind providers: Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and
+Gemini on an API key. It includes
 one of `AGENTS.md` or `CLAUDE.md`, any of `package.json`,
 `pyproject.toml`, `Cargo.toml`, `go.mod`, `tsconfig.json` and `main.tf`, and `README.md`.
 The default limits are 6 files and 16000 bytes. Set `orientation.enabled` to `false` to
-stop this.
+stop this. Files you pass to `/consensus` for review (`files` on `consensus-step` `init`)
+go to the same providers whatever `orientation.enabled` is.
 
 Each vendor's own terms and privacy policy apply to what it receives:
 
@@ -99,6 +101,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
+| Problems log | Off | `<cache>/problems.jsonl`, `debug.problems.path`, or `DELIBERATION_PROBLEMS_LOG` | `debug.problems.enabled: true` |
 | Run journal (dashboard) | Off | `<cache>/runs/<runId>.jsonl`, or `DELIBERATION_RUNS` | `dashboard.enabled: true` |
 | Config history | Off | `history/` next to the runs directory (`<cache>/history/` by default) | `sessions.persist`, `debug.enabled` or `dashboard.enabled` |
 | Dashboard state | Off | `<cache>/dashboard.json` and `<cache>/dashboard-open.html` | starting the dashboard |
@@ -151,6 +154,8 @@ What each one holds:
   `sessions.maxRecords`).
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
+- **Problems log**: the path and reason of each attachment a voice did not receive, and the
+  error kind of each failed call. It never holds prompts, replies or provider error text.
 - **Run journal**: run and call metadata, including request sizes and the absolute path
   of the project you called it from. With `dashboard.capture: "content"` it also holds
   prompt and response text, secret-scrubbed and capped at 100 KB per field. Journals
@@ -165,7 +170,7 @@ What each one holds:
   holding a short hash of your API key, the API address, the file name, its size, the
   xAI file id, and the upload and expiry times. It holds no file content.
 
-Deliberation creates the session store, run journal, config history, dashboard state and
+Deliberation creates the session store, problems log, run journal, config history, dashboard state and
 Grok cache files with mode `0600`.
 
 ## The local dashboard
@@ -202,8 +207,8 @@ delete `~/.config/deliberation` (or `$XDG_CONFIG_HOME/deliberation`; Windows:
 `%APPDATA%\deliberation`).
 
 If you set any of these, delete the files or directories they point to as well:
-`DELIBERATION_CONFIG`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path` and
-`DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
+`DELIBERATION_CONFIG`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
+`DELIBERATION_PROBLEMS_LOG`, `debug.problems.path` and `DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
 `history` directory next to it. If one of them points into a directory you share with
 other tools, delete only the Deliberation files there.
 

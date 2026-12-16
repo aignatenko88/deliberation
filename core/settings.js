@@ -22,10 +22,12 @@ function resolveSettings(name,cfg={},req={},env=process.env) {
     ? req.stream ?? alias?.stream ?? provider.stream ?? STREAM_DEFAULTS[base]
     : undefined;
   const preset=base==='openrouter'?(req.preset??alias?.preset??provider.preset??cfg.openrouter?.preset??d.preset):undefined;
+  // Per-call defaults: OpenRouter's block for openrouter, the provider's own block (providers.bedrock.defaults) for its records.
+  const dd=base==='openrouter'?d:sep>0&&base!=='codex'?(provider.defaults||{}):null;
   // A codex record inherits providers.codex efforts, less any the adapter would drop; other records use only their own.
   const own=base==='codex'?{reasoningEffort:codexEffort(provider.reasoningEffort),consensusReasoningEffort:codexEffort(provider.consensusReasoningEffort)}:c;
-  const ask=alias?.reasoning_effort??(base==='openrouter'?d.reasoning_effort:own.reasoningEffort)??(base==='grok'?env.GROK_REASONING_EFFORT||'high':null);
-  const consensus=alias?.consensus_reasoning_effort??(base==='openrouter'?d.consensus_reasoning_effort:own.consensusReasoningEffort)??ask;
+  const ask=alias?.reasoning_effort??(dd?dd.reasoning_effort:own.reasoningEffort)??(base==='grok'?env.GROK_REASONING_EFFORT||'high':null);
+  const consensus=alias?.consensus_reasoning_effort??(dd?dd.consensus_reasoning_effort:own.consensusReasoningEffort)??ask;
   const defaultModel=cfg.openrouter?.models?.find((/** @type {any} */m)=>m.alias===cfg.openrouter?.defaultModel&&(m.provider||'openrouter')==='openrouter')?.model??cfg.openrouter?.defaultModel;
   const model=geminiApi?(c.apiModel||DEFAULT_GEMINI_API_MODEL):alias?.model??c.model??(base==='codex'?CLI_MODEL:base==='gemini'?env.GEMINI_DEFAULT_MODEL||'auto-gemini-3':base==='grok'?env.GROK_DEFAULT_MODEL||'grok-4.6':req.model||defaultModel||'');
   const fused=agy&&/^gemini-/.test(model)?model.match(/(?:^|-)(low|medium|high)(?:$|-)/)?.[1]:null;
@@ -33,8 +35,8 @@ function resolveSettings(name,cfg={},req={},env=process.env) {
   return {model:base==='gemini'?model:alias?.model??req.model??model, preset, reasoningEffort:agy?(fused??undefined):req.reasoningEffort??(req.context==='consensus'?consensus:effort)??undefined,
     askEffort:effort??'inherited / unknown',consensusEffort:(agy?fused:consensus)??'inherited / unknown',
     effortSource:agy?(fused?'model pin':'CLI inherited / unknown'):alias||c.reasoningEffort||c.consensusReasoningEffort||base==='openrouter'?'config/default resolution':base==='grok'?'environment / built-in':geminiApi?'request / API default':'CLI inherited / unknown',
-    temperature:req.temperature??alias?.temperature??(base==='openrouter'?d.temperature:undefined),
-    maxTokens:req.maxTokens??alias?.maxTokens,
+    temperature:req.temperature??alias?.temperature??dd?.temperature,
+    maxTokens:req.maxTokens??alias?.maxTokens??dd?.maxTokens,
     stream,
     timeoutMs:req.timeoutMs??alias?.timeout??provider.timeout??cfg.providers?.defaults?.timeout??(base==='openrouter'?d.timeout:undefined)??(base==='codex'?600000:base==='gemini'?300000:180000)};
 }

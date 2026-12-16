@@ -1559,6 +1559,35 @@ reset, undici's own header ceiling and a local throw - four different fixes behi
 label - in the only place provider health is actually diagnosed. It is a bare errno /
 undici symbol, never a message, so it is content-free like every other logged key.
 
+### Problems log (`debug.problems`, OFF by default)
+
+`"debug": { "problems": { "enabled": true, "path": "..." } }` turns on a second JSONL file,
+`<XDG cache>/deliberation/problems.jsonl` by default (`DELIBERATION_PROBLEMS_LOG`
+overrides it; `debug.problems.path` overrides both). It does not need `debug.enabled`.
+`core/orchestrate.js` emits a `problem` event next to every `provider_result`:
+
+| `kind` | When | Extra keys |
+|---|---|---|
+| `file_not_delivered` | one per `fileNotes` row of a result: an attachment the voice's bridge skipped | `path`, `reason` |
+| `provider_error` | the call (or a retried attempt) failed | `errorKind`, `errorCode` |
+
+Every record also has `at`, `tool`, `provider`, `model` and the run ids. The sink
+(`createProblemLogger`) keeps only those keys (`PROBLEM_KEYS`), creates the directory (mode
+0700) and the file (mode 0600). Each line is written through one descriptor that it opens non-blocking,
+checks (a directory, FIFO or device is skipped) and tightens to 0600 when group or others
+can read it, so a rotated or swapped file cannot receive a line it was not checked for; a
+failed tighten skips the line. It
+never throws. Invalid `debug.problems` values soft-degrade with a warning, like
+`debug.enabled`. It records no provider error text: Codex echoes the whole prompt on stderr,
+so a message could carry prompt text that no secret scrubber catches. For the error text of
+a failed call, use the dashboard journal with `dashboard.capture: "content"`. Unlike the
+metrics log it records file paths, so it is opt-in. The metrics log
+ignores `problem` events. The live notification sink sends them at level `warning`. A
+cached result emits none. The server-side arbiter legs of `consensus` (blind, verdict,
+adjudicate, revise) are not logged here, the same boundary as the metrics log; peers on every
+path, including `consensus-step`, are. Standalone bridge tools (`openrouter`, `grok`, `gemini`) do not
+write it.
+
 ### In-session result cache
 
 `core/result-cache.js` is an in-memory (process-lifetime) dedup cache wired to the advisory
@@ -1592,7 +1621,7 @@ No fetch, check execution, signing or login occurs.
 | `sessions.persist`, `debug.enabled` | resolved config | `warn` when off (Lens B / Lens A of `analyze`) |
 | `stream` | Active provider streaming settings and explicit model overrides | `info` for the chat bridge, without probing endpoint support |
 | `host-cap` | `MCP_TOOL_TIMEOUT` in the server env | `warn` below 600000, below the enabled Claude timeout or with a nonnumeric value |
-| `provider:codex` / `claude` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version`, the `codex exec --help` schema check and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config. The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
+| `provider:codex` / `claude` / `gemini` / `grok` / `openrouter` | the same stat-only `health()` probes `panel` uses; codex adds `codex --version`, the `codex exec --help` schema check and its credential source (`CODEX_ACCESS_TOKEN`, `auth.json`, `CODEX_API_KEY`) | `warn` unavailable or no codex login, `info` disabled in config (for codex, the message says that GPT model records on other providers, such as Bedrock, still run). The Gemini line says which path this server runs it on (the API key or the agy CLI); a second `warn` says so when the saved `providers.gemini.transport` would pick the other path, which a restart applies |
 | `gemini-agy-terms` | Gemini enabled, this server runs it through the Antigravity CLI (no key at start, or `transport: "agy"`) and agy is on PATH | `warn` with the section 6 terms quote; prefer a Gemini API key |
 | `codex-voices` | codex usable: `providers.codex` and the `provider: "codex"` records, checked against the model list the CLI caches in `$CODEX_HOME/models_cache.json` | `info` the voices with model and efforts; `warn` built-in voice not pinned, saved `providers.codex` values that differ from the ones the server started with, model not in the list, or effort not listed for the model. No cache file, no list check |
 | `provider:ollama` / `lmstudio` | model records with that provider | `info`; endpoints are not probed |
@@ -1603,7 +1632,48 @@ No fetch, check execution, signing or login occurs.
 | `registrations` | plugin installs only: `~/.claude.json` user-scope `deliberation*` entries | `warn` when they shadow the plugin manifest |
 
 The tool never starts a login, never writes and makes no network call; key values are never
-returned, only set/unset. A bad config is a finding, not an error.
+returned, only set/unset. A bad config is a finding, not an error. `/deliberation:doctor` and
+`/deliberation:setup` end by offering a live ping.
+
+### `ping-models` (live check of every model)
+
+`server/mcp/ping.js` sends one short prompt ("reply with exactly one word: pong") to every
+model that takes part in `ask-all` or `consensus`: the enabled built-ins and every model record
+with `askAll` or `consensus` on. Unlike `panel`, it ignores `routing.maxFanout` and the
+records' `experts` lists, so every configured model is checked. Each call goes through the
+normal `askOne` path with the model's own settings (model, reasoning effort, timeout,
+`maxTokens`; a consensus-only record is pinged in the consensus context) and skips the result
+cache. Transient errors get the usual single retry, so a model can be called twice. Providers
+run in parallel; the models on one provider run one after another, so a shared quota does not
+turn the check into a rate-limit failure.
+
+A provider whose health probe fails is listed in `unavailable` with the reason; a CLI with no
+login yet (codex, or any record on a provider that reports one) is listed there too and is
+never called, and every call carries `noLogin`, so even a spent Codex login that passes the
+stat-only probe is reported, not replaced: a ping never starts a login. Health is checked again right before each
+call: a provider that is down then gets an `unavailable` row, one that needs a login an `auth`
+row, and neither is called. A failed row shows the configured reasoning effort when the error
+carries none. Records of a disabled provider are skipped even if they reach the list.
+
+Each row of `results` has `name`, `context`, `model`, `reasoningEffort`, `timeoutMs`,
+`maxTokens`, `ms`, `ok`, `errorKind` and `message` (cut to 300 characters) on failure,
+`deadlineMs` (the deadline the attempt behind the row ran under, as `callProvider` set it: the
+smallest of its timeout, an outer deadline and what was left of the host's tool-call cap;
+after a retry it is the retry's) and `deadlineSource` (what set it: `own`, `host`, `outer` or
+`shared`). `callProvider` records both on every result's `provenance` (`grantedTimeoutMs`,
+`ceilingSource`),
+`tokensIn` / `tokensOut` (`null` for Codex and Gemini on `agy`, which report no usage), and `reply` (cut to
+80 characters) plus `pong` (the reply was "pong", ignoring case, with at most one trailing `.` or `!`) on
+success. `summary` counts answered,
+failed (sent and failed), not called and unavailable models. Every call is billed; a model with a high reasoning effort can
+spend hundreds of output tokens on the reply. `reply`, `message` and `reason` are provider text:
+the command shows them quoted and never acts on them. Once the tool call is cancelled, or the
+host cap has less than a call's 1-second floor left, a queued model is not called: its row
+says `cancelled` or `skipped` (and a model whose settings cannot be resolved says `config`),
+so no new call starts after the caller has stopped waiting. A
+call already running is aborted and reported as `cancelled` too, not as a timeout; every row's
+`called` says whether a request was sent (and so may be billed). Nothing is journaled or persisted; with
+`debug.enabled` each call is logged like any other.
 
 ### `analyze` (run analytics + tuning advice)
 
@@ -1806,7 +1876,20 @@ OpenRouter bridge accepts the same field on `path` entries.
 A `path` or `dir` resolves against the top-level `roots[]` array (absolute directories,
 first-root-wins for relative entries) or, when `roots` is omitted, against `cwd`. A
 path that resolves outside every declared root is refused (no exfiltration); symlinks
-that escape via `realpath` are also refused. An oversize file (>48 MB) returns
+that escape via `realpath` are also refused. On the unified server (`ask-all`, `ask-one`,
+`consensus`, the expert tools; `consensus-step` review files are read by the server inside
+`cwd` and never reach this resolver) there is no `roots` argument: `core/file-roots.js` uses
+`cwd` for every entry, plus roots for that entry alone (`ENTRY_ROOTS`, a symbol key the
+bridges read and a JSON argument cannot set), for Grok, Claude and the OpenAI-compatible providers
+(OpenRouter, Bedrock, Gemini on an API key, Ollama, LM Studio). An absolute `path` gets its
+real target as its root when that is a regular file in the path's own folder (symlinks
+followed), so a link repointed before the read no longer matches; otherwise it is refused
+unless it lands under `cwd`. An absolute `dir` is the root of
+its own walk. One entry never widens what another reaches, and relative entries resolve only
+under `cwd`.
+The OpenRouter bridge skips a non-regular file (a FIFO or device) instead of reading it. The host picks `cwd`
+too, so containing an absolute path to `cwd` protected nothing; it only dropped files the
+host asked for from the inline voices while Codex and Gemini read them from disk. An oversize file (>48 MB) returns
 `file-too-large`.
 
 ### Cross-repo example
@@ -1958,7 +2041,7 @@ or de-register the MCP server.
 | Value | Unified server | Gemini, Grok and OpenRouter bridges |
 |-------|----------------|-------------------------------------|
 | `all` (code default) | Every tool | Every tool |
-| `consensus` | `consensus`, `consensus-step`, `panel`, `codex-login`, `analyze`, `doctor`, `session-*` | No tools |
+| `consensus` | `consensus`, `consensus-step`, `panel`, `codex-login`, `analyze`, `doctor`, `ping-models`, `session-*` | No tools |
 
 The config key `surface` wins over the `DELIBERATION_SURFACE` environment variable. The
 Claude Code plugin manifest sets the variable to `consensus` for its four servers, so that
@@ -2100,13 +2183,14 @@ are not globalized):
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `enabled` | boolean | `true` | Whether Bedrock participates |
-| `apiBase` | string | `https://bedrock-runtime.<region>.amazonaws.com/openai/v1` | Region from `region`, then `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`. Read once at startup |
+| `apiBase` | string | `https://bedrock-runtime.<region>.amazonaws.com/openai/v1` | Region from `region`, then `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`; a source that is not a region code is skipped. Wins over `region`. Read once at startup |
 | `auth` | `"api-key"` \| `"aws"` | `"api-key"` | `"api-key"` sends the Bedrock API key. `"aws"` signs each request with AWS credentials (Signature Version 4) and sends no key. Read once at startup |
-| `region` | string | from the environment | AWS Region of the endpoint and of the signature. With a custom `apiBase` on an AWS host, the Region in the host name signs. Read once at startup |
+| `region` | string | from the environment | AWS Region of the endpoint and of the signature. With a custom `apiBase` on an AWS host, the Region in the host name signs. A value that is not a region code is dropped with a warning. Read once at startup |
 | `profile` | string | absent | With `auth: "aws"`: the AWS CLI profile to take credentials from. Read once at startup |
 | `apiKeyEnv` | string | `AWS_BEARER_TOKEN_BEDROCK` | Env var holding the Bedrock API key, sent as a Bearer token. Not used with `auth: "aws"` |
 | `stream` | boolean | `false` | Enable if the endpoint supports streaming with usage |
-| `timeout` | number (ms) | from `providers.defaults.timeout` | Per-call wall-time ceiling in ms |
+| `timeout` | number (ms) | from `defaults.timeout`, then `providers.defaults.timeout` | Per-call wall-time ceiling in ms |
+| `defaults` | object | absent | Per-call defaults for every bedrock record: `reasoningEffort`, `consensusReasoningEffort`, `temperature`, `maxTokens`, `timeout`. A record's own field or a caller's value wins. No `preset`, and `providers.defaults` efforts are not inherited. A bad value is dropped with a warning. Read at startup, like the rest of the block except `enabled` |
 
 With `auth: "aws"` the provider needs no AWS SDK (`core/aws-auth.js`). Credentials are the
 access key in the server environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
@@ -2143,8 +2227,11 @@ unset (or, with `auth: "aws"`, one with no credential source) is reported in
 
 An empty completion is an error for every OpenAI-compatible provider (OpenRouter, Ollama,
 LM Studio, Bedrock, the Gemini API): a reply whose text is empty or only whitespace fails with
-`errorKind: "parse"` and names `finish_reason`, and on `finish_reason: "length"` the message
-says to raise `maxTokens`.
+`errorKind: "parse"` and names `finish_reason`. On `finish_reason: "length"` it fails with
+`errorKind: "truncated"`, and the message says to raise `maxTokens` (up to the model's maximum) or lower `reasoningEffort`: a reasoning
+model can spend the whole limit on reasoning. The failed result keeps the `usage` the upstream
+reported, and the debug log records it, so a limit spent to the last token shows up there;
+`analyze` still averages tokens over successful calls only.
 
 **`models` record fields** (the map key is the record id, matching `^[a-z0-9-]+$` and not
 the reserved `openrouter-default`):
@@ -2360,8 +2447,9 @@ resolved record and on `defaults`. `temperature` and `timeout` pass through unch
 `{ model: <id> }` arbiter path apply a record's per-model `reasoningEffort`, `temperature`,
 `maxTokens`, `stream` and `timeout` (forwarded with arg-wins precedence by `pinAlias` in
 `core/registry.js`). The `providers.openrouter.defaults` block (preset, efforts, temperature)
-and a caller's `preset` apply to `provider: "openrouter"` records only; an Ollama, LM Studio or
-Bedrock record uses its own fields. A record's per-model `apiBase` applies only on the
+and a caller's `preset` apply to `provider: "openrouter"` records only. A Bedrock record falls
+back to `providers.bedrock.defaults` (efforts, temperature, `maxTokens`) for any field it does not
+set; an Ollama or LM Studio record uses its own fields. A record's per-model `apiBase` applies only on the
 standalone `/ask-openrouter` bridge path, because the unified server's OpenRouter provider
 fixes `apiBase` / `apiKeyEnv` at construction. When that `apiBase` is not OpenRouter itself (a
 keyless vLLM, say), the provider counts as healthy without `OPENROUTER_API_KEY`. That is a pre-existing limitation, not a goal
@@ -2849,7 +2937,7 @@ standalone `grok` tool and the unified server share them:
 ## Orientation auto-attach
 
 A mechanism, on by default, that automatically attaches a small repo orientation bundle to
-advisory calls targeting **file-blind providers** (including Claude, Grok and OpenRouter), so they
+advisory calls targeting **file-blind providers** (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key), so they
 receive context like Codex and Gemini on agy, which already walk `cwd` under their
 read-only sandboxes. Default ON - set `orientation.enabled` to `false` when the repo
 root holds files you do not want sent to those providers.
@@ -2918,7 +3006,10 @@ Claude, Gemini on the API and the other HTTP providers set this flag to `false`.
 two conditions both hold:
 
 1. The provider is file-blind (`walksFilesystem === false`).
-2. The caller passed no files of its own (the `files` array is absent or empty).
+2. The caller passed no files of its own (the `files` array is absent or empty). Files
+   under review from `consensus-step` `init` are not caller files: they are attached to
+   file-blind voices whatever `orientation.enabled` is, and the bundle follows them (see
+   Scope below).
 
 Injection before the cache-key computation matters: `core/result-cache.js` `keyFor`
 excludes `cwd`, so injecting a bundle AFTER the cache check would risk a cross-repo

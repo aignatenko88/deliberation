@@ -9,6 +9,7 @@ const { clampToHostBudget, annotateTimeout } = require("../host-budget.js");
 const { groundingNote } = require("../grounding.js");
 const { repeatsKey, reviewResponseFormat, structuredReplies } = require("../review-schema.js");
 const { toErrorResult } = require("../provider.js");
+const { scopeFiles } = require("../file-roots.js");
 
 /** @typedef {import("../types.js").DelegationRequest} Request */
 /** @typedef {import("../types.js").FileDelivery} Delivery */
@@ -109,7 +110,7 @@ function makeClaudeProvider(opts = {}) {
         /** @type {Delivery[]} */ let fileDelivery = [];
         if (req.files?.length) {
           if (!opts.inlineFiles) return fail("config", "Claude requires the inline file reader for attachments.");
-          ({ blocks, fileDelivery } = opts.inlineFiles(req.files, { roots: [req.cwd || process.cwd()] }));
+          ({ blocks, fileDelivery } = opts.inlineFiles(scopeFiles(req.files), { roots: [req.cwd || process.cwd()] }));
         }
         const prompt = [req.developerInstructions, groundingNote(), ...blocks, req.prompt].filter(Boolean).join("\n\n");
         const clamp = clampToHostBudget(claudeSettings(config, req).timeoutMs, process.env, req.hostBudgetRemainingMs);

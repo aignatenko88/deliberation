@@ -68,6 +68,10 @@ skipped unless you pass `--demo`.
 | `--aws-profile NAME` | The AWS CLI profile whose credentials sign the requests. Implies `--bedrock` and AWS credentials |
 | `--aws-region REGION` | The Region of the Bedrock endpoint. Implies `--bedrock` |
 
+To check every configured model later (model records included, with time against timeout and
+tokens in and out), run `/deliberation:ping-models` in Claude Code or call the `ping-models`
+MCP tool. It sends one short billed call per model, plus one retry on a transient error.
+
 ## OpenRouter config
 
 OpenRouter models are declared in `~/.config/deliberation/config.json` - the canonical
@@ -175,6 +179,17 @@ round to `<XDG cache>/deliberation/debug.jsonl` (override with `debug.path` or
 `DELIBERATION_DEBUG_LOG`): latency, reasoning effort, HTTP token usage, and voting/approval
 outcomes - never prompts, responses, or issue text. Useful for debugging slow runs.
 
+`debug.problems.enabled` (default `false`, independent of `debug.enabled`) appends one JSON
+line per attachment a voice did not receive and per failed provider call to
+`<XDG cache>/deliberation/problems.jsonl` (override with `debug.problems.path` or
+`DELIBERATION_PROBLEMS_LOG`). Each line names the tool, provider, model and either the file
+path with the reason it was skipped, or the error kind and code (no error text, which can
+echo the prompt). Watch it to catch failures a session did not report:
+
+```json
+"debug": { "problems": { "enabled": true } }
+```
+
 ### Local providers (Ollama & LM Studio)
 
 Deliberation supports local model inference through Ollama and LM Studio
@@ -209,10 +224,9 @@ Declare models in `models` targeting `provider: "ollama"` or
 Deliberation calls models on Amazon Bedrock through Bedrock's OpenAI-compatible Chat
 Completions endpoint, configured via `providers.bedrock`. The default endpoint is
 `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`, where the region comes from
-`AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`. Set `apiBase` to pin another
-endpoint; like the local providers, it is read once at server startup.
-
-The Region comes from `providers.bedrock.region` first, then from those variables.
+`providers.bedrock.region`, then `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `us-east-1`.
+Set `apiBase` to pin another endpoint. Like the local providers, both are read once at server
+startup. Your records' model and inference profile IDs must be available in that region.
 
 Authentication is one of two, chosen with `providers.bedrock.auth`:
 
@@ -265,14 +279,33 @@ on-demand throughput need an inference profile ID instead (the model ID with a `
 }
 ```
 
+Values every Bedrock record should share go in `providers.bedrock.defaults`:
+`reasoningEffort`, `consensusReasoningEffort`, `temperature`, `maxTokens` and `timeout`. A
+record's own field still wins, and so does a value passed in the call. There is no `preset`
+(that is an OpenRouter feature). Like `region`, the block is read at server startup:
+
+```json
+"providers": {
+  "bedrock": {
+    "region": "eu-west-1",
+    "defaults": { "reasoningEffort": "high", "maxTokens": 16384 }
+  }
+}
+```
+
 Amazon Ergo-1.0 runs only through cross-Region inference profiles: `global.amazon.ergo-1.0`
 from most commercial Regions, or `us.amazon.ergo-1.0` from the US Regions. The base ID
 `amazon.ergo-1.0` fails with `400`. Ergo always reasons and takes `reasoningEffort` `low`,
 `medium`, `high`, `xhigh` or `max`; `none` omits the field, so the model uses its own default.
 Ergo spends part of its output on reasoning, so give it `maxTokens` of at least 8192 (sent as
 `max_completion_tokens`); with too small a limit the answer comes back empty and the call fails
-naming `finish_reason: length`. Each request reserves its full `maxTokens` against your
-account's Bedrock quota, so do not set it far above what a review needs. The IAM identity
+naming `finish_reason: length`. At `reasoningEffort: high` and above, a large review prompt
+(a long diff or several files) can take Ergo 40,000 to 65,000 tokens of reasoning before it
+writes anything, so a 65536 limit can fail with no answer; the failed call still logs its token
+counts in the debug log. The model card lists a maximum output of 131,072 tokens. Raise
+`maxTokens` toward that, or lower `reasoningEffort` (or `consensusReasoningEffort` for
+consensus runs). Each request reserves its full `maxTokens` against your account's Bedrock
+quota, so do not set it far above what a review needs. The IAM identity
 behind the key or the credentials needs `bedrock:InvokeModel` on the inference profile. See the
 [Ergo-1.0 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html).
 
@@ -474,7 +507,8 @@ needed for those calls, and the key is never passed to `agy`.
 - Implementation (`workspace-write`) calls run on `agy` under `auto` and `agy`, since only a
   local CLI can edit your files.
 - On the API path Gemini cannot read your workspace, so `/ask-all` and `/consensus` attach the
-  orientation bundle to it, as they do for Grok and OpenRouter.
+  orientation bundle to it, as they do for the other file-blind providers (Grok, OpenRouter,
+  Bedrock, Ollama, LM Studio).
 - Reasoning effort on the API path is sent as `reasoning_effort` from `providers.defaults.reasoningEffort`. Google accepts `minimal` / `low` / `medium` / `high`;
   thinking cannot be turned off on Gemini 3 and later models.
 

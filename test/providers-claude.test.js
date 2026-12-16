@@ -196,6 +196,19 @@ test("Claude reports skipped inline files separately from the structured reply",
   assert.match(call().stdin, /real content/);
 });
 
+test("Claude receives an absolute attachment outside cwd, as the other voices do", async t => {
+  const { root, bin, call } = fixture(t);
+  const tool = runtime(t, root, { enabled: true, bin });
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "claude-other-"));
+  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "cwd"));
+  fs.writeFileSync(path.join(other, "notes.md"), "outside content");
+  const { result } = await tool("ask-one", { provider: "claude", prompt: "review", cwd: path.join(root, "cwd"),
+    files: [{ path: path.join(other, "notes.md") }] });
+  assert.deepEqual(result.fileDelivery.map(f => f.delivered), [true], result.message);
+  assert.match(call().stdin, /outside content/);
+});
+
 test("the configured Claude voice reviews inline files with the signoff schema in consensus-step", async t => {
   const { root, bin, record, call } = fixture(t, { ...success, structured_output: signoff });
   const tool = runtime(t, root, { enabled: true, bin, model: "custom-reviewer", effort: "medium", timeoutMs: 5000 });

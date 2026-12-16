@@ -117,7 +117,7 @@ function parseCompletion(data, structured = false, signoff = false) {
   const content = choice && choice.message && choice.message.content;
   const text = contentText(content);
   if (choice?.finish_reason === "length") {
-    const error = fail("output limit reached (finish_reason: length) - raise models.<id>.maxTokens");
+    const error = fail("output limit reached (finish_reason: length) - raise the record's maxTokens up to the model's maximum, or lower its reasoningEffort");
     error.kind = "truncated";
     if (structured || text?.trim()) error.code = error.kind;
     throw error;
@@ -218,8 +218,15 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
   const multiple = response_format?.type === "json_schema" && data?.choices?.length > 1;
   const signoff = ["frame_v1", "review_v2"].includes(response_format?.json_schema?.name);
   // `usage` is normalized for the debug log only (token counts); never displayed.
-  return { text: multiple ? "" : parseCompletion(data, !!response_format, signoff), usage: normalizeUsage(data.usage),
-    ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
+  const usage = normalizeUsage(data?.usage);
+  try {
+    return { text: multiple ? "" : parseCompletion(data, !!response_format, signoff), usage,
+      ...(reportModel ? { model: data.model, modelVersion: data.modelVersion ?? data.model_version } : {}) };
+  } catch (e) {
+    // Keep the token counts on a failed parse: they show whether the output limit was spent.
+    if (usage) /** @type {any} */ (e).usage = usage;
+    throw e;
+  }
 }
 
 function cachedTokensOf(u) {

@@ -20,7 +20,7 @@ const INDEX_MAX_RUNS = 2000;
 const INDEX_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const { createTailer } = require("./tail.js");
 const { createJournal } = require("../../core/journal.js");
-const { makeRegistry } = require("../../core/registry.js");
+const { makeRegistry, formatDelegateName } = require("../../core/registry.js");
 const { resolveRunsDir, resolveDashboardStatePath, resolveConfigPath } = require("../../core/paths.js");
 
 // The npm bundle copies the UI next to dist/index.js as dashboard-ui/; the repo serves ui/.
@@ -187,7 +187,7 @@ async function healthReport(rt) {
       };
     });
   const models = ((cfg.openrouter && cfg.openrouter.models) || []).map((/** @type {any} */ m) => {
-    const name = `${m.provider || "openrouter"}:${m.alias}`;
+    const name = formatDelegateName(m);
     return {
       name,
       ...require("../../core/settings.js").resolveSettings(name,cfg),

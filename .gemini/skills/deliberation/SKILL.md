@@ -270,7 +270,13 @@ Fan-out and single-provider:
   `fileNotes` (`{ id, path, channel, delivered: false, reason }`; a `{dir}` gives one row
   per file, or one row when it matched nothing). These notes never reach the text a consensus
   voice's verdict is parsed from; the standalone OpenRouter and Grok tools add one bounded
-  trailing line, `[attachments not delivered: ...]`, to their content text.
+  trailing line, `[attachments not delivered: ...]`, to their content text. On `ask-all`,
+  `ask-one`, `consensus` and the expert tools, a relative `files` path resolves under `cwd`
+  and an absolute path is read where it is (a symlink is refused when its target leaves both
+  its own folder and `cwd`), so the HTTP providers get the same files that
+  Codex and Gemini read from disk. `ask-all` also lists each voice that answered without some
+  of its files in a top-level `warnings[]`. `consensus-step` `init` files are unchanged:
+  they must stay inside `cwd` and are read once by the server.
 - `panel` - return the exact provider names `ask-all` would dispatch for the current
   config + expert (enabled, healthy built-ins + eligible OpenRouter aliases, fanout cap
   applied), WITHOUT calling them. `unavailable[]` names enabled built-ins, and model records
@@ -327,6 +333,19 @@ Fan-out and single-provider:
   probes plus `codex --version` and `codex exec --help` check CLI and schema support.
   The tool makes no provider API calls, starts no login and writes nothing. Call
   it first when a provider is missing from `panel` or `analyze` comes back empty.
+- `ping-models` - one short real call ("reply pong") to every model in `ask-all` or
+  `consensus`: the enabled built-ins and every model record with `askAll` or `consensus` on,
+  ignoring `routing.maxFanout` and `experts`. Each call uses the model's configured model,
+  effort, timeout and `maxTokens` and skips the cache, so it shows a dead key, missing model
+  access, a wrong model ID, a too-small `maxTokens` or a too-short timeout. Returns
+  `{ results[], unavailable[], summary }`; each result has `name`, `context`, `model`, `reasoningEffort`,
+  `timeoutMs`, `maxTokens`, `ms`, `ok`, `errorKind`/`message` on failure, `deadlineMs` and
+  `deadlineSource` (the deadline the call ran under and what set it: `own`, `host`, `outer` or
+  `shared`), `tokensIn` /
+  `tokensOut`, `called` (whether a request was sent) and `reply`/`pong` on success. A CLI with no login is listed as unavailable and
+  never logged in. A queued model is not called once the tool call is cancelled or the host
+  cap is spent (`errorKind` `cancelled` / `skipped`). Providers run in parallel, models on one provider one at a time. Billed: one
+  call per model, plus one retry on a transient error.
 
 Every result carries `provider`, `model`, `text`, `ms` (wall time), and the effective
 `reasoningEffort` (real value for HTTP providers; `null` for the Codex CLI and Gemini on
@@ -372,7 +391,7 @@ self-contained prompt gets a better answer.
 The config key `surface` (or `DELIBERATION_SURFACE` in the server's environment; the config
 key wins) decides which tools the server lists. `all`, the default, lists everything above.
 `consensus` lists only `consensus`, `consensus-step`, `panel`, `codex-login`, `analyze`,
-`doctor` and the session tools; a call to any other tool returns an error that names the
+`doctor`, `ping-models` and the session tools; a call to any other tool returns an error that names the
 setting. When a tool this guide describes is not in your tool list, the surface is
 `consensus`: use `consensus` or `consensus-step` and do not look for the others.
 
@@ -387,10 +406,12 @@ These apply to every MCP host, not just Claude Code:
   manifests, and README.md, up to `maxFiles` files, default 6, within a `maxBytes`
   content budget, default 16000 bytes, about 4K tokens; a file that does not fit is
   cut and marked as truncated) to file-blind
-  providers (including Claude, Gemini on the API key, Grok and OpenRouter) when they carry no files of their own.
+  providers (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key) when they carry no files of their own.
   This gives them the same repo grounding that Codex and Gemini on `agy` get by walking the
   filesystem. Set `enabled` to
   `false` to opt out when the repo root holds files you do not want sent to those providers.
+  This setting does not cover files passed to `consensus-step` `init`: those go to every
+  file-blind voice each round whatever it is. With orientation on, the bundle follows them.
 - **Timeouts** - each provider ships its own ceiling (codex 600s, gemini 300s, grok 180s,
   OpenRouter 180s). Raise them all with `"providers": { "defaults": { "timeout": 600000 } }`;
   override one with `providers.<name>.timeout` (`providers.openrouter.defaults.timeout` for
@@ -425,11 +446,13 @@ These apply to every MCP host, not just Claude Code:
   answers it.
   `openrouter-list` still answers (it reads the config and calls nothing).
 - **Model records** - `providers.openrouter.defaults` (preset, reasoning efforts, temperature)
-  and a caller's `preset` apply to `provider: "openrouter"` records only; Ollama, LM Studio and
-  Bedrock records use their own fields. A record's `maxTokens` sets the output limit
+  and a caller's `preset` apply to `provider: "openrouter"` records only. Bedrock records fall
+  back to `providers.bedrock.defaults` (efforts, temperature, `maxTokens`, `timeout`) for any
+  field they do not set; Ollama and LM Studio records use their own fields. A record's `maxTokens` sets the output limit
   (`max_completion_tokens` on Bedrock, `max_tokens` elsewhere); AWS documents at least 8192
   for Amazon Ergo-1.0. An empty completion from any OpenAI-compatible provider
-  fails with `errorKind: "parse"` and names `finish_reason`. A record whose provider is
+  fails with `errorKind: "parse"` and names `finish_reason`, or with `errorKind: "truncated"`
+  when the output limit ran out. A record whose provider is
   unhealthy (Bedrock with no key) is listed in `panel.unavailable` and takes no
   `routing.maxFanout` slot; a keyless proxy behind `providers.openrouter.apiBase` counts as
   healthy without `OPENROUTER_API_KEY`.
@@ -442,6 +465,14 @@ These apply to every MCP host, not just Claude Code:
   (override with `DELIBERATION_DEBUG_LOG`). It records latency, reasoning effort, HTTP
   token usage, and voting/approval outcomes - never prompts, responses, or issue text.
   OFF by default.
+- **Problems log** - set `"debug": { "problems": { "enabled": true } }` to append one JSON
+  line per attachment a voice did not receive (path and reason) and per failed provider
+  call (`errorKind`, `errorCode`; no error text, which can echo the prompt) to
+  `<XDG cache>/deliberation/problems.jsonl` (override with `debug.problems.path` or
+  `DELIBERATION_PROBLEMS_LOG`). It works without `debug.enabled`, so you can watch it, for
+  example with `tail -f`, for failures a session did not show. It never records prompts or
+  answers, but it does record file paths. OFF by default. The standalone
+  bridge tools (`openrouter`, `grok`, `gemini`) do not write it.
 - **Dashboard** - set `"dashboard": { "enabled": true }` in `config.json` to journal every
   run to `<XDG cache>/deliberation/runs/` (override with `DELIBERATION_RUNS`), then run
   `deliberation-mcp dashboard` (or `node server/mcp/index.js dashboard` from a checkout) and

@@ -481,11 +481,12 @@ async function runInit(argv, deps) {
   }
   // Each codex record is pinged too: which model ids answer depends on the codex login.
   const codexRecords = enabled.includes("codex") ? records("codex") : [];
+  const bedrockDefaults = cfg.providers?.bedrock?.defaults || {};
   /** @type {{n: string, voice?: string, model?: string, effort?: string, maxTokens?: number, stream?: boolean}[]} */
   const targets = [
     ...enabled.map((n) => ({ n })),
     ...codexRecords.map((/** @type {any} */ m) => ({ n: "codex", voice: `codex:${m.alias}`, model: m.model, effort: m.reasoning_effort })),
-    ...bedrockRecords.map((/** @type {any} */ m) => ({ n: "bedrock", voice: `bedrock:${m.alias}`, model: m.model, effort: m.reasoning_effort, maxTokens: m.maxTokens, stream: m.stream })),
+    ...bedrockRecords.map((/** @type {any} */ m) => ({ n: "bedrock", voice: `bedrock:${m.alias}`, model: m.model, effort: m.reasoning_effort ?? bedrockDefaults.reasoning_effort, maxTokens: m.maxTokens ?? bedrockDefaults.maxTokens, stream: m.stream })),
   ];
   const pings = await Promise.all(targets.map(async ({ n, voice, model, effort, maxTokens, stream }) => {
     const p = rt.providers.find((x) => x.name === n);

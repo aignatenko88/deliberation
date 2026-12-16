@@ -223,7 +223,10 @@ async function checkProviders(providers, config, ctx, out) {
       ? { label: "Gemini", fix: "set GEMINI_API_KEY in the server env, then restart the host; ignore if you do not use Gemini" }
       : meta[name];
     if (name !== "openrouter" && (pcfg[name] || {}).enabled === false) {
-      out.push({ check: `provider:${name}`, status: "info", message: `${label} disabled in config (providers.${name}.enabled: false)` });
+      out.push({ check: `provider:${name}`, status: "info", message: name === "codex"
+        // Only the CLI is off: GPT models declared as records on another provider (bedrock, openrouter) still answer.
+        ? "Codex CLI disabled in config (providers.codex.enabled: false): ask-gpt and the codex voice are off; GPT models declared as model records on other providers are not affected"
+        : `${label} disabled in config (providers.${name}.enabled: false)` });
       continue;
     }
     const reason = unhealthy.get(name);

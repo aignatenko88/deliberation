@@ -306,13 +306,13 @@
     },
     "orientation": {
       "type": "object",
-      "description": "Automatically attach a small repo orientation bundle (CLAUDE.md/AGENTS.md/README/manifest) to file-blind providers including Claude, Grok and OpenRouter. Enabled by default. Turn it off if the repo contains files you do not want sent to those providers.",
+      "description": "Auto-attach of a small repo orientation bundle (CLAUDE.md/AGENTS.md/README/manifest) to file-blind advisory providers (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key) so they reach context parity with Codex and Gemini on agy. Default ON; the bundle is read from cwd and sent to those providers, so turn it off when the repo root holds files you do not want sent to them. Files passed to consensus-step init are sent to the same providers whatever this setting is.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
           "type": "boolean",
           "default": true,
-          "description": "When true, dispatch auto-attaches existing high-signal repo files to Grok/OpenRouter (never to Codex/Gemini, which walk cwd). Default ON."
+          "description": "When true, dispatch auto-attaches existing high-signal repo files to file-blind providers (Claude, Grok, OpenRouter, Bedrock, Ollama, LM Studio and Gemini on an API key); never to Codex or Gemini on agy, which walk cwd. Default ON."
         },
         "maxFiles": {
           "type": "integer",
@@ -400,12 +400,28 @@
         "path": {
           "type": "string",
           "description": "Absolute path to the JSONL debug log file. When omitted, defaults to <cache>/deliberation/debug.jsonl (override via DELIBERATION_DEBUG_LOG)."
+        },
+        "problems": {
+          "type": "object",
+          "description": "Opt-in problems log, independent of debug.enabled: one JSON line per attachment a voice did not receive (path and reason) and per failed provider call (errorKind and errorCode only; provider error text is never written because it can echo the prompt). Meant to be watched for failures a session did not show. Never records prompts or answers, but it does record file paths, so it stays on local disk (file mode 0600).",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Write the problems log. Default OFF."
+            },
+            "path": {
+              "type": "string",
+              "description": "Absolute path to the JSONL problems log. When omitted, defaults to <cache>/deliberation/problems.jsonl (override via DELIBERATION_PROBLEMS_LOG)."
+            }
+          }
         }
       }
     },
     "surface": {
       "enum": ["all", "consensus"],
-      "description": "Which MCP tools the servers list and answer. `all`: every tool. `consensus`: the consensus loop and its helpers only (consensus, consensus-step, panel, codex-login, analyze, doctor, session-*); the Gemini, Grok and OpenRouter bridges list no tools. Wins over the DELIBERATION_SURFACE environment variable, which the Claude Code plugin manifest sets to `consensus`. With neither set the surface is `all`. The host reads the tool list at start, so restart the MCP servers after a change."
+      "description": "Which MCP tools the servers list and answer. `all`: every tool. `consensus`: the consensus loop and its helpers only (consensus, consensus-step, panel, codex-login, analyze, doctor, ping-models, session-*); the Gemini, Grok and OpenRouter bridges list no tools. Wins over the DELIBERATION_SURFACE environment variable, which the Claude Code plugin manifest sets to `consensus`. With neither set the surface is `all`. The host reads the tool list at start, so restart the MCP servers after a change."
     }
   },
   "$defs": {
@@ -782,11 +798,6 @@
           "default": "api-key",
           "description": "How requests are authenticated. \"api-key\": the Bedrock API key from apiKeyEnv, sent as a Bearer token. \"aws\": each request is signed (Signature Version 4) with AWS credentials - AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (with AWS_SESSION_TOKEN) when set and no profile is named, else the AWS CLI's own resolver (`aws configure export-credentials`), so shared profiles, SSO and assumed roles work. The credentials stay in memory; nothing is written. Read once at server start."
         },
-        "region": {
-          "type": "string",
-          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]+$",
-          "description": "AWS Region of the default endpoint and of the request signature, e.g. us-east-1. Absent: AWS_REGION, then AWS_DEFAULT_REGION, then us-east-1. Read once at server start."
-        },
         "profile": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.@:+=,/][A-Za-z0-9_.@:+=,/-]*$",
@@ -797,15 +808,68 @@
           "default": "AWS_BEARER_TOKEN_BEDROCK",
           "description": "Env var holding the Bedrock API key (long-term, or a short-term key from aws-bedrock-token-generator). Not used with auth \"aws\"."
         },
+        "region": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$",
+          "examples": [
+            "eu-west-1"
+          ],
+          "description": "AWS region of the default endpoint (https://bedrock-runtime.<region>.amazonaws.com/openai/v1) and of the request signature with auth \"aws\". Beats AWS_REGION and AWS_DEFAULT_REGION; apiBase beats it. A value that is not a region code is dropped with a warning, because it would become part of the endpoint host. Read once at server start, so a change needs a restart. The model or inference profile IDs in your bedrock records must be available in this region."
+        },
         "apiBase": {
           "type": "string",
           "default": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
-          "description": "Bedrock OpenAI-compatible base URL. Defaults to the bedrock-runtime endpoint in `region` (then AWS_REGION, then AWS_DEFAULT_REGION, then us-east-1). Read once at server start, so a change needs a restart. Threat model: the Bedrock API key from apiKeyEnv is sent as an Authorization: Bearer header to whatever this URL names, so point it only at a Bedrock endpoint (or a proxy) you trust with that key. With auth \"aws\" the URL receives the request signature and, for temporary credentials, the session token (never the secret key), so it must be https unless it is on this machine."
+          "description": "Bedrock OpenAI-compatible base URL. Defaults to the bedrock-runtime endpoint in region (then AWS_REGION, then AWS_DEFAULT_REGION, then us-east-1). Wins over region when set. Read once at server start, so a change needs a restart. Threat model: the Bedrock API key from apiKeyEnv is sent as an Authorization: Bearer header to whatever this URL names, so point it only at a Bedrock endpoint (or a proxy) you trust with that key. With auth \"aws\" the URL receives the request signature and, for temporary credentials, the session token (never the secret key), so it must be https unless it is on this machine."
         },
         "timeout": {
           "type": "integer",
           "minimum": 1,
-          "description": "Per-call wall-time ceiling in ms. Falls back to providers.defaults.timeout."
+          "description": "Per-call wall-time ceiling in ms. Falls back to providers.bedrock.defaults.timeout, then providers.defaults.timeout."
+        },
+        "defaults": {
+          "type": "object",
+          "description": "Per-call defaults for every bedrock model record unless the record or the call sets the value. Unlike providers.openrouter.defaults there is no preset, and providers.defaults efforts are not inherited. Like the rest of the providers block (except enabled), it is read at server start, so a change needs a restart.",
+          "additionalProperties": false,
+          "properties": {
+            "reasoningEffort": {
+              "type": "string",
+              "minLength": 1,
+              "examples": [
+                "high"
+              ],
+              "description": "Sent as reasoning_effort. The model's own range applies; none omits the field."
+            },
+            "consensusReasoningEffort": {
+              "type": "string",
+              "minLength": 1,
+              "examples": [
+                "medium"
+              ],
+              "description": "Reasoning effort in consensus loops. Falls back to reasoningEffort when unset."
+            },
+            "temperature": {
+              "type": "number",
+              "examples": [
+                0.2
+              ]
+            },
+            "maxTokens": {
+              "type": "integer",
+              "minimum": 1,
+              "examples": [
+                16384
+              ],
+              "description": "Sent as max_completion_tokens. Each Bedrock request reserves this whole limit against the account quota."
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "examples": [
+                300000
+              ],
+              "description": "Per-call wall-time ceiling in ms. providers.bedrock.timeout wins over it; it wins over providers.defaults.timeout. A record's timeout still wins."
+            }
+          }
         }
       }
     },

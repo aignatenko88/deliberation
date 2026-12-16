@@ -33,6 +33,7 @@ Render the sections below. Keep it tight - this is a cheat sheet, not a manual.
 | `/consensus` | You want a second model to check a plan, a change or a decision before you act on it. |
 | `/deliberation:analyze` | You want to see which models are slow or rarely add anything. |
 | `/deliberation:doctor` | Something looks broken - commands missing, providers failing, empty analyze. |
+| `/deliberation:ping-models` | You changed keys, models or timeouts and want each model to answer once before a real run (one short billed call each, plus one retry on a transient error). |
 | `/deliberation:dashboard` | You want to watch runs live in a browser as state graphs, with history, config, health and stats. Local machine only; turn on `dashboard.enabled` first. |
 | `/deliberation:codex-login` | GPT has no login on this machine (e.g. a Claude Code web session): get a ChatGPT link + code. |
 | `/deliberation:reload-mcp` | You updated Deliberation and want to cycle the dashboard daemon and audit MCP workers. |

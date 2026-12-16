@@ -58,7 +58,8 @@
     "bedrock": {
       "stream": false,
       "structuredReplies": false,
-      "enabled": true
+      "enabled": true,
+      "defaults": {}
     }
   },
   "models": {
@@ -107,6 +108,12 @@
     "maxRecords": 200,
     "maxAgeDays": 30,
     "captureText": false
+  },
+  "debug": {
+    "enabled": false,
+    "problems": {
+      "enabled": false
+    }
   },
   "orientation": {
     "enabled": true,

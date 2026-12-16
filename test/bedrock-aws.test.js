@@ -424,6 +424,17 @@ test("BA16: init --bedrock on a machine without codex writes the panel, pings bo
     assert.match(lines.join("\n"), /config: no changes/);
     assert.match(lines.join("\n"), /ping GPT \(bedrock:sol\) global\.openai\.gpt-6\.2-sol: OK/);
     assert.equal(fs.readFileSync(file, "utf8"), bytes);
+
+    // A record without its own values is pinged with providers.bedrock.defaults, as a real call is.
+    const edited = JSON.parse(bytes);
+    delete edited.models.sol.reasoningEffort;
+    delete edited.models.sol.maxTokens;
+    edited.providers.bedrock.defaults = { reasoningEffort: "medium", maxTokens: 4321 };
+    fs.writeFileSync(file, JSON.stringify(edited));
+    seen.length = 0;
+    await runInit(["--no-demo"], deps);
+    const sol = seen.find((r) => r.body.model === "global.openai.gpt-6.2-sol");
+    assert.deepEqual([sol.body.reasoning_effort, sol.body.max_completion_tokens], ["medium", 4321]);
   } finally {
     server.close();
   }

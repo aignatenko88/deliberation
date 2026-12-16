@@ -566,11 +566,12 @@ test("A4c: cachedShare is cached / prompt tokens, a call without a cached count 
     ev("gemini", "g-m", 100, { usage: { promptTokens: 9000, totalTokens: 9100 } }),
     ev("gemini", "g-m", 100, { usage: { promptTokens: 9000, totalTokens: 9100, cachedTokens: 7200 } }),
     ev("gemini", "g-m", 100, { usage: { totalTokens: 50, cachedTokens: 40 } }),
+    ev("gemini", "g-m", 100, { isError: true, usage: { promptTokens: 9000, cachedTokens: 0 } }),
     ev("grok", "grok-m", 100, { usage: { promptTokens: 1000, totalTokens: 1100 } }),
     ev("codex", "default", 100),
   ]);
   const by = Object.fromEntries(stats.map((s) => [s.provider, s]));
-  assert.equal(by.gemini.cachedShare, 0.4, "7200 of 18000 prompt tokens; the call without promptTokens is left out");
+  assert.equal(by.gemini.cachedShare, 0.4, "7200 of 18000 prompt tokens; the call without promptTokens and the failed call are left out");
   assert.equal(by.grok.cachedShare, null);
   assert.equal(by.codex.cachedShare, null);
 });
