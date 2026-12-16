@@ -775,12 +775,12 @@ function peerOpinion(r, voice, mode) {
   const text = typeof r.text === "string" ? r.text : "";
   const unusable = /** @type {any} */ (r).unusable === true;
   const parsed = structured || mode === "signoff" ? parseStructuredReview(text, mode) : parseReview(text, { notes: true });
-  if (unusable && !structured && parsed?.verdict === "APPROVE") parsed.verdict = null;
+  if (unusable && !structured && parsed?.verdict === "APPROVE") parsed.verdict = parsed.criticalIssues.length ? "REQUEST_CHANGES" : null;
   if (!parsed || (unusable && structured) || (mode === "signoff" && !structured)) return {
     ...base, isError: false, invalidReply: true, verdict: null, criticalIssues: [],
     message: "The review reply did not match the JSON schema.",
   };
-  return { ...base, ...parsed, isError: false };
+  return { ...base, ...parsed, isError: false, ...(unusable ? { cut: true, message: "This answer was cut, filtered or refused, so it can object but not approve." } : {}) };
 }
 
 /** @param {import("./consensus-loop.js").ReviewResult} r */

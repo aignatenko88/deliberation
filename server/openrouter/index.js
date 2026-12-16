@@ -118,7 +118,8 @@ const written = (data) => (Array.isArray(data?.choices) ? data.choices : []).map
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
 // A refused or filtered reply, or one that ended for another reason than its own stop, is no review
-// even when its text reads as one. As JSON it becomes an empty, invalid reply; as text it fails.
+// even when its text reads as one. It fails, or becomes an empty reply, and
+// callOpenRouter hands its text on as unusable.
 // Sign-off also requires the finish reason itself, which some local servers leave out.
 function parseCompletion(data, structured = false, signoff = false, consensus = structured) {
   const fail = (why) => { const e = new Error(`Parse error: ${why}`); e.code = "parse"; return e; };

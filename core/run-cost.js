@@ -413,7 +413,7 @@ function progressOf(state) {
   const rulings = countRulings(ledger.filter(e => e.round === undefined || e.round === round));
   const opinions = (state.results || []).map(r => ({
     ...(r.disqualified ? { disqualified: true } : {}),
-    ...(r.structured !== undefined ? { structured: r.structured } : {}),
+    ...(r.structured !== undefined && !r.isError ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
     name: voiceLabel(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
   }));

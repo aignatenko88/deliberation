@@ -166,6 +166,7 @@ const STALL_FROM_ROUND = 3;
  * @property {string} [message]
  * @property {string} [text]
  * @property {string} [errorKind]
+ * @property {boolean} [cut]  free text that did not arrive whole: it can object and cannot approve
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
  * @property {import("./review-schema.js").Coverage} [coverage]
@@ -1062,8 +1063,8 @@ function addDecisionOpinions(state, owned) {
       if (e.round < state.round && !e.closedRound && (e.fromPeer ? read.has(e.source) : read.size && e.action === "accept")) ledger[i] = { ...e, closedRound: state.round };
     }
   }
-  const failures = results.filter(r => r.isError || r.invalidReply).map(r => ({
-    round: state.round, source: r.source, reason: r.invalidReply ? "invalidReply" : r.errorKind || "error",
+  const failures = results.filter(r => r.isError || r.invalidReply || r.cut).map(r => ({
+    round: state.round, source: r.source, reason: r.cut ? "cut" : r.invalidReply ? "invalidReply" : r.errorKind || "error",
     ...(full ? {} : { message: (r.isError ? r.message : r.text) || undefined }),
   }));
   return limitOpen(signoff.limitLedger({
@@ -1265,7 +1266,7 @@ const notReview = (r) => !r.isError && (r.structured !== true || r.invalidReply 
  */
 function textOnly(state) {
   if (state.mode === "signoff" || state.hostVerdict?.verdict !== "APPROVE" || acceptedIn(state)) return false;
-  const text = new Set((state.results || []).filter((r) => !r.isError && r.structured !== true).map((r) => r.source));
+  const text = new Set((state.results || []).filter((r) => !r.isError && !r.cut && r.structured !== true).map((r) => r.source));
   if ((state.ledger || []).some((e) => e.round === state.round && !e.action)) return false;
   return text.size > 0 && (state.objecting || []).every((source) => text.has(source));
 }

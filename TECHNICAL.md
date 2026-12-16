@@ -800,7 +800,8 @@ can change it.
 - **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
   later round. It stays open as long as an open blocker names it by id, also through a chain
   (`openIds` in `core/consensus-loop.js`), because "R1-1: still open" says nothing without R1-1. A bare rejection closes nothing. A blocker carried in from an
-  earlier run closes in a round in which every reviewer answers in that way, because its line does not say who raised it. In the closing round the
+  earlier run closes in a round in which every reviewer answers in that way, because its line does not say who raised it.
+  With a free-text reviewer on the panel it stays open, as such a panel cannot agree either. In the closing round the
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen
   the change. The report, `openBlockers` and `carry` take them from `finalizeDecision`. `carry` holds

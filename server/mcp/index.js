@@ -1351,10 +1351,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
 
   /** A model ID of the GPT family, under any provider's naming: openai/gpt-…, us.openai.gpt-…, gpt-…. */
   // A delegate that names no model of its own can serve any model, so it may be a GPT one.
-  const UNTOLD_MODEL_RE = /^$|^arn:|^@preset\/|(?:^|\/)auto$/i;
+  const UNTOLD_MODEL_RE = /^$|^arn:|^@preset\/|^openrouter\/|(?:^|\/)auto(?::|$)/i;
   /** @param {Provider} p */
   const maybeGpt = (p) => { const model = String(voiceModel(p) || ""); return GPT_MODEL_RE.test(model) || (p.name.includes(":") && UNTOLD_MODEL_RE.test(model)); };
-  const GPT_MODEL_RE = /openai|codex|(?:^|[^a-z])(?:chat)?gpt|(?:^|[/.:])o\d(?:-|$)/i;
+  const GPT_MODEL_RE = /openai|codex|(?:^|[^a-z])(?:chat)?gpt(?!q)|(?:^|[/.:])o\d(?:-|$)/i;
 
   /**
    * The model id a voice is configured to run, or null when the config names none.
