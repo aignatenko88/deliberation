@@ -352,9 +352,10 @@ test("carried blockers are open until a reviewer of the new run answers, and eve
   assert.doesNotMatch(settled.carry + settled.finalReport, /open when the run ended/);
 
   const again = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry }), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "ops", description: "R1-2: still no rollback" }] }]), status: "unresolved" }));
-  assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.id), ["R1-2", "R2-1"], "a blocker stays open with the one that names it");
+  assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.id), ["R2-1"]);
+  assert.equal(again.openBlockers[0].description, "R1-2: still no rollback [R1-2: no rollback]", "a blocker holds the words of the one that it names");
   assert.match(again.carry, /R1-1 .* -> not raised again in a later run/);
-  assert.match(again.carry, /R1-2 \[ops\] no rollback -> open when the run ended/);
+  assert.match(again.carry, /R1-2 \[ops\] no rollback -> named again in R2-1/);
 });
 
 test("a bare rejection leaves the earlier blockers open", () => {

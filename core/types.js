@@ -119,6 +119,7 @@
  * @property {string}   provider
  * @property {string}   model
  * @property {string}   errorKind
+ * @property {boolean} [partial]  a part of the answer had arrived before the call failed
  * @property {boolean}  retryable
  * @property {string}   [message]
  * @property {{ms?:number, errorKind?:string, model?:string}} [retried]  the failed first attempt, when the call was retried once

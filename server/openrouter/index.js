@@ -81,7 +81,7 @@ function refused(message) {
 async function readChatStream(body, signal, label, signed) {
   const choices = new Map();
   let usage, model, modelVersion, closed = false;
-  await readSseDataLines(body, (line) => {
+  const read = (line) => {
     const chunk = parseJson(line);
     if (chunk?.error && typeof chunk.error === "object") {
       const { code, message } = chunk.error;
@@ -105,7 +105,16 @@ async function readChatStream(body, signal, label, signed) {
     usage = chunk?.usage ?? usage;
     model = chunk?.model ?? model;
     modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
-  }, signal, () => { closed = true; });
+  };
+  try {
+    await readSseDataLines(body, (line) => {
+      try { read(line); } catch (e) {
+        throw e.code ? e : Object.assign(new Error(`Parse error: unexpected stream event: ${e.message}`), { code: "parse" });
+      }
+    }, signal, () => { closed = true; });
+  } catch (e) {
+    throw Object.assign(e, { partial: [...choices.values()].some((c) => c.message.content || c.message.refusal) });
+  }
   return { closed, choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
 }
 
@@ -217,7 +226,7 @@ async function callOpenRouter({ apiBase, apiKey, sign, model, preset, messages, 
     }
   } catch (err) {
     if (err && ["missing-auth", "parse", "api"].includes(err.code)) throw err;
-    throw annotateTimeout(fetchFailureError(label, err, t), hostClamp);
+    throw Object.assign(annotateTimeout(fetchFailureError(label, err, t), hostClamp), { partial: err?.partial === true });
   } finally { clearTimeout(timer); signal?.removeEventListener("abort",abort); }
 
   if (!res.ok) {

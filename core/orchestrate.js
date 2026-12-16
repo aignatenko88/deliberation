@@ -481,7 +481,8 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
         logProviderResult(logger, tool, r);
         const first = r;
         // A first attempt that changed the workspace taints the call, whatever the retry returns.
-        r = { ...(await attempt()), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) }, ...(first.workspaceMutated ? { workspaceMutated: true } : {}),
+        const again = await attempt();
+        r = { ...again, ...(again.isError && first.partial ? { partial: true } : {}), retried: { ms: first.ms, errorKind: first.errorKind, ...(typeof first.model === "string" ? { model: first.model } : {}) }, ...(first.workspaceMutated ? { workspaceMutated: true } : {}),
           ...(first.workspaceScanCapped ? { workspaceScanCapped: true } : {}) };
       }
     }
@@ -510,9 +511,9 @@ async function boundedAsk(provider,req) {
     if(controller.signal.aborted)return /** @type {DelegationResult} */ (await stopped);
     const asked=provider.ask({...req,timeoutMs:req.deadlineAt!==undefined&&Number.isFinite(left)?Math.max(1,left):req.timeoutMs,signal:controller.signal});
     const first=/** @type {DelegationResult} */ (await Promise.race([asked,stopped]));
-    // A cut adapter that stops at once on the signal may still report that its run changed the workspace.
+    // A cut adapter that stops at once on the signal may still report that its run changed the workspace, or that a part of the answer had arrived.
     const late=/** @type {any} */ (await Promise.race([asked.then(r=>r,()=>null),new Promise(resolve=>setImmediate(resolve,null))]));
-    return late?.workspaceMutated?{...first,workspaceMutated:true}:first;
+    return {...first,...(late?.workspaceMutated?{workspaceMutated:true}:{}),...(first.isError&&late?.partial?{partial:true}:{})};
   }finally{clearTimeout(timer);req.signal?.removeEventListener('abort',finish);}
 }
 /**
@@ -768,7 +769,7 @@ function peerOpinion(r, voice, mode) {
     ...(!r.isError && r.servedModel !== undefined ? { servedModel: r.servedModel } : {}), reasoningEffort: r.reasoningEffort ?? null,
     provenance: r.provenance, cached: r.cached, ms: r.ms, ...(r.workspaceMutated ? { workspaceMutated: true } : {}) };
   if (r.isError) return {
-    ...base, isError: true, verdict: null, criticalIssues: [], errorKind: r.errorKind, message: plainMessage(r.message),
+    ...base, isError: true, verdict: null, criticalIssues: [], errorKind: r.errorKind, ...(r.partial ? { partial: true } : {}), message: plainMessage(r.message),
   };
   const text = typeof r.text === "string" ? r.text : "";
   const parsed = structured || mode === "signoff" ? parseStructuredReview(text, mode) : parseReview(text, { notes: true });

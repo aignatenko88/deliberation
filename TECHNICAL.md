@@ -794,16 +794,17 @@ can change it.
   is not an approval (`objectors` in `core/consensus-loop.js`). Only valid JSON with `APPROVE` and no
   blocker besides closing conditions is an approval. Every other answer objects: a request for changes, a
   rejection, an approval with a blocker, invalid JSON, a refused, filtered or cut reply, and any free text.
-  A failed call changes nothing, so an earlier objection stays. A cut or refused reply that arrives as an error
-  (`errorKind` `truncated`, `refused` or `parse`) still objects. The run agrees when the quorum
+  A failed call changes nothing, so an earlier objection stays. A reply that arrives as an error still objects when it was
+  cut, refused or unreadable (`errorKind` `truncated`, `refused` or `parse`), or when a part of the answer had arrived before the
+  call failed (`partial`: a broken stream, a deadline, an exit code after the answer). The run agrees when the quorum
   answered, every answer of the round approves, nobody objects and the host approves with no accepted
   blocker. A reviewer that objected and is then dropped by the circuit breaker ends the run with `objector-dropped`.
   The `consensus` tool and `session-revisit`, where a provider is the arbiter, do not keep this
   state: there a failed reviewer still leaves the vote and a text approval counts. Do not take their
   `converged` as proof.
 - **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
-  later round without raising it again. A blocker that a new one names by its id stays open with it, and so do the blockers that
-  that one names, so no text is lost. A bare rejection closes nothing. A blocker carried in from an
+  later round. A blocker that names earlier ones by id gets their words behind its own
+  (`R1-1: still open [R1-1: pays twice]`), so it can be read, carried and merged alone, and only the new one stays open. A bare rejection closes nothing. A blocker carried in from an
   earlier run closes when any reviewer of this run answers in that way. In the closing round the
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen

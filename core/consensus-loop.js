@@ -141,8 +141,7 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [condition]
  * @property {string[]} [priorRulings]
  * @property {string} [reopens]  id of the earlier blocker this one raises again
- * @property {boolean} [raisedAgain]  advisory: a later blocker names this one, so it stays open with it
- * @property {number} [closedRound]  advisory: the round in which its reviewer answered without raising it again
+ * @property {number} [closedRound]  advisory: the round in which its reviewer answered again; what it still holds open is a new entry
  */
 
 /**
@@ -165,6 +164,7 @@ const STALL_FROM_ROUND = 3;
  * @property {string} [message]
  * @property {string} [text]
  * @property {string} [errorKind]
+ * @property {boolean} [partial]  a part of the answer had arrived before the call failed
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
  * @property {import("./review-schema.js").Coverage} [coverage]
@@ -603,16 +603,17 @@ function renderLedger(ledger) {
   return (dropped ? [`(${dropped} earlier blockers are not shown)`] : []).concat(rows.map((r) => r.line)).join("\n");
 }
 
-/** The host's blind findings as ledger entries of this round, numbered after `n`. @param {Pick<LoopState,"blindIssues"|"round"|"idBase"> & {closing?:boolean}} state @param {number} n @returns {LedgerEntry[]} */
+/** The host's blind findings as ledger entries of this round, numbered after `n`. @param {Pick<LoopState,"blindIssues"|"round"|"idBase"|"ledger"> & {closing?:boolean, carry?:string}} state @param {number} n @returns {LedgerEntry[]} */
 function hostFindings(state, n) {
   return (state.blindIssues || []).map((ci, i) => ({ id: `R${idRound(state)}-${n + i + 1}`, round: state.round, source: "host", fromPeer: false,
-    category: ci.category, description: state.closing ? ci.description.replace(CONDITION_RE, "").trim() || ci.description : ci.description, action: null,
+    category: ci.category, description: withNamed(state.closing ? ci.description.replace(CONDITION_RE, "").trim() || ci.description : ci.description, textsById(state)), action: null,
     ...(state.closing && CONDITION_RE.test(ci.description) ? { condition: true } : {}) }));
 }
 
 /**
  * Advisory runs: whether a ledger entry still waits for an answer. A peer's blocker closes when
- * that peer returns a readable review in a later round without raising it again. An entry of the
+ * that peer returns a readable review in a later round: what it raises again is a new entry that
+ * holds these words. An entry of the
  * host closes with a ruling, and one it accepted once a reviewer has seen the change.
  * @param {LedgerEntry} e
  */
@@ -627,14 +628,19 @@ const openEntries = (state) => (state.ledger || []).filter(isOpen);
 const idsIn = (text) => [...text.matchAll(/(?<![\w-])R\d+-\d+(?!\d)/g)].map((m) => m[0]);
 
 /**
- * The ids that new blockers name, with the ids that those blockers name in turn: "R2-1: still open"
- * also keeps R1-1 open when R2-1 was about it.
- * @param {string[]} texts @param {Map<string, string>} known  every earlier blocker's own text, by id
+ * A blocker that names earlier ones gets their words behind its own: "R1-1: still open [R1-1: pays
+ * twice]". It can then be read, carried and merged alone, whatever becomes of the earlier ones.
+ * @param {string} text @param {Map<string, string>} known  blocker texts by id
  */
-function namedIds(texts, known) {
-  const found = new Set(texts.flatMap(idsIn));
-  for (const id of found) for (const next of idsIn(known.get(id) || "")) found.add(next);
-  return found;
+function withNamed(text, known) {
+  const ids = new Set(idsIn(text));
+  for (const id of ids) {
+    if (!known.has(id)) continue;
+    const said = ` [${id}: ${sanitizeDesc(/** @type {string} */ (known.get(id)), Infinity)}]`;
+    if (!text.includes(said)) text += said;
+    for (const next of idsIn(said)) ids.add(next);
+  }
+  return text;
 }
 
 // One carry line: - <id> [<category>] <text> -> <outcome>. The text is a JSON string when it starts with a quote or contains an arrow.
@@ -658,12 +664,20 @@ const carriedTexts = (carry) => new Map((carry || "").split("\n").flatMap((line)
   return e ? [/** @type {[string, string]} */ ([e.id, e.text])] : [];
 }));
 
-/** Give the open lines of a carry text another outcome. @param {string} carry @param {string} outcome @param {Set<string>} [except] */
-function settleCarry(carry, outcome, except = new Set()) {
+/** Every blocker's text by id, of this run and of the runs before it. @param {{carry?:string, ledger?:LedgerEntry[]}} state @returns {Map<string, string>} */
+function textsById(state) {
+  const texts = carriedTexts(state.carry);
+  for (const e of state.ledger || []) texts.set(e.id, e.description);
+  return texts;
+}
+
+/** Settle the open lines of a carry text. @param {string} carry @param {Map<string, string>} namedIn  the new blocker that names each carried one and holds its words */
+function settleCarry(carry, namedIn) {
   return carry.split("\n").map((line) => {
     const e = readCarryLine(line);
-    if (!e || !e.open || except.has(e.id)) return line;
-    return line.slice(0, line.length - e.outcome.length) + outcome + e.outcome.slice(OPEN_OUTCOME.length);
+    if (!e || !e.open) return line;
+    const again = namedIn.get(e.id);
+    return line.slice(0, line.length - e.outcome.length) + (again ? `named again in ${again}` : "not raised again in a later run") + e.outcome.slice(OPEN_OUTCOME.length);
   }).join("\n");
 }
 
@@ -977,6 +991,8 @@ function addDecisionOpinions(state, owned) {
   const strict = strictApplies(state);
   /** @type {Map<string, number>} */
   const stopCandidates = new Map();
+  /** @type {Map<string, string>} */
+  const namedIn = new Map();
   const needs = (state.needs || []).slice();
   let n = ledger.filter((e) => e.round === state.round && !e.carried).length;
   const results = owned.map((r) => {
@@ -1038,7 +1054,13 @@ function addDecisionOpinions(state, owned) {
       ledger.push({ ...issue, id: prefix + ++n, round: state.round, raisedRound: state.round, source: "host", fromPeer: false, action: null });
     }
   } else if (!full) {
-    ledger.push(...hostFindings(state, n));
+    const texts = textsById({ carry: state.carry, ledger });
+    for (const e of ledger.filter((x) => x.round === state.round)) {
+      for (const id of idsIn(e.description)) if (!namedIn.has(id)) namedIn.set(id, e.id);
+      e.description = withNamed(e.description, texts);
+    }
+    for (const r of results) for (const ci of r.criticalIssues) ci.description = ledger.find((e) => e.id === /** @type {any} */ (ci).id)?.description ?? ci.description;
+    ledger.push(...hostFindings({ ...state, ledger }, n));
   }
   if (full) {
     const added = [...ledger.slice(state.ledger?.length ?? 0), ...risks.slice(state.risks?.length ?? 0), ...needs.slice(state.needs?.length ?? 0)];
@@ -1054,13 +1076,9 @@ function addDecisionOpinions(state, owned) {
   if (!full) {
     // A bare rejection says nothing about the earlier blockers, so it closes none of them.
     const read = new Set(results.filter(r => !r.isError && r.structured === true && (approved(r, true) || (r.verdict && r.criticalIssues.length))).map(r => r.source));
-    const known = carriedTexts(state.carry);
-    for (const e of ledger) known.set(e.id, e.description);
-    const all = namedIds(results.flatMap(r => r.criticalIssues.map(ci => ci.description)), known);
-    if (read.size && state.carry) state = { ...state, carry: settleCarry(state.carry, "not raised again in a later run", all) };
+    if (read.size && state.carry) state = { ...state, carry: settleCarry(state.carry, namedIn) };
     for (const [i, e] of ledger.entries()) {
-      if (e.round < state.round && all.has(e.id)) ledger[i] = { ...e, raisedAgain: true, closedRound: undefined };
-      else if (e.round < state.round && !e.closedRound && (e.fromPeer ? read.has(e.source) : read.size && e.action === "accept")) ledger[i] = { ...e, closedRound: state.round };
+      if (e.round < state.round && !e.closedRound && (e.fromPeer ? read.has(e.source) : read.size && e.action === "accept")) ledger[i] = { ...e, closedRound: state.round };
     }
   }
   const failures = results.filter(r => r.isError || r.invalidReply).map(r => ({
@@ -1096,7 +1114,7 @@ function addDecisionOpinions(state, owned) {
 function objectors(state, results) {
   const standing = new Set(state.objecting || []);
   for (const r of results) {
-    if (r.isError && !["truncated", "refused", "parse"].includes(String(r.errorKind))) continue;
+    if (r.isError && !r.partial && !["truncated", "refused", "parse"].includes(String(r.errorKind))) continue;
     if (r.structured === true && approved(r, true)) standing.delete(r.source);
     else standing.add(r.source);
   }
@@ -1193,9 +1211,6 @@ function samePlan(a, b) { return a.replace(/\s+/g, " ").trim() === b.replace(/\s
 
 const LEDGER_ACTIONS = Object.freeze(["accept", "dismiss", "defer", "condition"]);
 
-/** @param {unknown} s @returns {string} */
-function normText(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim().toLowerCase(); }
-
 /**
  * Decision mode: write each decision onto its ledger entry (by `id`, else by source and
  * text; a point with no entry is the arbiter's own and gets a new id), then evaluate. A
@@ -1211,6 +1226,8 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   const ledger = (state.ledger || []).map((e) => ({ ...e }));
   const mine = ledger.filter((e) => e.round === state.round);
   let n = mine.length;
+  const texts = textsById(state);
+  const described = (/** @type {Decision} */ d) => withNamed(typeof d.description === "string" ? d.description : "", texts);
   decisions.forEach((d, i) => {
     /** @type {LedgerEntry|undefined} */
     let entry;
@@ -1218,9 +1235,8 @@ function submitDecisionAdjudication(state, verdict, decisions) {
       entry = mine.find((e) => e.id === d.id);
       if (!entry) throw new Error(`submitAdjudication: decision at index ${i} names id '${d.id}', which is not a blocker of round ${state.round}`);
     } else {
-      const fits = mine.filter((e) => (e.action === null || state.status === "await_revision") && (e.source === d.source || (e.source === "host" && !mine.some((x) => x.fromPeer && x.source === d.source)))
-        && normText(e.description) === normText(d.description));
-      entry = fits.find((e) => e.description === d.description) || fits[0];
+      entry = mine.find((e) => (e.action === null || state.status === "await_revision") && (e.source === d.source || (e.source === "host" && !mine.some((x) => x.fromPeer && x.source === d.source)))
+        && samePlan(e.description, described(d)));
     }
     if (d.action === "condition" && !(entry && entry.condition)) {
       throw new Error(`submitAdjudication: decision at index ${i} (condition) must name the id of a CONDITION line from the closing round`);
@@ -1229,7 +1245,7 @@ function submitDecisionAdjudication(state, verdict, decisions) {
       entry = {
         id: `R${idRound(state)}-${++n}`, round: state.round, source: typeof d.source === "string" && d.source ? d.source : "arbiter", fromPeer: false,
         category: CATEGORIES.includes(d.category) ? d.category : "ambiguity",
-        description: typeof d.description === "string" ? d.description : "", action: null,
+        description: described(d), action: null,
       };
       ledger.push(entry);
       mine.push(entry);
@@ -1595,7 +1611,7 @@ function finalize(state) {
  */
 function arbiterPosition(e) {
   if (e.action === "accept") {
-    if (e.change) return `accepted; ${e.raisedAgain ? "answered, but raised again" : "answer not reviewed"}: ${sanitizeDesc(e.change, 400)}`;
+    if (e.change) return `accepted; answer not reviewed: ${sanitizeDesc(e.change, 400)}`;
     return e.reason ? `accepted; proposed, not reviewed: ${sanitizeDesc(e.reason, 400)}` : "accepted";
   }
   return ledgerOutcome(e, 400);
@@ -1678,7 +1694,6 @@ function finalizeDecision(state) {
     return { ...details, notSignedOff, mode: state.mode, finalReport: report.filter(Boolean).join("\n\n"), confidence, evidence, conditions, openBlockers, unmetNeeds };
   }
   const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, Infinity)}`;
-  const earlier = converged && state.carry ? settleCarry(state.carry, "covered by the agreement of a later run") : state.carry;
   // One line per ledger entry, with its id and its text as written: a follow-up run numbers its ids after these.
   const open = new Set(openBlockers.map(e => e.id));
   const carriedLines = ledger.map((e) => {
@@ -1687,7 +1702,7 @@ function finalizeDecision(state) {
     return `- ${e.id} [${e.category}] ${carryText((e.condition && e.action !== "condition" ? "(condition) " : "") + sanitizeDesc(e.description, whole ? Infinity : 600))} -> ${outcome}`;
   });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
-  const carry = clipCarry([earlier].concat(carriedLines).join("\n"));
+  const carry = clipCarry([state.carry].concat(carriedLines).join("\n"));
   const finalReport = [
     "## Consensus result",
     `**Outcome**: ${outcome}`,
@@ -1701,7 +1716,7 @@ function finalizeDecision(state) {
     !converged && (state.results || []).some(r => !r.isError && r.structured !== true) ? `**Free-text answers** (not counted as approval):\n${(state.results || []).filter(r => !r.isError && r.structured !== true).map(r => `${r.source}:\n${String(r.text || "").trim()}`).join("\n\n")}` : "",
     state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}`).join("\n")}` : "",
     unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
-    earlier ? `**Raised in earlier runs**:\n${earlier}` : "",
+    state.carry ? `**Raised in earlier runs**:\n${state.carry}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",
     notes.length ? `**Notes** (${notes.length}):\n${notes.slice(0, 40).map((x) => `- ${x.source} (R${x.round}): ${sanitizeDesc(x.text, 500)}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
