@@ -309,6 +309,8 @@ test("G26: a finding keeps every character, settled or open, and a line that nam
   const long = ["- R1-1 [ops] first -> accepted", "- R2-1 [ops] R1-1: again -> accepted", ...six.map((t, i) => `- R3-${i + 1} [ops] ${t}${open}`)].join("\n");
   assert.doesNotMatch(cut(answered(begin({ carry: long }), [{ ...failed }])).carry, /R1-1|R2-1/);
   assert.match(cut(answered(begin({ carry: long + "\n- R4-1 [ops] R2-1: again" + open }), [{ ...failed }])).carry, /first[^]*R1-1: again/, "both stay when an open line leads to them");
+  const tight = ["- R1-1 [ops] " + "f".repeat(1500) + " -> accepted", "- R2-1 [ops] R1-1: again -> accepted", ...six.slice(0, 5).map((t, i) => `- R3-${i + 1} [ops] ${t.slice(0, 900)}${open}`)].join("\n");
+  assert.doesNotMatch(cut(answered(begin({ carry: tight }), [{ ...failed }])).carry, /R2-1/, "no line is left that names one that is gone");
 });
 
 test("G27: every reviewer chosen at init is asked, also when its health check fails later", async () => {
@@ -385,4 +387,10 @@ test("G33: init says per reviewer how it can answer in JSON", async () => {
   const text = { provider: { structuredReplies: false } };
   const { note } = await server([voice("codex", APPROVE, text), voice("gemini", APPROVE, text), voice("grok", APPROVE, text)]).init();
   assert.match(note, /codex \(update the Codex CLI[^)]*\); gemini \(set providers\.gemini\.transport to "api"[^)]*\); grok \(set structuredReplies: true/);
+});
+
+test("G34: an objection stands over a round that did not ask its reviewer", () => {
+  let s = next(answered(begin(), [{ verdict: "APPROVE" }, { ...gemini, verdict: "REJECT" }]), "", 2);
+  s = loop.submitAdjudication(answered(s, [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] });
+  assert.deepEqual([s.status, s.objecting], ["await_revision", ["gemini"]]);
 });

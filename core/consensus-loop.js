@@ -1585,7 +1585,6 @@ function arbiterPosition(e) {
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
-  state = withHostFindings(state);
   const ledger = state.ledger || [];
   const notes = state.notes || [];
   const converged = state.status === "converged";
