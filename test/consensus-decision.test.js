@@ -179,10 +179,10 @@ test("DM8: a closing round that does not converge ends unresolved, with both sid
   assert.ok(report.includes("**Outcome**: UNRESOLVED after 2 round(s)"));
   assert.ok(report.includes("**Decision**: Start step 1?"));
   assert.ok(report.includes("**Final plan**:\nPLAN v2"));
-  assert.ok(report.includes("**Open blockers** (2):"));
+  assert.ok(report.includes("**Open blockers** (3):"));
   assert.ok(report.includes("  Arbiter: accepted; proposed, not reviewed: drain the queue first"));
   assert.ok(report.includes("  Arbiter: dismissed: step 2 is out of scope"));
-  assert.ok(report.includes("**Settled blockers** (1):\n- R1-1 [ops] codex: no rollback -> accepted; answered: fix of round 1"));
+  assert.ok(report.includes("- R1-1 [ops] codex: no rollback\n  Arbiter: accepted; answered, but raised again: fix of round 1"));
   assert.ok(report.includes("**Notes** (1):\n- codex (R1): rename it"));
 });
 
@@ -356,12 +356,12 @@ test("FU5: a run that ends returns carry: the earlier entries, then its own bloc
   const out = /** @type {any} */ (loop.finalize(end));
   assert.equal(out.carry, [
     "- [ops] old point -> accepted; answered: fixed",
-    "- R1-1 [ops] no rollback -> accepted; answered: fix of round 1",
+    "- R1-1 [ops] no rollback -> open when the run ended; arbiter: accepted; answered, but raised again: fix of round 1",
     "- R2-1 [correctness] R1-1: the rollback misses the queue -> open when the run ended; arbiter: accepted; proposed, not reviewed: drain the queue first",
     "- R2-2 [scope] too wide -> open when the run ended; arbiter: deferred: step 2, before the first prod run",
     "- R2-3 [security] token in the log -> open when the run ended; arbiter: dismissed: the log line is redacted",
   ].join("\n"));
-  assert.ok(out.finalReport.includes("**Raised in earlier runs**:\n- [ops] old point -> accepted; answered: fixed\n\n**Settled blockers** (1):"));
+  assert.ok(out.finalReport.includes("**Raised in earlier runs**:\n- [ops] old point -> accepted; answered: fixed"));
 
   // A converged run: every blocker is settled, a condition is named as one.
   const closing = reviewed(start({ maxRounds: 1 }), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback before step 2"]])]);
@@ -529,7 +529,7 @@ test("FU7: carry has one line per blocker, with its id, its text as written and 
   // Two conditions that raise the same blocker again, with two rulings: a line each, with its own outcome and mark.
   assert.deepEqual(run([[["ops", "No rollback for the queue"]], [["ops", "CONDITION: R1-1: rehearse recovery before staging"], ["ops", "CONDITION: R1-1: test replay before production"]]],
     (ci) => (ci.id === "R2-1" ? { action: "dismiss", reason: "staging is disposable" } : { action: "condition", reason: "kept" })), [
-    "- R1-1 [ops] No rollback for the queue -> accepted; answered: fix of round 1",
+    "- R1-1 [ops] No rollback for the queue -> open when the run ended; arbiter: accepted; answered, but raised again: fix of round 1",
     "- R2-1 [ops] (condition) R1-1: rehearse recovery before staging -> open when the run ended; arbiter: dismissed: staging is disposable",
     "- R2-2 [ops] R1-1: test replay before production -> open when the run ended; arbiter: kept as a condition of approval",
   ]);

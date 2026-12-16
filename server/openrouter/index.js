@@ -80,7 +80,7 @@ function refused(message) {
 
 async function readChatStream(body, signal, label, signed) {
   const choices = new Map();
-  let usage, model, modelVersion;
+  let usage, model, modelVersion, closed = false;
   await readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
     if (chunk?.error && typeof chunk.error === "object") {
@@ -105,8 +105,8 @@ async function readChatStream(body, signal, label, signed) {
     usage = chunk?.usage ?? usage;
     model = chunk?.model ?? model;
     modelVersion = chunk?.modelVersion ?? chunk?.model_version ?? modelVersion;
-  }, signal);
-  return { choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
+  }, signal, () => { closed = true; });
+  return { closed, choices: [...choices.values()].sort((a, b) => a.index - b.index), usage, model, modelVersion };
 }
 
 // Parse the assistant text out of a chat/completions body. Throws .code="parse" on bad shape.
@@ -119,7 +119,9 @@ function parseCompletion(data, structured = false, signoff = false, consensus = 
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   if (signoff && (choice?.finish_reason !== "stop" || choice.abnormalFinish || refused(choice.message))) return "";
   const ended = choice?.finish_reason;
-  if (consensus && (refused(choice?.message) || choice?.abnormalFinish || (ended != null && ended !== "stop")) && ended !== "length") {
+  // A stream that stops with neither a finish reason nor [DONE] was cut.
+  const cut = data.closed === false && ended == null;
+  if (consensus && (cut || refused(choice?.message) || choice?.abnormalFinish || (ended != null && ended !== "stop")) && ended !== "length") {
     if (structured) return "";
     throw Object.assign(fail(`the reply was refused, filtered or not finished${ended ? ` (finish_reason: ${ended})` : ""}`), { code: "refused" });
   }

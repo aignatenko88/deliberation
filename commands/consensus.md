@@ -55,8 +55,9 @@ $ARGUMENTS
      say GPT can answer from the next run once login completes.
    - On `failed`, `unavailable`, error or unknown status, name GPT once with the message
      and continue. When the user skips GPT, or a needed login did not complete, choose no
-     `codex` or `codex:<id>` voice in step 4 and pass `exclude: ["codex"]` on every `init` of
-     this run. On `no-reviewer-left` tell the user that nothing was sent and stop.
+     GPT voice in step 4 (its first bullet says which voices count as GPT, delegates included).
+     Pass `exclude` on every `init` of this run with `codex` and the full name of every other such
+     voice in the panel, e.g. `["codex", "openrouter:fast"]`. On `no-reviewer-left` tell the user that nothing was sent and stop.
 
 4. **Choose one reviewer** from that panel's `providers` and `models` (null means CLI
    default). For a whole-panel request omit `voices`. Otherwise honor a named reviewer
@@ -123,7 +124,8 @@ $ARGUMENTS
    Advisory follow-ups still use the earlier text `carry`. When an advisory `init` returns
    `interrupted`, an earlier run on the same decision text was cut off. Compare `interrupted.plan`
    with this review. If it is the same change, say so, call `init` again with the same
-   arguments and `carry: interrupted.carry`, and use the new session only. If not, go on and
+   arguments and `carry: interrupted.carry` (it already includes a `carry` that you passed), and
+   use the new session only. If not, go on and
    tell the user. `continue: false` on `init` drops the offered findings: only when the user says so.
    On a follow-up print
    `/consensus: follow-up of the earlier run ([n] earlier blockers carried over)`.
@@ -320,7 +322,8 @@ user when `init` returns `textOnly`.
   certification. In sign-off this list covers the whole run. Exclude those voices'
   approvals even in later rounds. Report `workspaceScanCapped` when the engine reached
   the 5,000-path fingerprint limit. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
-  respondents without the files. See `fileNotes` for delivery gaps. `hadAccess: true` means
+  respondents without the files. Read `opinions[].answer`, the whole text of a free-text reviewer,
+  and rule on its points. See `fileNotes` for delivery gaps. `hadAccess: true` means
   that the voice could open the files itself, which does not prove that it read them.
 
 **Advisory single-voice run, round 1 error.** After any login message, if `workspaceMutated[]`

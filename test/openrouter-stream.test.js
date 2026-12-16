@@ -68,7 +68,7 @@ test("structured chat replies match JSON including empty content", async () => {
     let payload;
     const streamed = await callOpenRouter({ messages: [], stream: true, response_format, fetchImpl: async (_, opts) => {
       payload = JSON.parse(opts.body);
-      return sse(delta(text.slice(0, 4)), delta(text.slice(4)));
+      return sse(delta(text.slice(0, 4)), delta(text.slice(4)), delta("", "stop"));
     } });
     assert.deepEqual(payload.response_format, response_format);
     const plain = await callOpenRouter({ messages: [], response_format, fetchImpl: async (_, opts) => {

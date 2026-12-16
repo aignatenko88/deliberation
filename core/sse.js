@@ -68,12 +68,13 @@ function readSseStream(body, onEvent, signal) {
  * @param {SseBody} body
  * @param {(data: string) => void} onData
  * @param {AbortSignal} signal
+ * @param {() => void} [onDone]  called when the stream says that it is complete
  */
-function readSseDataLines(body, onData, signal) {
+function readSseDataLines(body, onData, signal, onDone) {
   return readDelimitedStream(body, LINE_DELIMITER, (line) => {
     if (!line.startsWith("data:")) return false;
     const data = line.slice(5).trim();
-    if (data === "[DONE]") return true;
+    if (data === "[DONE]") { if (onDone) onDone(); return true; }
     onData(data);
     return false;
   }, signal);

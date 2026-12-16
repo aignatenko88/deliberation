@@ -299,7 +299,7 @@ function toolList(surface = "all") {
   }
   // Session store tools (opt-in; report "disabled" when sessions.persist is off).
   tools.push({ name: "session-get", description: "Fetch a persisted consensus/ask-all session record by id (opinions, verdict, arbiter, annotations and the final plan, hash and version for sign-off). Requires sessions.persist; local and read-only (no provider calls). Returns a text-wrapped JSON envelope { session }, or { error } when persistence is off or the id is unknown.", inputSchema: sessionGetInputSchema(), annotations: LOCAL_RO });
-  tools.push({ name: "session-revisit", description: "Re-run a persisted session's ORIGINAL question with the CURRENT providers/config, linking the new run to its source by parentId. Requires sessions.persist; re-runs through the original tool path (which dispatches external providers) and persists a linked child record on success. Returns a text-wrapped JSON envelope (the re-run payload + parentId), or { error } when persistence is off or the id is unknown.", inputSchema: sessionGetInputSchema(), annotations: EXT_RW });
+  tools.push({ name: "session-revisit", description: "Re-run a persisted session's ORIGINAL question with the CURRENT providers/config, linking the new run to its source by parentId. Requires sessions.persist; re-runs through the original tool path (which dispatches external providers; a consensus run is replayed by the `consensus` tool, whose agreement is weaker than that of consensus-step) and persists a linked child record on success. Returns a text-wrapped JSON envelope (the re-run payload + parentId), or { error } when persistence is off or the id is unknown.", inputSchema: sessionGetInputSchema(), annotations: EXT_RW });
   tools.push({ name: "session-annotate", description: "Append a freeform note to a persisted session's audit trail - an additive local write, no provider calls. Requires sessions.persist. Returns a text-wrapped JSON envelope { session } (the updated record), or { error } when persistence is off or the id is unknown.", inputSchema: sessionAnnotateInputSchema(), annotations: LOCAL_RW });
   if (surface !== "consensus") return tools;
   return tools
@@ -1327,8 +1327,8 @@ const interrupted = require("../../core/interrupted.js");
   }
   /** @param {import("../../core/review-files.js").ReviewBlock[]} files @returns {Record<string,string>} */
   const hashesOf = (files) => Object.fromEntries(files.map((f) => [f.path, require("node:crypto").createHash("sha256").update(f.text).digest("hex")]));
-  /** Whether a file of the last dispatch has new content or is gone. A file that only joins the list fixes nothing. @param {Record<string,string>} [sent] @param {Record<string,string>} [now] */
-  const rewritten = (sent, now) => Object.entries(sent || {}).some(([path, sha]) => now?.[path] !== sha);
+  /** Whether a file of the last dispatch has new content on disk or is gone. Joining or leaving the list fixes nothing. @param {string} root @param {Record<string,string>} [sent] */
+  const rewritten = (root, sent) => Object.entries(sent || {}).some(([path, sha]) => fileHashes(root, [path])?.[path] !== sha);
   /** Paths that were added, removed, changed or became unreadable. @param {Record<string,string>} [a] @param {Record<string,string>} [b] */
   const changedFiles = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((path) => a?.[path] !== b?.[path]);
 
@@ -1736,6 +1736,7 @@ const interrupted = require("../../core/interrupted.js");
     const { openBlockers, carry = "" } = loop.finalize({ ...state, status: "unresolved" });
     const open = openBlockers.length;
     const plan = [String(state.originalPrompt || state.currentPlan).slice(0, 200), ...(state.reviewFiles || [])].join("\n");
+    if (state.continues) interrupted.clear(dir, state.continues);
     if (open) interrupted.save(dir, { session: sid, key: state.decisionKey, round: state.round, open, carry, plan }, sessionsCfg());
     else interrupted.clear(dir, sid);
   }
@@ -1995,8 +1996,14 @@ const interrupted = require("../../core/interrupted.js");
           if (persistEnabled() && sessionsDir) {
             const dir = path.join(sessionsDir, "interrupted");
             lost = interrupted.find(dir, key, (id) => !!loopStore.get(id));
-            // Only the carry of that run, or an explicit fresh start, settles what it left open.
-            if (lost && (args.continue === false || (typeof args.carry === "string" && args.carry.trim() === lost.carry.trim()))) { interrupted.clear(dir, lost.session); lost = null; }
+            // Only a carry with everything that run left open, or an explicit fresh start, settles it.
+            if (lost && args.continue === false) { interrupted.clear(dir, lost.session); lost = null; }
+            else if (lost && typeof args.carry === "string" && args.carry.trim()) {
+              if (loop.coversCarry(args.carry, lost.carry)) {
+                loopStore.put(sid, { ...loopStore.get(sid), continues: lost.session });
+                lost = null;
+              } else lost = { ...lost, carry: loop.mergeCarry(args.carry, lost.carry) };
+            }
           }
         }
         const textOnly = mode === "signoff" ? [] : allCandidates.filter((/** @type {Provider} */ p) => p.structuredReplies !== true).map((/** @type {Provider} */ p) => p.name);
@@ -2106,7 +2113,7 @@ const interrupted = require("../../core/interrupted.js");
         try {
         let peerPrompt = cur.peerPrompt || cur.currentPlan || "";
         // Review files: one snapshot per dispatch, BEFORE the fan-out. Any failure sends nothing.
-        let dispatch = cur;
+        let dispatch = full ? cur : { ...cur, sentHashes: undefined };
         const hasReview = !!cur.diff || (Array.isArray(cur.reviewFiles) && cur.reviewFiles.length > 0);
         /** @type {import("../../core/review-files.js").ReviewBlock[]|undefined} */
         let blindFiles;
@@ -2149,7 +2156,7 @@ const interrupted = require("../../core/interrupted.js");
             const hashes = hashesOf(snap.files);
             const changed = changedFiles(cur.blindHashes, hashes);
             if (changed.length) {
-              const again = enterBlind({ ...cur, status: "await_blind", blindVerdict: null, blindIssues: [] }, { root: cur.reviewRoot, paths: cur.reviewFiles });
+              const again = enterBlind({ ...cur, status: "await_blind", blindVerdict: null }, { root: cur.reviewRoot, paths: cur.reviewFiles });
               loopStore.put(sid, again.state);
               settled = true;
               return { error: "blind-outdated", sessionId: sid, status: "await_blind", round: cur.round, changedPaths: changed, blindPrompt: again.blindPrompt,
@@ -2159,7 +2166,7 @@ const interrupted = require("../../core/interrupted.js");
           }
         }
         const before = full ? undefined : cur.history.at(-1);
-        if (before && before.plan.trim() === cur.currentPlan.trim() && !rewritten(cur.sentHashes, dispatch.sentHashes)
+        if (before && loop.samePlan(before.plan, cur.currentPlan) && !rewritten(cur.reviewRoot, cur.sentHashes)
           && cur.ledger.some((/** @type {any} */ e) => e.round === before.round && e.action === "accept")) {
           return { error: "revision-unchanged", note: "the plan and the reviewed files are the same as in the last round, although you accepted a blocker. Restore the fix and call dispatch_peers again" };
         }
@@ -2319,13 +2326,13 @@ const interrupted = require("../../core/interrupted.js");
           // returns every round. Such a voice carries a bounded excerpt of its text instead.
           // sawFiles is a flag for the arbiter only; quorum and convergence ignore it.
           closing: !!next.closing,
-          ...(full ? {} : { hostFindings: next.ledger.filter((/** @type {any} */ e) => e.source === "host" && e.round === next.round).map((/** @type {any} */ e) => ({ id: e.id, category: e.category, description: e.description })) }),
+          ...(full ? {} : { hostFindings: next.ledger.filter((/** @type {any} */ e) => e.source === "host" && e.round === next.round).map((/** @type {any} */ e) => ({ id: e.id, category: e.category, description: e.description, ...(e.condition ? { condition: true } : {}) })) }),
           ...(full && !stopped ? { ...(cur.scope !== next.scope ? { scope: next.scope } : {}), ledger: next.ledger, risks: next.risks.filter((/** @type {any} */ r) => r.round === next.round),
             needs: next.needs.filter((/** @type {any} */ n) => !n.how), material: next.material,
             unverified: next.unverified, droppedPaths: next.droppedPaths, followUpOnChangedMaterial: next.followUpOnChangedMaterial,
             voiceStates: next.voiceStates, independentFrames: next.independentFrames, ...signoff.binding(next), unacknowledged: signoff.unacknowledged(next) } : {}),
           // next.results carries the ledger id of every blocker. An APPROVE with a blocker counts as REQUEST_CHANGES.
-          opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, structured: r.structured === true, ...(r.invalidReply ? { invalidReply: true } : {}), isError: r.isError, ...((full ? r.firstLook : firstLook.first.includes(r.source)) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.message ? { message: r.message } : {}), verdict: r.verdict, ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, servedModel: r.servedModel, reasoningEffort: r.reasoningEffort, ms: r.ms,
+          opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, structured: r.structured === true, ...(r.invalidReply ? { invalidReply: true } : {}), isError: r.isError, ...((full ? r.firstLook : firstLook.first.includes(r.source)) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.message ? { message: r.message } : {}), verdict: r.verdict, ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), ...(!full && !r.isError && r.structured !== true ? { answer: r.text } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, servedModel: r.servedModel, reasoningEffort: r.reasoningEffort, ms: r.ms,
             ...(full ? { identity: r.identity, walkerRoot: r.walkerRoot, fileDelivery: r.fileDelivery, assumptions: r.assumptions, challenge: r.challenge, coverage: r.coverage, frame: r.frame, settled: r.settled, missingSettlements: r.missingSettlements } : {}),
             sawFiles: seen[i].sawFiles, ...(seen[i].hadAccess ? { hadAccess: true } : {}), ...(seen[i].fileNotes.length ? { fileNotes: seen[i].fileNotes } : {}),
             ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true, warning: "this voice changed the workspace during a read-only run; treat its review as tainted (check git status)" } : {}) })),
@@ -2344,7 +2351,7 @@ const interrupted = require("../../core/interrupted.js");
           ...(stopped ? await terminateLoop(sid, next, next.stopReason) : stepMetrics(next, true)),
           note: stopped ? "Stop rule reached. Report the open blockers. No adjudication follows." : next.closing
             ? full ? "Closing round. Adjudicate every current blocker and risk. " + KEEP_FILES + " Check signedOff on the terminal reply."
-              : "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker the action 'condition' with its id, or the run does not converge"
+              : "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker of a reviewer the action 'condition' with its id, or the run does not converge. A condition of your own may also be dismissed"
             : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)"
               + (full ? ". " + KEEP_FILES : ""),
         };
@@ -2390,7 +2397,8 @@ const interrupted = require("../../core/interrupted.js");
         // A revision may replace the files under review: a file-blind voice sees nothing else.
         /** @type {{root:string, paths:string[]}|null} */
         let review = full || Array.isArray(cur.reviewFiles) && cur.reviewFiles.length ? { root: cur.reviewRoot, paths: cur.reviewFiles } : null;
-        if (filesGiven || (full && args.files !== undefined)) {
+        if (!full && Array.isArray(args.files) && !args.files.length) review = null;
+        else if (filesGiven || (full && args.files !== undefined)) {
           const parsed = reviewFiles.parseFilesArg(args.files);
           if ("error" in parsed) return parsed;
           const hasCwd = typeof args.cwd === "string" && !!args.cwd;
@@ -2413,8 +2421,8 @@ const interrupted = require("../../core/interrupted.js");
         let materialChanged = false;
         if (!full && review) {
           const now = reviewFiles.snapshotReviewFiles(review.root, review.paths);
-          if ("error" in now) return { ...now, note: "a file under review cannot be read. If you removed it on purpose, send files without it" };
-          materialChanged = rewritten(cur.sentHashes, hashesOf(now.files));
+          if ("error" in now) return { ...now, note: "a file under review cannot be read. If you removed it on purpose, send files without it, or files: [] when none is left" };
+          materialChanged = rewritten(review.root, cur.sentHashes);
         }
         let blindFiles;
         if (full && review && cur.status === "await_revision") {
@@ -2444,7 +2452,7 @@ const interrupted = require("../../core/interrupted.js");
         // Re-stash originalPrompt EXPLICITLY across the revision loop-back (defensive,
         // mirrors the peerPrompt pin in record_blind) so a future pure-machine refactor
         // can't silently drop it and persist a revised plan as `question`.
-        loopStore.put(sid, { ...entered.state, originalPrompt: cur.originalPrompt, reviewFiles: review ? review.paths : cur.reviewFiles, reviewRoot: review ? review.root : cur.reviewRoot, startedAt: cur.startedAt, journaled: cur.journaled });
+        loopStore.put(sid, { ...entered.state, originalPrompt: cur.originalPrompt, reviewFiles: review ? review.paths : full ? cur.reviewFiles : undefined, reviewRoot: review ? review.root : cur.reviewRoot, startedAt: cur.startedAt, journaled: cur.journaled });
         return { ...(full ? { lineageId: advanced.lineageId, ...(cur.scope !== advanced.scope ? { scope: advanced.scope } : {}), voiceStates: advanced.voiceStates, droppedPaths: advanced.droppedPaths } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, closing: !!entered.state.closing, ...(filesGiven && review ? { reviewFiles: review.paths } : {}), blindPrompt: entered.blindPrompt, note: entered.state.closing ? "closing round - write your blind verdict, then call record_blind" : "next round - write your blind verdict, then call record_blind" };
       }
 
@@ -2741,7 +2749,8 @@ const interrupted = require("../../core/interrupted.js");
       const reply = await runConsensusStep(args, expert, toolStartedAt);
       const sid = args.action === "init" ? reply.loopSessionId ?? reply.sessionId : args.sessionId;
       const state = sid && loopStore.get(sid);
-      if (state ? state.mode === "advisory" : decision) keepOpenFindings(sid, state);
+      // A run that only started holds nothing new, and init may be repeated with another carry.
+      if (args.action !== "init" && (state ? state.mode === "advisory" : decision)) keepOpenFindings(sid, state);
       if (state) publishProgress(state, reply, undefined, undefined, args);
       if (state?.mode === "signoff" && reply.finalReport) {
         try { reply.summaryPath = require("../../core/signoff-summary.js").writeSummary(state, reply, sessionsDir); }

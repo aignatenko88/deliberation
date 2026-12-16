@@ -171,7 +171,9 @@ Fan-out and single-provider:
   verdict and `material-changed` ends the run. `init` may return `interrupted`, the
   open findings of an earlier run on the same decision text: if `interrupted.plan` is the same
   change, repeat `init` with `interrupted.carry`, else continue.
-  Pass `exclude: ["codex"]` when the user does not want GPT.
+  When the user does not want GPT, pass `exclude` with `codex` and the name of every
+  other voice that runs a GPT model. `opinions[].answer` holds the whole text of a free-text
+  reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
