@@ -224,7 +224,7 @@ test("G17: free-text answers are in the reply when the dispatch itself ends the 
   await s.init();
   const end = await s.round();
   assert.equal(end.stopReason, "ledger-too-large");
-  assert.match(end.finalReport, /\*\*Free-text answers\*\* \(not counted as approval\):\ngrok:\nVERDICT: REJECT\nPayouts repeated twice in retry\./);
+  assert.match(end.finalReport, /\*\*Answers that are no valid review\*\* \(not counted as approval\):\ngrok:\nVERDICT: REJECT\nPayouts repeated twice in retry\./);
 });
 
 test("G20: an agreement leaves no carried blocker open, also one that a kept condition names", () => {
@@ -306,11 +306,9 @@ test("G26: a finding keeps every character, settled or open, and a line that nam
   const again = cut(answered(begin({ carry }), [blockers("R1-1: again")]));
   assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.description), [refund, "R1-1: again"]);
   const open = " -> open when the run ended; arbiter: accepted";
-  const long = ["- R1-1 [ops] first -> accepted", "- R2-1 [ops] R1-1: again -> accepted", ...six.map((t, i) => `- R3-${i + 1} [ops] ${t}${open}`)].join("\n");
+  const long = ["- R1-1 [ops] first " + "f".repeat(30000) + " -> accepted", "- R2-1 [ops] R1-1: again -> accepted", ...six.map((t, i) => `- R3-${i + 1} [ops] ${t}${open}`)].join("\n");
   assert.doesNotMatch(cut(answered(begin({ carry: long }), [{ ...failed }])).carry, /R1-1|R2-1/);
   assert.match(cut(answered(begin({ carry: long + "\n- R4-1 [ops] R2-1: again" + open }), [{ ...failed }])).carry, /first[^]*R1-1: again/, "both stay when an open line leads to them");
-  const tight = ["- R1-1 [ops] " + "f".repeat(1500) + " -> accepted", "- R2-1 [ops] R1-1: again -> accepted", ...six.slice(0, 5).map((t, i) => `- R3-${i + 1} [ops] ${t.slice(0, 900)}${open}`)].join("\n");
-  assert.doesNotMatch(cut(answered(begin({ carry: tight }), [{ ...failed }])).carry, /R2-1/, "no line is left that names one that is gone");
 });
 
 test("G27: every reviewer chosen at init is asked, also when its health check fails later", async () => {
@@ -393,4 +391,116 @@ test("G34: an objection stands over a round that did not ask its reviewer", () =
   let s = next(answered(begin(), [{ verdict: "APPROVE" }, { ...gemini, verdict: "REJECT" }]), "", 2);
   s = loop.submitAdjudication(answered(s, [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] });
   assert.deepEqual([s.status, s.objecting], ["await_revision", ["gemini"]]);
+});
+
+test("G35: a stream error is no approval in any form, and an advisory Grok round makes one request", async () => {
+  const event = (/** @type {any} */ e) => "data: " + JSON.stringify(e) + "\n\n";
+  const reply = (/** @type {string} */ body, type = "text/event-stream") => new Response(body, { headers: { "Content-Type": type } });
+  const p = makeOpenAICompatibleProvider(/** @type {any} */ ({ name: "grok", stream: true, structuredReplies: true, apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+    bridge: { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, apiKey: "test", fetchImpl: async () => reply(event({ choices: [{ delta: { content: APPROVE }, finish_reason: null }] }) + event({ error: "generation failed" }) + "data: [DONE]\n\n") }) } }));
+  const status = async (/** @type {any} */ provider) => { const s = server([{ ...provider, async health() { return { ok: true }; } }], { consensus: { quorumFloor: 1 } }); await s.init(); await s.round(); return (await s.rule("APPROVE")).status; };
+  assert.equal(await status(p), "await_revision");
+  const grok = require("../server/grok/index.js");
+  const { makeGrokProvider } = require("../core/providers/grok.js");
+  const good = JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: APPROVE }] }] });
+  for (const first of ["", event({ error: { code: 500, message: "aborted" } })]) {
+    let calls = 0;
+    const g = makeGrokProvider({ structuredReplies: true, bridge: { ...grok, runGrok: (/** @type {any} */ a) => grok.runGrok({ ...a, apiKey: "test", fetchImpl: async () => ++calls === 1 ? reply(first) : reply(good, "application/json") }) } });
+    assert.deepEqual([await status(g), calls], ["await_revision", 1], first);
+  }
+});
+
+test("G36: a timed-out Codex run is a timeout whatever its exit code, and a login neither repeats nor hides a review", async () => {
+  const { makeCodexProvider } = require("../core/providers/codex.js");
+  const timed = makeCodexProvider(/** @type {any} */ ({ deviceLogin: false, run: async () => ({ code: 0, stdout: APPROVE, stderr: "", timedOut: true }) }));
+  assert.equal(/** @type {any} */ (await timed.ask({ prompt: "p" })).errorKind, "timeout");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-codex-"));
+  fs.writeFileSync(path.join(home, "auth.json"), "{}");
+  let runs = 0, logins = 0;
+  const spent = makeCodexProvider(/** @type {any} */ ({ env: { CODEX_HOME: home }, deviceLogin: true, login: { start: async () => { logins++; return { ended: true, done: Promise.resolve(true) }; }, cancel() {} },
+    run: async () => ({ code: runs++ ? 0 : 1, stdout: runs === 1 ? bug : APPROVE, stderr: runs === 1 ? "ERROR: Your access token could not be refreshed. Please log out and sign in again." : "", timedOut: false }) }));
+  const s = server([{ .../** @type {any} */ (spent), structuredReplies: true, async health() { return { ok: true }; } }], { consensus: { quorumFloor: 1 } });
+  await s.init();
+  assert.match((await s.round()).opinions[0].message, /pays twice/);
+  assert.deepEqual([runs, logins, (await s.rule("APPROVE")).status], [1, 0, "await_revision"]);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("G37: an unreadable file does not stand in for a fix, a deleted one does", async (t) => {
+  for (const [broken, want] of /** @type {[boolean, string][]} */ ([[true, "revision-unchanged"], [false, "await_blind"]])) {
+    const cwd = folder(t, ["a.js", "b.js"]);
+    const s = server([voice("codex", (n) => n === 1 ? bug : APPROVE)]);
+    await s.init({ cwd, files: [{ path: "a.js" }, { path: "b.js" }] });
+    await s.round();
+    await s.rule("REQUEST_CHANGES", [accept]);
+    fs.rmSync(path.join(cwd, "a.js"));
+    if (broken) fs.mkdirSync(path.join(cwd, "a.js"));
+    const r = await s.call("submit_revision", { revisedPlan: "PLAN", files: [{ path: "b.js" }] });
+    assert.equal(r.error ?? r.status, want);
+  }
+});
+
+test("G38: what a failed or unusable answer said reaches the host, also when the dispatch ends the run", { skip: process.platform === "win32" }, async (t) => {
+  const bin = path.join(folder(t), "claude");
+  const said = "VERDICT: REJECT\n- [correctness] pays twice";
+  for (const [envelope, code] of /** @type {[any, number][]} */ ([[{ subtype: "error_max_tokens", is_error: true, stop_reason: "max_tokens", result: said }, 1], [{ subtype: "success", is_error: false, stop_reason: "end_turn", result: said }, 1], [{ subtype: "success", is_error: false, result: said }, 0], [{ subtype: "success", is_error: false, result: APPROVE }, 0]])) {
+    fs.writeFileSync(bin, `#!${process.execPath}\nprocess.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(JSON.stringify(envelope))}, () => process.exit(${code})));`, { mode: 0o755 });
+    const s = server([{ ...makeClaudeProvider({ bin }), async health() { return { ok: true }; } }], { providers: { claude: { enabled: true } }, consensus: { quorumFloor: 1 } });
+    await s.init();
+    const [o] = (await s.round()).opinions;
+    assert.ok(`${o.message}\n${o.answer}`.includes(envelope.result), JSON.stringify(o));
+    assert.equal((await s.rule("APPROVE")).status, "await_revision");
+  }
+  const { askOne } = require("../core/orchestrate.js");
+  const slow = /** @type {any} */ ({ name: "gemini", capabilities: {}, ask: (/** @type {any} */ req) => new Promise((resolve) => req.signal.addEventListener("abort", async () => { await null; await null; await null; resolve({ provider: "gemini", model: "m", isError: true, errorKind: "timeout", message: "partial: pays twice", ms: 1 }); })) });
+  assert.match(/** @type {any} */ (await askOne(slow, { prompt: "p", deadlineAt: Date.now() + 40 }, {})).message, /deadline expired\npartial: pays twice/);
+  const many = json("REQUEST_CHANGES", Array.from({ length: 17 }, (_, i) => /** @type {[string,string]} */ (["correctness", `item ${i} ` + "x".repeat(1850)])));
+  const failing = voice("codex", null, { provider: { async ask() { return { provider: "codex", model: "m", isError: true, errorKind: "timeout", message: "Partial review: duplicate payout", ms: 1 }; } } });
+  const s = server([voice("gemini", many), voice("grok", many), failing]);
+  await s.init();
+  const end = await s.round();
+  assert.equal(end.stopReason, "ledger-too-large");
+  assert.match(end.finalReport, /R1 codex: timeout: Partial review: duplicate payout/);
+});
+
+test("G39: the carried list loses no status, no words and no link", () => {
+  const five = six.slice(0, 5);
+  // Ids joined by a hyphen, and a tab that is what the finding is about.
+  let s = next(answered(begin(), [blockers("pays twice", "drops\trefund")]), "R1-1", 2);
+  s = answered(s, [blockers("R1-1-R1-2 both remain open", ...five)]);
+  assert.deepEqual(ids(cut(s)).slice(0, 2), ["R1-1", "R1-2"]);
+  assert.match(cut(s).carry, /drops\trefund/);
+  // A kept condition that was named again, then settled again, stays a condition.
+  const kept = "- R1-1 [ops] Back up before rollout -> kept as a condition of approval";
+  const named = cut(answered(begin({ carry: kept }), [blockers("R1-1: again")])).carry;
+  const settled = /** @type {any} */ (loop.finalize(loop.submitAdjudication(answered(begin({ carry: named }), [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] }))).carry;
+  const long = Array.from({ length: 30 }, (_, i) => `item ${i} ` + "x".repeat(1100));
+  assert.match(cut(answered(begin({ carry: settled }), [blockers(...long)])).carry, /^- R1-1 \[ops\] Back up before rollout/m);
+  // All settled lines go together.
+  const chain = ["- R1-1 [ops] first " + "f".repeat(16000) + " -> accepted", "- R2-1 [ops] R1-1: again " + "g".repeat(16000) + " -> accepted"].join("\n");
+  assert.doesNotMatch(loop.initConsensusLoop({ plan: "v1", quorumFloor: 1, frame: {}, carry: chain }).carry || "", /R1-1|R2-1/);
+  // Lines of an older version, which did not quote a text with an arrow.
+  for (const [text, outcome, isOpen] of /** @type {[string, string, boolean][]} */ ([["parser turns A -> B twice", "open when the run ended; arbiter: accepted", true], ["a -> b", "accepted; answered: c -> open when the run ended", false]])) {
+    const out = cut(answered(begin({ carry: `- R1-1 [correctness] ${text} -> ${outcome}` }), [{ ...failed }]));
+    assert.deepEqual(out.openBlockers.map((/** @type {any} */ b) => b.description), isOpen ? [text] : []);
+  }
+});
+
+test("G40: a deferred host condition stays open, and two blind findings of one verdict stay two", async () => {
+  const s = loop.addOpinions(loop.recordBlindVerdict(begin({ maxRounds: 1 }), "VERDICT: APPROVE\n- [ops] CONDITION: back up first"), /** @type {any} */ ([{ source: "codex", structured: true, isError: false, verdict: "APPROVE", criticalIssues: [] }]));
+  const out = /** @type {any} */ (loop.finalize(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R1-1", action: "defer", reason: "after launch" }]) })));
+  assert.deepEqual(ids(out), ["R1-1"]);
+  assert.match(out.carry, /back up first -> open when the run ended/);
+  const two = server([voice("codex", APPROVE)]);
+  await two.init();
+  assert.equal((await two.round("VERDICT: REQUEST_CHANGES\n- [correctness] _fee is missing from total_\n- [correctness] fee is missing from total")).hostFindings.length, 2);
+});
+
+test("G41: an expired run promises nothing, and advisory init takes no continue", async () => {
+  const s = server([voice("codex", APPROVE)]);
+  await s.init();
+  const r = await s.call("record_blind", { sessionId: "00000000-0000-4000-8000-000000000009", blindVerdict: "x" });
+  assert.equal(r.error, "session-expired");
+  assert.doesNotMatch(r.note, /interrupted/);
+  assert.equal((await s.call("init", { prompt: "p", continue: false })).error, "continue-invalid");
 });

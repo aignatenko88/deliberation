@@ -252,7 +252,7 @@ function consensusStepInputSchema() {
       outOfScope: { type: "string", description: "init only: what this run does not decide." },
       premises: { type: "array", maxItems: 10, items: { type: "string", maxLength: 300 }, description: "Signoff init only. Premises always appear in unverified." },
       continue: { type: "boolean", description: "Sign-off init without carry. True imports the latest matching review, false records a fresh start. Omit to see followUpOf first." },
-      carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and reopens outstanding blockers, conditions, risks and needs under their original ids. Include the original provider and model for each finding. Changed material restarts discovery. Advisory accepts text. Pass all of it: over 6,000 characters only the oldest settled lines are left out. Both preserve earlier ids and outcomes." },
+      carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and reopens outstanding blockers, conditions, risks and needs under their original ids. Include the original provider and model for each finding. Changed material restarts discovery. Advisory accepts text. Pass all of it: over 30,000 characters the settled lines are left out. Both preserve earlier ids and outcomes." },
       decisions: { type: "array", description: "submit_adjudication only: per-blocker rulings, each { id, source, category, description, action: accept|dismiss|defer|condition, reason, evidence }. Signoff requires the id of every ledger blocker including host blockers, and dismiss/defer need evidence (checked path:line, ran command -> result, or for defer only unchecked: why). Only advisory allows points without an id. dismiss/defer require a reason. `condition` is only for a blocker the reviewer marked as a condition in the closing round: every one of those needs it, or the run does not converge." },
       revisedPlan: { type: "string", description: "submit_revision only: the full revised plan addressing accepted issues." },
       diffSummary: { type: "string", description: "submit_revision only: one line summarizing what changed." },
@@ -1326,8 +1326,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   }
   /** @param {import("../../core/review-files.js").ReviewBlock[]} files @returns {Record<string,string>} */
   const hashesOf = (files) => Object.fromEntries(files.map((f) => [f.path, require("node:crypto").createHash("sha256").update(f.text).digest("hex")]));
-  /** Whether a file of the last dispatch has new content on disk or is gone. Joining or leaving the list fixes nothing. @param {string} root @param {Record<string,string>} [sent] */
-  const rewritten = (root, sent) => Object.entries(sent || {}).some(([path, sha]) => fileHashes(root, [path])?.[path] !== sha);
+  /** Whether a file of the last dispatch has new content on disk or is gone. One that cannot be read proves no change. Joining or leaving the list fixes nothing. @param {string} root @param {Record<string,string>} [sent] */
+  const rewritten = (root, sent) => Object.entries(sent || {}).some(([path, sha]) => {
+    const now = fileHashes(root, [path])?.[path];
+    return now === undefined ? !fs.existsSync(require("node:path").resolve(root, path)) : now !== sha;
+  });
   /** Paths that were added, removed, changed or became unreadable. @param {Record<string,string>} [a] @param {Record<string,string>} [b] */
   const changedFiles = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((path) => a?.[path] !== b?.[path]);
 
@@ -1853,7 +1856,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       if (action === "init") {
         const mode = args.mode === undefined ? "advisory" : args.mode;
         if (!["advisory", "signoff"].includes(mode)) return { error: "mode-invalid" };
-        if (args.continue !== undefined && (typeof args.continue !== "boolean" || (mode !== "signoff" && args.continue) || args.carry !== undefined)) {
+        if (args.continue !== undefined && (typeof args.continue !== "boolean" || mode !== "signoff" || args.carry !== undefined)) {
           return { error: "continue-invalid", detail: "Use continue without carry: true or false for sign-off, false only for advisory." };
         }
         if (args.diff !== undefined && mode !== "signoff") return { error: "diff-signoff-only" };
@@ -1985,7 +1988,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const cur = loopStore.get(sid);
       const signingAction = action === "confirm_scope" || action === "accept_unverified";
       const checkAction = action === "run_checks" || action === "attest_check";
-      if (!cur || (cur.terminalReply && !checkAction && !(signingAction && cur.status === "converged"))) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init in the same mode (init defaults to advisory). With sessions.persist on, init on the same decision returns the open findings of an advisory run as interrupted.carry; with it off they are only in this conversation" };
+      if (!cur || (cur.terminalReply && !checkAction && !(signingAction && cur.status === "converged"))) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init in the same mode (init defaults to advisory). The open findings of an advisory run are only in this conversation: list them in the prompt" };
       if (busyLoops.has(sid)) return { error: "dispatch-in-flight" };
       if(cur.provenance)runContext.enterWith({...cur.provenance,config:cur.config,signal:runContext.getStore()?.signal});
       /** Journal a step event, only for a loop journaled since init. @param {import("../../core/journal.js").JournalKind} kind @param {Record<string, unknown>} fields */
@@ -2305,7 +2308,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             unverified: next.unverified, droppedPaths: next.droppedPaths, followUpOnChangedMaterial: next.followUpOnChangedMaterial,
             voiceStates: next.voiceStates, independentFrames: next.independentFrames, ...signoff.binding(next), unacknowledged: signoff.unacknowledged(next) } : {}),
           // next.results carries the ledger id of every blocker. An APPROVE with a blocker counts as REQUEST_CHANGES.
-          opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, structured: r.structured === true, ...(r.invalidReply ? { invalidReply: true } : {}), isError: r.isError, ...((full ? r.firstLook : firstLook.first.includes(r.source)) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.message ? { message: r.message } : {}), verdict: r.verdict, ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), ...(!full && !r.isError && r.structured !== true ? { answer: r.text } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, servedModel: r.servedModel, reasoningEffort: r.reasoningEffort, ms: r.ms,
+          opinions: (next.results || []).map((/** @type {any} */ r, /** @type {number} */ i) => ({ source: r.source, structured: r.structured === true, ...(r.invalidReply ? { invalidReply: true } : {}), isError: r.isError, ...((full ? r.firstLook : firstLook.first.includes(r.source)) && !r.isError && r.verdict ? { firstLook: true } : {}), errorKind: r.errorKind, ...(r.message ? { message: r.message } : {}), verdict: r.verdict, ...(!r.isError && loop.effectiveVerdict(r) !== r.verdict ? { countsAs: loop.effectiveVerdict(r) } : {}), ...(!full && !r.isError && (r.structured !== true || (r.invalidReply && r.text)) ? { answer: r.text } : {}), criticalIssues: r.criticalIssues, ...(Array.isArray(r.notes) && r.notes.length ? { notes: r.notes } : {}), ...(Array.isArray(r.needs) && r.needs.length ? { needs: r.needs } : {}), ...(dissentExcerpt(r) ? { excerpt: dissentExcerpt(r) } : {}), model: r.model, servedModel: r.servedModel, reasoningEffort: r.reasoningEffort, ms: r.ms,
             ...(full ? { identity: r.identity, walkerRoot: r.walkerRoot, fileDelivery: r.fileDelivery, assumptions: r.assumptions, challenge: r.challenge, coverage: r.coverage, frame: r.frame, settled: r.settled, missingSettlements: r.missingSettlements } : {}),
             sawFiles: seen[i].sawFiles, ...(seen[i].hadAccess ? { hadAccess: true } : {}), ...(seen[i].fileNotes.length ? { fileNotes: seen[i].fileNotes } : {}),
             ...(/** @type {any} */ (r).workspaceMutated ? { workspaceMutated: true, warning: "this voice changed the workspace during a read-only run; treat its review as tainted (check git status)" } : {}) })),

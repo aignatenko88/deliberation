@@ -83,8 +83,8 @@ async function readChatStream(body, signal, label, signed) {
   let usage, model, modelVersion, closed = false;
   await readSseDataLines(body, (line) => {
     const chunk = parseJson(line);
-    if (chunk?.error && typeof chunk.error === "object") {
-      const { code, message } = chunk.error;
+    if (chunk?.error) {
+      const { code, message } = Object(chunk.error);
       const status = Number.isFinite(code) ? code : undefined;
       const e = apiError(label, status, typeof message === "string" ? message : line, signed);
       e.code = "api";

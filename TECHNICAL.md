@@ -670,9 +670,9 @@ can change it.
   not kept. The
   server puts it on the reply that ends the run when it is not empty. `init` takes that
   text back as `carry` (decision mode only; a value that is not text, or blank, starts a
-  fresh run). It is kept to 6,000 characters: over that, the oldest lines go, behind the
-  line `(older entries are not shown)`; of a single line longer than that, the end is
-  kept. In a follow-up run every prompt has the text
+  fresh run). Over 30,000 characters every settled line goes, behind the
+  line `(settled entries are not shown)`. Open lines, kept conditions, what they name and
+  any line that is not a blocker line stay. In a follow-up run every prompt has the text
   under `## Raised in earlier runs`, before the run's own ledger. The peer prompt of
   round 1 asks the reviewer to check those points first, and applies the rule for new
   blockers from round 1, measured from the earlier run. The final report repeats the
@@ -807,7 +807,7 @@ can change it.
   host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, also when the verdict is written again after `blind-outdated`, and an accepted one closes when a reviewer has seen
   the change. The report, `openBlockers` and `carry` take them from `finalizeDecision`. `carry` holds
-  every blocker word for word. Over 6,000 characters the oldest settled lines go, whole. Open entries, kept
+  every blocker word for word. Over 30,000 characters all settled lines go at once. Open entries, kept
   conditions and what they name never do. Past 60,000 characters, `carry` included, the run ends with `ledger-too-large`.
 - **A fix must change something.** After an accepted blocker, `submit_revision` and the next `dispatch_peers`
   return `revision-unchanged` when the plan and the content of the review files are the same as in the last

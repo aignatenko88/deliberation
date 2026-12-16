@@ -308,38 +308,15 @@ test("FU3: carry that is empty or not text starts a fresh run; without a frame i
   assert.equal("carry" in plain, false);
 });
 
-test("FU4: carry stays within 6,000 characters; over it the oldest lines go, behind a marker", () => {
-  const line = (/** @type {number} */ n) => `- [ops] point ${String(n).padStart(3, "0")} ${"x".repeat(80)} -> accepted`;
-  const lines = Array.from({ length: 100 }, (_, n) => line(n));
-  const fits = lines.slice(0, 50).join("\n");
-  assert.ok(fits.length <= 6000);
+test("FU4: past 30,000 characters the settled lines of carry go at once, and nothing else does", () => {
+  const line = (/** @type {number} */ n, outcome = "accepted") => `- R1-${n} [ops] point ${"x".repeat(80)} -> ${outcome}`;
+  const lines = Array.from({ length: 400 }, (_, n) => line(n + 1));
+  const fits = lines.slice(0, 200).join("\n");
   assert.equal(start({ carry: fits }).carry, fits);
-  const exact = "y".repeat(6000);
-  assert.equal(start({ carry: exact }).carry, exact);
-
-  const clipped = start({ carry: lines.join("\n") }).carry;
-  assert.ok(clipped.length <= 6000, `length ${clipped.length}`);
-  const kept = clipped.split("\n");
-  assert.equal(kept[0], "(older entries are not shown)");
-  assert.equal(kept[kept.length - 1], line(99));
-  // Whole lines only, the newest ones, and as many as fit.
-  assert.deepEqual(kept.slice(1), lines.slice(100 - (kept.length - 1)));
-  assert.ok(clipped.length + line(0).length + 1 > 6000);
-  // The marker and its line breaks count toward the limit: seven lines fit exactly, a fourth of these would be one character over.
-  const seven = Array.from({ length: 8 }, (_, n) => String(n).repeat(852));
-  const full = start({ carry: seven.join("\n") }).carry;
-  assert.equal(full.length, 6000);
-  assert.deepEqual(full.split("\n").slice(1), seven.slice(1));
-  const five = Array.from({ length: 5 }, (_, n) => String(n).repeat(1492));
-  assert.deepEqual(start({ carry: five.join("\n") }).carry.split("\n").slice(1), five.slice(2));
-  // One line that cannot fit keeps its end, within the limit.
-  const long = start({ carry: `${"a".repeat(3000)}${"z".repeat(6000)}` }).carry;
-  assert.equal(long, `(older entries are not shown)\n${"z".repeat(6000 - 30)}`);
-  assert.equal(long.length, 6000);
-  // The end that is kept never starts with half of a character.
-  const halved = start({ carry: `${"a".repeat(100)}\u{1F512}${"z".repeat(5969)}` }).carry;
-  assert.equal(halved, `(older entries are not shown)\n${"z".repeat(5969)}`);
-  assert.equal(start({ carry: `${"a".repeat(100)}\u{1F512}${"z".repeat(5968)}` }).carry, `(older entries are not shown)\n\u{1F512}${"z".repeat(5968)}`);
+  const stay = ["a note of the host", line(401, "open when the run ended; arbiter: accepted"), line(402, "kept as a condition of approval")];
+  assert.deepEqual(start({ carry: lines.concat(stay).join("\n") }).carry.split("\n"), ["(settled entries are not shown)", ...stay]);
+  const prose = "y".repeat(31000);
+  assert.equal(start({ carry: prose }).carry, prose);
   // The text is taken as it is: ids stay, and nothing in it is rewritten.
   const withIds = "- R2-3 [ops] no rollback -> dismissed: covered by the fix for R1-1 (R2-3), see _R1-2_ and (R1-1 OR R1-2)";
   assert.equal(start({ carry: withIds }).carry, withIds);
@@ -375,13 +352,11 @@ test("FU5: a run that ends returns carry: the earlier entries, then its own bloc
 });
 
 test("FU6: the carry a run returns is clipped like the one it was given", () => {
-  const old = Array.from({ length: 65 }, (_, n) => `- [ops] earlier ${String(n).padStart(2, "0")} ${"x".repeat(60)} -> accepted`).join("\n");
-  const s = reviewed(start({ carry: old }), [review("codex", "REQUEST_CHANGES", [["ops", "newest point"]])]);
-  const out = /** @type {any} */ (loop.finalize({ ...loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "", action: "accept" }] }), status: "unresolved" }));
-  assert.ok(old.length <= 6000 && out.carry.length <= 6000);
-  const kept = out.carry.split("\n");
-  assert.equal(kept[0], "(older entries are not shown)");
-  assert.ok(kept[kept.length - 1].startsWith("- R1-1 [ops] newest point -> "));
+  const old = Array.from({ length: 250 }, (_, n) => `- R1-${n + 1} [ops] earlier ${"x".repeat(75)} -> accepted`).join("\n");
+  const s = reviewed(start({ carry: old }), [review("codex", "REQUEST_CHANGES", [["ops", "newest point " + "y".repeat(8000)]])]);
+  assert.equal(s.carry, old);
+  const out = /** @type {any} */ (loop.finalize({ ...loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R2-1", source: "codex", category: "ops", description: "", action: "accept" }] }), status: "unresolved" }));
+  assert.match(out.carry, /^\(settled entries are not shown\)\n- R2-1 \[ops\] newest point y+ -> open when[^\n]*$/);
 });
 
 test("CSD1: init returns the frame; opinions carry ids, notes and a contradictory approve", async () => {
@@ -668,11 +643,8 @@ test("FU9: a follow-up run numbers its blockers after every id in the text it wa
   }
   assert.equal(first(followUp(`R${"9".repeat(30)}-1`)).ledger[0].id, `R1${"0".repeat(30)}-1`);
   // A text over the limit is read as it is kept: the lines that went do not count.
-  const many = Array.from({ length: 90 }, (_, n) => `- R${90 - n}-1 [ops] point ${"x".repeat(80)} -> accepted`);
-  const clipped = followUp(many.join("\n"));
-  const kept = clipped.carry.split("\n").length - 1;
-  assert.ok(clipped.carry.startsWith("(older entries are not shown)") && kept < 90);
-  assert.equal(clipped.idBase, String(kept));
+  const many = Array.from({ length: 400 }, (_, n) => `- R${400 - n}-1 [ops] point ${"x".repeat(80)} -> ${n === 390 ? "open when the run ended" : "accepted"}`);
+  assert.equal(followUp(many.join("\n")).idBase, "10");
 
   // Within a run a line that starts with an id of the run raises that blocker again, in brackets too, so the stall check sees it.
   let s = start({ maxRounds: 5 });

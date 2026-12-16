@@ -117,16 +117,18 @@ function makeClaudeProvider(opts = {}) {
         const timeoutMs = clamp.timeoutMs ?? config.timeoutMs;
         const { code, stdout, stderr, timedOut } = await run(cmd, args, prompt, timeoutMs, req.signal);
         if (timedOut) return fail("timeout", annotateTimeout({ code: "timeout", message: `Claude timed out after ${timeoutMs} ms` }, clamp).message);
-        let reply;
+        /** @type {any} */ let reply;
         try { reply = JSON.parse(stdout); } catch { /* reported below */ }
+        /** What Claude wrote, for a reader: it is no review. */
+        const written = () => typeof reply?.result === "string" && reply.result.trim() ? reply.result.trim() : reply?.structured_output ? JSON.stringify(reply.structured_output) : "";
         // A cut or refused answer can come with an exit code, and its reason is only in the envelope.
-        if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", [`Claude exited with code ${code}.`, stderr, typeof reply?.result === "string" && reply.result, reply?.structured_output && JSON.stringify(reply.structured_output)].filter(Boolean).join("\n"));
+        if (code !== 0 && !(reply && typeof reply === "object" && (reply.refusal || reply.stop_reason))) return fail("unknown", [`Claude exited with code ${code}.`, stderr, written()].filter(Boolean).join("\n"));
         if (reply === undefined) return fail("parse", "Claude returned invalid JSON.");
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
         const stop = reply.refusal ? "refusal" : reply.stop_reason;
         const cut = ["max_tokens", "model_context_window_exceeded", "pause_turn"].includes(stop);
         if (code !== 0 || reply.is_error === true || reply.subtype !== "success") {
-          return fail(stop === "refusal" ? "refused" : cut ? "truncated" : "unknown", `Claude reported an error (subtype: ${reply.subtype}${stop ? `, stop_reason: ${stop}` : ""}).`);
+          return fail(stop === "refusal" ? "refused" : cut ? "truncated" : "unknown", [`Claude reported an error (subtype: ${reply.subtype}${stop ? `, stop_reason: ${stop}` : ""}).`, written()].filter(Boolean).join("\n"));
         }
         if (reply.structured_output == null && req.context !== "consensus") return fail("parse", "Claude returned no structured_output.");
         // An answer that cannot be read as a review still is one: it comes back empty, and an empty review approves nothing.
@@ -139,7 +141,7 @@ function makeClaudeProvider(opts = {}) {
         const fileNotes = fileDelivery.filter(row => !row.delivered);
         return { provider: name, model: served ?? model, servedModel: served,
           ...(req.reviewMode === "signoff" ? { identity: served } : {}), reasoningEffort: effort,
-          isError: false, text: repeatsKey(stdout) || invalid ? "" : JSON.stringify(reply.structured_output), ms: Date.now() - started,
+          isError: false, ...(repeatsKey(stdout) || invalid ? { text: req.reviewMode === "signoff" ? "" : written(), unusable: true } : { text: JSON.stringify(reply.structured_output) }), ms: Date.now() - started,
           ...(Number.isFinite(usage.totalTokens) ? { usage } : {}),
           ...(Number.isFinite(reply.total_cost_usd) ? { costUsd: reply.total_cost_usd } : {}),
           ...(fileDelivery.length ? { fileDelivery } : {}), ...(fileNotes.length ? { fileNotes } : {}) };

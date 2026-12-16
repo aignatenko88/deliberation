@@ -57,7 +57,8 @@ $ARGUMENTS
      and continue. When the user skips GPT, or a needed login did not complete, choose no
      GPT voice in step 4 (its first bullet says which voices count as GPT, delegates included).
      Pass `exclude` on every `init` of this run with `codex` and the full name of every other such
-     voice in the panel, e.g. `["codex", "openrouter:fast"]`. On `no-reviewer-left` tell the user that nothing was sent and stop.
+     voice in the panel, e.g. `["codex", "openrouter:fast"]`. Pass `voices` too, always, with the voices
+     that you saw in the panel and that are not GPT, so that one which joins later is not asked. On `no-reviewer-left` tell the user that nothing was sent and stop.
 
 4. **Choose one reviewer** from that panel's `providers` and `models` (null means CLI
    default). For a whole-panel request omit `voices`. Otherwise honor a named reviewer
@@ -75,7 +76,8 @@ $ARGUMENTS
      - If unsure or only one is available, take the most capable available.
        Judge other models by ID, treating built-in `codex` as capable when unclear.
    - Otherwise choose `gemini` if available. If neither is available, use the full
-     configured panel by omitting `voices` (`exclude` still applies).
+     configured panel by omitting `voices`. After a skipped GPT login name its other voices in `voices`
+     instead. With none left tell the user that no reviewer is available and stop.
 
    For one voice pass `voices: ["<name>"]` at `init`. Use canonical IDs in tool calls,
    `or:<alias>` for display. Print the choice, model and short reason, e.g.
@@ -298,7 +300,8 @@ Missing votes at closing end `unacknowledged`. Any failed or invalid voice block
 `voice-failed`. A circuit breaker drop ends `voice-dropped`. An oversized ledger ends
 `ledger-too-large`. In advisory mode a call with `isError: true` blocks
 agreement until that voice approves. When nothing else is open, resubmit the plan unchanged so
-that the next round asks it again. Two failed rounds in a row end the run as `objector-dropped`.
+that the next round asks it again. Two failed rounds in a row end the run at the next dispatch
+(`objector-dropped`, `quorum-lost` or `all-providers-circuit-broken`), or the closing round does.
 Then tell the user and offer a new run without that voice. A voice with `invalidReply: true`
 responded and blocks agreement. Show its message. Add "(text)" after a voice's verdict
 when `structured: false`. Free text gives findings and never counts as approval. Tell the
@@ -324,18 +327,19 @@ user when `init` returns `textOnly`.
   that the voice could open the files itself, which does not prove that it read them.
 
 **Advisory run, a voice errors.** After any login message, if `workspaceMutated[]` names it, report
-and stop. Read its `message`. When review text stands in it, rule on those points as findings of
+and stop. Read its `message` and `answer`. When review text stands there, rule on those points as findings of
 your own. Nothing is repeated inside a round: with nothing else open, adjudicate, resubmit the
 plan unchanged, and the next round asks that voice again.
 
 Switch to another voice in two cases only.
 - The only voice cannot answer at all: `errorKind` is `auth`, `not-found`, `missing-cli`, `config` or
-  `disabled`, and its `message` holds no review text. First end the session with `submit_revision` and `end: true`.
+  `disabled`, and neither its `message` nor its `answer` holds review text. First end the session with `submit_revision` and `end: true`.
 - The run ended because it failed two rounds in a row.
 
 Take the next voice by step 4, another GPT (exclude all codex voices for missing login), then
 Gemini. Print `Switching to <name>: <first voice> did not answer.` Repeat `init` with the new
-`voices`. When a reviewer had answered in the old run, pass its `carry`. Otherwise omit `carry` and
+`voices`. When the old run was given a `carry`, or a reviewer answered in it, pass the `carry` that it
+returned at its end. Otherwise omit `carry`, so that the new voice looks for every problem. Either way
 repeat every blocker of your earlier blind verdict in the new one, also one that you now think is
 settled, and dismiss that one with a reason when you rule. Switch once. If no other voice exists
 or that one fails too, report it.

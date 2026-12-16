@@ -57,6 +57,7 @@ async function readResponsesStream(body, signal) {
     try { payload = JSON.parse(ev.data); } catch { payload = null; }
     const type = (payload && typeof payload.type === "string" && payload.type) || ev.event;
     if (type === "response.incomplete" || type?.startsWith("response.refusal.")) incomplete = true;
+    if (!type && payload?.error) { failure = payload.error; sawEvent = true; }
     if (!type) return;
     if (type === "response.output_text.delta") {
       const d = payload && payload.delta;

@@ -168,7 +168,7 @@ test("AG6: the real bridge reports a workspace change by a run that failed, and 
     delete process.env.FAKE_AGY_FAIL;
     process.env.FAKE_AGY_HANG = "1";
     const cut = /** @type {any} */ (await boundedAsk(provider, { prompt: "advise", cwd: repo(), deadlineAt: Date.now() + 1500 }));
-    assert.deepEqual([cut.errorKind, cut.message, cut.workspaceMutated], ["timeout", "Call deadline expired", true], JSON.stringify(cut));
+    assert.deepEqual([cut.errorKind, cut.message.split("\n")[0], cut.workspaceMutated], ["timeout", "Call deadline expired", true], JSON.stringify(cut));
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     fs.rmSync(scratch, { recursive: true, force: true });

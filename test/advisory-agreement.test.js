@@ -181,7 +181,7 @@ test("a reviewer that objected and then stops answering ends the run, whatever t
   await s.call("submit_revision", { revisedPlan: "PLAN 4" });
   d = await s.round();
   assert.deepEqual([d.status, d.stopReason, d.converged], ["unresolved", "objector-dropped", false]);
-  assert.match(d.finalReport, /\*\*Calls that gave no readable review\*\*:\n- R2 codex: timeout\n- R3 codex: timeout/);
+  assert.match(d.finalReport, /\*\*Calls that gave no readable review\*\*:\n- R2 codex: timeout: slow\n- R3 codex: timeout: slow/);
 });
 
 test("the host's own blind findings need a ruling and survive an early end", async (t) => {

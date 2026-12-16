@@ -750,7 +750,7 @@ const { readResponsesStream } = require("./stream.js");
 
 // One /v1/responses call returning the assistant text. Errors carry `.code`
 // and/or `.status`. `fetchImpl` is injectable for tests.
-async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream, hostBudgetRemainingMs, signal }) {
+async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, noRetry, forceNoStream, hostBudgetRemainingMs, signal }) {
   const legStartedMs = Date.now();
   // A call that arrived unstamped (the standalone /ask-grok handler) still spends ONE
   // budget across its legs: seed it here so the fallback below cannot start the cap over.
@@ -853,7 +853,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
     // vocabulary ever changes, every call would fail. Retry once without streaming so a
     // contract drift degrades to the old behavior instead of taking Grok offline (and,
     // inside /consensus, silently getting it dropped by the circuit breaker).
-    if (!signoff && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
+    if (!signoff && !noRetry && !streamed.sawEvent && !streamed.final && !trimmedDeltas) {
       // The fallback is a SECOND leg of the same call: hand it what is left, not the whole budget.
       return await runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, reasoningEffort, response_format, reportModel, consensus, forceNoStream: true, signal, hostBudgetRemainingMs: spendHostBudget(hostBudgetRemainingMs, Date.now() - legStartedMs) });
     }

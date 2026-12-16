@@ -713,7 +713,7 @@ function makeCodexProvider(opts = {}) {
    * One `codex exec` run, mapped to a result.
    * @param {DelegationRequest} req
    * @param {number} started
-   * @returns {Promise<{result: object, refreshLine?: string}>}
+   * @returns {Promise<{result: object, refreshLine?: string, wrote?: boolean}>}
    */
   async function runOnce(req, started) {
     // Two-lock gate: write only when constructed write-capable AND this call explicitly asks.
@@ -733,7 +733,7 @@ function makeCodexProvider(opts = {}) {
     const effectivePin = { model: modelOf(req), reasoningEffort: effort,
       ...(isStructuredReview(req) && structured() ? { structuredReview: true, reviewMode: req.reviewMode, ...(req.framePass ? { framePass: true } : {}) } : {}) };
     const { code, stdout, stderr, timedOut, spawnFailed } = await run({ prompt: full, cwd: req.cwd, timeoutMs, mode, env, pin: effectivePin,signal:req.signal });
-    if (code === 0 && !(req.framePass && (timedOut || spawnFailed))) {
+    if (code === 0 && !timedOut && !spawnFailed) {
       const usage = codexUsage(stderr);
       return { result: { provider: "codex", model, ...(req.reviewMode === "signoff" ? { identity: effectivePin.model ?? null } : {}), text: stdout.trim(), isError: false, ms: Date.now() - started, reasoningEffort: effort || null, ...(usage ? { usage } : {}) } };
     }
@@ -753,8 +753,10 @@ function makeCodexProvider(opts = {}) {
     // stderr first, so the line would otherwise sit far below them. Gated on `auth`, so
     // errorKind and message never disagree.
     const refreshLine = errorKind === "auth" ? refreshFailureLine(stderr, full) : undefined;
+    const wrote = !!(stdout && stdout.trim());
     return {
       refreshLine,
+      wrote,
       result: {
         provider: "codex",
         model,
@@ -764,7 +766,7 @@ function makeCodexProvider(opts = {}) {
         // Error results carry no text; surface stdout/stderr diagnostics in message.
         message: timedOut
           ? annotateTimeout({ code: "timeout", message: `codex timed out after ${Math.round(timeoutMs / 1000)}s` }, clamp).message + (stdout && stdout.trim() ? `\n${stdout.trim()}` : "")
-          : refreshLine ? `${refreshLine}\n${CODEX_REFRESH_HINT}\n\n${output}` : output,
+          : refreshLine ? (req.noRetry && wrote ? [output, refreshLine] : [`${refreshLine}\n${CODEX_REFRESH_HINT}`, output]).join("\n\n") : output,
         ms: Date.now() - started,
         reasoningEffort: effort || null,
       },
@@ -798,7 +800,8 @@ function makeCodexProvider(opts = {}) {
         return /** @type {any} */ ((await runOnce(afterWait(req, started), started)).result);
       }
       const first = await runOnce(req, started);
-      if (req.framePass || !(mayLogin && first.refreshLine)) return /** @type {any} */ (first.result);
+      // A run that wrote something before its login failed is reported as it is. The next round logs in.
+      if (req.framePass || (req.noRetry && first.wrote) || !(mayLogin && first.refreshLine)) return /** @type {any} */ (first.result);
       // A spent login (a copied auth.json that another machine refreshed first): replace it, retry once.
       const blocked = await signIn(req, started, first.refreshLine);
       if (blocked) return /** @type {any} */ (blocked);

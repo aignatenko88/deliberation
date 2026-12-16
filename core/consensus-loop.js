@@ -70,9 +70,9 @@ const JSON_REVIEW = jsonFormat(false, false);
 const DEFAULT_DECISION = "Is this plan safe and complete enough to start its first step?";
 const DEFAULT_BAR = "Block only on a point that makes this decision wrong or unsafe unless it is fixed first. Everything else is a note.";
 const FRAME_FIELD_MAX = 2000;
-// Settled entries are shortened and then dropped to this size. Open ones never are: past OPEN_MAX the run ends.
+// Past CARRY_MAX the carried text leaves out what is settled. Open entries never go: past OPEN_MAX the run ends.
 const LEDGER_PROMPT_MAX = 6000;
-const CARRY_MAX = 6000;
+const CARRY_MAX = 30000;
 const OPEN_MAX = 60000;
 /** @type {Record<string, string>} */
 const STOP_TEXT = {
@@ -278,7 +278,7 @@ const STALL_FROM_ROUND = 3;
  * @property {import("./review-material.js").Material} [material]
  * @property {string[]} [initialPeerNames]
  * @property {string[]} [changedPaths]
- * @property {{round:number,source:string,reason:string}[]} [failures]
+ * @property {{round:number,source:string,reason:string,message?:string}[]} [failures]
  * @property {number} round
  * @property {number} maxRounds
  * @property {number} quorumFloor
@@ -340,34 +340,22 @@ function normalizeFrame(raw) {
 }
 
 /**
- * The blockers of earlier runs as prompt text, within CARRY_MAX characters where that loses nothing:
- * over the limit the oldest settled lines go first, whole, with the settled lines that name them.
- * Open lines, kept conditions and what they name stay.
+ * The blockers of earlier runs as prompt text. Past CARRY_MAX characters all settled lines go at
+ * once, so no line is left that names one that is gone. Open lines, conditions that were kept, what
+ * they name and any line that is not a blocker line stay.
  * @param {unknown} v
  * @returns {string}
  */
 function clipCarry(v) {
   const text = typeof v === "string" ? v.trim() : "";
   if (text.length <= CARRY_MAX) return text;
-  const marker = "(older entries are not shown)";
-  const lines = text.split("\n");
+  const marker = "(settled entries are not shown)";
   const entries = carryEntries(text);
   const texts = new Map(entries.map((e) => [e.id, e.text]));
-  const stay = new Set(entries.filter((e) => e.open || e.outcome.startsWith("kept as a condition of approval")).map((e) => e.id));
+  const stay = new Set(entries.filter((e) => e.open || e.outcome.includes(KEPT_OUTCOME)).map((e) => e.id));
   for (const id of stay) for (const next of idsIn(texts.get(id) || "")) stay.add(next);
-  /** @type {Set<string>} */ const gone = new Set();
-  let size = text.length + marker.length + 1;
-  const kept = lines.filter((line) => {
-    const e = readCarryLine(line);
-    if (e && stay.has(e.id)) return true;
-    if (size <= CARRY_MAX && !(e && idsIn(e.text).some((id) => gone.has(id)))) return true;
-    if (e) gone.add(e.id);
-    size -= line.length + 1;
-    return false;
-  });
-  if (kept.length) return [marker].concat(kept).join("\n");
-  // One line longer than the limit: keep its end, without the second half of a character cut in two.
-  return [marker, lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX).replace(/^[\uDC00-\uDFFF]/, "")].join("\n");
+  const kept = text.split("\n").filter((line) => { const e = readCarryLine(line); return !e || stay.has(e.id); });
+  return kept.length < text.split("\n").length ? [marker].concat(kept.filter((line) => line !== marker)).join("\n") : text;
 }
 
 /**
@@ -452,7 +440,7 @@ function initConsensusLoop(opts) {
  */
 function sanitizeDesc(text, max = 120) {
   if (typeof text !== "string") return "";
-  const clean = text.replace(/[\x00-\x1f\x7f\u0085\u2028\u2029]+/g, " ").trim();
+  const clean = text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ").trim();
   if (clean.length <= max) return clean;
   // Counted in code points, so a cut never leaves half of a character.
   const points = Array.from(clean);
@@ -578,7 +566,7 @@ function ledgerOutcome(e, max) {
   if (e.action === "accept") return e.change ? `accepted; answered: ${sanitizeDesc(e.change, max)}` : "accepted";
   if (e.action === "dismiss") return `dismissed: ${sanitizeDesc(e.reason || "", max)}`;
   if (e.action === "defer") return `deferred: ${sanitizeDesc(e.reason || "", max)}`;
-  if (e.action === "condition") return "kept as a condition of approval";
+  if (e.action === "condition") return KEPT_OUTCOME;
   return "no decision recorded";
 }
 
@@ -624,11 +612,11 @@ function hostFindings(state, n) {
  * @param {LedgerEntry} e
  */
 function isOpen(e) {
-  return !e.closedRound && !(!e.fromPeer && (e.action === "dismiss" || e.action === "defer"));
+  return !e.closedRound && !(!e.fromPeer && (e.action === "dismiss" || (e.action === "defer" && !e.condition)));
 }
 
-/** The blocker ids that a text names, also in emphasis. @param {string} text @returns {string[]} */
-const idsIn = (text) => text.match(/(?<![A-Za-z\d-])R\d+-\d+(?!\d)/g) || [];
+/** The blocker ids that a text names, also in emphasis or joined by a hyphen. @param {string} text @returns {string[]} */
+const idsIn = (text) => text.match(/(?<![A-Za-z\d])R\d+-\d+(?!\d)/g) || [];
 
 /**
  * The blockers that still wait for an answer, by id, of this run and of the runs before it: those
@@ -648,16 +636,26 @@ function openIds(state) {
 // One carry line: - <id> [<category>] <text> -> <outcome>. The text is a JSON string when it starts with a quote or contains an arrow.
 const CARRY_LINE_RE = /^- (R\d+-\d+) \[([a-z]+)\] ("(?:[^"\\]|\\.)*"|[^]*?) -> ([^]*)$/;
 const OPEN_OUTCOME = "open when the run ended";
+const KEPT_OUTCOME = "kept as a condition of approval";
+const OUTCOME_RE = new RegExp(`^(?:${OPEN_OUTCOME}|${KEPT_OUTCOME}|accepted|dismissed:|deferred:|no decision recorded|not raised again)`);
 /** @param {string} text */
 const carryText = (text) => /^"|->/.test(text) ? JSON.stringify(text) : text;
 
-/** @param {string} line @returns {{id:string, category:string, text:string, outcome:string, open:boolean}|null} */
+/**
+ * An older version wrote a text with an arrow as it was, so the outcome starts at the first arrow
+ * that a known outcome follows.
+ * @param {string} line @returns {{id:string, category:string, text:string, outcome:string, open:boolean}|null}
+ */
 function readCarryLine(line) {
   const m = CARRY_LINE_RE.exec(line);
   if (!m) return null;
-  let text = m[3];
+  let [, id, category, text, outcome] = m;
   if (text.startsWith('"')) try { text = JSON.parse(text); } catch { /* written by an older version */ }
-  return { id: m[1], category: m[2], text, outcome: m[4], open: m[4].startsWith(OPEN_OUTCOME) };
+  else for (let at; !OUTCOME_RE.test(outcome) && (at = outcome.indexOf(" -> ")) >= 0;) {
+    text += " -> " + outcome.slice(0, at);
+    outcome = outcome.slice(at + 4);
+  }
+  return { id, category, text, outcome, open: outcome.startsWith(OPEN_OUTCOME) };
 }
 
 /** @param {string|undefined} carry */
@@ -845,6 +843,19 @@ function strictApplies(state) {
 }
 
 /**
+ * The blockers of a blind verdict in the exact format of the command, word for word: one VERDICT line,
+ * then only `- [category] text` lines. Null for any other text.
+ * @param {unknown} blindVerdict @returns {CriticalIssue[]|null}
+ */
+function blindLines(blindVerdict) {
+  const [line, ...rest] = typeof blindVerdict === "string" ? blindVerdict.trim().split(/\r?\n/) : [];
+  if (!line || !blindVerdictOf(line) || !/^\**verdict\**:\s*\**(?:approve|request[ _]changes|reject)\**$/i.test(line)) return null;
+  const found = rest.filter(l => l.trim()).map(l => /^-\s+\[([a-z]+)\]\s+(.+)$/.exec(l.trim()));
+  if (!found.every(m => m && CATEGORIES.includes(m[1]) && m[2].trim())) return null;
+  return found.map(m => ({ category: /** @type {CriticalIssue["category"]} */ (/** @type {RegExpExecArray} */ (m)[1]), description: /** @type {RegExpExecArray} */ (m)[2].trim() }));
+}
+
+/**
  * Record the host/arbiter blind pre-commit. Gates peer reveal: peers cannot be
  * added until this is set.
  * @param {LoopState} state
@@ -854,23 +865,18 @@ function strictApplies(state) {
 function recordBlindVerdict(state, blindVerdict) {
   assertStatus(state, "await_blind", "recordBlindVerdict");
   if (state.mode === "signoff") {
-    const [line, ...rest] = typeof blindVerdict === "string" ? blindVerdict.trim().split(/\r?\n/) : [];
-    const invalid = new signoff.SignoffError("blind-invalid", "Expected one VERDICT line followed only by - [category] text lines");
-    if (!line || !blindVerdictOf(line) || !/^\**verdict\**:\s*\**(?:approve|request[ _]changes|reject)\**$/i.test(line)) throw invalid;
-    const blindIssues = rest.filter(l => l.trim()).map(l => {
-      const m = /^-\s+\[([a-z]+)\]\s+(.+)$/.exec(l.trim());
-      if (!m || !CATEGORIES.includes(m[1]) || !m[2].trim()) throw invalid;
-      return { category: /** @type {CriticalIssue["category"]} */ (m[1]), description: m[2].trim() };
-    });
+    const blindIssues = blindLines(blindVerdict);
+    if (!blindIssues) throw new signoff.SignoffError("blind-invalid", "Expected one VERDICT line followed only by - [category] text lines");
     return { ...state, blindVerdict, blindIssues, status: "await_peers" };
   }
   if (!(typeof blindVerdict === "string" && blindVerdict.trim())) {
     throw new Error("recordBlindVerdict: blindVerdict must be a non-empty string");
   }
   // Findings of a verdict that was written again, because the files changed, stay until they get a ruling.
-  const found = (state.blindIssues || []).slice();
-  for (const ci of state.frame ? parseReview(blindVerdict, { notes: true }).criticalIssues : []) {
-    if (!found.some((old) => samePlan(old.description, ci.description))) found.push(ci);
+  const before = state.blindIssues || [];
+  const found = before.slice();
+  for (const ci of state.frame ? blindLines(blindVerdict) ?? parseReview(blindVerdict, { notes: true }).criticalIssues : []) {
+    if (!before.some((old) => samePlan(old.description, ci.description))) found.push(ci);
   }
   return { ...state, blindVerdict, blindIssues: found, status: "await_peers" };
 }
@@ -1045,6 +1051,7 @@ function addDecisionOpinions(state, owned) {
   }
   const failures = results.filter(r => r.isError || r.invalidReply).map(r => ({
     round: state.round, source: r.source, reason: r.invalidReply ? "invalidReply" : r.errorKind || "error",
+    ...(!full && r.isError && r.message ? { message: r.message } : {}),
   }));
   return limitOpen(signoff.limitLedger({
     ...state,
@@ -1234,6 +1241,9 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   return (converged ? (/** @type {LoopState} */ x) => x : limitOpen)(signoff.limitLedger({ ...next, ...(failed ? { stopReason: "voice-failed" } : {}),
     status: converged ? "converged" : state.closing ? "unresolved" : "await_revision" }));
 }
+
+/** An answer whose text the host must read itself. @param {ReviewResult} r */
+const notReview = (r) => !r.isError && (r.structured !== true || r.invalidReply === true) && !!r.text?.trim();
 
 /**
  * Advisory runs: the host is satisfied and only free-text answers stand in the way. Another round
@@ -1670,8 +1680,8 @@ function finalizeDecision(state) {
     `**Final plan**${state.planReviewed ? "" : " (no reviewer saw this version)"}:\n${state.currentPlan}`,
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
     openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
-    !converged && (state.results || []).some(r => !r.isError && r.structured !== true) ? `**Free-text answers** (not counted as approval):\n${(state.results || []).filter(r => !r.isError && r.structured !== true).map(r => `${r.source}:\n${String(r.text || "").trim()}`).join("\n\n")}` : "",
-    state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}`).join("\n")}` : "",
+    !converged && (state.results || []).some(notReview) ? `**Answers that are no valid review** (not counted as approval):\n${(state.results || []).filter(notReview).map(r => `${r.source}:\n${String(r.text || "").trim()}`).join("\n\n")}` : "",
+    state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}${f.message ? `: ${sanitizeDesc(f.message, Infinity)}` : ""}`).join("\n")}` : "",
     unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
     earlier ? `**Raised in earlier runs**:\n${earlier}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",

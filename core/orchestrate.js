@@ -510,9 +510,11 @@ async function boundedAsk(provider,req) {
     if(controller.signal.aborted)return /** @type {DelegationResult} */ (await stopped);
     const asked=provider.ask({...req,timeoutMs:req.deadlineAt!==undefined&&Number.isFinite(left)?Math.max(1,left):req.timeoutMs,signal:controller.signal});
     const first=/** @type {DelegationResult} */ (await Promise.race([asked,stopped]));
-    // A cut adapter that stops at once on the signal may still report that its run changed the workspace.
+    // A cut adapter that stops at once on the signal may still report what it had read, or that its run changed the workspace.
     const late=/** @type {any} */ (await Promise.race([asked.then(r=>r,()=>null),new Promise(resolve=>setImmediate(resolve,null))]));
-    return late?.workspaceMutated?{...first,workspaceMutated:true}:first;
+    const said=first.isError&&late!==first&&late?.isError&&late.message?{message:`${first.message}\n${late.message}`}:{};
+    const marks={...said,...(late?.workspaceMutated?{workspaceMutated:true}:{})};
+    return Object.keys(marks).length?/** @type {DelegationResult} */({...first,...marks}):first;
   }finally{clearTimeout(timer);req.signal?.removeEventListener('abort',finish);}
 }
 /**
@@ -772,7 +774,7 @@ function peerOpinion(r, voice, mode) {
   };
   const text = typeof r.text === "string" ? r.text : "";
   const parsed = structured || mode === "signoff" ? parseStructuredReview(text, mode) : parseReview(text, { notes: true });
-  if (!parsed || (mode === "signoff" && !structured)) return {
+  if (!parsed || /** @type {any} */ (r).unusable || (mode === "signoff" && !structured)) return {
     ...base, isError: false, invalidReply: true, verdict: null, criticalIssues: [],
     message: "The review reply did not match the JSON schema.",
   };

@@ -68,7 +68,7 @@ for (const structured of [true, false]) {
     assert.equal(end.confidence, structured ? "medium" : "none");
     if (structured) return;
     assert.deepEqual([end.status, end.stopReason], ["stopped", "text-only-review"]);
-    assert.ok(end.finalReport.includes("**Free-text answers** (not counted as approval):\ngrok:\n" + text.trim()), end.finalReport);
+    assert.ok(end.finalReport.includes("**Answers that are no valid review** (not counted as approval):\ngrok:\n" + text.trim()), end.finalReport);
     assert.match(end.progressLine, /answered in free text, which cannot count as approval/);
   });
 }
