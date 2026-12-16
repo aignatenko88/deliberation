@@ -427,7 +427,10 @@ test("an interrupted run stays on offer until its own carry is used or the user 
   assert.equal((await call(init)).interrupted.open, 2, "another review with the same question does not settle them");
   assert.equal((await call({ ...init, continue: true })).error, "continue-invalid");
   assert.equal((await call({ ...init, continue: false })).interrupted, undefined);
-  assert.equal((await call(init)).interrupted, undefined);
+  const fresh = await call(init);
+  assert.equal(fresh.interrupted, undefined);
+  await call({ action: "record_blind", sessionId: fresh.sessionId, blindVerdict: "VERDICT: REQUEST_CHANGES\n- [correctness] my own finding" });
+  assert.match(JSON.parse(fs.readFileSync(path.join(folder, fresh.sessionId + ".json"), "utf8")).carry, /my own finding -> open when the run ended/, "kept before any reviewer answers");
 });
 
 test("only its own reviewer closes a blocker", () => {
