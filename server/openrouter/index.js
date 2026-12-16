@@ -44,6 +44,7 @@ function classifyError(status, code) {
     case "timeout": return { errorKind: "timeout", retryable: true };
     case "network": return { errorKind: "network", retryable: true };
     case "truncated": return { errorKind: "truncated", retryable: false };
+    case "refused": return { errorKind: "refused", retryable: false };
     case "parse": return { errorKind: "parse", retryable: false };
     case "config": return { errorKind: "config", retryable: false };
     case "model-not-allowed": return { errorKind: "model-not-allowed", retryable: false };
@@ -120,7 +121,7 @@ function parseCompletion(data, structured = false, signoff = false, consensus = 
   const ended = choice?.finish_reason;
   if (consensus && (refused(choice?.message) || choice?.abnormalFinish || (ended != null && ended !== "stop")) && ended !== "length") {
     if (structured) return "";
-    throw fail(`the reply was refused, filtered or not finished${ended ? ` (finish_reason: ${ended})` : ""}`);
+    throw Object.assign(fail(`the reply was refused, filtered or not finished${ended ? ` (finish_reason: ${ended})` : ""}`), { code: "refused" });
   }
   const content = choice && choice.message && choice.message.content;
   const text = contentText(content);

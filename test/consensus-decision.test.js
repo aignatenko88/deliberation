@@ -631,7 +631,7 @@ test("FU9: a follow-up run numbers its blockers after every id in the text it wa
   assert.deepEqual(first(plain).ledger.map((/** @type {any} */ e) => e.id), ["R1-1", "R1-2"]);
 
   // The carry of a run that ended in round 2: round 1 of the follow-up run gives out R3-x, the arbiter's own point too.
-  const given = "- R1-1 [ops] no rollback -> accepted; answered: fixed\n- R2-1 [ops] R1-1: still open -> open when the run ended; arbiter: accepted";
+  const given = "- R1-1 [ops] no rollback -> accepted; answered: fixed\n- R2-1 [ops] R1-1: still open -> not raised again in a later run; arbiter: accepted";
   const s1 = first(followUp(given));
   assert.equal(s1.idBase, "2");
   assert.deepEqual(s1.ledger.map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R3-1", 1, null], ["R3-2", 1, null]]);

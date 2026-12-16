@@ -101,7 +101,7 @@ async function run(t, script, consensus = {}) {
   let sessionId;
   const init = await call("init", { prompt: "PLAN", decision: "Merge?", bar: "bugs", cwd, files: [{ path: "app.js" }] });
   sessionId = init.sessionId;
-  return { init, prompts, call, write: (/** @type {string} */ text) => fs.writeFileSync(path.join(cwd, "app.js"), text),
+  return { init, prompts, call, write: (/** @type {string} */ text, file = "app.js") => fs.writeFileSync(path.join(cwd, file), text), remove: (/** @type {string} */ file) => fs.rmSync(path.join(cwd, file)),
     round: async (blind = "VERDICT: APPROVE") => { await call("record_blind", { blindVerdict: blind }); return call("dispatch_peers", { cwd }); },
     accept: (/** @type {any} */ d) => call("submit_adjudication", { verdict: "REQUEST_CHANGES", decisions: d.opinions.flatMap((/** @type {any} */ o) => o.criticalIssues).map((/** @type {any} */ c) => ({ id: c.id, action: "accept", reason: "real" })) }) };
 }
@@ -310,6 +310,7 @@ test("exclude keeps a whole family of voices out of the run", async () => {
   assert.deepEqual(called, ["gemini"]);
   assert.equal((await start(["codex"], { exclude: ["codex"] }).init).error, "no-reviewer-left");
   assert.equal((await start(["codex"], { exclude: [] }).init).error, "exclude-invalid");
+  assert.deepEqual((await start(["codex"], { exclude: ["gpt"] }).init).unknown, ["gpt"]);
   assert.equal((await start(["codex", "gemini"], { exclude: ["codex"], voices: ["codex"] }).init).error, "voices-unavailable");
 });
 
@@ -318,4 +319,113 @@ test("the blockers of a reply without a readable verdict are recorded and stay o
   s = loop.addOpinions(loop.recordBlindVerdict(s, "VERDICT: APPROVE"), [{ source: "grok", structured: false, isError: false, verdict: null, criticalIssues: [{ category: "correctness", description: "deletes all rows" }] }]);
   assert.deepEqual([s.results[0].criticalIssues[0].id, s.ledger?.map((e) => e.description)], ["R1-1", ["deletes all rows"]]);
   assert.match(/** @type {any} */ (loop.finalize({ ...s, status: "unresolved" })).finalReport, /\*\*Open blockers\*\* \(1\):\n- R1-1 \[correctness\] grok: deletes all rows/);
+});
+
+test("a refused free-text reply objects, so the others cannot agree without it", async () => {
+  const { makeOpenAICompatibleProvider } = require("../core/providers/openai-compatible.js");
+  const bridge = require("../server/openrouter/index.js");
+  const body = { choices: [{ message: { content: "VERDICT: REQUEST_CHANGES\n- [security] leaks the key" }, finish_reason: "content_filter" }] };
+  const refused = makeOpenAICompatibleProvider(/** @type {any} */ ({ name: "grok", apiBase: "https://example.invalid", apiKeyEnv: "", resolveModel: () => "m",
+    bridge: { ...bridge, callOpenRouter: (/** @type {any} */ a) => bridge.callOpenRouter({ ...a, apiKey: "test", fetchImpl: async () => new Response(JSON.stringify(body)) }) } }));
+  const voice = (/** @type {string} */ name) => ({ name, structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { return { provider: name, model: "m", isError: false, text: json("APPROVE"), ms: 1 }; } });
+  const srv = buildServer({ providers: /** @type {any} */ ([voice("codex"), voice("gemini"), { ...refused, async health() { return { ok: true }; } }]), getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] }, orientation: { enabled: false } }) });
+  const call = async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
+  const { sessionId } = await call({ action: "init", prompt: "p", decision: "d", bar: "b" });
+  await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+  const d = await call({ action: "dispatch_peers", sessionId });
+  assert.equal(d.opinions[2].errorKind, "refused");
+  assert.equal((await call({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] })).status, "await_revision");
+});
+
+/** A run up to the adjudication of one round, on the pure loop. @param {any} state @param {any[]} results @param {string} [blind] */
+const answered = (state, results, blind = "VERDICT: APPROVE") => loop.addOpinions(loop.recordBlindVerdict(state, blind),
+  results.map((r) => ({ source: "codex", structured: true, isError: false, criticalIssues: [], ...r })));
+const begin = (/** @type {any} */ over = {}) => loop.initConsensusLoop({ plan: "v1", quorumFloor: 1, frame: {}, ...over });
+
+test("carried blockers are open until a reviewer of the new run answers, and every view says the same", () => {
+  const carry = "- R1-1 [correctness] deletes the wrong table -> open when the run ended; arbiter: accepted\n- R1-2 [ops] no rollback -> open when the run ended; arbiter: accepted";
+  const silent = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry }), [{ isError: true, errorKind: "timeout", verdict: null }]), status: "unresolved" }));
+  assert.deepEqual(silent.openBlockers.map((/** @type {any} */ b) => b.id), ["R1-1", "R1-2"]);
+  assert.equal((silent.carry.match(/-> open when/g) || []).length, 2);
+
+  const settled = /** @type {any} */ (loop.finalize(loop.submitAdjudication(answered(begin({ carry }), [{ verdict: "APPROVE" }]), { verdict: "APPROVE", decisions: [] })));
+  assert.doesNotMatch(settled.carry + settled.finalReport, /open when the run ended/);
+
+  const again = /** @type {any} */ (loop.finalize({ ...answered(begin({ carry }), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "ops", description: "R1-2: still no rollback" }] }]), status: "unresolved" }));
+  assert.deepEqual(again.openBlockers.map((/** @type {any} */ b) => b.id), ["R2-1"]);
+  assert.match(again.carry, /R1-1 .* -> not raised again in a later run/);
+  assert.match(again.carry, /R1-2 .* -> raised again as R2-1/);
+});
+
+test("a bare rejection leaves the earlier blockers open", () => {
+  let s = answered(begin(), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "correctness", description: "deletes the wrong table" }] }]);
+  s = loop.submitRevision(loop.submitAdjudication(s, { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R1-1", action: "dismiss", reason: "false" }]) }), "v2", "x");
+  const out = /** @type {any} */ (loop.finalize({ ...answered(s, [{ verdict: "REJECT" }]), status: "unresolved" }));
+  assert.deepEqual(out.openBlockers.map((/** @type {any} */ b) => b.id), ["R1-1"]);
+});
+
+test("the host can keep its own closing condition or drop it", () => {
+  const blind = "VERDICT: APPROVE\n- [ops] CONDITION: rotate the key before step 3";
+  const closing = () => answered(begin({ maxRounds: 1 }), [{ verdict: "APPROVE" }], blind);
+  const kept = loop.submitAdjudication(closing(), { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R1-1", action: "condition", reason: "agreed" }]) });
+  assert.equal(kept.status, "converged");
+  assert.deepEqual(/** @type {any} */ (loop.finalize(kept)).conditions.map((/** @type {any} */ c) => [c.source, c.description]), [["host", "rotate the key before step 3"]]);
+  assert.equal(loop.submitAdjudication(closing(), { verdict: "APPROVE", decisions: /** @type {any} */ ([{ id: "R1-1", action: "dismiss", reason: "rotated already" }]) }).status, "converged");
+});
+
+test("a failed JSON reviewer gets its next round before a text reviewer ends the run", () => {
+  const text = { source: "gemini", structured: false, verdict: "APPROVE" };
+  let s = answered(begin(), [{ isError: true, errorKind: "timeout", verdict: null }, text]);
+  s = loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] });
+  assert.equal(s.status, "await_revision");
+  s = loop.submitAdjudication(answered(loop.submitRevision(s, "v1", "none"), [{ verdict: "APPROVE" }, text]), { verdict: "APPROVE", decisions: [] });
+  assert.deepEqual([s.status, s.stopReason], ["stopped", "text-only-review"]);
+});
+
+test("a changed ruling keeps no old reason, and a point without an id is found again by its text", () => {
+  const own = { source: "arbiter", category: "ops", description: "my own point" };
+  let s = answered(begin(), [{ verdict: "REQUEST_CHANGES", criticalIssues: [{ category: "ops", description: "x" }] }]);
+  s = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id: "R1-1", action: "dismiss", reason: "false" }, { ...own, action: "accept", reason: "real" }]) });
+  s = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: /** @type {any} */ ([{ id: "R1-1", action: "accept" }, { ...own, action: "dismiss", reason: "covered" }]) });
+  assert.deepEqual(/** @type {any} */ (s.ledger).map((/** @type {any} */ e) => [e.id, e.action, e.reason]), [["R1-1", "accept", undefined], ["R1-2", "dismiss", "covered"]]);
+});
+
+test("a removed review file or an extra one in the list is no fix, and end: true always gives a way out", async (t) => {
+  const s = await run(t, { codex: [bug] });
+  const d = await s.round();
+  const ruled = await s.accept(d);
+  assert.deepEqual(ruled.rulings, [{ id: "R1-1", source: "codex", action: "accept" }]);
+  s.write("v1", "other.js");
+  assert.equal((await s.call("submit_revision", { revisedPlan: "PLAN", files: [{ path: "app.js" }, { path: "other.js" }] })).error, "revision-unchanged");
+  s.remove("app.js");
+  const gone = await s.call("submit_revision", { revisedPlan: "PLAN 2" });
+  assert.equal(gone.error, "review-file-invalid");
+  assert.match(gone.note, /send files without it/);
+  assert.equal((await s.call("submit_revision", { revisedPlan: "PLAN 2", files: [{ path: "other.js" }] })).status, "await_blind");
+  const end = await s.call("submit_revision", { end: true });
+  assert.deepEqual([end.stopReason, end.openBlockers.map((/** @type {any} */ b) => b.id)], ["ended-by-host", ["R1-1"]]);
+});
+
+test("an interrupted run stays on offer until its own carry is used or the user drops it", async (t) => {
+  const interrupted = require("../core/interrupted.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-offer-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const folder = path.join(dir, "interrupted");
+  const carry = "- R1-1 [correctness] finding A -> open when the run ended; arbiter: accepted\n- R2-1 [correctness] finding B -> open when the run ended; arbiter: accepted";
+  const lose = () => interrupted.save(folder, { session: "00000000-0000-4000-8000-000000000001", key: interrupted.keyOf(dir, "Merge?"), round: 1, open: 2, carry, plan: "PR 1", pid: 2 ** 30 }, { maxRecords: 10, maxAgeDays: 30 });
+  const srv = buildServer({ sessionsDir: dir, providers: /** @type {any} */ ([{ name: "codex", structuredReplies: true, capabilities: {}, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, text: json("APPROVE"), ms: 1 }; } }]),
+    getConfig: () => /** @type {any} */ ({ providers: {}, openrouter: { models: [] }, orientation: { enabled: false }, sessions: { persist: true } }) });
+  const call = async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
+  const init = { action: "init", prompt: "PR 2", decision: "Merge?", bar: "b", cwd: dir };
+  lose();
+  const older = await call({ ...init, carry: carry.split("\n")[0] });
+  assert.deepEqual([older.interrupted.open, older.interrupted.plan], [2, "PR 1"], "an older carry does not settle the newer finding");
+  const { sessionId } = await call(init);
+  await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+  await call({ action: "dispatch_peers", sessionId });
+  assert.equal((await call({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] })).converged, true);
+  assert.equal((await call(init)).interrupted.open, 2, "another review with the same question does not settle them");
+  assert.equal((await call({ ...init, continue: true })).error, "continue-invalid");
+  assert.equal((await call({ ...init, continue: false })).interrupted, undefined);
+  assert.equal((await call(init)).interrupted, undefined);
 });

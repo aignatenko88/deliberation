@@ -794,21 +794,24 @@ can change it.
   is not an approval (`objectors` in `core/consensus-loop.js`). Only valid JSON with `APPROVE` and no
   blocker besides closing conditions is an approval. Every other answer objects: a request for changes, a
   rejection, an approval with a blocker, invalid JSON, a refused, filtered or cut reply, and any free text.
-  A failed call changes nothing, so an earlier objection stays. The run agrees when the quorum
+  A failed call changes nothing, so an earlier objection stays. A cut or refused reply that arrives as an error
+  (`errorKind` `truncated` or `refused`) still objects. The run agrees when the quorum
   answered, every answer of the round approves, nobody objects and the host approves with no accepted
   blocker. A reviewer that objected and is then dropped by the circuit breaker ends the run with `objector-dropped`.
   The `consensus` tool and `session-revisit`, where a provider is the arbiter, do not keep this
   state: there a failed reviewer still leaves the vote and a text approval counts. Do not take their
   `converged` as proof.
-- **Open findings.** A reviewer's blocker closes when that reviewer returns a readable JSON review in a later
-  round without raising it again. The host's blind blockers are ledger entries too (`source: "host"`,
+- **Open findings.** A reviewer's blocker closes when that reviewer approves, or names other blockers, in valid JSON in a
+  later round without raising it again. A bare rejection closes nothing. A blocker carried in from an
+  earlier run closes when any reviewer of this run answers in that way. In the closing round the
+  host's own `CONDITION:` blocker can take the action `condition` and is then reported as one. The host's blind blockers are ledger entries too (`source: "host"`,
   listed as `hostFindings`): each needs a ruling, and an accepted one closes when a reviewer has seen
-  the change. The report, `openBlockers`, `carry` and the recovery file all read `openEntries`. Open entries
-  and conditions are never cut or dropped. Past 60,000 characters the run ends with `ledger-too-large`.
+  the change. The report, `openBlockers`, `carry` and the recovery file all take them from `finalizeDecision`. Open entries
+  and conditions are never cut or dropped. Past 60,000 characters, `carry` included, the run ends with `ledger-too-large`.
 - **A fix must change something.** After an accepted blocker, `submit_revision` and the next `dispatch_peers`
-  return `revision-unchanged` when the plan and the review files are the same as in the last
-  dispatch. The host can call `submit_adjudication` again before it revises to change a ruling, with
-  a reason, or pass `end: true` on `submit_revision` to end the run as `ended-by-host` with the findings open.
+  return `revision-unchanged` when the plan and the content of the review files are the same as in the last
+  dispatch. A file that only joins the list is no change. The reply to `submit_adjudication` lists `rulings` with ids. The host can call `submit_adjudication` again before it revises to change a ruling, with
+  a reason, or pass `end: true` on `submit_revision` (in any status except during a dispatch) to end the run as `ended-by-host` with the findings open.
 - **The same files for everyone.** Advisory runs hash the review files when the blind prompt goes out. A
   change before the dispatch returns `blind-outdated` and asks for a new blind verdict. A change
   between the dispatch and an agreement ends the run with `material-changed`. The report lists
@@ -820,8 +823,8 @@ can change it.
 - **Interrupted runs.** With `sessions.persist` on, each step of an advisory run saves its open findings under
   `<sessions>/interrupted/` (`core/interrupted.js`), scrubbed like sessions and under the same limits.
   After a restart or the 30-minute idle limit, `init` on the same decision in the same folder returns
-  `interrupted: {session, at, round, open, carry}`. Pass its `carry` to continue from them. The file goes when the run
-  ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
+  `interrupted: {session, at, round, open, plan, carry}`; `plan` is the start of the reviewed text and the file names. Pass its `carry` to
+  continue from them, or `continue: false` to drop them. Any other `init` leaves them in place. The file of a run goes when it ends. The loop itself is not restored. With `sessions.persist` off nothing is written.
 - **Stall signal.** `submit_adjudication` returns `blockersPerRound` and `stalled`: from
   round 3 on, a round that brings no fewer new blockers than round 1 and raises none of
   the earlier ones again. `/consensus` then closes the loop early.

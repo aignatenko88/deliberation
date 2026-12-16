@@ -121,8 +121,10 @@ $ARGUMENTS
    before showing the estimate or signing command. Use the new session only.
    If only a notice appears, check the original report before proceeding.
    Advisory follow-ups still use the earlier text `carry`. When an advisory `init` returns
-   `interrupted`, an earlier run on this decision was cut off: say so, then call `init` again with
-   the same arguments and `carry: interrupted.carry`, and use the new session only.
+   `interrupted`, an earlier run on the same decision text was cut off. Compare `interrupted.plan`
+   with this review. If it is the same change, say so, call `init` again with the same
+   arguments and `carry: interrupted.carry`, and use the new session only. If not, go on and
+   tell the user. `continue: false` on `init` drops the offered findings: only when the user says so.
    On a follow-up print
    `/consensus: follow-up of the earlier run ([n] earlier blockers carried over)`.
 
@@ -230,7 +232,9 @@ and their enrolled `principal`.
 print every entry of `progressLines` word for word, one per line, even on terminal replies.**
 Never rebuild either set of lines.
 
-Report any `consensus-step` `error` and stop the run. Recovery after `session-expired`
+These errors leave the run alive, so follow their note and go on: `blind-outdated`,
+`revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
+reason. Report any other `consensus-step` `error` and stop the run. Recovery after `session-expired`
 (timeout or server restart) requires a new `init` in the same mode with the latest plan and the
 latest `files` and `diff` that run used. List every unresolved finding from the lost run in `prompt` and follow
 step 6. The one setup retry is for `voices-unavailable`. Report it, reselect from `available` by
@@ -323,7 +327,7 @@ user when `init` returns `textOnly`.
 names it, report and stop. Otherwise switch **once** to a different voice from
 `providers` by step 4, another GPT (exclude all codex voices for missing login),
 then Gemini. Print `Switching to <name>: <first voice> did not answer.`
-Repeat `init` unchanged except for `voices`. In the new session read the files again, publish
+Repeat `init` unchanged except for `voices`. First end the old session with `submit_revision` and `end: true`. In the new session read the files again, publish
 and record a new blind verdict (repeat the earlier one if nothing changed) and dispatch. If no alternative exists or the replacement also errors,
 stay in the current loop and let the engine end it.
 
@@ -397,11 +401,12 @@ is insufficient.
 
 **Closing round (`closing: true` at the cap or on early close).** Follow the
 returned status even here. Sign-off can reopen after a fresh pass or lineage check.
-Only a reviewer's `CONDITION:` line (`condition: true`) can take `condition`. Give every
+Only a `CONDITION:` line (`condition: true`) can take `condition`. Give every
 condition you agree to that action with its ID. Dismiss disagreements with reasons.
 Dropping, deferring or otherwise failing to keep even one leaves the run unresolved.
 For open blockers give your position in `reason`, including the proposed fix for an
-`accept` (proposed, unreviewed).
+`accept` (proposed, unreviewed). In an advisory run your own blind `CONDITION:` blocker can take
+`condition` too.
 
 Call `submit_adjudication` with those `decisions` and `verdict` (`APPROVE`,
 `REQUEST_CHANGES` or `REJECT`). Approve only with zero accepted blockers.
@@ -426,8 +431,8 @@ data and the missing facts.
 
 ### `await_revision` → `submit_revision`
 
-In advisory mode you may first call `submit_adjudication` again to change a ruling, with the
-reason. When you were asked only to review, or cannot fix an accepted blocker now, call
+In advisory mode you may first call `submit_adjudication` again to change a ruling, with its id
+(see `rulings`) and the reason. When you were asked only to review, or cannot fix an accepted blocker now, call
 `submit_revision` with `end: true`: the run ends with the findings open. Otherwise an accepted
 blocker needs a changed plan or file, else the call returns `revision-unchanged`.
 When only acknowledgements are pending, resubmit the unchanged plan for review.

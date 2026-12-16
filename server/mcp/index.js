@@ -251,7 +251,7 @@ function consensusStepInputSchema() {
       frameConfirmed: { type: "boolean", description: "Signoff init only. True only when the owner confirmed the exact decision, bar, exclusions and checks." },
       outOfScope: { type: "string", description: "init only: what this run does not decide." },
       premises: { type: "array", maxItems: 10, items: { type: "string", maxLength: 300 }, description: "Signoff init only. Premises always appear in unverified." },
-      continue: { type: "boolean", description: "Sign-off init without carry. True imports the latest matching review, false records a fresh start. Omit to see followUpOf first." },
+      continue: { type: "boolean", description: "Advisory init: false drops the findings of an interrupted run that init offered. Sign-off init without carry: true imports the latest matching review, false records a fresh start. Omit to see followUpOf first." },
       carry: { type: "string", description: "init only. Pass the previous terminal carry unchanged. Signoff requires a local carry:<id> token and reopens outstanding blockers, conditions, risks and needs under their original ids. Include the original provider and model for each finding. Changed material restarts discovery. Advisory accepts text up to 6,000 characters, keeping the newest lines. Both preserve earlier ids and outcomes." },
       decisions: { type: "array", description: "submit_adjudication only: per-blocker rulings, each { id, source, category, description, action: accept|dismiss|defer|condition, reason, evidence }. Signoff requires the id of every ledger blocker including host blockers, and dismiss/defer need evidence (checked path:line, ran command -> result, or for defer only unchecked: why). Only advisory allows points without an id. dismiss/defer require a reason. `condition` is only for a blocker the reviewer marked as a condition in the closing round: every one of those needs it, or the run does not converge." },
       revisedPlan: { type: "string", description: "submit_revision only: the full revised plan addressing accepted issues." },
@@ -259,7 +259,7 @@ function consensusStepInputSchema() {
       answers: { type: "array", description: "submit_revision only: optional, the change that answers each accepted blocker, each { id, change } in one line. The next round shows it to the reviewer next to the blocker. Default: diffSummary.", items: { type: "object", required: ["id", "change"], properties: { id: { type: "string" }, change: { type: "string" } } } },
       closing: { type: "boolean", description: "submit_revision only: true makes the next round the closing round (the last one), before the round limit. Use it when the loop has stalled." },
       exclude: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "init only: voices that this run must not call, also not as the fresh sign-off reviewer. A name covers its `name:<id>` voices: [\"codex\"] excludes every GPT voice." },
-      end: { type: "boolean", description: "submit_revision, advisory only: true ends the run now as unresolved and keeps every accepted finding open. Use it for a review whose findings are not fixed in this run." },
+      end: { type: "boolean", description: "submit_revision, advisory only: true ends the run now as unresolved and keeps every open finding. Allowed in any status except during a dispatch. Use it for a review whose findings are not fixed in this run, or to leave a run that you cannot continue." },
       cwd: { type: "string", description: "init: the review root, required when `files` is given (files resolve against it). dispatch_peers and dispatch_fresh: working directory the peer providers run in; with review files it must be the review root (omit it to use that root). submit_revision: the review root, needed with `files` only when the loop has no files yet." },
       files: {
         type: "array",
@@ -1327,6 +1327,8 @@ const interrupted = require("../../core/interrupted.js");
   }
   /** @param {import("../../core/review-files.js").ReviewBlock[]} files @returns {Record<string,string>} */
   const hashesOf = (files) => Object.fromEntries(files.map((f) => [f.path, require("node:crypto").createHash("sha256").update(f.text).digest("hex")]));
+  /** Whether a file of the last dispatch has new content or is gone. A file that only joins the list fixes nothing. @param {Record<string,string>} [sent] @param {Record<string,string>} [now] */
+  const rewritten = (sent, now) => Object.entries(sent || {}).some(([path, sha]) => now?.[path] !== sha);
   /** Paths that were added, removed, changed or became unreadable. @param {Record<string,string>} [a] @param {Record<string,string>} [b] */
   const changedFiles = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((path) => a?.[path] !== b?.[path]);
 
@@ -1724,21 +1726,17 @@ const interrupted = require("../../core/interrupted.js");
 
   /**
    * Advisory runs with sessions.persist on: keep the open findings on disk after each step, and
-   * drop them when the run ends, together with those of an interrupted run on the same decision.
-   * @param {string} sid @param {any} state  undefined once the run has ended @param {string} [key]
+   * drop them when the run ends.
+   * @param {string} sid @param {any} state  undefined once the run has ended
    */
-  function keepOpenFindings(sid, state, key) {
+  function keepOpenFindings(sid, state) {
     if (!persistEnabled() || !sessionsDir) return;
     const dir = path.join(sessionsDir, "interrupted");
-    if (!state) {
-      interrupted.clear(dir, sid);
-      const old = key && interrupted.find(dir, key, (id) => !!loopStore.get(id));
-      if (old) interrupted.clear(dir, old.session);
-      return;
-    }
+    if (!state) return interrupted.clear(dir, sid);
     const { openBlockers, carry = "" } = loop.finalize({ ...state, status: "unresolved" });
-    const open = openBlockers.length + (String(state.carry || "").match(/-> open when the run ended/g) || []).length;
-    if (open) interrupted.save(dir, { session: sid, key: state.decisionKey, round: state.round, open, carry }, sessionsCfg());
+    const open = openBlockers.length;
+    const plan = [String(state.originalPrompt || state.currentPlan).slice(0, 200), ...(state.reviewFiles || [])].join("\n");
+    if (open) interrupted.save(dir, { session: sid, key: state.decisionKey, round: state.round, open, carry, plan }, sessionsCfg());
     else interrupted.clear(dir, sid);
   }
 
@@ -1765,6 +1763,7 @@ const interrupted = require("../../core/interrupted.js");
       ? state.results
       : (last && Array.isArray(last.results) ? last.results : []);
     const status = state.status === "stopped" ? "stopped" : "unresolved";
+    state = loop.withHostFindings(state);
     let terminal = {
       ...state,
       status,
@@ -1866,8 +1865,8 @@ const interrupted = require("../../core/interrupted.js");
       if (action === "init") {
         const mode = args.mode === undefined ? "advisory" : args.mode;
         if (!["advisory", "signoff"].includes(mode)) return { error: "mode-invalid" };
-        if (args.continue !== undefined && (typeof args.continue !== "boolean" || mode !== "signoff" || args.carry !== undefined)) {
-          return { error: "continue-invalid", detail: "Use a boolean continue only for sign-off init without carry." };
+        if (args.continue !== undefined && (typeof args.continue !== "boolean" || (mode !== "signoff" && args.continue) || args.carry !== undefined)) {
+          return { error: "continue-invalid", detail: "Use continue without carry: true or false for sign-off, false only for advisory." };
         }
         if (args.diff !== undefined && mode !== "signoff") return { error: "diff-signoff-only" };
         // Files under review: validated (and read once) here, snapshotted again at every dispatch.
@@ -1914,6 +1913,9 @@ const interrupted = require("../../core/interrupted.js");
         const { providers: panel, unavailable: excludedAtInit } = registry.selectForConsensus({ config: cfg, expert: state.expert || "", unhealthy, signoff: mode === "signoff" });
         const skip = Array.isArray(args.exclude) ? args.exclude : [];
         if (args.exclude !== undefined && (!skip.length || skip.some((/** @type {unknown} */ v) => typeof v !== "string" || !v))) return { error: "exclude-invalid", note: "exclude is a non-empty list of voice names; a name also covers its `name:<id>` voices" };
+        const known = new Set([...providers, ...panel, ...excludedAtInit].map((/** @type {any} */ p) => p.name.split(":")[0]).concat("codex", "gemini", "grok", "claude", "openrouter"));
+        const strange = skip.filter((/** @type {string} */ v) => !known.has(v.split(":")[0]));
+        if (strange.length) return { error: "exclude-invalid", unknown: strange, note: "no reviewer has this name; GPT is codex. Known: " + [...known].join(", ") };
         const eligible = panel.filter((/** @type {Provider} */ p) => !skip.some((/** @type {string} */ v) => p.name === v || p.name.startsWith(v + ":")));
         if (skip.length && !eligible.length) return { error: "no-reviewer-left", note: "every available reviewer is excluded, so nothing was sent. Tell the user" };
         /** @type {string[]|null} */
@@ -1993,11 +1995,12 @@ const interrupted = require("../../core/interrupted.js");
           if (persistEnabled() && sessionsDir) {
             const dir = path.join(sessionsDir, "interrupted");
             lost = interrupted.find(dir, key, (id) => !!loopStore.get(id));
-            if (lost && args.carry) { interrupted.clear(dir, lost.session); lost = null; }
+            // Only the carry of that run, or an explicit fresh start, settles what it left open.
+            if (lost && (args.continue === false || (typeof args.carry === "string" && args.carry.trim() === lost.carry.trim()))) { interrupted.clear(dir, lost.session); lost = null; }
           }
         }
         const textOnly = mode === "signoff" ? [] : allCandidates.filter((/** @type {Provider} */ p) => p.structuredReplies !== true).map((/** @type {Provider} */ p) => p.name);
-        return { ...(mode === "signoff" ? { mode, ...followUp, policy: state.policy, signersPolicy: state.signersPolicy, scope: entered.state.scope, lineageId: entered.state.lineageId, material: state.material, ledger: state.ledger, needs: state.needs, risks: state.risks, carriedLedger: state.carriedLedger, followUpOnChangedMaterial: state.followUpOnChangedMaterial, frameConfirmation: state.frameConfirmation, persona: state.expert, personaHash: state.personaHash } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), ...(textOnly.length ? { textOnly } : {}), ...(lost ? { interrupted: lost } : {}), estimate, estimateLines, estimateLine: estimateLines.join(" "), note: "write your blind verdict, then call record_blind" + (lost ? `. An earlier run on this decision stopped in round ${lost.round} with ${lost.open} finding(s) open. To continue from them, call init again with the same arguments and carry set to interrupted.carry` : "") + (textOnly.length ? `. ${textOnly.join(", ")} ${textOnly.length > 1 ? "answer" : "answers"} in free text, so ${textOnly.length > 1 ? "they can report findings but cannot" : "it can report findings but cannot"} approve; tell the user. Where the model supports JSON schemas, structuredReplies: true in its config changes that` : "") };
+        return { ...(mode === "signoff" ? { mode, ...followUp, policy: state.policy, signersPolicy: state.signersPolicy, scope: entered.state.scope, lineageId: entered.state.lineageId, material: state.material, ledger: state.ledger, needs: state.needs, risks: state.risks, carriedLedger: state.carriedLedger, followUpOnChangedMaterial: state.followUpOnChangedMaterial, frameConfirmation: state.frameConfirmation, persona: state.expert, personaHash: state.personaHash } : {}), sessionId: sid, status: entered.state.status, round: entered.state.round, maxRounds: entered.state.maxRounds, closing: !!entered.state.closing, frame: entered.state.frame, blindPrompt: entered.blindPrompt, ...(voices ? { voices } : {}), ...(textOnly.length ? { textOnly } : {}), ...(lost ? { interrupted: lost } : {}), estimate, estimateLines, estimateLine: estimateLines.join(" "), note: "write your blind verdict, then call record_blind" + (lost ? `. An earlier run on this decision stopped in round ${lost.round} with ${lost.open} finding(s) open (interrupted.plan says what it reviewed). If it is the same change, call init again with the same arguments and carry set to interrupted.carry, which includes anything that run carried on. If not, continue here; continue: false on init drops them` : "") + (textOnly.length ? `. ${textOnly.join(", ")} ${textOnly.length > 1 ? "answer" : "answers"} in free text, so ${textOnly.length > 1 ? "they can report findings but cannot" : "it can report findings but cannot"} approve; tell the user. Where the model supports JSON schemas, structuredReplies: true in its config changes that` : "") };
       }
 
       const sid = String(args.sessionId == null ? "" : args.sessionId);
@@ -2069,7 +2072,7 @@ const interrupted = require("../../core/interrupted.js");
         loopStore.put(sid, next);
         jemit("state", { state: "revise", round: cur.round, status: next.status });
         const { blockersPerRound, stalled } = loop.progress(next);
-        return { ...(full ? { ledger: next.ledger, needs: next.needs, risks: next.risks, unacknowledged: signoff.unacknowledged(next) } : {}), sessionId: sid, status: next.status, round: next.round, blockersPerRound, stalled, ...stepMetrics(next),
+        return { ...(full ? { ledger: next.ledger, needs: next.needs, risks: next.risks, unacknowledged: signoff.unacknowledged(next) } : { rulings: next.ledger.filter((/** @type {any} */ e) => e.round === next.round).map((/** @type {any} */ e) => ({ id: e.id, source: e.source, action: e.action })) }), sessionId: sid, status: next.status, round: next.round, blockersPerRound, stalled, ...stepMetrics(next),
           note: stalled
             ? "not converged, and the loop has stalled: this round brought no fewer new blockers than round 1. Revise with the smallest change and call submit_revision with closing: true"
             : "not converged - revise the plan, then call submit_revision" };
@@ -2156,7 +2159,7 @@ const interrupted = require("../../core/interrupted.js");
           }
         }
         const before = full ? undefined : cur.history.at(-1);
-        if (before && before.plan.trim() === cur.currentPlan.trim() && !changedFiles(cur.sentHashes, dispatch.sentHashes).length
+        if (before && before.plan.trim() === cur.currentPlan.trim() && !rewritten(cur.sentHashes, dispatch.sentHashes)
           && cur.ledger.some((/** @type {any} */ e) => e.round === before.round && e.action === "accept")) {
           return { error: "revision-unchanged", note: "the plan and the reviewed files are the same as in the last round, although you accepted a blocker. Restore the fix and call dispatch_peers again" };
         }
@@ -2403,11 +2406,16 @@ const interrupted = require("../../core/interrupted.js");
         }
         if (args.end === true) {
           if (full) return { error: "end-advisory-only", note: "a sign-off ends through its own rounds" };
-          if (cur.status !== "await_revision") return { error: "unexpected-action-for-status", detail: `submit_revision expects status 'await_revision', got '${cur.status}'` };
+          if (cur.dispatching) return { error: "dispatch-in-flight" };
           return await terminateLoop(sid, cur, "ended-by-host");
         }
         let revision = cur;
-        let materialChanged = !full && !!review && changedFiles(cur.sentHashes, fileHashes(review.root, review.paths)).length > 0;
+        let materialChanged = false;
+        if (!full && review) {
+          const now = reviewFiles.snapshotReviewFiles(review.root, review.paths);
+          if ("error" in now) return { ...now, note: "a file under review cannot be read. If you removed it on purpose, send files without it" };
+          materialChanged = rewritten(cur.sentHashes, hashesOf(now.files));
+        }
         let blindFiles;
         if (full && review && cur.status === "await_revision") {
           const snap = reviewMaterial.snapshot(review.root, review.paths, cur.diff);
@@ -2733,7 +2741,7 @@ const interrupted = require("../../core/interrupted.js");
       const reply = await runConsensusStep(args, expert, toolStartedAt);
       const sid = args.action === "init" ? reply.loopSessionId ?? reply.sessionId : args.sessionId;
       const state = sid && loopStore.get(sid);
-      if (state ? state.mode === "advisory" : decision) keepOpenFindings(sid, state, decision);
+      if (state ? state.mode === "advisory" : decision) keepOpenFindings(sid, state);
       if (state) publishProgress(state, reply, undefined, undefined, args);
       if (state?.mode === "signoff" && reply.finalReport) {
         try { reply.summaryPath = require("../../core/signoff-summary.js").writeSummary(state, reply, sessionsDir); }

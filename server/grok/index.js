@@ -262,6 +262,7 @@ function classifyGrokError(status, errCode) {
     case "upstream":        return { errorKind: "upstream",        retryable: true };
     case "empty":           return { errorKind: "empty",           retryable: true };
     case "parse":           return { errorKind: "parse",           retryable: false };
+    case "refused":         return { errorKind: "refused",         retryable: false };
     case "file-too-large":  return { errorKind: "file-too-large",  retryable: false };
     case "file-read":       return { errorKind: "file-read",       retryable: false };
     case "file-upload":     return { errorKind: "file-upload",     retryable: true };
@@ -884,7 +885,7 @@ async function runGrok({ turns, model, timeoutMs, apiKey, apiBase, fetchImpl, re
       || (Array.isArray(item?.content) && item.content.some(invalidCompletion))) : signoff);
   if (review && cut) {
     if (response_format) text = "";
-    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "parse" });
+    else throw Object.assign(new Error("Parse error: the reply was refused, filtered or not finished"), { code: "refused" });
   }
   const stub = response_format ? null : stubReason(text, consensus);
   if (stub) {

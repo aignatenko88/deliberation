@@ -39,7 +39,7 @@ function read(dir) {
 
 /**
  * @param {string} dir
- * @param {{session:string, key:string, round:number, open:number, carry:string, pid?:number}} run
+ * @param {{session:string, key:string, round:number, open:number, carry:string, plan?:string, pid?:number}} run
  * @param {{maxRecords:number, maxAgeDays:number}} limits  those of `sessions`, -1 for none
  */
 function save(dir, run, limits) {
@@ -48,7 +48,7 @@ function save(dir, run, limits) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, run.session + ".json");
     const tmp = file + "." + process.pid + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, ...run, at: Date.now(), carry: scrubSecrets(run.carry) }), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, ...run, at: Date.now(), carry: scrubSecrets(run.carry), plan: scrubSecrets(run.plan || "") }), { mode: 0o600 });
     fs.renameSync(tmp, file);
     const oldest = limits.maxAgeDays === -1 ? 0 : Date.now() - limits.maxAgeDays * 86_400_000;
     read(dir).forEach(({ file: f, mtimeMs }, i) => {
@@ -60,12 +60,12 @@ function save(dir, run, limits) {
 /**
  * The newest run on this decision that stopped before it ended. A run that its server still holds is not one.
  * @param {string} dir @param {string} key @param {(session:string) => boolean} held  whether this server holds a run
- * @returns {{session:string, at:number, round:number, open:number, carry:string}|null}
+ * @returns {{session:string, at:number, round:number, open:number, carry:string, plan:string}|null}
  */
 function find(dir, key, held) {
   const hit = read(dir).find(({ row }) => row.key === key && row.open > 0
     && !(row.pid === process.pid ? held(row.session) : Date.now() - row.at < DEFAULT_TTL_MS && alive(row.pid)));
-  return hit ? { session: hit.row.session, at: hit.row.at, round: hit.row.round, open: hit.row.open, carry: hit.row.carry } : null;
+  return hit ? { session: hit.row.session, at: hit.row.at, round: hit.row.round, open: hit.row.open, carry: hit.row.carry, plan: String(hit.row.plan || "") } : null;
 }
 
 /** Forget a run. @param {string} dir @param {string} session */

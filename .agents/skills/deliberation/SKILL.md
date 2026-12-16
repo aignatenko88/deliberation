@@ -172,10 +172,11 @@ Fan-out and single-provider:
   Rule on your own blind blockers too (`hostFindings`). After an accepted blocker the plan
   or a reviewed file must change (`revision-unchanged`). You may send `submit_adjudication`
   again before revising to change a ruling, or end a review-only run with
-  `submit_revision` and `end: true`, which keeps the findings open. Do not edit reviewed files
+  `submit_revision` and `end: true`, which works in any status and keeps the findings open. Do not edit reviewed files
   between your blind verdict and the rulings: `blind-outdated` asks for a new blind
   verdict and `material-changed` ends the run. `init` may return `interrupted`, the
-  open findings of an earlier run on the decision: repeat `init` with its `carry`.
+  open findings of an earlier run on the same decision text: if `interrupted.plan` is the same
+  change, repeat `init` with `interrupted.carry`, else continue.
   Pass `exclude: ["codex"]` when the user does not want GPT.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with

@@ -122,10 +122,10 @@ function makeClaudeProvider(opts = {}) {
         try { reply = JSON.parse(stdout); } catch { return fail("parse", "Claude returned invalid JSON."); }
         if (!reply || typeof reply !== "object" || Array.isArray(reply)) return fail("parse", "Expected one Claude JSON object.");
         if (reply.is_error === true || reply.subtype !== "success") return fail("unknown", `Claude reported an error (subtype: ${reply.subtype}).`);
-        if (reply.structured_output == null) return fail("parse", "Claude returned no structured_output.");
         const invalid = (reply.refusal
           || ["refusal", "max_tokens", "model_context_window_exceeded", "pause_turn"].includes(reply.stop_reason)
           || (reply.terminal_reason !== undefined && reply.terminal_reason !== "completed"));
+        if (reply.structured_output == null && !invalid) return fail("parse", "Claude returned no structured_output.");
         const served = servedModel(reply.modelUsage);
         const { input_tokens, cache_creation_input_tokens = 0, cache_read_input_tokens = 0, output_tokens } = reply.usage || {};
         const promptTokens = input_tokens + cache_creation_input_tokens + cache_read_input_tokens;
