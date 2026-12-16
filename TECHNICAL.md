@@ -760,9 +760,9 @@ can change it.
   the host model's own tokens, which the server never sees.
 - **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`,
   `card` and `progressLines`, including on terminal replies. `card` is one fenced code block
-  for the chat: a row per finished round, the current step, what comes next and the time. It is
-  missing when the progress cannot be shown. `progressLines` says the same in one or two lines:
-  the current step, then timing when available. For older hosts,
+  for the chat: a row per finished round, the current step, what comes next and the time. A
+  sign-off has none, because its signatures and checks need the full report. `progressLines`
+  gives only the current step and, when available, the timing. For older hosts,
   `estimateLine` and `progressLine` join each array with a single space.
   `progress` gives `round`, `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`,
   `blockers`, `leftMs`, `roundMs`, `step` (the resulting status), `host`, `reviewer`

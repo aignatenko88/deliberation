@@ -192,8 +192,8 @@ Fan-out and single-provider:
   default `Claude`). Print `estimateLines` first, word for word, one entry per line.
   After each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`, print
   `card` exactly as given. It is a complete code block with the rounds so far, the current
-  step and the time. Repeat the last one with the final report. Without a `card` print
-  `progressLines`, one entry per line. `progress` includes
+  step and the time. Repeat the last one with the final report. Without a `card`, as in a
+  sign-off, print `progressLines` the same way, one entry per line. `progress` includes
   the step, round, current opinions and decisions, cumulative counts, time spent,
   budget and estimated review time left. The figures exclude your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question

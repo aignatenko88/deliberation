@@ -7,7 +7,7 @@ const { progressOf } = require("../core/run-cost.js");
 const MIN = 60000;
 const issue = (description, extra = {}) => ({ category: "ops", description, ...extra });
 const said = (verdict, issues = [], extra = {}) => ({ source: "codex", verdict, structured: true, isError: false, criticalIssues: issues, ...extra });
-const ruling = (round, action, source = "codex") => ({ id: `R${round}`, round, action, source, description: "x" });
+const ruling = (round, action, fromPeer = true) => ({ id: `R${round}`, round, action, fromPeer, description: "x" });
 
 function card(over = {}, open = [], spent = { rounds: 1, reviewerMs: 4 * MIN, hostMs: 2 * MIN }) {
   const state = {
@@ -19,7 +19,7 @@ function card(over = {}, open = [], spent = { rounds: 1, reviewerMs: 4 * MIN, ho
 
 test("a running card shows each finished round, the current step and the time", () => {
   const history = [{ round: 1, results: [said("REQUEST_CHANGES", [issue("a"), issue("b"), issue("c")])] }];
-  const ledger = [ruling(1, "accept"), ruling(1, "accept"), ruling(1, "dismiss"), ruling(1, "accept", "host")];
+  const ledger = [ruling(1, "accept"), ruling(1, "accept"), ruling(1, "dismiss"), ruling(1, "accept", false)];
   assert.equal(card({ round: 2, history, ledger }), [
     "```",
     "Consensus · Is this change safe to merge?",
@@ -60,17 +60,28 @@ test("an approval that does not count is never shown as one", () => {
   assert.match(card(kept), /^```\n✔ Agreed on 1 condition[^]*meet each condition/);
 });
 
-test("a sign-off card names a missing signature and never calls agreement a sign-off", () => {
-  const scope = { digest: "a" };
-  assert.match(card({ mode: "signoff", scope }), /‖ Waiting {5}for your signature/);
-  assert.doesNotMatch(card({ mode: "signoff", scope, scopeSignature: { digest: "a" } }), /Waiting/);
-  assert.match(card({ mode: "signoff", scope, scopeSignature: { digest: "b" } }), /Waiting/);
-  assert.match(card({ mode: "signoff", scope, status: "converged", results: [said("APPROVE")] }), /Agreement alone is no sign-off/);
+test("only rulings on the reviewers' findings are counted, with every kind named", () => {
+  const history = [{ round: 1, results: [said("REQUEST_CHANGES", [issue("a"), issue("b"), issue("c"), issue("d")])] }];
+  const ledger = [ruling(1, "accept"), ruling(1, "dismiss"), ruling(1, "defer"), ruling(1, "condition"), { ...ruling(1, "accept"), fromPeer: false }, ruling(2, "accept")];
+  assert.match(card({ round: 2, history, ledger }), /GPT found 4 problems · 1 accepted, 1 dismissed, 1 postponed, 1 kept\n +as a condition/);
+});
+
+test("a run in its last round, one without a reason to repeat and a very long one", () => {
+  assert.match(card({ round: 3, closing: true }), /○ Result {6}after this round\./);
+  const closed = { status: "unresolved", stopReason: "closing-round", results: [said("REQUEST_CHANGES", [issue("a")])] };
+  assert.doesNotMatch(card({ ...closed, openProblems: 1 }, [{ id: "R1-1", description: "a" }]), /Why/);
+  assert.match(card(closed), /▸ Why {9}Done without agreement/);
+  assert.match(card({ ...closed, stopReason: "ended-by-host", openProblems: 1 }, [{ id: "R1-1", description: "a" }]), /▸ Why[^]*○ Open {8}R1-1: a/);
+  assert.match(card({ maxRounds: 21 }), /\n {2}1 of 21 rounds/);
+});
+
+test("a sign-off has no card", () => {
+  for (const status of ["await_peers", "converged", "unresolved"]) assert.equal(card({ mode: "signoff", status, results: [said("APPROVE")] }), null);
 });
 
 test("text in the card stays inside its code block and its width", () => {
   const text = "bad ```\n# title‮\u0007 " + "word ".repeat(60);
-  const shown = card({ status: "unresolved", frame: { decision: text }, openProblems: 1, stopReason: "closing-round" }, [{ id: "R1", description: text }]);
+  const shown = card({ host: "a```b", status: "unresolved", frame: { decision: text }, openProblems: 1, stopReason: "closing-round" }, [{ id: "R1", description: text }]);
   assert.equal(shown.match(/```/g)?.length, 2);
   assert.doesNotMatch(shown, /\n#|‮|\u0007/);
   for (const line of shown.split("\n")) assert.ok(line.length <= 86, line);
