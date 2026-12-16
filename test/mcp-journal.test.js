@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { buildServer } = require("../server/mcp/index.js");
+const { jsonServer: buildServer } = require("./_helpers.js");
 const { createJournal } = require("../core/journal.js");
 
 /** @param {string} name @param {(p:string)=>string} [reply] */

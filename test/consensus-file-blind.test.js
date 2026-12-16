@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const loop = require("../core/consensus-loop.js");
 const { parseReview } = require("../core/provider.js");
-const { buildServer } = require("../server/mcp/index.js");
+const { jsonServer: buildServer } = require("./_helpers.js");
 
 const parse = (/** @type {string[]} */ lines) => parseReview(lines.join("\n"), { notes: true });
 
@@ -263,7 +263,7 @@ test("FBL1: the blocker format asks for one point and its place; needs of the la
   for (const p of [peerPrompt, blindPrompt]) assert.match(p, /one point per blocker line, and name the part of the plan or the file and place/);
   assert.doesNotMatch(peerPrompt, /You cannot open files/, "the note is added per voice, not in the shared prompt");
   s = loop.recordBlindVerdict(s, "APPROVE");
-  s = loop.addOpinions(s, [{ source: "gemini", isError: false, verdict: "APPROVE", criticalIssues: [], needs: ["the fix diff"] }]);
+  s = loop.addOpinions(s, [{ source: "gemini", structured: true, isError: false, verdict: "APPROVE", criticalIssues: [], needs: ["the fix diff"] }]);
   s = loop.submitAdjudication(s, { verdict: "APPROVE", decisions: [] });
   assert.equal(s.status, "converged");
   const out = /** @type {any} */ (loop.finalize(s));

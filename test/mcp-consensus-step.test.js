@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { buildServer } = require("../server/mcp/index.js");
+const { jsonServer: buildServer } = require("./_helpers.js");
 const sessions = require("../core/sessions.js");
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "delib-cs-"));
@@ -69,7 +69,7 @@ test("CS2: full happy path converges in round 1", async () => {
 
 test("CS2b: a dissent with no [category] bullets carries a bounded excerpt; tagged or approving voices do not", async () => {
   const prose = "The plan skips the rollback step entirely. " + "z".repeat(2000) + "\nVERDICT: REQUEST_CHANGES";
-  const srv = buildServer({ providers: [peer("codex", () => prose), revSensitive("grok"), approve("gemini")], getConfig: () => config });
+  const srv = buildServer({ providers: [{ ...peer("codex", () => prose), structuredReplies: false }, revSensitive("grok"), approve("gemini")], getConfig: () => config });
   const init = await step(srv, { action: "init", prompt: "ship it" }, 2);
   const sid = init.sessionId;
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 3);

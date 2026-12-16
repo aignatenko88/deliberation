@@ -486,7 +486,9 @@ function stepText(p, reviewer) {
       const who = approved.length ? panelLabel(approved) : reviewer;
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
-    case "stopped": return "The stop rule ended the review with open blockers.";
+    case "stopped": return stopReason === "text-only-review"
+      ? `Stopped: ${reviewer} answered in free text, which cannot count as approval. Read the answer and decide.`
+      : "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
         case "material-changed": return "The material changed. A new review is needed.";
@@ -495,6 +497,9 @@ function stepText(p, reviewer) {
         case "unacknowledged": return "Stopped with unacknowledged rulings.";
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
         case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;
+        case "ended-by-host": return `Ended by ${host} with ${quantity(openProblems, "finding")} open.`;
+        case "objector-dropped": return "Stopped: a reviewer that asked for changes no longer answers.";
+        case "ledger-too-large": return "Stopped: the open findings no longer fit in one review.";
         case "no-providers": return "Stopped: no reviewer could answer.";
         case "quorum-lost": return "Stopped: too few models could answer.";
         case null:

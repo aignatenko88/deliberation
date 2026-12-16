@@ -34,6 +34,7 @@ const { signatureVerifier, signerList } = require("./signing.js");
 const { explain, section } = require("./signoff-explain.js");
 const { normalizeIdentity, voiceKey, modelCounts, qualify, recordVoices, currentVoices, dissentCleared } = require("./qualify.js");
 const { unifiedDiff } = require("./review-diff.js");
+const { parseReview } = require("./provider.js");
 const { VERDICTS, REVIEW_SCHEMA, SIGNOFF_REVIEW_SCHEMA, parseStructuredFrame } = require("./review-schema.js");
 const CATEGORIES = REVIEW_SCHEMA.properties.blockers.items.properties.category.enum;
 
@@ -69,8 +70,21 @@ const JSON_REVIEW = jsonFormat(false, false);
 const DEFAULT_DECISION = "Is this plan safe and complete enough to start its first step?";
 const DEFAULT_BAR = "Block only on a point that makes this decision wrong or unsafe unless it is fixed first. Everything else is a note.";
 const FRAME_FIELD_MAX = 2000;
+// Settled entries are shortened and then dropped to this size. Open ones never are: past OPEN_MAX the run ends.
 const LEDGER_PROMPT_MAX = 6000;
 const CARRY_MAX = 6000;
+const OPEN_MAX = 60000;
+const OPEN_LINE_RE = /-> (?:open when the run ended|kept as a condition of approval)/;
+/** @type {Record<string, string>} */
+const STOP_TEXT = {
+  "stopped-by-stop-rule": "the reviewer still asks for changes, and none of its blockers concerns correctness or security. You decide",
+  "text-only-review": "a reviewer that answers in free text cannot approve. Read its answer below and decide",
+  "ended-by-host": "the host ended the run and left the findings open",
+  "material-changed": "a reviewed file changed after it was sent to the reviewer",
+  "ledger-too-large": "the open findings no longer fit in one review",
+  "objector-dropped": "a reviewer that asked for changes stopped answering",
+  "budget-exhausted": "the reviewers used up the time limit",
+};
 const DISCOVERY_NOTE = "List every blocker you can find in this round. The rounds after it check the answers; a new blocker then has to concern something that changed since the round before, or state the concrete failure it causes.";
 const CARRY_NOTE = "This run continues an earlier review of the same material. First check each point under \"Raised in earlier runs\" against the plan and the files as they are now, and raise one again only if it is not settled.";
 /** @param {string} since */
@@ -78,7 +92,7 @@ const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What b
 // The categories that still block once the stop rule applies.
 const STRICT_CATEGORIES = ["correctness", "security"];
 /** @param {number} from */
-const strictRule = (from) => `From round ${from} on, in your second and later verdicts of this run, only a correctness or security blocker blocks: one that makes the result wrong or unsafe. Put every other point (scope, ambiguity, performance, ops, wording, a missing test that shows no failure) under NOTES; the server records any other blocker as a note. Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id (R1-2).`;
+const strictRule = (from) => `From round ${from} on, in your second and later verdicts of this run, only a correctness or security blocker blocks: one that makes the result wrong or unsafe. Put every other point (scope, ambiguity, performance, ops, wording, a missing test that shows no failure) under NOTES. If you still request changes and no blocker is of these two kinds, the run stops without agreement and the user decides. Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id (R1-2).`;
 const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
@@ -128,6 +142,7 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [condition]
  * @property {string[]} [priorRulings]
  * @property {string} [reopens]  id of the earlier blocker this one raises again
+ * @property {number} [closedRound]  advisory: the round in which its reviewer answered without raising it again
  */
 
 /**
@@ -152,7 +167,6 @@ const STALL_FROM_ROUND = 3;
  * @property {string} [errorKind]
  * @property {(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null)} verdict
  * @property {CriticalIssue[]} criticalIssues
- * @property {string} [demotedFrom]  the verdict word the reviewer gave, when the stop rule moved every blocker of a request for changes to the notes
  * @property {import("./review-schema.js").Coverage} [coverage]
  * @property {import("./review-schema.js").Settlement[]} [settled]
  * @property {string} [challenge]
@@ -287,7 +301,8 @@ const STALL_FROM_ROUND = 3;
  * @property {boolean} [closing]  this round is the last: conditions allowed, no revision after it
  * @property {number} [reviewedRound]  the last round a peer answered
  * @property {number} [strictFrom]  first round eligible for the mode's stop rule
- * @property {{round:number, source:string, category:string, text:string}[]} [demoted]  blockers the stop rule recorded as notes
+ * @property {Record<string,string>} [sentHashes]  advisory: SHA-256 of each review file in the last dispatch
+ * @property {string[]} [objecting]  advisory: the reviewers whose last answer is not an approval
  * @property {string[]} [answered]  the voices that have returned a verdict in this run
  * @property {number} [verdictRound]  the last round in which a peer returned a verdict
  * @property {boolean} [planReviewed]  a peer has answered on `currentPlan`
@@ -336,12 +351,15 @@ function clipCarry(v) {
   if (text.length <= CARRY_MAX) return text;
   const marker = "(older entries are not shown)";
   const lines = text.split("\n");
-  let size = marker.length;
-  let from = lines.length;
-  while (from > 0 && size + lines[from - 1].length + 1 <= CARRY_MAX) { from--; size += lines[from].length + 1; }
+  let size = text.length + marker.length + 1;
+  const kept = lines.filter((line) => {
+    if (size <= CARRY_MAX || OPEN_LINE_RE.test(line)) return true;
+    size -= line.length + 1;
+    return false;
+  });
+  if (kept.length) return [marker].concat(kept).join("\n");
   // One line longer than the limit: keep its end, without the second half of a character cut in two.
-  const kept = from < lines.length ? lines.slice(from) : [lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX).replace(/^[\uDC00-\uDFFF]/, "")];
-  return [marker].concat(kept).join("\n");
+  return [marker, lines[lines.length - 1].slice(marker.length + 1 - CARRY_MAX).replace(/^[\uDC00-\uDFFF]/, "")].join("\n");
 }
 
 /**
@@ -412,7 +430,7 @@ function initConsensusLoop(opts) {
     errorStreak: {},
     ...(full || opts.frame && typeof opts.frame === "object"
       ? { ...(full ? signoff.initialize(opts.frame || {}, FRAME_FIELD_MAX, opts.expert) : { frame: normalizeFrame(opts.frame || {}) }),
-          ledger: [], notes: [], needs: [], demoted: [], closing: maxRounds === 1, reviewedRound: 0, ...(full ? {} : carried(opts.carry)),
+          ledger: [], notes: [], needs: [], closing: maxRounds === 1, reviewedRound: 0, ...(full ? {} : carried(opts.carry)),
           ...(Number.isInteger(opts.strictFrom) && /** @type {number} */ (opts.strictFrom) >= 2 ? { strictFrom: opts.strictFrom } : {}) }
       : {}),
   });
@@ -567,18 +585,46 @@ function ledgerLine(e, descMax, outcomeMax) {
 }
 
 /**
- * The whole ledger for a prompt, within LEDGER_PROMPT_MAX characters. Over the limit, the
- * oldest entries are shortened first, then dropped behind a count line.
+ * The whole ledger for a prompt. Open entries stand whole. Over LEDGER_PROMPT_MAX the oldest
+ * settled ones are shortened first, then dropped behind a count line.
  * @param {LedgerEntry[]} ledger
  * @returns {string}
  */
 function renderLedger(ledger) {
-  const lines = ledger.map((e) => ledgerLine(e, 600, 400));
-  const size = () => lines.reduce((n, l) => n + l.length + 1, 0);
-  for (let i = 0; i < ledger.length && size() > LEDGER_PROMPT_MAX; i++) lines[i] = ledgerLine(ledger[i], 120, 80);
+  const rows = ledger.map((e) => ({ e, open: isOpen(e), line: isOpen(e) ? ledgerLine(e, Infinity, Infinity) : ledgerLine(e, 600, 400) }));
+  const size = () => rows.reduce((n, r) => n + r.line.length + 1, 0);
+  for (const r of rows) if (!r.open && size() > LEDGER_PROMPT_MAX) r.line = ledgerLine(r.e, 120, 80);
   let dropped = 0;
-  while (lines.length > 1 && size() > LEDGER_PROMPT_MAX) { lines.shift(); dropped++; }
-  return (dropped ? [`(${dropped} earlier blockers are not shown)`] : []).concat(lines).join("\n");
+  for (let i = 0; i < rows.length && size() > LEDGER_PROMPT_MAX;) {
+    if (rows[i].open) i++;
+    else { rows.splice(i, 1); dropped++; }
+  }
+  return (dropped ? [`(${dropped} earlier blockers are not shown)`] : []).concat(rows.map((r) => r.line)).join("\n");
+}
+
+/** The host's blind findings as ledger entries of this round, numbered after `n`. @param {Pick<LoopState,"blindIssues"|"round"|"idBase">} state @param {number} n @returns {LedgerEntry[]} */
+function hostFindings(state, n) {
+  return (state.blindIssues || []).map((ci, i) => ({ id: `R${idRound(state)}-${n + i + 1}`, round: state.round, source: "host", fromPeer: false,
+    category: ci.category, description: ci.description, action: null }));
+}
+
+/**
+ * Advisory runs: whether a ledger entry still waits for an answer. A peer's blocker closes when
+ * that peer returns a readable review in a later round without raising it again. An entry of the
+ * host closes with a ruling, and one it accepted once a reviewer has seen the change.
+ * @param {LedgerEntry} e
+ */
+function isOpen(e) {
+  return !e.closedRound && !(!e.fromPeer && (e.action === "dismiss" || e.action === "defer"));
+}
+
+/** @param {Pick<LoopState,"ledger">} state */
+const openEntries = (state) => (state.ledger || []).filter(isOpen);
+
+/** Advisory counterpart of the sign-off ledger limit. @param {LoopState} state @returns {LoopState} */
+function limitOpen(state) {
+  return state.frame && state.mode !== "signoff" && openEntries(state).reduce((n, e) => n + e.description.length, 0) > OPEN_MAX
+    ? { ...state, status: "unresolved", stopReason: "ledger-too-large" } : state;
 }
 
 /** @param {Frame} frame @param {boolean} full */
@@ -749,7 +795,7 @@ function recordBlindVerdict(state, blindVerdict) {
   if (!(typeof blindVerdict === "string" && blindVerdict.trim())) {
     throw new Error("recordBlindVerdict: blindVerdict must be a non-empty string");
   }
-  return { ...state, blindVerdict, status: "await_peers" };
+  return { ...state, blindVerdict, blindIssues: state.frame ? parseReview(blindVerdict, { notes: true }).criticalIssues : [], status: "await_peers" };
 }
 
 /**
@@ -835,7 +881,6 @@ function addDecisionOpinions(state, owned) {
   let needNumber = (state.needs || []).filter(n => n.round === state.round).length;
   const known = new Set(ledger.map((e) => e.id));
   const notes = (state.notes || []).slice();
-  const demoted = (state.demoted || []).slice();
   const strict = strictApplies(state);
   /** @type {Map<string, number>} */
   const stopCandidates = new Map();
@@ -853,14 +898,12 @@ function addDecisionOpinions(state, owned) {
     for (const text of Array.isArray(r.needs) ? r.needs : []) {
       if (typeof text === "string" && text.trim()) needs.push({ ...point, text: text.trim(), ...(full ? { id: prefix + "n" + ++needNumber } : {}) });
     }
-    if (!VERDICTS.includes(/** @type {any} */ (r.verdict))) return r;
+    if (full && !VERDICTS.includes(/** @type {any} */ (r.verdict))) return r;
     for (const text of Array.isArray(r.notes) ? r.notes : []) {
       if (typeof text === "string" && text.trim()) notes.push({ round: state.round, source: r.source, text: text.trim() });
     }
     /** @type {CriticalIssue[]} */
     const kept = [];
-    /** @type {string[]} */
-    const moved = [];
     // A voice giving its first verdict in this run still collects every blocker. Free text loses what stood
     // before a category tag (an id, a CONDITION marker, a qualified approval), so only a structured reply is filtered.
     const returning = full
@@ -868,26 +911,18 @@ function addDecisionOpinions(state, owned) {
       : (state.answered || []).includes(r.source);
     if (full && !returning && state.round > 1 && (!state.carriedLedger || state.followUpOnChangedMaterial)) r.firstLook = true;
     const strictHere = strict && r.structured === true && returning;
+    const asksForChanges = r.verdict === "REQUEST_CHANGES" || (!full && r.verdict === "APPROVE");
     const allowConditions = state.closing && !(state.freshJoined && state.freshVoice === r.source);
     let eligible = 0;
     for (const ci of r.criticalIssues) {
       const raw = typeof ci.description === "string" ? ci.description : "";
       const condition = !!allowConditions && CONDITION_RE.test(raw);
       // A condition, or a blocker that names an earlier one (in this run or a carried one), keeps blocking whatever its category.
-      const applies = strictHere && !condition && !ANY_ID_RE.test(raw) && !STRICT_CATEGORIES.includes(ci.category);
-      if (applies) eligible++;
-      if (applies && !full) {
-        const text = `[${ci.category}] ${raw.trim()} (a blocker in another category; from round ${state.strictFrom} only correctness and security block)`;
-        demoted.push({ round: state.round, source: r.source, category: ci.category, text: raw.trim() });
-        notes.push({ round: state.round, source: r.source, text });
-        moved.push(text);
-        continue;
-      }
+      if (strictHere && !condition && !ANY_ID_RE.test(raw) && !STRICT_CATEGORIES.includes(ci.category)) eligible++;
       kept.push(ci);
     }
     if (full && r.frame?.ok === false) kept.push({ category: "ambiguity", description: "Frame: " + r.frame.reason });
-    const allEligible = eligible > 0 && eligible === r.criticalIssues.length && r.verdict === "REQUEST_CHANGES";
-    if (full && allEligible) stopCandidates.set(r.source, eligible);
+    if (eligible > 0 && eligible === r.criticalIssues.length && asksForChanges) stopCandidates.set(r.source, eligible);
     const criticalIssues = kept.map((ci) => {
       const raw = typeof ci.description === "string" ? ci.description : "";
       const condition = !!allowConditions && CONDITION_RE.test(raw);
@@ -903,17 +938,14 @@ function addDecisionOpinions(state, owned) {
       });
       return { ...ci, description, id, ...(condition ? { condition: true } : {}) };
     });
-    // A request for changes whose every blocker the stop rule moved to the notes asks for nothing that blocks.
-    return {
-      ...r, criticalIssues,
-      ...(moved.length ? { notes: (Array.isArray(r.notes) ? r.notes : []).concat(moved), demotedCategories: r.criticalIssues.filter((ci) => !kept.includes(ci)).map((ci) => ci.category) } : {}),
-      ...(!full && allEligible ? { verdict: /** @type {const} */ ("APPROVE"), demotedFrom: "REQUEST_CHANGES" } : {}),
-    };
+    return { ...r, criticalIssues };
   });
   if (full && state.status !== "await_fresh") {
     for (const issue of state.blindIssues || []) {
       ledger.push({ ...issue, id: prefix + ++n, round: state.round, raisedRound: state.round, source: "host", fromPeer: false, action: null });
     }
+  } else if (!full) {
+    ledger.push(...hostFindings(state, n));
   }
   if (full) {
     const added = [...ledger.slice(state.ledger?.length ?? 0), ...risks.slice(state.risks?.length ?? 0), ...needs.slice(state.needs?.length ?? 0)];
@@ -923,12 +955,21 @@ function addDecisionOpinions(state, owned) {
   }
   const acknowledgements = full ? signoff.acknowledge(state, results, ledger, risks) : undefined;
   // A frame objection or reopened ruling adds a protected blocker after parsing.
-  const stopped = full && results.some(r => stopCandidates.get(r.source) === r.criticalIssues.length);
+  const standing = full ? [] : objectors(state, results);
+  const stopped = full ? results.some(r => stopCandidates.get(r.source) === r.criticalIssues.length)
+    : standing.length > 0 && standing.every(source => stopCandidates.has(source));
+  if (!full) {
+    const read = new Set(results.filter(r => !r.isError && r.structured === true && VERDICTS.includes(/** @type {any} */ (r.verdict))).map(r => r.source));
+    for (const [i, e] of ledger.entries()) {
+      if (e.round < state.round && !e.closedRound && (e.fromPeer ? read.has(e.source) : read.size && e.action === "accept")) ledger[i] = { ...e, closedRound: state.round };
+    }
+  }
   const failures = results.filter(r => r.isError || r.invalidReply).map(r => ({
     round: state.round, source: r.source, reason: r.invalidReply ? "invalidReply" : r.errorKind || "error",
   }));
-  return signoff.limitLedger({
+  return limitOpen(signoff.limitLedger({
     ...state,
+    ...(full ? {} : { blindIssues: [], objecting: standing, failures: [...(state.failures || []), ...failures] }),
     ...(full ? { risks, acknowledgements, dispatchMaterial: state.material,
       unverified: signoff.unverifiedClaims(/** @type {Frame} */ (state.frame), results, state),
       voiceStates: recordVoices({ ...state, results, needs }, approved), failures: [...(state.failures || []), ...failures] } : {}),
@@ -936,7 +977,6 @@ function addDecisionOpinions(state, owned) {
     ledger,
     notes,
     needs,
-    demoted,
     reviewedRound: state.round,
     answered: Array.from(new Set((state.answered || []).concat(results.filter((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))).map((r) => r.source)))),
     ...(results.some((r) => !r.isError && VERDICTS.includes(/** @type {any} */ (r.verdict))) ? { verdictRound: state.round } : {}),
@@ -944,7 +984,24 @@ function addDecisionOpinions(state, owned) {
     errorStreak: updateErrorStreak(state.errorStreak, results),
     status: stopped ? "stopped" : "await_adjudication",
     ...(stopped ? { stopReason: "stopped-by-stop-rule" } : {}),
-  });
+  }));
+}
+
+/**
+ * Advisory runs: the reviewers whose last answer is not an approval. Only valid JSON can approve:
+ * free text, an unreadable, refused or cut reply, and an approval with a blocker all object. A call
+ * that failed changes nothing, so an earlier objection stays.
+ * @param {LoopState} state @param {ReviewResult[]} results  this round's, with their conditions marked
+ * @returns {string[]}
+ */
+function objectors(state, results) {
+  const standing = new Set(state.objecting || []);
+  for (const r of results) {
+    if (r.isError && r.errorKind !== "truncated") continue;
+    if (r.structured === true && approved(r, true)) standing.delete(r.source);
+    else standing.add(r.source);
+  }
+  return [...standing];
 }
 
 /** @param {LoopState} state @param {ReviewResult} result @param {{path:string,text:string}[]} [files] */
@@ -1008,7 +1065,8 @@ function finishFresh(state, review) {
  * @returns {LoopState}
  */
 function submitAdjudication(state, adj) {
-  assertStatus(state, "await_adjudication", "submitAdjudication");
+  // An advisory host may still change a ruling before it revises, for example to withdraw an acceptance.
+  if (!(state.frame && state.mode !== "signoff" && state.status === "await_revision")) assertStatus(state, "await_adjudication", "submitAdjudication");
   if (!adj || !VERDICTS.includes(adj.verdict)) {
     throw new Error(`submitAdjudication: verdict must be one of ${VERDICTS.join("|")}`);
   }
@@ -1058,7 +1116,8 @@ function submitDecisionAdjudication(state, verdict, decisions) {
       entry = mine.find((e) => e.id === d.id);
       if (!entry) throw new Error(`submitAdjudication: decision at index ${i} names id '${d.id}', which is not a blocker of round ${state.round}`);
     } else {
-      entry = mine.find((e) => e.action === null && e.source === d.source && normText(e.description) === normText(d.description));
+      entry = mine.find((e) => e.action === null && (e.source === d.source || (e.source === "host" && !mine.some((x) => x.fromPeer && x.source === d.source)))
+        && normText(e.description) === normText(d.description));
     }
     if (d.action === "condition" && !(entry && entry.condition)) {
       throw new Error(`submitAdjudication: decision at index ${i} (condition) must name the id of a CONDITION line from the closing round`);
@@ -1076,8 +1135,13 @@ function submitDecisionAdjudication(state, verdict, decisions) {
     if (state.mode === "signoff" && typeof d.evidence === "string") entry.evidence = d.evidence;
     if (typeof d.reason === "string" && d.reason.trim()) entry.reason = d.reason.trim();
   });
+  const unruled = mine.filter((e) => e.source === "host" && !e.action);
+  if (state.mode !== "signoff" && unruled.length) {
+    throw new Error("submitAdjudication: rule on your own blind findings too, by id: " + unruled.map((e) => `${e.id} (${sanitizeDesc(e.description, 80)})`).join(", "));
+  }
   const next = { ...state, hostVerdict: { verdict }, decisions, ledger };
   const { converged } = checkConvergence(next);
+  if (!converged && textOnly(next)) return { ...next, status: "stopped", stopReason: "text-only-review" };
   if (state.mode === "signoff" && state.closing && signoff.unacknowledged(next).length) {
     return signoff.limitLedger({ ...next, status: "unresolved", stopReason: "unacknowledged" });
   }
@@ -1088,6 +1152,25 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   return signoff.limitLedger({ ...next, ...(failed ? { stopReason: "voice-failed" } : {}),
     status: converged ? "converged" : state.closing ? "unresolved" : "await_revision" });
 }
+
+/**
+ * Advisory runs: the host is satisfied and only free-text answers stand in the way. Another round
+ * cannot change that, so the run ends and the text goes to the user.
+ * @param {LoopState} state
+ */
+function textOnly(state) {
+  if (state.mode === "signoff" || state.hostVerdict?.verdict !== "APPROVE" || acceptedIn(state)) return false;
+  const results = state.results || [];
+  const text = new Set(results.filter((r) => !r.isError && r.structured !== true).map((r) => r.source));
+  if ((state.ledger || []).some((e) => e.round === state.round && !e.action)) return false;
+  return text.size > 0 && (state.objecting || []).every((source) => text.has(source))
+    && results.every((r) => r.isError || text.has(r.source) || approved(r, true));
+}
+
+/** Accepted blockers of this round. @param {LoopState} state */
+const acceptedIn = (state) => state.frame && state.mode !== "signoff"
+  ? (state.ledger || []).filter((e) => e.round === state.round && e.action === "accept").length
+  : (state.decisions || []).filter((d) => d.action === "accept").length;
 
 /**
  * Decision mode: an APPROVE that still carries a blocker contradicts itself and counts as
@@ -1119,7 +1202,8 @@ function allAnswered(state) {
 /**
  * PURE convergence check. Converges only when:
  * The responding panel reaches quorum and unanimously approves, the arbiter approves
- * and accepts no issues, and every closing condition is kept. A schema mismatch
+ * and accepts no issues, and every closing condition is kept. In decision mode no reviewer
+ * may still object, whether or not it answered this round. A schema mismatch
  * is a response with no approval. Unreadable free-text votes remain excluded.
  * @param {LoopState} state
  * @returns {{converged:boolean, verdict:("APPROVE"|"REQUEST_CHANGES"), nextAction:("finalize"|"revise"), quorumMet:boolean}}
@@ -1134,11 +1218,11 @@ function checkConvergence(state) {
   const decisionMode = !!state.frame;
   const everyApprove = responding.length > 0 && responding.every((r) => approved(r, decisionMode));
   const anyReject = responding.some((r) => r.verdict === "REJECT");
-  const acceptedCritical = (state.decisions || []).filter((d) => d.action === "accept").length;
+  const acceptedCritical = acceptedIn(state);
   const hostApprove = !!(state.hostVerdict && state.hostVerdict.verdict === "APPROVE");
   const conditionsKept = !decisionMode
     || (state.ledger || []).filter((e) => e.round === state.round && e.condition).every((e) => e.action === "condition");
-  const complete = state.mode !== "signoff" || (allAnswered(state)
+  const complete = state.mode !== "signoff" ? !decisionMode || !(state.objecting || []).length : (allAnswered(state)
     && (state.risks || []).every(r => r.action)
     && dissentCleared(state));
   const converged = complete && quorumMet && everyApprove && !anyReject && acceptedCritical === 0 && hostApprove && conditionsKept;
@@ -1163,6 +1247,9 @@ function checkConvergence(state) {
  */
 function submitRevision(state, revisedPlan, diffSummary, opts) {
   assertStatus(state, "await_revision", "submitRevision");
+  if (state.frame && state.mode !== "signoff" && acceptedIn(state) && normText(revisedPlan) === normText(state.currentPlan) && !opts?.materialChanged) {
+    throw new signoff.SignoffError("revision-unchanged", "You accepted a blocker, so the plan or a reviewed file must change. Say in the plan what you fixed, or call submit_adjudication again with the ruling changed to dismiss and the reason, or end the run with end: true and keep the finding open");
+  }
   if (state.mode === "signoff") {
     signoff.checkRevision({ plan: state.currentPlan, decisions: state.decisions || [] }, revisedPlan, !!opts?.materialChanged);
     // Git metadata alone can invalidate votes, but cannot count as fixing an accepted issue.
@@ -1238,7 +1325,6 @@ function submitRevision(state, revisedPlan, diffSummary, opts) {
  * @property {number} unmetNeeds  material the reviewer asked for in the last round and did not get
  * @property {{raised:number, accepted:number, dismissed:number, deferred:number, asCondition:number, undecided:number}} blockers  reviewer blockers of this run, by the arbiter's decision; the five add up to `raised`
  * @property {number[]} blockersPerRound
- * @property {{fromRound:number, demoted:number}} [strict]  the stop rule: the round it starts in, and how many blockers it moved to the notes
  * @property {{round:number, verdict:(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null), accepted:number}[]} blind
  *   per round: the arbiter's blind verdict (null when its text names none) and the reviewer blockers the arbiter then accepted
  */
@@ -1274,7 +1360,7 @@ function roundCounts(state, round) {
 }
 
 /**
- * @param {Pick<LoopState,"mode"|"status"|"round"|"history"|"frame"|"ledger"|"needs"|"reviewedRound"|"results"|"blindVerdict"|"strictFrom"|"demoted">} state
+ * @param {Pick<LoopState,"mode"|"status"|"round"|"history"|"frame"|"ledger"|"needs"|"reviewedRound"|"results"|"blindVerdict"|"strictFrom">} state
  * @returns {Evidence}
  */
 function evidenceOf(state) {
@@ -1313,7 +1399,6 @@ function evidenceOf(state) {
       undecided: peer.filter((e) => !e.action).length,
     },
     blockersPerRound: Array.from({ length: last }, (_, i) => roundCounts(state, i + 1).raised),
-    ...(state.frame && Number.isInteger(state.strictFrom) ? { strict: { fromRound: /** @type {number} */ (state.strictFrom), demoted: (state.demoted || []).length } } : {}),
     blind,
   };
 }
@@ -1351,7 +1436,6 @@ function renderEvidence(ev, decisionMode) {
     const b = ev.blockers;
     lines.push(`- Reviewer blockers: ${b.raised} raised (${b.accepted} accepted, ${b.dismissed} dismissed, ${b.deferred} deferred${b.asCondition ? `, ${b.asCondition} kept as a condition` : ""}${b.undecided ? `, ${b.undecided} undecided` : ""})${ev.blockersPerRound.length ? `; per round: ${ev.blockersPerRound.join(", ")}` : ""}`);
     lines.push(`- Conditions of approval: ${ev.conditions}; material asked for and not given: ${ev.unmetNeeds}`);
-    if (ev.strict && ev.strict.demoted > 0) lines.push(`- Stop rule (from round ${ev.strict.fromRound} only correctness and security block): ${ev.strict.demoted} blocker(s) in other categories recorded as notes`);
     const hit = ev.blind.filter((x) => x.accepted > 0);
     if (hit.length) {
       const approved = hit.filter((x) => x.verdict === "APPROVE").length;
@@ -1374,7 +1458,7 @@ function audit(state) {
   return { ...engine, signedOff: engine.signedOff && verifier.signedOff, verifier, record };
 }
 
-/** @typedef {Pick<LoopState,"frameFacts"|"raised"|"replies"|"originalPanel"|"initialMaterial"|"lineageScans"|"hostVerdict"|"mode"|"policy"|"policyRemote"|"policyUrlHash"|"signersPolicy"|"signersPolicyUrlHash"|"signersRoot"|"reviewRoot"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} ReportState */
+/** @typedef {Pick<LoopState,"blindIssues"|"objecting"|"idBase"|"sentHashes"|"frameFacts"|"raised"|"replies"|"originalPanel"|"initialMaterial"|"lineageScans"|"hostVerdict"|"mode"|"policy"|"policyRemote"|"policyUrlHash"|"signersPolicy"|"signersPolicyUrlHash"|"signersRoot"|"reviewRoot"|"deliveries"|"loopSessionId"|"initialMaterialHash"|"resumedFromDisk"|"scope"|"unverifiedAcceptance"|"scopeSignature"|"unverifiedAccepted"|"checkRuns"|"checkAttestations"|"freshJoined"|"freshVoice"|"freshSameVendor"|"independentFrames"|"freshPass"|"lineageId"|"lineageIds"|"signedPaths"|"lineageReconciled"|"attempts"|"qualifyQuorum"|"droppedPaths"|"carriedLedger"|"followUpOnChangedMaterial"|"unverified"|"userRequest"|"voiceStates"|"dispatchMaterial"|"expert"|"personaHash"|"planVersion"|"materialSince"|"frameConfirmation"|"initialPeerNames"|"acknowledgements"|"material"|"failures"|"changedPaths"|"risks"|"stopReason"|"status"|"round"|"history"|"currentPlan"|"frame"|"ledger"|"notes"|"needs"|"reviewedRound"|"planReviewed"|"carry"|"verdictRound"|"results"|"blindVerdict"|"workspaceMutated"|"workspaceScanCapped"|"freshApproval"|"freshFailure">} ReportState */
 
 /**
  * Produce the final report + confidence label. The label follows the evidence (`confidenceOf`),
@@ -1421,6 +1505,11 @@ function arbiterPosition(e) {
  */
 function finalizeDecision(state) {
   const frame = /** @type {Frame} */ (state.frame);
+  // A run that ends before the reviewers answer still holds the host's own findings.
+  if (state.mode !== "signoff" && state.blindIssues?.length) {
+    const n = (state.ledger || []).filter(e => e.round === state.round).length;
+    state = { ...state, ledger: (state.ledger || []).concat(hostFindings(state, n)), blindIssues: [] };
+  }
   const ledger = state.ledger || [];
   const notes = state.notes || [];
   const converged = state.status === "converged";
@@ -1429,8 +1518,7 @@ function finalizeDecision(state) {
   const conditions = ledger.filter(e => e.action === "condition" && (full || (converged && e.round === last)));
   const details = full ? { ...signoff.reportFields({ ...state, voiceStates: currentVoices(state) }, approved), ...audit(state) } : undefined;
   const pending = new Set(details?.unacknowledged);
-  const openBlockers = converged ? [] : ledger.filter(e => full
-    ? !e.action || pending.has(e.id) : e.round === last && (e.fromPeer || e.action === "accept"));
+  const openBlockers = converged ? [] : full ? ledger.filter(e => !e.action || pending.has(e.id)) : openEntries(state);
   if (full && !converged) {
     for (const r of state.risks || []) {
       if (!r.blockerId && (!r.action || pending.has(r.id))) {
@@ -1446,7 +1534,7 @@ function finalizeDecision(state) {
   const capped = details && (!state.material?.files.length || details.notChecked.length || frame.requiredChecks?.some(c => /^unknown:/i.test(c.trim())));
   const confidence = capped && converged ? "low" : confidenceOf(evidence, converged);
   const outcome = !converged
-    ? `UNRESOLVED after ${state.round} round(s)`
+    ? `${state.status === "stopped" ? "STOPPED" : "UNRESOLVED"} after ${state.round} round(s)${!full && state.stopReason ? `: ${STOP_TEXT[state.stopReason] || state.stopReason}` : ""}`
     : conditions.length
       ? `CONVERGED WITH CONDITIONS (${conditions.length}) in ${state.round} round(s) (confidence: ${confidence})`
       : `CONVERGED in ${state.round} round(s) (confidence: ${confidence})`;
@@ -1487,14 +1575,13 @@ function finalizeDecision(state) {
     ];
     return { ...details, notSignedOff, mode: state.mode, finalReport: report.filter(Boolean).join("\n\n"), confidence, evidence, conditions, openBlockers, unmetNeeds };
   }
-  const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, 600)}`;
+  const head = (/** @type {LedgerEntry} */ e) => `- ${e.id} [${e.category}] ${e.source}: ${e.condition ? "(condition) " : ""}${sanitizeDesc(e.description, Infinity)}`;
   // One line per ledger entry, with its id and its text as written: a follow-up run numbers its ids after these.
-  // A ruling or an answer is settled only once a reviewer returned a verdict in a later round.
-  const seenBefore = state.verdictRound || 0;
+  const open = new Set(openBlockers.map(e => e.id));
   const carriedLines = ledger.map((e) => {
-    const unseen = !converged && e.round >= seenBefore && (e.fromPeer || e.action === "accept");
-    const outcome = unseen ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
-    return `- ${e.id} [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${sanitizeDesc(e.description, 600)} -> ${outcome}`;
+    const outcome = open.has(e.id) ? `open when the run ended; arbiter: ${arbiterPosition(e)}` : ledgerOutcome(e, 300);
+    const whole = open.has(e.id) || e.action === "condition";
+    return `- ${e.id} [${e.category}] ${e.condition && e.action !== "condition" ? "(condition) " : ""}${sanitizeDesc(e.description, whole ? Infinity : 600)} -> ${outcome}`;
   });
   // With nothing carried in, join leaves an empty first line and clipCarry trims it.
   const carry = clipCarry([state.carry].concat(carriedLines).join("\n"));
@@ -1503,9 +1590,13 @@ function finalizeDecision(state) {
     `**Outcome**: ${outcome}`,
     renderEvidence(evidence, true),
     [`**Decision**: ${frame.decision}`, `**What blocks**: ${frame.bar}`, frame.outOfScope ? `**Out of scope**: ${frame.outOfScope}` : ""].filter(Boolean).join("\n"),
+    state.sentHashes && Object.keys(state.sentHashes).length ? (state.changedPaths?.length ? `**Changed after the review**: ${state.changedPaths.join(", ")}\n` : "")
+      + `**Files as sent to the reviewer** (SHA-256${converged ? ", the same when the run ended" : ""}):\n${Object.entries(state.sentHashes).map(([file, sha]) => `- ${file} ${sha}`).join("\n")}` : "",
     `**Final plan**${state.planReviewed ? "" : " (no reviewer saw this version)"}:\n${state.currentPlan}`,
     conditions.length ? `**Conditions of approval** (${conditions.length}), in the reviewer's words:\n${conditions.map(head).join("\n")}` : "",
     openBlockers.length ? `**Open blockers** (${openBlockers.length}):\n${openBlockers.map((e) => `${head(e)}\n  Arbiter: ${arbiterPosition(e)}`).join("\n")}` : "",
+    state.stopReason === "text-only-review" ? `**Free-text answers** (not counted as approval):\n${(state.results || []).filter(r => !r.isError && r.structured !== true).map(r => `${r.source}:\n${reviewExcerpt(r.text)}`).join("\n\n")}` : "",
+    state.failures?.length ? `**Calls that gave no readable review**:\n${state.failures.map(f => `- R${f.round} ${f.source}: ${f.reason}`).join("\n")}` : "",
     unmetNeeds.length ? `**Not seen by the reviewer** (${unmetNeeds.length}), asked for in the last round:\n${unmetNeeds.map((x) => `- ${x.source}: ${sanitizeDesc(x.text, 300)}`).join("\n")}` : "",
     state.carry ? `**Raised in earlier runs**:\n${state.carry}` : "",
     settled.length ? `**Settled blockers** (${settled.length}):\n${settled.map((e) => ledgerLine(e, 300, 300)).join("\n")}` : "",

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { buildServer } = require("../server/mcp/index.js");
+const { jsonServer: buildServer } = require("./_helpers.js");
 const { makeOpenAICompatibleProvider } = require("../core/providers/openai-compatible.js");
 const { makeGrokProvider } = require("../core/providers/grok.js");
 const orBridge = require("../server/openrouter/index.js");
@@ -166,8 +166,8 @@ test("CSF7: each round re-reads the files; a file swapped to an outside symlink 
   const sid = await ready(srv, { cwd: root, files: FILES });
   await step(srv, { action: "dispatch_peers", sessionId: sid });
   await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ source: "grok", category: "scope", description: "more", action: "accept" }] });
-  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2" });
   fs.writeFileSync(path.join(root, "docs", "plan.md"), "PLAN BODY v2");
+  await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2" });
   await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" });
   const dp2 = await step(srv, { action: "dispatch_peers", sessionId: sid });
   assert.equal(dp2.round, 2, JSON.stringify(dp2));
@@ -451,13 +451,10 @@ test("CSF21: the terminal reply carries the evidence, and the label counts the a
   assert.equal(moved.converged, true, JSON.stringify(moved));
   assert.deepEqual([moved.confidence, moved.evidence.approvals, moved.evidence.withMaterial, moved.evidence.materialUnknown], ["low", 2, 0, 0]);
 
-  // A reviewer that asks for material and gives no verdict: the run converges on the others, and the label says what is missing.
+  // A reviewer that asks for material and gives no verdict has not approved, so the run goes on and says what is missing.
   const asks = "I cannot sign this off without the migration script.\nNEEDS:\n- db/migrate.sql, the plan's step 2 runs it";
   const short = await settled(buildServer({ providers: [fake("codex", { walks: true }).provider, fake("gemini", { walks: true }).provider, fake("grok", { reply: asks }).provider], getConfig: () => baseConfig() }), { cwd: root, files: FILES });
-  assert.equal(short.converged, true, JSON.stringify(short));
-  assert.deepEqual([short.confidence, short.evidence.approvals, short.evidence.withMaterial, short.evidence.unmetNeeds], ["low", 2, 2, 1]);
-  assert.deepEqual(short.unmetNeeds, [{ source: "grok", text: "db/migrate.sql, the plan's step 2 runs it" }]);
-  assert.match(short.finalReport, /material asked for and not given: 1\n/);
+  assert.equal(short.status, "await_revision", JSON.stringify(short));
 });
 
 test("CSF22: without files under review the plan text is the material, which every voice has", async () => {

@@ -236,12 +236,12 @@ test("a failed voice may recover but a circuit drop ends the run", async () => {
   }
 });
 
-test("advisory is the default, accepts text and unstructured blind verdicts and labels terminal replies", async () => {
+test("advisory is the default, takes unstructured blind verdicts, leaves a text answer to the user and labels terminal replies", async () => {
   for (const mode of [undefined, "advisory"]) {
     const s = await start([voice("codex", ["VERDICT: APPROVE"], false)], { mode });
     await s.dispatch("my own reading");
     const end = await s.rule();
-    assert.equal(end.converged, true);
+    assert.deepEqual([end.converged, end.status, end.stopReason], [false, "stopped", "text-only-review"]);
     assert.equal(end.mode, "advisory");
     assert.equal(end.notice, "Advisory run: not a sign-off.");
     assert.equal(end.finalReport.split("\n")[0], end.notice);

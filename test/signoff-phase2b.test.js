@@ -94,7 +94,6 @@ test("a returning request with only operations blockers stops at dispatch withou
   assert.equal(end.opinions[0].verdict, "REQUEST_CHANGES");
   assert.ok(!end.opinions[0].demotedFrom);
   assert.deepEqual(end.risks, []);
-  assert.equal(end.evidence.strict.demoted, 0);
   assert.equal(end.progress.step, "stopped");
   assert.match(end.finalReport, /STOPPED .*stopped-by-stop-rule/);
   const summary = fs.readFileSync(end.summaryPath, "utf8");
@@ -134,13 +133,10 @@ test("advisory keeps the structured stop rule and v1 prompt", async () => {
   await s.dispatch();
   await s.rule(reviseVote);
   await s.revise();
-  const { opinions: [r] } = await s.dispatch();
-  assert.equal(r.verdict, "APPROVE");
-  assert.equal(r.demotedFrom, "REQUEST_CHANGES");
-  assert.match(r.notes[0], /Restart may stall/);
+  const end = await s.dispatch();
   assert.ok(!s.calls.codex[1].prompt.includes(question));
-  const end = await s.rule();
-  assert.equal(end.status, "converged");
+  assert.deepEqual([end.status, end.stopReason, end.opinions[0].verdict], ["stopped", "stopped-by-stop-rule", "REQUEST_CHANGES"]);
+  assert.match(end.openBlockers[0].description, /Restart may stall/);
   assert.ok(!("signedOff" in end || "missing" in end));
 });
 
