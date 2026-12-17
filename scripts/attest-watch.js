@@ -5,7 +5,7 @@ const path = require("node:path");
 const { homedir } = require("node:os");
 const { execFile } = require("node:child_process");
 const readline = require("node:readline");
-const { canonical, digest, sign } = require("../core/attest.js");
+const { canonical, digest, probeKey, sign } = require("../core/attest.js");
 const { DEFAULT_KEY, writePrivate } = require("../core/signing.js");
 const { resolveSignoffDir } = require("../core/paths.js");
 
@@ -117,10 +117,33 @@ function liveLine(p, now) {
   return { slow, line: clean(text) + (slow ? " (slower than usual)" : range) };
 }
 
+const ALL = "Show everything";
+const POPUP_COLUMNS = 84;
+/** What fits into one window: the start and the end of a long request, which has the changes. @param {string} text */
+function popupText(text) {
+  const lines = text.split("\n");
+  if (text.length <= 2400 && lines.length <= 26) return { shown: text, long: false };
+  const start = lines.slice(0, 17).join("\n").slice(0, 1800), end = lines.slice(-7).join("\n").slice(-500);
+  return { shown: `${start}\n\n… shortened, press "${ALL}" …\n\n${end}`, long: true };
+}
+
+/** Zenity reads backslash escapes and takes an underscore for a shortcut mark in this kind of window. */
+const entryText = text => text.replace(/[\\_]/g, c => c + c);
+
+/** @param {string[]} args @param {AbortSignal} signal @param {string} [stdin] @returns {Promise<{code:number|string, out:string}>} */
+function zenity(args, signal, stdin) {
+  return new Promise(resolve => {
+    const child = execFile("zenity", args, { encoding: "utf8", signal }, (error, out) => resolve({ code: error ? error.code ?? 1 : 0, out }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(stdin ?? "");
+  });
+}
+
 function createWatcher({ dir = resolveSignoffDir(), key = DEFAULT_KEY, popup, askpass, input = process.stdin,
   output = process.stdout, now = Date.now, confirm }) {
   if (!input.isTTY && !(popup && askpass)) throw new Error("A terminal is required unless using --popup with --askpass");
   const keyPath = key.startsWith("~/") ? path.join(homedir(), key.slice(2)) : key;
+  const inPopup = !!popup && !askpass && !!input.isTTY;
   const seen = new Set(), declined = new Set();
   let rows = 0, pending, prompt;
   function clear() {
@@ -166,8 +189,63 @@ function createWatcher({ dir = resolveSignoffDir(), key = DEFAULT_KEY, popup, as
         prompt.close();
       });
       prompt.once("close", () => { prompt = undefined; resolve(false); });
-      if (usePopup) prompt.prompt();
+      if (usePopup || inPopup) prompt.prompt();
     });
+  }
+
+  /**
+   * Discard what is typed into the terminal while a popup is open: a passphrase typed into the
+   * wrong window must not be echoed or left for the shell.
+   * @template T @param {(signal:AbortSignal) => Promise<T>} open @returns {Promise<T>}
+   */
+  async function withoutEcho(open) {
+    const stop = new AbortController();
+    const restore = () => { input.off("data", typed); input.setRawMode?.(false); input.pause(); };
+    const typed = (/** @type {unknown} */ data) => {
+      if (!String(data).includes("\x03")) return;
+      restore();
+      stop.abort();
+      process.kill(process.pid, "SIGINT");
+    };
+    input.setRawMode?.(true);
+    input.on("data", typed);
+    input.resume();
+    try { return await open(stop.signal); } finally { restore(); }
+  }
+
+  /**
+   * One window with the request and the passphrase. Resolves to the signature, null for "do not sign",
+   * or undefined when this way is not available and the other one has to ask. `unchanged` throws when
+   * the request is no longer the one shown.
+   */
+  async function signInPopup(text, payload, unchanged, signal) {
+    if (probeKey(keyPath).hardware) return undefined;
+    const { shown, long } = popupText(text);
+    for (let left = 3, hint = ""; left > 0;) {
+      const { code: exit, out } = await zenity(["--entry", "--hide-text", "--title=Deliberation signature", "--width=640",
+        "--ok-label=Sign", "--cancel-label=Do not sign", ...(long ? ["--extra-button=" + ALL] : []),
+        "--text=" + entryText(shown + "\n\n" + hint + "Passphrase of your signing key:")], signal);
+      if (exit === "ENOENT") {
+        popup = false;
+        write("zenity unavailable, falling back to the terminal.");
+        return undefined;
+      }
+      const answer = out.replace(/\r?\n$/, "");
+      if (long && exit !== 0 && answer === ALL) {
+        await zenity(["--text-info", "--title=Deliberation request", "--width=800", "--height=700", "--ok-label=Back", "--cancel-label=Close"], signal, text);
+        continue;
+      }
+      if (exit !== 0 || !answer) return null;
+      unchanged();
+      try {
+        return sign({ payload, keyPath, passphrase: answer });
+      } catch (error) {
+        if (!error.wrongPassphrase) throw error;
+        left--;
+        hint = "Wrong passphrase, " + (left === 1 ? "one try" : left + " tries") + " left.\n";
+      }
+    }
+    throw new Error("Wrong passphrase three times, nothing was signed");
   }
 
   async function handle(root, item) {
@@ -176,16 +254,24 @@ function createWatcher({ dir = resolveSignoffDir(), key = DEFAULT_KEY, popup, as
     let history = {};
     try { history = privateFile(root, historyFile).value; }
     catch (error) { if (error.code !== "ENOENT") throw error; }
-    const text = summary({ sessionId: session, ...payload }, history[payload.kind], output.columns);
+    const shownRequest = { sessionId: session, ...payload };
+    const text = summary(shownRequest, history[payload.kind], output.columns);
     write(text);
-    if (!await ask(text)) {
+    const unchanged = (when = "before") => {
+      if (request(root, file)?.id !== id) throw new Error("Request changed " + when + " signing");
+    };
+    let signature = inPopup && popup && !confirm
+      ? await withoutEcho(signal => signInPopup(summary(shownRequest, history[payload.kind], POPUP_COLUMNS), payload, unchanged, signal)) : undefined;
+    if (signature === null || (signature === undefined && !await ask(text))) {
       declined.add(id);
       return;
     }
-    if (request(root, file)?.id !== id) throw new Error("Request changed before signing");
-    clear();
-    const signature = sign({ payload, keyPath, askpass: input.isTTY ? null : askpass });
-    if (request(root, file)?.id !== id) throw new Error("Request changed while signing");
+    if (signature === undefined) {
+      unchanged();
+      clear();
+      signature = sign({ payload, keyPath, askpass: input.isTTY ? null : askpass });
+    } else clear();
+    unchanged("while");
     fs.writeFileSync(file + ".sig", signature, { flag: "wx", mode: 0o600 });
     writePrivate(historyFile, JSON.stringify({ ...history, [payload.kind]: payload }));
     write("Signed " + clean(file));
