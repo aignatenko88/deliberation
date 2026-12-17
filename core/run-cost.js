@@ -654,4 +654,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, stepText, panelLabel, voiceLabel, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
