@@ -31,7 +31,7 @@ or `--aws-region REGION` when they name one). It seats the two GPT voices on Ama
 
 A Gemini API key (`GEMINI_API_KEY`) seats no voice next to the GPT panel on its own. Do not
 add `--gemini` on your own either: its calls are billed per token to the key's Google project.
-With the user's yes, run the same line with `--gemini`; it adds Gemini 4 Neon over the API key
+With the user's yes, run the same line with `--gemini`; it adds Gemini 4 Carbon over the API key
 as one more voice.
 
 ```bash
@@ -145,7 +145,7 @@ Print only the reminders relevant to what the Step-1 status showed as missing:
 - Gemini (default): `export GEMINI_API_KEY=...` with a Google AI Studio key
   (https://aistudio.google.com/apikey) in your shell profile, then restart. Advisory Gemini calls (ask-gemini, the expert tools, ask-all, consensus) then use the
   Gemini API and need no agy login. Next to a GPT panel the voice is off until `init --gemini`
-  seats it (Gemini 4 Neon, API key only; not on Google's free tier).
+  seats it (Gemini 4 Carbon, API key only; not on Google's free tier).
 - Gemini via agy (opt-in): only for `workspace-write` (implementation) calls, or if you choose
   `providers.gemini.transport: "agy"`. `transport: "api"` never runs agy. Run `agy` once and complete sign-in. Show the user this
   warning before they opt in: the Antigravity terms (https://antigravity.google/terms, section 6)

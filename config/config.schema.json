@@ -231,7 +231,7 @@
     "pricing": {
       "type": "object",
       "default": {},
-      "description": "List prices per model, in USD per million tokens, keyed by the model id a voice reports (for example \"gemini-4-neon\"). Used only to turn the token counts of a consensus-step run into a price: `estimate` on init and `spent` on dispatch_peers and on the reply that ends the run. Empty by default: Deliberation ships no prices and looks none up, so a model without an entry is reported in tokens. A price is display only and is never sent to a provider. A voice that reports a token total without input and output (the Codex CLI) gets no price even with an entry.",
+      "description": "List prices per model, in USD per million tokens, keyed by the model id a voice reports (for example \"gemini-4-carbon\"). Used only to turn the token counts of a consensus-step run into a price: `estimate` on init and `spent` on dispatch_peers and on the reply that ends the run. Empty by default: Deliberation ships no prices and looks none up, so a model without an entry is reported in tokens. A price is display only and is never sent to a provider. A voice that reports a token total without input and output (the Codex CLI) gets no price even with an entry.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
@@ -524,13 +524,23 @@
           "examples": [
             "gemini-flash-latest",
             "gemini-3.8-flash",
-            "gemini-4-neon"
+            "gemini-4-carbon"
           ],
           "description": "Gemini API model id for the API key path (not an agy id: agy ids such as \"gemini-3.6-flash-high\" fuse an effort the API does not take). The built-in \"gemini-flash-latest\" is Google's documented alias for the latest Flash release (Google gives two weeks' notice before it moves); pin a fixed id such as \"gemini-3.8-flash\" to stop it moving. List the ids your key can use with GET https://generativelanguage.googleapis.com/v1beta/models. A per-call model argument is ignored on this path (it is an agy id)."
         },
         "model": {
           "type": "string",
           "description": "agy path only. agy model id, passed through to agy's --model so it wins over ~/.gemini/settings.json. Ids fuse family and reasoning effort (e.g. \"gemini-3.6-flash-high\"); a bare family is rejected with \"requires --effort\". Run `agy models` for the catalog on THIS machine - ids differ per install, which is why the built-in default is the portable \"auto-gemini-3\" router alias. Prefer a concrete pin: the alias routes server-side and agy's catalog also carries Claude and GPT-OSS entries, so a routed call can seat a non-Gemini model in the Gemini slot and silently collapse cross-vendor independence in ask-all/consensus. Precedence: per-call model > this key > GEMINI_DEFAULT_MODEL > built-in."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "enum": ["minimal", "low", "medium", "high", "xhigh"],
+          "description": "API path only: how hard Gemini thinks, sent as reasoning_effort. Which levels work depends on the model (gemini-4-carbon: low, medium, high). Unset: providers.defaults.reasoningEffort, then the model's own default (medium on gemini-4-carbon)."
+        },
+        "consensusReasoningEffort": {
+          "type": "string",
+          "enum": ["minimal", "low", "medium", "high", "xhigh"],
+          "description": "API path only: how hard Gemini thinks in consensus reviews. Falls back to reasoningEffort when unset. init --gemini writes high."
         },
         "timeout": {
           "type": "integer",
