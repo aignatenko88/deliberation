@@ -96,16 +96,17 @@ Add `--popup` to sign in one Zenity window. It shows the request, takes the
 passphrase and has the buttons **Sign** and **Do not sign**; Enter signs. An
 empty passphrase signs nothing, and three wrong ones count as declined. A long
 request is shortened there, and **Show everything** opens all of it. What you
-type into the terminal while the popup is open is discarded.
+type into the terminal while this passphrase popup is open is discarded.
 
 **The popup cannot prove that it is genuine.** Any program of your user, the
 host included, can open a window that looks the same, or read the passphrase
 on its way to `ssh-keygen`. If that matters for a signature, use a hardware key.
 Type the passphrase only right after the terminal has shown the same request.
 
-A hardware key gets a yes or no popup instead, then `ssh-keygen` asks for the touch. Missing Zenity falls
-back to the terminal. Without a terminal, use `--popup --askpass <path>`
-with a trusted GUI askpass helper. Give the host your enrolled principal
+A hardware key gets a yes or no popup instead, then `ssh-keygen` asks for the
+touch. `--popup --askpass <path>` also shows the yes or no popup, and is the
+only way to sign without a terminal: use a trusted GUI askpass helper. Missing
+Zenity falls back to the terminal. Give the host your enrolled principal
 after signing. Receipts and PR certification stay separate.
 
 ## Sign during a review

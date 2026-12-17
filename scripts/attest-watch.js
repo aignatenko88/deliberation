@@ -215,9 +215,10 @@ function createWatcher({ dir = resolveSignoffDir(), key = DEFAULT_KEY, popup, as
 
   /**
    * One window with the request and the passphrase. Resolves to the signature, null for "do not sign",
-   * or undefined when this way is not available and the other one has to ask.
+   * or undefined when this way is not available and the other one has to ask. `unchanged` throws when
+   * the request is no longer the one shown.
    */
-  async function signInPopup(text, payload, signal) {
+  async function signInPopup(text, payload, unchanged, signal) {
     if (probeKey(keyPath).hardware) return undefined;
     const { shown, long } = popupText(text);
     for (let left = 3, hint = ""; left > 0;) {
@@ -235,6 +236,7 @@ function createWatcher({ dir = resolveSignoffDir(), key = DEFAULT_KEY, popup, as
         continue;
       }
       if (exit !== 0 || !answer) return null;
+      unchanged();
       try {
         return sign({ payload, keyPath, passphrase: answer });
       } catch (error) {
@@ -255,16 +257,21 @@ function createWatcher({ dir = resolveSignoffDir(), key = DEFAULT_KEY, popup, as
     const shownRequest = { sessionId: session, ...payload };
     const text = summary(shownRequest, history[payload.kind], output.columns);
     write(text);
+    const unchanged = (when = "before") => {
+      if (request(root, file)?.id !== id) throw new Error("Request changed " + when + " signing");
+    };
     let signature = inPopup && popup && !confirm
-      ? await withoutEcho(signal => signInPopup(summary(shownRequest, history[payload.kind], POPUP_COLUMNS), payload, signal)) : undefined;
+      ? await withoutEcho(signal => signInPopup(summary(shownRequest, history[payload.kind], POPUP_COLUMNS), payload, unchanged, signal)) : undefined;
     if (signature === null || (signature === undefined && !await ask(text))) {
       declined.add(id);
       return;
     }
-    if (request(root, file)?.id !== id) throw new Error("Request changed before signing");
-    clear();
-    signature ??= sign({ payload, keyPath, askpass: input.isTTY ? null : askpass });
-    if (request(root, file)?.id !== id) throw new Error("Request changed while signing");
+    if (signature === undefined) {
+      unchanged();
+      clear();
+      signature = sign({ payload, keyPath, askpass: input.isTTY ? null : askpass });
+    } else clear();
+    unchanged("while");
     fs.writeFileSync(file + ".sig", signature, { flag: "wx", mode: 0o600 });
     writePrivate(historyFile, JSON.stringify({ ...history, [payload.kind]: payload }));
     write("Signed " + clean(file));

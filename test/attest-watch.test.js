@@ -58,12 +58,13 @@ beforeEach(t => {
     *) exit 2 ;;
   esac`);
   stub("zenity", `test ! -f "$PATH/cancel" || exit 1
-    case "$1" in --entry) ;; *) exit 0 ;; esac
+    if test -f "$PATH/change"; then echo "{}" > "$PATH/deliberation/signoff/abcdef123456789/scope.json"; fi
+    case "$1" in --entry) ;; --text-info) /bin/cat > "$PATH/viewer"; exit 0 ;; *) exit 0 ;; esac
     if test -s "$PATH/answers"; then
       IFS= read -r answer < "$PATH/answers"; /bin/sed -i 1d "$PATH/answers"
     else answer="the passphrase"; fi
     echo "$answer"
-    case "$answer" in "Show everything") exit 1 ;; esac`);
+    case "$answer $*" in "Show everything "*--extra-button=*) exit 1 ;; esac`);
   stub("notify-send", "exit 0");
   input = new PassThrough();
   input.isTTY = true;
@@ -225,6 +226,15 @@ test("the popup asks again after a wrong passphrase and gives up after three", a
   assert.ok(!fs.existsSync(file + ".sig") && !fs.existsSync(history));
 });
 
+test("a request that changes while the popup is open is not signed", async () => {
+  const file = put("scope.json", scope);
+  flag("change");
+  await watcher({ popup: true })();
+  assert.match(log, /Unsupported signing kind|changed before signing/);
+  assert.doesNotMatch(calls(), /-Y sign/, "ssh-keygen is never asked to sign");
+  assert.ok(!fs.existsSync(file + ".sig") && !fs.existsSync(history));
+});
+
 test("what is typed into the terminal while the popup is open is dropped, and Ctrl-C still works", async t => {
   put("scope.json", scope);
   answers("secret");
@@ -265,15 +275,18 @@ test("Show everything opens the whole request and comes back to the question", a
   await watcher({ popup: true })();
   assert.match(calls(), /zenity --entry.*shortened.*zenity --text-info.*zenity --entry/s);
   assert.doesNotMatch(calls(), /src\/40/);
+  assert.match(read(path.join(cache, "viewer")), /Reviewed paths \(60\)[^]*src\/40\n[^]*What changed since you last signed/);
   assert.equal(read(path.join(cache, "got")), "got [secret]\n");
   assert.ok(fs.existsSync(file + ".sig"));
 });
 
 test("a short request has no Show everything, so a passphrase with these words is a passphrase", async () => {
-  put("scope.json", scope);
+  const file = put("scope.json", scope);
   answers("Show everything");
   await watcher({ popup: true })();
   assert.doesNotMatch(calls(), /extra-button|text-info/);
+  assert.equal(read(path.join(cache, "got")), "got [Show everything]\n");
+  assert.ok(fs.existsSync(file + ".sig"));
 });
 
 test("a hardware key keeps the yes or no popup and is asked for by ssh-keygen itself", async () => {
@@ -286,11 +299,11 @@ test("a hardware key keeps the yes or no popup and is asked for by ssh-keygen it
   assert.ok(fs.existsSync(file + ".sig"));
 });
 
-test("a request that changes while the popup is open is not signed", async () => {
+test("a request that changes while ssh-keygen signs for the popup gets no signature", async () => {
   const file = put("scope.json", scope);
   flag("replace");
   await watcher({ popup: true })();
-  assert.match(log, /Request changed before signing|Unsupported signing kind/);
+  assert.match(log, /Request changed while signing|Unsupported signing kind/);
   assert.ok(!fs.existsSync(file + ".sig") && !fs.existsSync(history));
 });
 
