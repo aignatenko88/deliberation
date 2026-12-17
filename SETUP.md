@@ -527,14 +527,16 @@ It writes this block and leaves the rest of the panel as it is, so with a logged
 the panel is the two GPT voices plus `gemini`, and without one it is `gemini` alone:
 
 ```json
-"gemini": { "enabled": true, "transport": "api", "apiModel": "gemini-4-carbon", "consensusReasoningEffort": "high" }
+"gemini": { "enabled": true, "transport": "api", "apiModel": "gemini-4-carbon" }
 ```
 
 - **Why `api`.** `agy` never runs, whatever is installed. If the host starts without the key
   in its environment, the voice shows as unavailable; under `auto` it would go through `agy`.
   The voice is advisory only.
-- **Effort.** Gemini 4 Carbon thinks at `medium` by default, so init writes `high` for reviews.
-  It takes `low`, `medium` and `high`. Thinking cannot be turned off.
+- **Effort.** Gemini 4 Carbon takes `low`, `medium` and `high` and thinks at `medium` by default,
+  so none is written. Set `"consensusReasoningEffort": "high"` in this block for the decisions
+  that matter most. One small diff reviewed at both levels (2026-12-17): the same three bugs
+  found, 21 s and $0.04 at `medium`, 163 s and $0.38 at `high`. Thinking cannot be turned off.
 - **Cost.** Every call is billed per token to the Google project of the key, at the prices on
   the [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing); thinking
   tokens are billed as output. The model is not on the free tier, so a key from a project
@@ -543,8 +545,8 @@ the panel is the two GPT voices plus `gemini`, and without one it is `gemini` al
   with. Export it in your shell profile and restart the host; the value is never written to
   the config and never printed.
 - **An existing config.** `--gemini` sets `enabled` and `transport` (a value that changes is
-  shown as `old -> new`) and adds `apiModel` when there is none. An `apiModel` or a thinking
-  level that you set is kept, so a setup from before that names `gemini-4-neon` stays on it. init shows the diff and asks, or applies it with `--yes`.
+  shown as `old -> new`) and adds `apiModel` when there is none. An `apiModel` that you
+  set is kept, so a setup from before that names `gemini-4-neon` stays on it. init shows the diff and asks, or applies it with `--yes`.
 - **Without a key.** init says so, writes nothing, pings nothing and exits with 1.
 - **Check.** A server that was already running keeps the path it started with, so a session
   opened before the change still runs Gemini through `agy` where that is installed. Restart

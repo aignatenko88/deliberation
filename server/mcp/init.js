@@ -183,8 +183,7 @@ const hasBedrockGpt = (config) => Object.values((config && typeof config.models 
  *   checked (changed values are shown as `old -> new`), and the GPT records are added when the
  *   file has no Bedrock GPT record. A model record is never replaced.
  * - --gemini, any file: providers.gemini becomes the voice of core/gemini-panel.js next to
- *   whatever else is seated. On an existing file an `apiModel` or a thinking level already there
- *   is kept, and another model gets no thinking level.
+ *   whatever else is seated. On an existing file an `apiModel` already there is kept.
  * @param {any} existing parsed config object, or null when there is no file
  * @param {string[]} found provider names with a working credential
  * @param {BedrockFound} [bedrock]
@@ -219,7 +218,7 @@ function planConfig(existing, found, bedrock, seatGemini) {
     }
     if (seatGemini) {
       providers.gemini = geminiVoice();
-      changes.push(`providers.gemini: ${providers.gemini.apiModel} over the Gemini API key (reviews at effort ${providers.gemini.consensusReasoningEffort})`);
+      changes.push(`providers.gemini: ${providers.gemini.apiModel} over the Gemini API key`);
     }
     const next = { $schema: schemaRef(), version: 1, providers, ...(panel ? { models: panel.models } : {}), consensus: { arbiter: "auto" } };
     return { next, changes, kept: [] };
@@ -257,12 +256,8 @@ function planConfig(existing, found, bedrock, seatGemini) {
   if (seatGemini) {
     if (!next.providers || typeof next.providers !== "object") next.providers = {};
     const block = next.providers.gemini && typeof next.providers.gemini === "object" ? { ...next.providers.gemini } : {};
-    const voice = geminiVoice();
-    const level = ["consensusReasoningEffort", "reasoningEffort"]
-      .flatMap((k) => [["gemini", block], ["defaults", next.providers.defaults]].filter(([, b]) => b?.[k] !== undefined).map(([at, b]) => `providers.${at}.${k}: ${b[k]}`))[0];
-    for (const [k, v] of Object.entries(voice)) {
+    for (const [k, v] of Object.entries(geminiVoice())) {
       if (block[k] === v) continue;
-      if (k === "consensusReasoningEffort" && (level || block.apiModel !== voice.apiModel)) { if (level) kept.push(level); continue; }
       if (k === "apiModel" && block[k] !== undefined) { kept.push(`providers.gemini.apiModel: ${block[k]}`); continue; }
       changes.push(`providers.gemini.${k}: ${block[k] === undefined ? v : `${block[k]} -> ${v}`}`);
       block[k] = v;

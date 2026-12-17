@@ -540,7 +540,7 @@
         "consensusReasoningEffort": {
           "type": "string",
           "enum": ["minimal", "low", "medium", "high", "xhigh"],
-          "description": "API path only: how hard Gemini thinks in consensus reviews. Falls back to reasoningEffort when unset. init --gemini writes high."
+          "description": "API path only: how hard Gemini thinks in consensus reviews. Falls back to reasoningEffort when unset."
         },
         "timeout": {
           "type": "integer",
