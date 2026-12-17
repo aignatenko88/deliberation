@@ -19,7 +19,7 @@ const { runDoctor, AGY_TERMS_WARNING } = require("../server/mcp/doctor.js");
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "gemini-init-"));
 const KEY = "gem-test-key-value";
-const VOICE = { enabled: true, transport: "api", apiModel: "gemini-4-carbon", consensusReasoningEffort: "high" };
+const VOICE = { enabled: true, transport: "api", apiModel: "gemini-4-carbon" };
 
 /** A chat/completions endpoint that records every request. */
 async function mock(reply = "**Verdict**: APPROVE\nFine.") {
@@ -63,7 +63,7 @@ test("GI1: the Gemini voice is Gemini 4 Carbon over the API key only, and a vali
   const { ok, resolved } = validateConfig({ version: 1, providers: { gemini: geminiVoice() } });
   assert.equal(ok, true);
   assert.deepEqual([resolved.providers.gemini.enabled, resolved.providers.gemini.transport, resolved.providers.gemini.apiModel], [true, "api", "gemini-4-carbon"]);
-  assert.equal(resolveSettings("gemini", resolved, { context: "consensus" }, { GEMINI_API_KEY: KEY }).reasoningEffort, "high");
+  assert.equal(resolveSettings("gemini", resolved, { context: "consensus" }, { GEMINI_API_KEY: KEY }).reasoningEffort, undefined, "the model's own level");
   const schema = JSON.parse(fs.readFileSync(path.join(__dirname, "../config/config.schema.json"), "utf8")).$defs.geminiProvider.properties;
   for (const [key, value] of Object.entries(geminiVoice())) {
     assert.equal(schema[key]?.type, typeof value, key);
@@ -84,7 +84,7 @@ test("GI3: a new config seats Gemini next to the GPT panel, or on its own withou
   const withCodex = planConfig(null, ["codex", "gemini"], undefined, true);
   assert.deepEqual(withCodex.next.providers, { codex: panel.provider, gemini: VOICE, grok: { enabled: false }, openrouter: { enabled: false } });
   assert.deepEqual(withCodex.next.models, panel.models);
-  assert.ok(withCodex.changes.includes("providers.gemini: gemini-4-carbon over the Gemini API key (reviews at effort high)"));
+  assert.ok(withCodex.changes.includes("providers.gemini: gemini-4-carbon over the Gemini API key"));
   assert.ok(!withCodex.changes.some((c) => c.startsWith("providers.gemini.enabled")));
 
   // Without the flag a key on the machine still seats nothing.
@@ -93,7 +93,7 @@ test("GI3: a new config seats Gemini next to the GPT panel, or on its own withou
   const alone = planConfig(null, ["gemini"], undefined, true);
   assert.deepEqual(alone.next.providers, { gemini: VOICE });
   assert.equal(alone.next.models, undefined);
-  assert.deepEqual(alone.changes, ["providers.gemini: gemini-4-carbon over the Gemini API key (reviews at effort high)"]);
+  assert.deepEqual(alone.changes, ["providers.gemini: gemini-4-carbon over the Gemini API key"]);
 
   const withOther = planConfig(null, ["gemini", "openrouter"], undefined, true);
   assert.deepEqual(withOther.next.providers, { openrouter: { enabled: true }, gemini: VOICE });
@@ -106,7 +106,7 @@ test("GI4: on an existing config --gemini turns the voice on, keeps a pinned api
   const first = planConfig(existing, ["codex", "gemini"], undefined, true);
   assert.equal(JSON.stringify(existing), snapshot);
   assert.deepEqual(first.next.providers.gemini, VOICE);
-  assert.deepEqual(first.changes, ["providers.gemini.enabled: false -> true", "providers.gemini.transport: api", "providers.gemini.apiModel: gemini-4-carbon", "providers.gemini.consensusReasoningEffort: high"]);
+  assert.deepEqual(first.changes, ["providers.gemini.enabled: false -> true", "providers.gemini.transport: api", "providers.gemini.apiModel: gemini-4-carbon"]);
   assert.deepEqual(first.kept, []);
   assert.deepEqual({ ...first.next, providers: { ...first.next.providers, gemini: existing.providers.gemini } }, existing);
   assert.deepEqual(planConfig(first.next, ["codex", "gemini"], undefined, true).changes, []);
@@ -116,24 +116,18 @@ test("GI4: on an existing config --gemini turns the voice on, keeps a pinned api
   assert.deepEqual(pinned.changes, ["providers.gemini.enabled: true", "providers.gemini.transport: agy -> api"]);
   assert.deepEqual(pinned.kept, ["providers.gemini.apiModel: gemini-3.8-flash"]);
 
-  // A setup from before keeps its model without a thinking level, and a level the user chose stays.
-  const gemini = (/** @type {any} */ block, /** @type {any} */ defaults) => planConfig({ version: 1, providers: { ...(defaults ? { defaults } : {}), gemini: block } }, ["gemini"], undefined, true).next.providers.gemini;
+  // A setup from before keeps its model, and a level the user chose stays and reaches the reviews.
   const older = { enabled: true, transport: "api", apiModel: "gemini-4-neon" };
-  assert.deepEqual(gemini(older), older);
-  assert.deepEqual(gemini({ ...older, apiModel: "gemini-4-carbon" }), VOICE);
-  const carbon = { ...older, apiModel: "gemini-4-carbon" };
-  // init keeps and names the level that reviews will use.
-  for (const [own, defaults, used] of /** @type {[any, any, string][]} */ ([
-    [{ consensusReasoningEffort: "low" }, { consensusReasoningEffort: "high" }, "gemini.consensusReasoningEffort: low"],
-    [{ reasoningEffort: "medium" }, undefined, "gemini.reasoningEffort: medium"],
-    [{ reasoningEffort: "medium" }, { consensusReasoningEffort: "low" }, "defaults.consensusReasoningEffort: low"],
-    [{}, { reasoningEffort: "low" }, "defaults.reasoningEffort: low"],
+  for (const [own, defaults] of /** @type {[any, any][]} */ ([
+    [{ consensusReasoningEffort: "high" }, { consensusReasoningEffort: "low" }],
+    [{ reasoningEffort: "high" }, undefined],
+    [{}, { consensusReasoningEffort: "high" }],
+    [{}, { reasoningEffort: "high" }],
   ])) {
-    const config = { version: 1, providers: { ...(defaults ? { defaults } : {}), gemini: { ...carbon, ...own } } };
+    const config = { version: 1, providers: { ...(defaults ? { defaults } : {}), gemini: { ...older, ...own } } };
     const plan = planConfig(config, ["gemini"], undefined, true);
-    assert.deepEqual([plan.next, plan.changes, plan.kept], [config, [], ["providers." + used]]);
-    const { resolved } = validateConfig(config);
-    assert.equal(resolveSettings("gemini", resolved, { context: "consensus" }, { GEMINI_API_KEY: KEY }).reasoningEffort, used.split(": ")[1]);
+    assert.deepEqual([plan.next, plan.changes], [config, []]);
+    assert.equal(resolveSettings("gemini", validateConfig(config).resolved, { context: "consensus" }, { GEMINI_API_KEY: KEY }).reasoningEffort, "high");
   }
 
   // Without the flag an `enabled: false` stays the user's choice.
@@ -189,7 +183,7 @@ test("GI6: init --gemini with a key adds the voice to the GPT panel, pings Gemin
       assert.deepEqual(written.providers, { codex: panel.provider, grok: { enabled: false }, openrouter: { enabled: false }, gemini: VOICE });
       assert.deepEqual(written.models, panel.models);
       assert.match(text, /found: GPT \(codex\), Gemini/);
-      assert.match(text, /\+ providers\.gemini: gemini-4-carbon over the Gemini API key \(reviews at effort high\)/);
+      assert.match(text, /\+ providers\.gemini: gemini-4-carbon over the Gemini API key/);
       assert.match(text, /ping Gemini gemini-4-carbon: OK/);
       assert.match(text, /demo verdict: APPROVE/);
       assert.match(text, /gemini APPROVE/);
