@@ -12,9 +12,11 @@ This guide covers the fork [aignatenko88/deliberation](https://github.com/aignat
 - **The cost is limited.** A run stops after 5 rounds or 30 minutes of reviewer time. GPT runs on your ChatGPT plan, with no separate bill.
 - **You stay in control.** The reviewer only reads your files, and nothing is committed or pushed. For a decision that needs proof, you can [sign it](#sign-a-decision).
 
-![In 97 of 113 rounds that Claude approved, the reviewer still found blockers](../assets/guide/benefits-chart.png)
+![In 173 of 206 rounds that Claude approved, the reviewer still found blockers](../assets/guide/benefits-chart.png)
 
-*39 consensus runs with a GPT reviewer, 9 to 11 December 2026*
+*69 consensus runs, almost all with a GPT reviewer, 9 to 17 December 2026*
+
+These are not just nitpicks. From 12 to 17 December, Claude checked the findings and agreed with at least one of them in 70 of the 93 rounds that it had approved (75%).
 
 ## Install
 
