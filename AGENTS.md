@@ -43,6 +43,7 @@ user-visible behavior is not done until every surface it touches is current:
 - `TECHNICAL.md` - deep reference: config tables, shapes, threat-model notes
 - `SETUP.md` - user config walkthrough and examples
 - `docs/tool-guide.md` - host-neutral tool and behavior surface
+- `docs/guide.md` - user guide with pictures (`assets/guide/`)
 - `docs/dev/architecture.md` and `docs/dev/design-decisions.md` - when structure changes or
   you make a choice a future reader would question
 - `config/config.schema.json` AND `config/config.default.json` - every new key needs both

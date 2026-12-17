@@ -71,6 +71,8 @@ The `CAPTURE` and `PII` badges show what was recorded. The default capture is me
 
 Deliberation is a Claude Code plugin. With this fork, one other model, GPT by default, reviews your plan or risky change before you ship it. The reviewer gives advice and never changes your files.
 
+The [guide](docs/guide.md) shows how it works, with pictures: the parts, a run step by step, the dashboard, signing and test results.
+
 ### Install and set up
 
 You need Claude Code, git, Node.js 18 or newer and a ChatGPT account.
