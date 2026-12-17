@@ -75,7 +75,7 @@ The [guide](docs/guide.md) shows how it works, with pictures: the parts, a run s
 
 ### Install and set up
 
-You need Claude Code, git, Node.js 18 or newer and a ChatGPT account.
+You need Claude Code, git, Node.js 18 or newer and a ChatGPT account. To use Gemini instead of GPT, follow [its steps](#gemini-as-a-backup-or-as-the-only-reviewer-optional) in place of step 1. The checks below then show lines for Gemini, and those for GPT say that Codex is missing.
 
 1. Install the Codex CLI and log in with your ChatGPT account.
 
@@ -159,7 +159,7 @@ Costs measured on a five-line plan (2026-12-09) and on six review rounds of real
 - Gemini's cost comes from repeating the same review with Gemini as the only reviewer. The two calls used 3,109 input tokens and 4,861 output tokens. On 2026-12-08, Google's list prices were $3.00 per 1M input tokens and $15.00 per 1M output tokens ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking accounted for about three quarters of the cost. Google bills it as output.
 - On real plans, one Gemini review round used 7,000 to 76,000 input tokens, cost $0.44 on average and took 76 to 220 seconds. Five rounds would then cost about $1 to $2.75. That figure is one measured round times five, not a measured run.
 - Gemini 4 Carbon is the default now. Its review cost is not measured. On 2026-12-17 its list prices were $4.00 and $20.00, a third more than Neon.
-- About 70% of the cost of those rounds was thinking. `init --gemini` sets level `high` for reviews. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
+- About 70% of the cost of those Neon rounds was thinking. `init --gemini` sets level `high` for reviews. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
 - A run on the five-line plan took three to five minutes.
 - Each figure comes from one run. A longer plan, attached files or more rounds cost more.
 - `/consensus` estimates reviewer time and cost from earlier calls before the first round. Sign-off includes framing and, when available, up to two fresh passes and two extra rounds. It names the models and shows who is checking the plan, what they found and what Claude is changing. When timing data is available, it also shows time spent and how much longer the review could take. The final report includes time and token totals. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
@@ -184,7 +184,7 @@ What leaves your machine:
 
 4. Quit Claude Code and start it from the new terminal. If you use the VS Code extension, quit VS Code completely first. Reloading the window keeps the old environment, so Gemini stays unavailable.
 
-Gemini then reviews when GPT cannot answer. To choose it yourself, say "get consensus with Gemini". Without the Codex CLI, Gemini is the only reviewer: skip step 1 of the installation.
+Gemini then reviews when GPT cannot answer. To choose it yourself, say "get consensus with Gemini". Without the Codex CLI, Gemini is the only reviewer. The demo is skipped then, because it needs two models.
 
 Gemini cannot open your repo. Claude attaches the files the decision depends on (up to 20 files, 1 MiB in total). A review of a change needs the diff among them.
 

@@ -219,7 +219,7 @@ function planConfig(existing, found, bedrock, seatGemini) {
     }
     if (seatGemini) {
       providers.gemini = geminiVoice();
-      changes.push(`providers.gemini: ${providers.gemini.apiModel} over the Gemini API key`);
+      changes.push(`providers.gemini: ${providers.gemini.apiModel} over the Gemini API key (reviews at effort ${providers.gemini.consensusReasoningEffort})`);
     }
     const next = { $schema: schemaRef(), version: 1, providers, ...(panel ? { models: panel.models } : {}), consensus: { arbiter: "auto" } };
     return { next, changes, kept: [] };
@@ -258,10 +258,11 @@ function planConfig(existing, found, bedrock, seatGemini) {
     if (!next.providers || typeof next.providers !== "object") next.providers = {};
     const block = next.providers.gemini && typeof next.providers.gemini === "object" ? { ...next.providers.gemini } : {};
     const voice = geminiVoice();
-    const levelSet = [block, next.providers.defaults].some((b) => b?.consensusReasoningEffort !== undefined || b?.reasoningEffort !== undefined);
+    const level = ["consensusReasoningEffort", "reasoningEffort"]
+      .flatMap((k) => [["gemini", block], ["defaults", next.providers.defaults]].filter(([, b]) => b?.[k] !== undefined).map(([at, b]) => `providers.${at}.${k}: ${b[k]}`))[0];
     for (const [k, v] of Object.entries(voice)) {
       if (block[k] === v) continue;
-      if (k === "consensusReasoningEffort" && (levelSet || block.apiModel !== voice.apiModel)) continue;
+      if (k === "consensusReasoningEffort" && (level || block.apiModel !== voice.apiModel)) { if (level) kept.push(level); continue; }
       if (k === "apiModel" && block[k] !== undefined) { kept.push(`providers.gemini.apiModel: ${block[k]}`); continue; }
       changes.push(`providers.gemini.${k}: ${block[k] === undefined ? v : `${block[k]} -> ${v}`}`);
       block[k] = v;
@@ -563,6 +564,7 @@ async function runInit(argv, deps) {
 function printDemo(out, res) {
   let p;
   try { p = JSON.parse(res.result.content[0].text); } catch { out("demo: no result"); return; }
+  if (p.error === "insufficient-peers") { out("demo: skipped, it needs two models. /consensus works with one, because Claude takes part in it"); return; }
   if (p.error) { out(`demo: FAIL ${p.error}`); return; }
   const arb = p.arbiter && p.arbiter.provider;
   const opinions = p.opinions || [];

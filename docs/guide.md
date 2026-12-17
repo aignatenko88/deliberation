@@ -34,7 +34,7 @@ You need Claude Code, git, Node.js 18 or newer and a ChatGPT account. To use Gem
    claude plugin install deliberation@antonbabenko-deliberation
    ```
 3. In Claude Code, run `/deliberation:setup` and accept the short command name. Then restart Claude Code.
-4. Run `/deliberation:doctor`. Both GPT lines should say OK.
+4. Run `/deliberation:doctor`. Both GPT lines should say OK. With Gemini only, the Gemini line should, and a warning about Codex is expected.
 
 ## Use it
 

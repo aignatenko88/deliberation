@@ -509,8 +509,10 @@ needed for those calls, and the key is never passed to `agy`.
 - On the API path Gemini cannot read your workspace, so `/ask-all` and `/consensus` attach the
   orientation bundle to it, as they do for the other file-blind providers (Grok, OpenRouter,
   Bedrock, Ollama, LM Studio).
-- Reasoning effort on the API path is sent as `reasoning_effort` from `providers.defaults.reasoningEffort`. Google accepts `minimal` / `low` / `medium` / `high`;
-  thinking cannot be turned off on Gemini 3 and later models.
+- Reasoning effort on the API path is sent as `reasoning_effort`. Consensus reviews use
+  `consensusReasoningEffort` under `providers.gemini`, then under `providers.defaults`, then
+  `reasoningEffort` in the same order. The model decides which levels work: see its page at
+  Google. Thinking cannot be turned off on Gemini 3 and later models.
 
 #### Gemini as a voice
 
@@ -566,7 +568,7 @@ built-in default. Both are read once at MCP start, so changing them needs a rest
 reasons, on the same ladder: per-call `reasoning_effort`, then this key, then
 `GROK_REASONING_EFFORT`, then `high`. `none` omits the field entirely so the model uses
 its own default. Unlike the model pin this one is read per call, so it picks up an edit
-without a restart. You can also decouple reasoning effort between standalone questions and consensus debates: `consensusReasoningEffort` (`low` / `medium` / `high` / `none`) can be configured under `providers.grok.consensusReasoningEffort` (as well as `providers.codex.consensusReasoningEffort`, `providers.defaults.consensusReasoningEffort`, and `providers.openrouter.defaults.consensusReasoningEffort`). During `/consensus` and `consensus-step`, consensus reasoning effort is used; during `/ask-all` and standalone ask tools, standard `reasoningEffort` applies. On the agy path Gemini has no equivalent key - agy fuses reasoning effort into the
+without a restart. You can also decouple reasoning effort between standalone questions and consensus debates: `consensusReasoningEffort` (`low` / `medium` / `high` / `none`) can be configured under `providers.grok.consensusReasoningEffort` (as well as `providers.codex.consensusReasoningEffort`, `providers.gemini.consensusReasoningEffort` on the API path, `providers.defaults.consensusReasoningEffort`, and `providers.openrouter.defaults.consensusReasoningEffort`). During `/consensus` and `consensus-step`, consensus reasoning effort is used; during `/ask-all` and standalone ask tools, standard `reasoningEffort` applies. On the agy path Gemini has no equivalent key - agy fuses reasoning effort into the
 model id itself (`gemini-3.6-flash-high` vs `gemini-3.6-flash-low`), so you change it by
 changing `providers.gemini.model`.
 
