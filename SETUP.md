@@ -534,8 +534,8 @@ the panel is the two GPT voices plus `gemini`, and without one it is `gemini` al
   in its environment, the voice shows as unavailable; under `auto` it would go through `agy`.
   The voice is advisory only.
 - **Effort.** Gemini 4 Carbon takes `low`, `medium` and `high` and thinks at `medium` by default,
-  so none is written. Set `"consensusReasoningEffort": "high"` in this block for the decisions
-  that matter most. One small diff reviewed at both levels (2026-12-17): the same three bugs
+  so none is written. Set `"consensusReasoningEffort": "high"` in this block to raise it for all
+  Gemini reviews, then restart or reconnect the MCP server. One small diff reviewed at both levels (2026-12-17): the same three bugs
   found, 21 s and $0.04 at `medium`, 163 s and $0.38 at `high`. Thinking cannot be turned off.
 - **Cost.** Every call is billed per token to the Google project of the key, at the prices on
   the [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing); thinking

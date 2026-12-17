@@ -117,11 +117,18 @@ test("GI4: on an existing config --gemini turns the voice on, keeps a pinned api
   assert.deepEqual(pinned.kept, ["providers.gemini.apiModel: gemini-3.8-flash"]);
 
   // A setup from before keeps its model, and a level the user chose stays and reaches the reviews.
-  const older = { enabled: true, transport: "api", apiModel: "gemini-4-neon", consensusReasoningEffort: "high" };
-  const kept = planConfig({ version: 1, providers: { gemini: older } }, ["gemini"], undefined, true);
-  assert.deepEqual([kept.next.providers.gemini, kept.changes], [older, []]);
-  const { resolved } = validateConfig(kept.next);
-  assert.equal(resolveSettings("gemini", resolved, { context: "consensus" }, { GEMINI_API_KEY: KEY }).reasoningEffort, "high");
+  const older = { enabled: true, transport: "api", apiModel: "gemini-4-neon" };
+  for (const [own, defaults] of /** @type {[any, any][]} */ ([
+    [{ consensusReasoningEffort: "high" }, { consensusReasoningEffort: "low" }],
+    [{ reasoningEffort: "high" }, undefined],
+    [{}, { consensusReasoningEffort: "high" }],
+    [{}, { reasoningEffort: "high" }],
+  ])) {
+    const config = { version: 1, providers: { ...(defaults ? { defaults } : {}), gemini: { ...older, ...own } } };
+    const plan = planConfig(config, ["gemini"], undefined, true);
+    assert.deepEqual([plan.next, plan.changes], [config, []]);
+    assert.equal(resolveSettings("gemini", validateConfig(config).resolved, { context: "consensus" }, { GEMINI_API_KEY: KEY }).reasoningEffort, "high");
+  }
 
   // Without the flag an `enabled: false` stays the user's choice.
   const plain = planConfig(existing, ["codex", "gemini"]);
