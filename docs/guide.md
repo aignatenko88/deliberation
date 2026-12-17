@@ -18,7 +18,7 @@ This guide covers the fork [aignatenko88/deliberation](https://github.com/aignat
 
 ## Install
 
-You need Claude Code, git, Node.js 18 or newer and a ChatGPT account.
+You need Claude Code, git, Node.js 18 or newer and a ChatGPT account. To use Gemini instead of GPT, skip step 1 and follow [the Gemini steps](#gemini-as-a-backup-or-as-the-only-reviewer-optional) after step 2.
 
 1. Install the Codex CLI and log in with ChatGPT:
 
@@ -34,7 +34,7 @@ You need Claude Code, git, Node.js 18 or newer and a ChatGPT account.
    claude plugin install deliberation@antonbabenko-deliberation
    ```
 3. In Claude Code, run `/deliberation:setup` and accept the short command name. Then restart Claude Code.
-4. Run `/deliberation:doctor`. Both GPT lines should say OK.
+4. Run `/deliberation:doctor`. Both GPT lines should say OK. With Gemini only, the Gemini line should, and a warning about Codex is expected.
 
 ## Use it
 
@@ -217,14 +217,14 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 | `/consensus` is an unknown command | Use `/deliberation:consensus`, or rerun `/deliberation:setup` |
 | `session-expired` | The run sat idle for 30 minutes or the server restarted. Start a new run |
 
-### Gemini as a backup (optional)
+### Gemini as a backup or as the only reviewer (optional)
 
 1. Create a Gemini API key in Google AI Studio and turn on billing for its project.
 2. Put `export GEMINI_API_KEY=...` in your shell profile. Never paste the key into a chat.
 3. In a new terminal, run `node ~/deliberation/server/mcp/index.js init --gemini --demo`. The ping Gemini line should say OK.
 4. Start Claude Code from that terminal.
 
-Gemini then reviews when GPT cannot answer, or when you say "get consensus with Gemini". Do not use the Antigravity CLI (`agy`) for this: its terms forbid access through third-party tools.
+This sets up Gemini 4 Carbon. It then reviews when GPT cannot answer, or when you say "get consensus with Gemini". Without the Codex CLI it is the only reviewer. Each review is billed to the project of the key. Do not use the Antigravity CLI (`agy`) for this: its terms forbid access through third-party tools.
 
 ### Settings
 
@@ -235,6 +235,7 @@ Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on
 | `consensus.maxRounds` | 5 | Rounds in a run |
 | `consensus.maxWallMs` | 1800000 (30 min) | Reviewer time per run |
 | `providers.codex.model` | gpt-6.3-astra | The main GPT reviewer |
+| `providers.gemini.apiModel` | gemini-4-carbon, when you run `init --gemini` | The Gemini reviewer |
 | `pricing` | empty | Prices per model, so a run reports its cost |
 | `sessions.persist` | false | Keeps a record of each run |
 | `dashboard.enabled` | false | Records runs for the dashboard |

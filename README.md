@@ -7,7 +7,7 @@
 
 A second opinion from other models before you ship. Any host, any vendor, one verdict, and the disagreement stays visible.
 
-> **This is a fork.** It runs the review panel on the Codex CLI with two GPT models and can add Gemini 4 Neon over an API key. Its Claude Code plugin offers `/consensus` only. To install it, follow [Using this fork](#using-this-fork). The Quickstart below installs the upstream plugin, which has none of these changes.
+> **This is a fork.** It runs the review panel on the Codex CLI with two GPT models and can add Gemini 4 Carbon over an API key, next to them or on its own. Its Claude Code plugin offers `/consensus` only. To install it, follow [Using this fork](#using-this-fork). The Quickstart below installs the upstream plugin, which has none of these changes.
 
 Deliberation is an MCP server and Claude Code plugin. In `/consensus`, your agent records its own verdict before it sees the panel. GPT, Gemini, Grok, local, and OpenRouter models then review the same plan independently. The agent cannot approve a round on its own vote, and every issue it dismisses keeps a written reason in the report. Consensus can be wrong, so the dissent stays in the report and the final call stays with a human. You need at least one provider: a logged-in `codex` or `agy` CLI, an xAI, OpenRouter or Amazon Bedrock key, or a local Ollama or LM Studio model.
 
@@ -75,7 +75,7 @@ The [guide](docs/guide.md) shows how it works, with pictures: the parts, a run s
 
 ### Install and set up
 
-You need Claude Code, git, Node.js 18 or newer and a ChatGPT account.
+You need Claude Code, git, Node.js 18 or newer and a ChatGPT account. To use Gemini instead of GPT, follow [its steps](#gemini-as-a-backup-or-as-the-only-reviewer-optional) in place of step 1. The checks below then show lines for Gemini, and those for GPT say that Codex is missing.
 
 1. Install the Codex CLI and log in with your ChatGPT account.
 
@@ -110,7 +110,7 @@ Claude picks the reviewer and prints its choice before the first call. GPT runs 
 | --- | --- |
 | `gpt-6.3-astra` | The work is complex or risky |
 | `gpt-6.2-sol` | The work is routine |
-| Gemini 4 Neon | GPT cannot answer and you have a Gemini key |
+| Gemini 4 Carbon | GPT cannot answer, or you use Gemini only, and you have a Gemini key |
 
 Claude writes its own verdict first. The reviewer then reviews the plan, and Claude revises it. `/consensus` runs an advisory review by default, with no signatures. Ask for a sign-off by name when you need signed proof of approval. In an advisory run Codex and Gemini through `agy` can read your live project folder, including files Git ignores ([privacy](PRIVACY.md)). Direct `consensus-step` calls also default to advisory unless you pass `mode: "signoff"` at init. The default sign-off persona is `signoff-reviewer`. Every reviewer reports coverage of correctness, security, data loss, rollback, failure modes and operability.
 
@@ -152,13 +152,14 @@ Costs measured on a five-line plan (2026-12-09) and on six review rounds of real
 | --- | --- |
 | Claude | $3.51 for two rounds on the five-line plan |
 | GPT reviewer | No per-token bill. Calls count against your ChatGPT plan's Codex limits |
-| Gemini 4 Neon reviewer | $0.21 to $0.55 for one review round of a real plan, billed to the key's Google project. $0.08 for two rounds on the five-line plan |
+| Gemini 4 Neon reviewer (the earlier default) | $0.21 to $0.55 for one review round of a real plan, billed to the key's Google project. $0.08 for two rounds on the five-line plan |
 
 - Claude Code estimated Claude's cost at API list prices. The run used `gpt-6.2-sol` on Claude Fable 5.1. With a Claude subscription, the tokens count against your usage limits instead.
 - With all three models (both GPT models and Gemini 4 Neon), Claude's part was $3.79 for two rounds and $4.00 for three.
 - Gemini's cost comes from repeating the same review with Gemini as the only reviewer. The two calls used 3,109 input tokens and 4,861 output tokens. On 2026-12-08, Google's list prices were $3.00 per 1M input tokens and $15.00 per 1M output tokens ([pricing page](https://ai.google.dev/gemini-api/docs/pricing)). Thinking accounted for about three quarters of the cost. Google bills it as output.
 - On real plans, one Gemini review round used 7,000 to 76,000 input tokens, cost $0.44 on average and took 76 to 220 seconds. Five rounds would then cost about $1 to $2.75. That figure is one measured round times five, not a measured run.
-- About 70% of the cost of those rounds was thinking. Gemini 4 Neon thinks at level `high` unless told otherwise. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
+- Gemini 4 Carbon is the default now. Its review cost is not measured. On 2026-12-17 its list prices were $4.00 and $20.00, a third more than Neon.
+- About 70% of the cost of those Neon rounds was thinking. `init --gemini` sets level `high` for reviews. To lower it, set `"consensusReasoningEffort": "medium"` under `providers.gemini` in `~/.config/deliberation/config.json` and restart Claude Code. The effect on cost and on the quality of the review is not measured.
 - A run on the five-line plan took three to five minutes.
 - Each figure comes from one run. A longer plan, attached files or more rounds cost more.
 - `/consensus` estimates reviewer time and cost from earlier calls before the first round. Sign-off includes framing and, when available, up to two fresh passes and two extra rounds. It names the models and shows who is checking the plan, what they found and what Claude is changing. When timing data is available, it also shows time spent and how much longer the review could take. The final report includes time and token totals. A price appears for a model whose list price you put under `pricing` in the config ([TECHNICAL.md](TECHNICAL.md#pricing)). Claude's own cost is not in these figures: `/cost` shows it.
@@ -169,9 +170,9 @@ What leaves your machine:
 - Google receives your request and the files `/consensus` attaches (up to 20 files, 1 MiB in total). `/consensus` also adds repo files. The bundle contains `AGENTS.md` or `CLAUDE.md`, `README.md` and manifest files such as `package.json`. Its limits are 6 files and 16,000 bytes.
 - Deliberation itself sends no telemetry. [PRIVACY.md](PRIVACY.md) has the details.
 
-### Gemini as a backup (optional)
+### Gemini as a backup or as the only reviewer (optional)
 
-1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey). Enable billing for the key's Google project. Gemini 4 Neon is not on the free tier.
+1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey). Enable billing for the key's Google project. Gemini 4 Carbon is not on the free tier.
 2. Put `export GEMINI_API_KEY=...` in your shell profile. Never paste the key into a chat or commit it.
 3. Run this command in a new terminal. It shows the config change and asks before saving it.
 
@@ -179,11 +180,11 @@ What leaves your machine:
    node ~/deliberation/server/mcp/index.js init --gemini --demo
    ```
 
-   The `ping Gemini gemini-4-neon` line should say `OK`. Expect the demo verdict `REQUEST_CHANGES`: the models ask for changes to a sample plan.
+   The `ping Gemini gemini-4-carbon` line should say `OK`. Expect the demo verdict `REQUEST_CHANGES`: the models ask for changes to a sample plan.
 
 4. Quit Claude Code and start it from the new terminal. If you use the VS Code extension, quit VS Code completely first. Reloading the window keeps the old environment, so Gemini stays unavailable.
 
-Gemini then reviews when GPT cannot answer. To choose it yourself, say "get consensus with Gemini".
+Gemini then reviews when GPT cannot answer. To choose it yourself, say "get consensus with Gemini". Without the Codex CLI, Gemini is the only reviewer. The demo is skipped then, because it needs two models.
 
 Gemini cannot open your repo. Claude attaches the files the decision depends on (up to 20 files, 1 MiB in total). A review of a change needs the diff among them.
 
@@ -198,7 +199,7 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 | Codex "has no credential yet" | Run `codex login` |
 | A model "is not in the Codex CLI's model catalog for this login" | Run `npm install -g @openai/codex` and `codex login`. If the model is still missing, set a model listed by doctor in `~/.config/deliberation/config.json` |
 | `Gemini unavailable` | Claude Code started without `GEMINI_API_KEY`. Start it from a terminal that has the key |
-| `ping Gemini gemini-4-neon: FAIL` | Turn billing on for the key's Google project, or use another key |
+| `ping Gemini gemini-4-carbon: FAIL` | Turn billing on for the key's Google project, or use another key |
 | `/consensus` is an unknown command | Use `/deliberation:consensus`, or rerun `/deliberation:setup` and accept the short name |
 | `/ask-gpt` is an unknown command, or a tool "is turned off" | Expected in this fork. Use `/consensus`, or see [extras/README.md](extras/README.md) |
 
@@ -419,7 +420,7 @@ Node.js 18 or newer runs the plugin, the bridges and the npm server.
 You need at least one provider:
 
 - **Codex CLI** (GPT): `npm install -g @openai/codex`, then `codex login` (ChatGPT subscription; `codex login --device-auth` on a remote machine, one login per machine). A ChatGPT Business/Enterprise workspace can set `CODEX_ACCESS_TOKEN` instead. With neither, codex uses `CODEX_API_KEY`; `OPENAI_API_KEY` is never used. The login alone is a full panel: the starter config seats two GPT models as `codex` and `codex:sol`. See [SETUP.md](SETUP.md#more-gpt-voices-on-one-codex-login).
-- **Gemini (API key, the default)**: no CLI to install. Set `GEMINI_API_KEY` to a Google AI Studio key (get one at https://aistudio.google.com/apikey). Advisory calls go to the Gemini API, model `providers.gemini.apiModel` (default `gemini-flash-latest`). `init --gemini` seats Gemini 4 Neon (`gemini-4-neon`) as a voice next to the GPT panel; see [SETUP.md](SETUP.md#gemini-4-neon-as-a-voice).
+- **Gemini (API key, the default)**: no CLI to install. Set `GEMINI_API_KEY` to a Google AI Studio key (get one at https://aistudio.google.com/apikey). Advisory calls go to the Gemini API, model `providers.gemini.apiModel` (default `gemini-flash-latest`). `init --gemini` seats Gemini 4 Carbon (`gemini-4-carbon`) as a voice next to the GPT panel; see [SETUP.md](SETUP.md#gemini-as-a-voice).
 - **Antigravity CLI (`agy`, opt-in)**: needed only for Gemini implementation (`workspace-write`) calls, or if you set `providers.gemini.transport` to `"agy"`; with no key set, Gemini also falls back to it. [Getting Started with Antigravity CLI](https://antigravity.google/docs/cli-getting-started), then run `agy` and log in. Read the [Antigravity terms](https://antigravity.google/terms) first: section 6 lists "Using third party software, tools, or services to access the Service (e.g. using OpenClaw with Antigravity OAuth)" as a breach that "may be grounds for suspension or termination of your Antigravity and/or Gemini CLI accounts". Deliberation drives `agy` as third-party software.
 - **Grok (xAI)**: no CLI to install; the bridge ships with the plugin (needs Node 18+). Set `XAI_API_KEY` (get a key at https://console.x.ai).
 - **OpenRouter**: no CLI; the bridge ships with the plugin (needs Node 18+). Set `OPENROUTER_API_KEY` (get a key at https://openrouter.ai/keys). With no OpenRouter model records, a built-in panel of `z-ai/glm-5.3-flashx` (default), `openai/gpt-6.1-sol` and `google/gemini-3.8-flash` joins `ask-all` and `consensus`. To pick your own models, declare them in `~/.config/deliberation/config.json` (Windows: `%APPDATA%\deliberation\config.json`; override with `DELIBERATION_CONFIG`); they replace the built-in panel. `providers.openrouter.enabled: false` turns OpenRouter off. Works with other OpenAI-compatible endpoints (vLLM, HuggingFace Inference) through `providers.openrouter.apiBase` - auth is skipped automatically when the key env var is empty. Supports custom OpenRouter presets (e.g. `cheapest-first`) to optimize inference cost and provider routing.

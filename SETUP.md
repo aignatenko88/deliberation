@@ -43,8 +43,8 @@ In order, it:
    applies them without asking only with `--yes`. An `enabled: false` is kept, and so are
    your model pins. `--bedrock` is a request, so it does more to an existing file: see
    [GPT without the Codex CLI](#gpt-without-the-codex-cli). `--gemini` is a request too: on a
-   new or an existing file it adds Gemini 4 Neon over your Gemini API key next to whatever
-   else is seated: see [Gemini 4 Neon as a voice](#gemini-4-neon-as-a-voice).
+   new or an existing file it adds Gemini 4 Carbon over your Gemini API key next to whatever
+   else is seated: see [Gemini as a voice](#gemini-as-a-voice).
 3. Pings each enabled provider, and each `provider: "codex"` or `provider: "bedrock"` record,
    with one tiny prompt and prints `OK` or `FAIL <errorKind>`. A GPT voice is pinged at its
    own ask effort, so a model that rejects the configured effort fails here and not on the
@@ -63,7 +63,7 @@ skipped unless you pass `--demo`.
 |------|--------|
 | `--yes` | Apply config changes without asking |
 | `--no-demo`, `--demo` | Skip the demo consensus, or run it on a machine that was set up before |
-| `--gemini` | Seat Gemini 4 Neon over your Gemini API key (`GEMINI_API_KEY`), next to the GPT panel or on its own |
+| `--gemini` | Seat Gemini 4 Carbon over your Gemini API key (`GEMINI_API_KEY`), next to the GPT panel or on its own |
 | `--bedrock` | Run GPT models on Amazon Bedrock. Uses the Bedrock API key when it is set, your AWS credentials otherwise |
 | `--aws-profile NAME` | The AWS CLI profile whose credentials sign the requests. Implies `--bedrock` and AWS credentials |
 | `--aws-region REGION` | The Region of the Bedrock endpoint. Implies `--bedrock` |
@@ -509,10 +509,12 @@ needed for those calls, and the key is never passed to `agy`.
 - On the API path Gemini cannot read your workspace, so `/ask-all` and `/consensus` attach the
   orientation bundle to it, as they do for the other file-blind providers (Grok, OpenRouter,
   Bedrock, Ollama, LM Studio).
-- Reasoning effort on the API path is sent as `reasoning_effort` from `providers.defaults.reasoningEffort`. Google accepts `minimal` / `low` / `medium` / `high`;
-  thinking cannot be turned off on Gemini 3 and later models.
+- Reasoning effort on the API path is sent as `reasoning_effort`. Consensus reviews use
+  `consensusReasoningEffort` under `providers.gemini`, then under `providers.defaults`, then
+  `reasoningEffort` in the same order. The model decides which levels work: see its page at
+  Google. Thinking cannot be turned off on Gemini 3 and later models.
 
-#### Gemini 4 Neon as a voice
+#### Gemini as a voice
 
 `init` seats no Gemini voice next to a GPT panel on its own. Ask for it:
 
@@ -525,15 +527,14 @@ It writes this block and leaves the rest of the panel as it is, so with a logged
 the panel is the two GPT voices plus `gemini`, and without one it is `gemini` alone:
 
 ```json
-"gemini": { "enabled": true, "transport": "api", "apiModel": "gemini-4-neon" }
+"gemini": { "enabled": true, "transport": "api", "apiModel": "gemini-4-carbon", "consensusReasoningEffort": "high" }
 ```
 
 - **Why `api`.** `agy` never runs, whatever is installed. If the host starts without the key
   in its environment, the voice shows as unavailable; under `auto` it would go through `agy`.
   The voice is advisory only.
-- **Effort.** Gemini 4 Neon thinks at `high` unless a call sends another effort, so none is
-  written. It takes `low`, `medium`, `high` and `xhigh`; Google reads `minimal` as `low`, and
-  thinking cannot be turned off.
+- **Effort.** Gemini 4 Carbon thinks at `medium` by default, so init writes `high` for reviews.
+  It takes `low`, `medium` and `high`. Thinking cannot be turned off.
 - **Cost.** Every call is billed per token to the Google project of the key, at the prices on
   the [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing); thinking
   tokens are billed as output. The model is not on the free tier, so a key from a project
@@ -542,8 +543,8 @@ the panel is the two GPT voices plus `gemini`, and without one it is `gemini` al
   with. Export it in your shell profile and restart the host; the value is never written to
   the config and never printed.
 - **An existing config.** `--gemini` sets `enabled` and `transport` (a value that changes is
-  shown as `old -> new`) and adds `apiModel` when there is none; an `apiModel` you pinned is
-  kept. init shows the diff and asks, or applies it with `--yes`.
+  shown as `old -> new`) and adds `apiModel` when there is none. An `apiModel` or a thinking
+  level that you set is kept, so a setup from before that names `gemini-4-neon` stays on it. init shows the diff and asks, or applies it with `--yes`.
 - **Without a key.** init says so, writes nothing, pings nothing and exits with 1.
 - **Check.** A server that was already running keeps the path it started with, so a session
   opened before the change still runs Gemini through `agy` where that is installed. Restart
@@ -567,7 +568,7 @@ built-in default. Both are read once at MCP start, so changing them needs a rest
 reasons, on the same ladder: per-call `reasoning_effort`, then this key, then
 `GROK_REASONING_EFFORT`, then `high`. `none` omits the field entirely so the model uses
 its own default. Unlike the model pin this one is read per call, so it picks up an edit
-without a restart. You can also decouple reasoning effort between standalone questions and consensus debates: `consensusReasoningEffort` (`low` / `medium` / `high` / `none`) can be configured under `providers.grok.consensusReasoningEffort` (as well as `providers.codex.consensusReasoningEffort`, `providers.defaults.consensusReasoningEffort`, and `providers.openrouter.defaults.consensusReasoningEffort`). During `/consensus` and `consensus-step`, consensus reasoning effort is used; during `/ask-all` and standalone ask tools, standard `reasoningEffort` applies. On the agy path Gemini has no equivalent key - agy fuses reasoning effort into the
+without a restart. You can also decouple reasoning effort between standalone questions and consensus debates: `consensusReasoningEffort` (`low` / `medium` / `high` / `none`) can be configured under `providers.grok.consensusReasoningEffort` (as well as `providers.codex.consensusReasoningEffort`, `providers.gemini.consensusReasoningEffort` on the API path, `providers.defaults.consensusReasoningEffort`, and `providers.openrouter.defaults.consensusReasoningEffort`). During `/consensus` and `consensus-step`, consensus reasoning effort is used; during `/ask-all` and standalone ask tools, standard `reasoningEffort` applies. On the agy path Gemini has no equivalent key - agy fuses reasoning effort into the
 model id itself (`gemini-3.6-flash-high` vs `gemini-3.6-flash-low`), so you change it by
 changing `providers.gemini.model`.
 
@@ -948,7 +949,7 @@ as well, add the model's list price under `pricing`, in USD per million tokens:
 
 ```json
 "pricing": {
-  "gemini-4-neon": { "inputPerMTok": 3.00, "outputPerMTok": 15.00 }
+  "gemini-4-carbon": { "inputPerMTok": 4.00, "outputPerMTok": 20.00 }
 }
 ```
 

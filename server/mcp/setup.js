@@ -89,7 +89,7 @@ function providerGuidanceLines() {
     "                  or set CODEX_ACCESS_TOKEN (ChatGPT Business/Enterprise). The starter pins two GPT voices",
     "                  (providers.codex.model and models.sol); the `doctor` tool checks them against your login.",
     "                  No Codex CLI: `init --bedrock` runs the same models on Amazon Bedrock with your AWS credentials.",
-    "  Gemini        - off in the starter: set GEMINI_API_KEY and run `init --gemini` to seat Gemini 4 Neon",
+    "  Gemini        - off in the starter: set GEMINI_API_KEY and run `init --gemini` to seat Gemini 4 Carbon",
     "                  over the API key (or install Antigravity and run `agy` once to sign in).",
     "  Grok (xAI)    - off in the starter: set providers.grok.enabled to true and XAI_API_KEY in the server env.",
     "  OpenRouter    - set OPENROUTER_API_KEY and declare models in the config.",

@@ -91,7 +91,7 @@ function detectHost(env) {
  * @property {boolean} [bedrock]  seat GPT models on Amazon Bedrock
  * @property {string} [awsProfile]
  * @property {string} [awsRegion]
- * @property {boolean} [gemini]  seat Gemini 4 Neon over the Gemini API key
+ * @property {boolean} [gemini]  seat Gemini 4 Carbon over the Gemini API key
  * @property {string} [error]
  */
 
@@ -183,7 +183,8 @@ const hasBedrockGpt = (config) => Object.values((config && typeof config.models 
  *   checked (changed values are shown as `old -> new`), and the GPT records are added when the
  *   file has no Bedrock GPT record. A model record is never replaced.
  * - --gemini, any file: providers.gemini becomes the voice of core/gemini-panel.js next to
- *   whatever else is seated. On an existing file an `apiModel` already there is kept.
+ *   whatever else is seated. On an existing file an `apiModel` or a thinking level already there
+ *   is kept, and another model gets no thinking level.
  * @param {any} existing parsed config object, or null when there is no file
  * @param {string[]} found provider names with a working credential
  * @param {BedrockFound} [bedrock]
@@ -218,7 +219,7 @@ function planConfig(existing, found, bedrock, seatGemini) {
     }
     if (seatGemini) {
       providers.gemini = geminiVoice();
-      changes.push(`providers.gemini: ${providers.gemini.apiModel} over the Gemini API key`);
+      changes.push(`providers.gemini: ${providers.gemini.apiModel} over the Gemini API key (reviews at effort ${providers.gemini.consensusReasoningEffort})`);
     }
     const next = { $schema: schemaRef(), version: 1, providers, ...(panel ? { models: panel.models } : {}), consensus: { arbiter: "auto" } };
     return { next, changes, kept: [] };
@@ -256,8 +257,12 @@ function planConfig(existing, found, bedrock, seatGemini) {
   if (seatGemini) {
     if (!next.providers || typeof next.providers !== "object") next.providers = {};
     const block = next.providers.gemini && typeof next.providers.gemini === "object" ? { ...next.providers.gemini } : {};
-    for (const [k, v] of Object.entries(geminiVoice())) {
+    const voice = geminiVoice();
+    const level = ["consensusReasoningEffort", "reasoningEffort"]
+      .flatMap((k) => [["gemini", block], ["defaults", next.providers.defaults]].filter(([, b]) => b?.[k] !== undefined).map(([at, b]) => `providers.${at}.${k}: ${b[k]}`))[0];
+    for (const [k, v] of Object.entries(voice)) {
       if (block[k] === v) continue;
+      if (k === "consensusReasoningEffort" && (level || block.apiModel !== voice.apiModel)) { if (level) kept.push(level); continue; }
       if (k === "apiModel" && block[k] !== undefined) { kept.push(`providers.gemini.apiModel: ${block[k]}`); continue; }
       changes.push(`providers.gemini.${k}: ${block[k] === undefined ? v : `${block[k]} -> ${v}`}`);
       block[k] = v;
@@ -372,7 +377,7 @@ async function runInit(argv, deps) {
     out("  --yes      apply config changes without asking (non-interactive)");
     out("  --no-demo  skip the demo consensus");
     out("  --demo     run the demo even when Deliberation was used here before");
-    out("  --gemini   seat Gemini 4 Neon over your Gemini API key, GEMINI_API_KEY (billed to that key's Google project)");
+    out("  --gemini   seat Gemini 4 Carbon over your Gemini API key, GEMINI_API_KEY (billed to that key's Google project)");
     out("  --bedrock  run GPT models on Amazon Bedrock with your AWS credentials (billed to that AWS account)");
     out("  --aws-profile NAME, --aws-region REGION  the AWS CLI profile and Region to use; both imply --bedrock");
     return args.error ? 2 : 0;
@@ -559,6 +564,7 @@ async function runInit(argv, deps) {
 function printDemo(out, res) {
   let p;
   try { p = JSON.parse(res.result.content[0].text); } catch { out("demo: no result"); return; }
+  if (p.error === "insufficient-peers") { out("demo: skipped, it needs two models. /consensus works with one, because Claude takes part in it"); return; }
   if (p.error) { out(`demo: FAIL ${p.error}`); return; }
   const arb = p.arbiter && p.arbiter.provider;
   const opinions = p.opinions || [];
