@@ -412,6 +412,14 @@ reference to an earlier blocker id prevents this stop. It is not agreement: the 
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
 is insufficient.
 
+**Watch the trend (from round 7).** From round 7 on, before you revise, compare this round's
+accepted blockers with the earlier rounds. When the count has not shrunk for two rounds, or
+new blockers sit in what the last revision added, say so to the user in one line before
+revising and recommend a change of approach: a narrower decision, cutting the part that keeps
+failing, or a bar tied to real harm, where a point blocks only when it is shown concretely,
+can do damage in what the decision lets run, and is not a limit the user already accepted.
+Do not change the bar yourself.
+
 **Closing round (`closing: true` at the cap or on early close).** Follow the
 returned status even here. Sign-off can reopen after a fresh pass or lineage check.
 Only a `CONDITION:` line (`condition: true`) can take `condition`. Give every
