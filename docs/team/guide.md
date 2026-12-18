@@ -1,0 +1,279 @@
+# Deliberation fork: consensus review with GPT or Gemini in Claude Code
+
+17 December 2026 · Oleksii
+
+Deliberation has a model from another provider review your plan or code change before you ship it. Our team uses Gemini 4 Carbon; GPT works too. Install it once, then say **"get consensus"** in Claude Code.
+
+It is our fork, [aignatenko88/deliberation](https://github.com/aignatenko88/deliberation), of Anton Babenko's [plugin](https://github.com/antonbabenko/deliberation).
+
+## Benefits
+
+- **It finds what Claude missed.** Claude rarely catches its own mistakes; an outside model does. The chart below shows how often.
+- **Agreement means something.** The program counts a run as agreed only when every reviewer approved in its last answer. A failed call, a cut-off reply or plain text never counts.
+- **No finding gets lost.** Claude must accept, dismiss or postpone each one and give a reason, and the report lists them all.
+- **The cost is limited.** A run stops after 5 rounds or 30 minutes of reviewer time. Gemini reviews are billed to the company key.
+- **You stay in control.** The reviewer only reads your files, and nothing is committed or pushed. For a decision that needs proof, you can [sign it](#sign-a-decision).
+
+![In 173 of 206 rounds that Claude approved, the reviewer still found blockers](images/benefits-chart.png)
+
+*69 consensus runs, almost all with a GPT reviewer, 9 to 17 December 2026*
+
+These are not just nitpicks. From 12 to 17 December, Claude checked the findings and agreed with at least one of them in 70 of the 93 rounds that it had approved (75%).
+
+## Install
+
+You need Claude Code, git, Node.js 18 or newer and a company Gemini API key. Ask Oleksii Ihnatenko for the key. Do not use a personal one.
+
+1. Add the key to your shell profile, then open a new terminal. Never paste the key into a chat.
+
+   ```bash
+   export GEMINI_API_KEY=...
+   ```
+2. Install the plugin and set up Gemini. Keep the clone: Claude Code reads the plugin from it.
+
+   ```bash
+   git clone https://github.com/aignatenko88/deliberation.git ~/deliberation
+   claude plugin marketplace add ~/deliberation
+   claude plugin install deliberation@antonbabenko-deliberation
+   node ~/deliberation/server/mcp/index.js init --gemini
+   ```
+3. The line `ping Gemini gemini-4-carbon` should say OK. The demo is skipped, because it needs two models.
+4. Start Claude Code from the same terminal. Run `/deliberation:setup` and accept the short command name. Then restart Claude Code from that terminal.
+5. Run `/deliberation:doctor`. A warning that the Codex CLI is missing is expected.
+
+## Use it
+
+Say **"get consensus"** when a plan or a change matters. It works best when you name the decision and what blocks it:
+
+> get consensus: is this diff safe to merge? Only data loss or a broken deploy blocks.
+
+Gemini reviews it. If you also use the Codex CLI, Claude picks GPT first; say "get consensus with Gemini" to choose Gemini. You get one of four results:
+
+| Result | Means | What you do |
+| --- | --- | --- |
+| **Agreed** | The reviewer approved and nothing is left open | Ship it through your normal pull request and CI |
+| **Agreed with conditions** | Approved, if the reviewer's listed conditions are met first | Do each condition before the step it names |
+| **Unresolved** | Still open after the last round; each open point is listed with both views | Decide each point: fix it, accept the risk, or split the change |
+| **Stopped** | Only smaller objections are left, or the reviewer answered in plain text. This is not agreement | Read what is left and decide yourself |
+
+Use it where a mistake is costly: architecture and design, decisions that are hard to change later, production, security and data migrations. Ask one question per run, because broad plans rarely reach agreement. Skip it for small changes your tests already cover.
+
+## What you get
+
+During the run, Claude shows this card after each step:
+
+```text
+Consensus · Is the new retry rule safe to merge?
+  ✔ Round 1     Gemini found 3 problems · 2 accepted, 1 dismissed
+  ▸ Round 2     Sending the plan to Gemini for review (usually 4m 10s)…
+  ○ Result      when all agree, or after round 5.
+  ■■□□□  2 of 5 rounds · Gemini 4m 10s of 30 minutes · at most 16m 40s more
+```
+
+At the end of a run you get one report in the chat. It lists every problem the reviewer raised and what Claude did about it. A **blocker** is a problem that must be fixed before the reviewer says yes; a **note** is a suggestion that never blocks.
+
+Claude fixes the problems it accepts as the run goes: it edits your plan or code, and you see every change in the chat. It does not commit or push.
+
+A run usually takes 5 to 15 minutes. Gemini's part is billed to the company key; Claude's part is your normal Claude usage.
+
+An example report, shortened:
+
+```text
+Result: Agreed after 2 rounds (confidence: medium)
+Decision: Is this diff safe to merge? Only data loss or a broken deploy blocks.
+
+Blockers the reviewer raised, and what Claude did:
+- [ops] The plan replaces the RDS instance instead of updating it.
+  Accepted: Claude split the change and added prevent_destroy.
+- [security] The new IAM policy allows s3:* on every bucket.
+  Accepted: Claude limited it to the one bucket the service uses.
+- [scope] Rename the module to match the others.
+  Deferred to a follow-up: naming does not block the merge.
+
+Notes: the README example still uses the old variable name.
+Time: 9m 40s in all (Gemini 3m 10s, Claude 6m 30s).
+```
+
+## Useful features
+
+| You want to | Say or run |
+| --- | --- |
+| Choose the reviewer | "get consensus with Gemini" or "with GPT" |
+| Ask every model at once, for a decision that matters a lot | "get consensus with all models" |
+| Say what may block, so small points do not | "get consensus: is this safe to merge? Only data loss blocks." |
+| Have a fresh Claude check the change first | "get consensus with a pre-review" |
+| Review again after a fix, with the open points carried over | "get consensus again on the fixed version" |
+| Watch a run, or look up an old one | `/deliberation:dashboard` ([more](#dashboard)) |
+| Prove who approved a decision | "signed sign-off" ([more](#sign-a-decision)) |
+| Check the setup and get a fix for each problem | `/deliberation:doctor` |
+| Send one tiny paid call to each model, to see that it answers | `/deliberation:ping-models` |
+| See which models are slow or add little | `/deliberation:analyze` |
+
+## How a run works
+
+![A run is agreed only when the reviewer approves](images/how-a-run-works.png)
+
+*One consensus run · setup, up to 5 rounds, 3 endings*
+
+- A run answers one yes-or-no question in up to five rounds.
+- Before round 1, Claude prints how long the run should take. After each step, a small card shows the rounds so far, the current step and the time left.
+- Each round: Claude writes its own verdict first, the reviewer reviews, Claude rules on every blocker and fixes what it accepts.
+- GPT and Gemini answer in a fixed JSON form, so their reply cannot be misread as an approval. A failed call, a reply that does not fit the form and an answer in plain text all count as an objection. The next round asks again. Two failed calls in a row end the run.
+- For an extra check, say "get consensus with a pre-review". A fresh Claude reader, with none of your conversation, checks the change before the reviewer is called. It usually adds 1 to 3 minutes with Opus, or 5 to 10 if you ask for Fable.
+- The reviewer only reads. It never changes your files.
+
+## What it is made of
+
+![The server on your computer runs the review and decides when it is agreed](images/architecture.png)
+
+*The parts of Deliberation · dashed line: only if you also set up GPT*
+
+The plan and the files under review leave your computer and go to Google. Gemini sees only the files that Claude attaches, plus the project's README, agent instructions and package files. On the paid plan, Google does not use them to improve its products. If you use GPT, it can open any file in the project folder, including files that Git ignores, such as `.env`. Keep secrets out of it.
+
+## Dashboard
+
+The dashboard is a local web page that shows a run while it happens and keeps the history. It only reads: you cannot start or change a run there.
+
+![The Live tab: GPT is reviewing in round 2 of 5, with three findings and their rulings above a timeline](images/dashboard.png)
+
+The Live tab during an example run with made-up findings. "Arbiter" is Claude and "codex" is GPT.
+
+1. Turn on recording in `~/.config/deliberation/config.json`. Runs from before that are not shown.
+
+   ```json
+   "dashboard": { "enabled": true, "capture": "content" }
+   ```
+2. In Claude Code, run `/deliberation:dashboard`. Your browser opens the page.
+3. After an update, run `/deliberation:dashboard restart`.
+
+| Tab | Shows |
+| --- | --- |
+| Live | The current step, each finding with its ruling, and a signature that you still owe |
+| Runs | Earlier runs, by project |
+| Config | The settings in use |
+| Stats | Time, tokens and failures for each model |
+| Analyzer | Which models add little, and where timeouts happen |
+
+With `"capture": "content"` the texts of your reviews are saved on your disk. Leave it out to save only times, verdicts and counts. The link holds a private token, so do not share it.
+
+## Sign a decision
+
+A normal run needs no signature. Ask for a **signed sign-off** only when you must be able to prove later who approved what, for example for a risky production change. It takes longer, and it ends without a sign-off if anything stays open.
+
+![Only your signatures turn an agreed review into a sign-off](images/signing-steps.png)
+
+*A signed sign-off · 6 steps, yours in blue*
+
+**Once, before your first sign-off:**
+
+1. Create a signing key. Choose a strong passphrase when asked. With a hardware key, use `-t ed25519-sk` instead.
+
+   ```bash
+   mkdir -m 700 -p ~/.deliberation-signing
+   ssh-keygen -t ed25519 -f ~/.deliberation-signing/deliberation_sk
+   ```
+2. Have your public key added to `.github/consensus/allowed_signers` in the repository, through a pull request. A repository without this file needs the `consensus.signersFallback` setting. The steps are in [the signing guide](https://github.com/aignatenko88/deliberation/blob/master/docs/dev/signing.md#enrol-the-first-key).
+
+**For each sign-off:**
+
+1. In your own terminal, start the signing window and leave it open:
+
+   ```bash
+   node ~/deliberation/scripts/attest.js watch --popup
+   ```
+2. Ask Claude: "signed sign-off: is this change safe to apply?"
+3. When the popup opens, compare it with what you asked for. Then type your passphrase and choose **Sign**. Close it with **Do not sign** if anything looks wrong.
+
+![The signing popup: the decision, the reviewed files and the required checks above a passphrase field](images/signing-popup.png)
+
+The popup with an example request. A long request is shortened, and **Show everything** opens all of it.
+
+- **Never type the passphrase into a chat,** and never let Claude start the signing window.
+- The popup needs Linux with Zenity. Without `--popup`, the same window asks in the terminal.
+- The popup cannot prove that it is genuine: another program that runs as you could copy it. For important signatures, use a hardware key.
+
+We have tried sign-off on our own changes, but no run has reached a full sign-off yet: the reviewer still had open points each time. For daily work, use a normal run.
+
+## Results
+
+These tests used GPT as the reviewer. Gemini 4 Carbon is not measured this way yet: in one small test it found all three planted bugs in 21 seconds. We gave GPT six past changes to the plugin whose bugs we already knew, without telling it the bugs. It caught 9 of the 13, and each review took under 2 minutes.
+
+![GPT caught 9 of 13 known bugs in past changes](images/benchmark-plugin.png)
+
+*Consensus benchmark in the fork · gpt-6.3-astra, one review per change, 14 December 2026*
+
+Those six changes were all to the plugin's own code. GPT missed all three bugs in the time-budget arithmetic, so **test numbers and limits yourself**. It does not replace `terragrunt plan`, CI or your tests.
+
+**On our own infrastructure changes.** We also took 27 past changes from our infrastructure repo: 22 that later needed a fix, across Argo, Terragrunt, CI and scripts, and 5 that did not. GPT and a fresh Claude Opus reviewer each reviewed every change on its own, on a copy of the repo with no later history, so neither could see the fix. We then checked every other point they raised against the code and against what the team fixed later.
+
+![GPT found about ten times as many extra problems; half of its points held up](images/benchmark-infrastructure.png)
+
+*Review benchmark on our infrastructure repo · 22 changes with a known bug, 5 without, 15 December 2026*
+
+|  | GPT (gpt-6.3-astra) | Claude Opus, fresh reviewer |
+| --- | --- | --- |
+| Changes with no known bug | approved 2 of 5; found real bugs in 2 more | approved 4 of 5; found a real bug in the fifth |
+| Time per review (median) | 100 s | 42 s |
+| Cost per review | your ChatGPT plan | about $0.65 of Claude usage |
+
+A "real problem" is one the team fixed later or that we confirmed in the code. Both reviewers missed the same two bugs: a role that any pod in the account could assume, and an alert check that fires wrongly on a negative value. GPT finds far more than Claude alone, but about half of what it raises cannot be confirmed from the code, so treat each blocker as a claim to check, not a fact.
+
+Gemini 4 Carbon costs $4 per million input tokens and $20 per million output tokens (17 December 2026), billed to the company key. GPT calls count against a ChatGPT plan. Claude's part is your normal Claude usage (`/cost` shows it). Claude Opus is enough for most runs; Claude Fable costs about twice as much and is worth it for designs and risky calls.
+
+## Reference
+
+### Something went wrong
+
+Run `/deliberation:doctor` first. Each warning includes a fix.
+
+| What you see | Fix |
+| --- | --- |
+| Codex "has no credential yet" | Run `codex login` |
+| A model "is not in the Codex CLI's model catalog" | Run `npm install -g @openai/codex`, then `codex login` |
+| Gemini unavailable | Start Claude Code from a terminal that has `GEMINI_API_KEY` set |
+| `/consensus` is an unknown command | Use `/deliberation:consensus`, or rerun `/deliberation:setup` |
+| `session-expired` | The run sat idle for 30 minutes or the server restarted. Start a new run |
+
+Do not use `init --bedrock` with our main AWS account: AWS refuses the OpenAI models there.
+
+### GPT as a second reviewer (optional)
+
+1. Use a ChatGPT account that the company allows, not a personal one.
+2. Run `npm install -g @openai/codex`, then `codex login`.
+3. Run `node ~/deliberation/server/mcp/index.js init`, then `/mcp` in Claude Code and pick Reconnect on the Deliberation server.
+
+Claude then picks GPT first. Say "get consensus with Gemini" to choose Gemini, or "get consensus with all models" to ask both. For Gemini, do not use the Antigravity CLI (`agy`) for this: its terms forbid access through third-party tools.
+
+### Settings
+
+Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on the Deliberation server.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `consensus.maxRounds` | 5 | Rounds in a run |
+| `consensus.maxWallMs` | 1800000 (30 min) | Reviewer time per run |
+| `providers.gemini.apiModel` | gemini-4-carbon, after the installation above | The Gemini reviewer |
+| `providers.codex.model` | gpt-6.3-astra | The main GPT reviewer, if you use GPT |
+| `pricing` | empty | Prices per model, so a run reports its cost |
+| `sessions.persist` | false | Keeps a record of each run |
+| `dashboard.enabled` | false | Records runs for the dashboard |
+| `consensus.signingKey` | `~/.deliberation-signing/deliberation_sk` | Your key for sign-offs |
+
+### Update and remove
+
+To update, run these, then run /mcp and pick Reconnect on the Deliberation server (or restart Claude Code):
+
+```bash
+git -C ~/deliberation pull
+bash ~/deliberation/scripts/commands/setup.sh
+bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh consensus
+```
+
+To remove it, run `/deliberation:uninstall` in Claude Code, then:
+
+```bash
+claude plugin uninstall deliberation@antonbabenko-deliberation
+claude plugin marketplace remove antonbabenko-deliberation
+```
+
+Where the upstream docs say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/deliberation/server/mcp/index.js ...` instead: the npx package has none of the fork's changes.
