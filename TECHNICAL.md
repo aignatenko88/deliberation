@@ -445,6 +445,18 @@ positions, unverified claims, checks, elapsed time, reviewer cost and paths
 to the scope, the verifier record and any receipt and saved session. It is local even with sessions
 off. A write failure omits `summaryPath` and leaves the verdict intact.
 
+A sign-off reply whose JSON would pass 50,000 characters moves its largest content fields to
+private files (0600) in the same folder, largest first, until it fits: `blindPrompt`,
+`finalReport`, `ledger`, `openBlockers`, `acknowledgements`, `snapshots`, `deliveries`,
+`securityFindings`, `independentFrames`, `opinions`, `risks`, `needs`, `unverified` and `raised`
+can move. `filed` names the moved fields and `<field>Path` holds each file (`.md` for text,
+`.json` otherwise). Control fields (status, ids, progress, card, checks, carry, scope) stay
+inline. Hosts refuse a tool reply of a few hundred KB, and a sign-off reply inlines whole files;
+the state the server keeps is unchanged. A field that cannot be written stays inline, and the
+next largest is tried. A file is named after the action, the round and the field
+(`submit_revision-r2-blindPrompt.md`), so a repeated call replaces it; the folder is kept like
+the run's other sign-off files.
+
 Sign-off updates `progress.json` atomically (0600) on each step reply and
 reviewer dispatch transition. It records `sessionId`, the first 200 characters
 of `decision`, `status`, `step`, `round`, `maxRounds`, `closing`, `reviewer`,

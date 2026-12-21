@@ -106,7 +106,8 @@ Fan-out and single-provider:
   Print the **Not signed off because** section of the latest `finalReport`
   verbatim, including check details. `notSignedOff` gives the code, what is
   missing, who acts and the next step. Give the user `summaryPath` in your
-  final message. The private Markdown file updates after evidence changes.
+  final message. A sign-off reply over 50 KB lists in `filed` the content fields it
+  moved to private files; read each from `<field>Path` before acting on the reply. The private Markdown file updates after evidence changes.
   Print `scope.command` once after the sign-off init estimate. Ask the user to
   inspect the payload and run the command in their own terminal. Hardware keys
   and passphrase-protected Ed25519 keys both qualify. Never sign for the user
