@@ -781,9 +781,12 @@ can change it.
   correctness and security. A closing condition, an earlier id reference or a
   first verdict is exempt. The engine preserves every verdict and blocker,
   lists `openBlockers`, and includes `stopped-by-stop-rule` in `missing`.
-  Advisory mode ends the same way when every reviewer that still objects meets these
-  conditions, also when its reply is an `APPROVE` that lists such a blocker. The run goes on
-  while another reviewer objects on correctness or security, or objected and then failed.
+  Advisory mode ends the same way when every reviewer that still objects is returning and
+  none of its blockers states the failure it causes as `Input: ... Result: ... Expected: ...`
+  (`Actual:` stands for `Result:`; each label needs text after it), whatever its category,
+  also when its reply is an `APPROVE` that lists such a blocker. The run goes on while another
+  reviewer gives a stated failure, or objected and then failed. Sign-off reviewers are not told
+  the rule, so sign-off keeps the category test.
   No verdict or blocker is changed or moved. A free-text reply does not trigger the rule: its parser
   drops what stands before a category tag (an id, a `CONDITION:` marker). The sentence about the
   rule goes only into the structured prompt, once a voice has answered. The `consensus` tool

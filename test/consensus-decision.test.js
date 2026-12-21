@@ -848,17 +848,17 @@ test("EV5: blindVerdictOf reads the one verdict on the first Verdict line, and n
 /** A structured reply: the stop rule filters only these. @param {string} source @param {string} verdict @param {[string,string][]} [issues] @param {string[]} [notes] */
 const sreview = (source, verdict, issues = [], notes = []) => ({ ...review(source, verdict, issues, notes), structured: true });
 
-test("SR1: from strictFrom on, a returning reviewer whose blockers all lie outside correctness and security stops the run without agreement", () => {
+test("SR1: from strictFrom on, a returning reviewer whose blockers state no failure stops the run without agreement", () => {
   let s = start({ strictFrom: 3, maxRounds: 5 });
-  assert.doesNotMatch(loop.prepareRound(s).structuredPrompt, /only a correctness or security blocker blocks/);
+  assert.doesNotMatch(loop.prepareRound(s).structuredPrompt, /a blocker blocks only when its text states the failure it causes/);
   s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
   const r2 = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [["scope", "too wide"]])]);
   assert.equal(r2.status, "await_adjudication", "round 2 is before the rule");
   s = loop.submitRevision(loop.submitAdjudication(r2, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R2-1", source: "codex", category: "scope", description: "too wide", action: "accept" }] }), "PLAN v3", "narrower");
   const p3 = loop.prepareRound(s);
-  assert.doesNotMatch(p3.peerPrompt, /only a correctness or security blocker blocks/, "free text is not under the rule, so its prompt does not state it");
-  assert.match(p3.structuredPrompt, /From round 3 on, in your second and later verdicts of this run, only a correctness or security blocker blocks/);
-  assert.doesNotMatch(p3.blindPrompt, /only a correctness or security blocker blocks/);
+  assert.doesNotMatch(p3.peerPrompt, /a blocker blocks only when its text states the failure it causes/, "free text is not under the rule, so its prompt does not state it");
+  assert.match(p3.structuredPrompt, /From round 3 on, in your second and later verdicts of this run, a blocker blocks only when its text states the failure it causes/);
+  assert.doesNotMatch(p3.blindPrompt, /a blocker blocks only when its text states the failure it causes/);
   for (const verdict of ["REQUEST_CHANGES", "APPROVE"]) {
     const r3 = reviewed(s, [sreview("codex", verdict, [["ops", "no rollback"], ["performance", "slow loop"]])]);
     assert.deepEqual([r3.status, r3.stopReason, r3.results[0].verdict, r3.results[0].criticalIssues.length], ["stopped", "stopped-by-stop-rule", verdict, 2]);
@@ -870,14 +870,14 @@ test("SR1: from strictFrom on, a returning reviewer whose blockers all lie outsi
   }
 });
 
-test("SR2: the run goes on while any objection concerns correctness or security, or comes from a first verdict or a failed reviewer", () => {
+test("SR2: the run goes on while any objection states its failure, or comes from a first verdict or a failed reviewer", () => {
   let s = start({ strictFrom: 2, maxRounds: 5 });
   s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "no rollback"]]), sreview("grok", "REQUEST_CHANGES", [["ops", "x"]])]);
   const ops = sreview("codex", "REQUEST_CHANGES", [["ops", "log level"]]);
   const grok = sreview("grok", "APPROVE");
   for (const results of [
-    [sreview("codex", "REQUEST_CHANGES", [["security", "token logged"], ["scope", "too wide"]]), grok],
-    [ops, sreview("grok", "REQUEST_CHANGES", [["correctness", "off by one"]])],
+    [sreview("codex", "REQUEST_CHANGES", [["security", "Input: a failed login. Result: the token is in the log. Expected: masked"], ["scope", "too wide"]]), grok],
+    [ops, sreview("grok", "REQUEST_CHANGES", [["correctness", "Input: 10 items. Result: 9 shown. Expected: 10 shown"]])],
     [ops, grok, sreview("gemini", "REQUEST_CHANGES", [["scope", "first look"]])],
     [ops, { source: "grok", isError: true, errorKind: "timeout", verdict: null, criticalIssues: [] }],
     [review("codex", "REJECT"), grok],
@@ -905,7 +905,7 @@ test("SR4: without strictFrom, or below 2, the rule is off", () => {
     let s = start({ ...over, maxRounds: 5 });
     s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "a"]])]);
     s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "b"]])]);
-    assert.doesNotMatch(loop.prepareRound(s).structuredPrompt, /only a correctness or security blocker blocks/);
+    assert.doesNotMatch(loop.prepareRound(s).structuredPrompt, /a blocker blocks only when its text states the failure it causes/);
     assert.equal(reviewed(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "c"]])]).status, "await_adjudication", JSON.stringify(over));
   }
 });
@@ -935,11 +935,11 @@ test("SR9: the stop-rule sentence goes out only once a reviewer has given a verd
   let s = start({ strictFrom: 2, maxRounds: 5 });
   s = revisedRound(s, [{ source: "codex", isError: true, verdict: null, criticalIssues: [] }]);
   assert.equal(s.round, 2);
-  assert.doesNotMatch(loop.prepareRound(s).structuredPrompt, /only a correctness or security blocker blocks/);
+  assert.doesNotMatch(loop.prepareRound(s).structuredPrompt, /a blocker blocks only when its text states the failure it causes/);
   let t = start({ strictFrom: 2, maxRounds: 5 });
   t = revisedRound(t, [sreview("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
   const p = loop.prepareRound(t).structuredPrompt;
-  assert.match(p, /only a correctness or security blocker blocks/);
+  assert.match(p, /a blocker blocks only when its text states the failure it causes/);
   assert.match(p, /Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id/);
 });
 
@@ -949,6 +949,25 @@ test("SR11: a returning structured reviewer's request for changes with no blocke
   const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [])]);
   assert.deepEqual([r.status, r.results[0].verdict], ["await_adjudication", "REQUEST_CHANGES"]);
   assert.notEqual(loop.submitAdjudication(r, { verdict: "APPROVE", decisions: [] }).status, "converged");
+});
+
+test("SR13: from strictFrom on, a blocker keeps blocking only when its text states the input, the result and the expected result, whatever its category", () => {
+  let s = start({ strictFrom: 2, maxRounds: 5 });
+  s = revisedRound(s, [sreview("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  assert.match(loop.prepareRound(s).structuredPrompt, /a blocker blocks only when its text states the failure it causes as Input: \.\.\. Result: \.\.\. Expected: \.\.\./);
+  for (const [category, text] of [["correctness", "the parser looks fragile"], ["security", "token handling is weak"],
+    ["correctness", "Input: x. Expected: z."], ["security", "Input: Result: Expected:"], ["correctness", "**Input**: **Result**: _Expected_: ."],
+    ["correctness", "the input is wrong, so the result differs from the expected one"]]) {
+    const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [[category, text]])]);
+    assert.deepEqual([r.status, r.stopReason], ["stopped", "stopped-by-stop-rule"], text);
+  }
+  for (const [category, text] of [["ops", "Input: deploy.sh run twice. Result: the old release is deleted. Expected: it stays."],
+    ["scope", "input: a key with a space\nactual: HTTP 500\nexpected: HTTP 400"], ["performance", "**Input**: 10k rows. **Result**: 9 minutes. **Expected**: under 1 minute."],
+    ["ambiguity", "Expected: one owner. Input: two teams edit the file. Result: both overwrite."]]) {
+    const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [[category, text]])]);
+    assert.equal(r.status, "await_adjudication", text);
+  }
+  assert.equal(reviewed(s, [sreview("codex", "REQUEST_CHANGES", [["correctness", "fragile"], ["ops", "Input: a. Result: b. Expected: c."]])]).status, "await_adjudication", "one stated failure keeps the request open");
 });
 
 test("SR12: the journal keeps a stopped review as the reviewer gave it, so the dashboard analyzer sees the dissent", () => {

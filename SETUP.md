@@ -930,8 +930,10 @@ counts wall time from its start; `/consensus` (`consensus-step`) counts only the
 reviewers take, not the time Claude spends between rounds. `consensus.strictFromRound`
 (integer, default `3`) is the stop rule of `/consensus`: from that round on, in a reviewer's
 second and later structured replies, the run ends as `stopped`, without agreement and with the
-blockers open, when no objection left concerns correctness or security. The rule does not apply
-to a first verdict, closing condition, earlier blocker id reference or text reply.
+blockers open, when no objection left states the failure it causes as `Input: ... Result: ...
+Expected: ...`, whatever its category. A sign-off keeps the older test: it stops when no objection
+left concerns correctness or security. The rule does not apply to a first verdict, closing
+condition, earlier blocker id reference or text reply.
 `0` turns the rule off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
 Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.5

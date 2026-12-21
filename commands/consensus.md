@@ -410,11 +410,13 @@ since the prior round or run, or show a concrete failure. Otherwise `defer` with
 material" and name the follow-up. A voice with `firstLook: true` has no late blockers,
 even in closing or if nobody answered round 1. Follow-ups on unchanged material have no `firstLook`.
 
-**Stop rule.** From `consensus.strictFromRound` (default 3), a returning reviewer's
-structured request for changes with only blockers outside correctness and security
-ends sign-off as `stopped`. An advisory run stops the same way once every objection left is
-of this kind. Keep every verdict and blocker. A closing condition or
-reference to an earlier blocker id prevents this stop. It is not agreement: the user decides.
+**Stop rule.** From `consensus.strictFromRound` (default 3), an advisory run ends as `stopped`
+once every reviewer that still objects has answered before and none of its structured blockers
+states the failure it causes as `Input: ... Result: ... Expected: ...`. Its category does not
+matter. In sign-off a returning reviewer's structured request for changes with only blockers
+outside correctness and security ends the run the same way. Keep every verdict and blocker. A
+closing condition or reference to an earlier blocker id prevents this stop. It is not agreement:
+the user decides.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone

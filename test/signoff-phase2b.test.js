@@ -101,7 +101,7 @@ test("a returning request with only operations blockers stops at dispatch withou
   assert.match(summary, /2 \| codex REQUEST_CHANGES, gemini REQUEST_CHANGES \| 2 \| 0 \| 0/);
   assert.match(end.finalReport, /Restart may stall -> open/);
   assert.match(s.calls.codex[1].prompt, /serious point stays a blocker in any category/);
-  assert.doesNotMatch(s.calls.codex[1].prompt, /only a correctness or security blocker blocks/);
+  assert.doesNotMatch(s.calls.codex[1].prompt, /a blocker blocks only when its text states the failure it causes/);
   assert.equal((await s.rule()).error, "session-expired");
   const saved = readSession(end.sessionId, { dir });
   assert.equal(saved.status, "stopped");

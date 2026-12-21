@@ -82,7 +82,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
 </ul>
 ${tbl('Consensus settings, under the consensus key', ['Key', 'Default', 'What it controls'], [
   [c('maxRounds'), d('consensus.maxRounds'), `Main review rounds, from 1 to 50. Sign-off can reopen for up to two extra rounds.`],
-  [c('strictFromRound'), d('consensus.strictFromRound'), `Stop rule of ${c('/consensus')}: from this round, in a reviewer's second and later structured replies, a request for changes with only blockers outside correctness and security ends the run as ${c('stopped')}, without agreement and with the blockers open. Closing conditions and earlier blocker references are exempt. Free-text replies keep every blocker. ${c('0')} turns it off.`],
+  [c('strictFromRound'), d('consensus.strictFromRound'), `Stop rule of ${c('/consensus')}: from this round, in a reviewer's second and later structured replies, a request for changes whose blockers state no failure (${c('Input: ... Result: ... Expected: ...')}; in a sign-off, none concerns correctness or security) ends the run as ${c('stopped')}, without agreement and with the blockers open. Closing conditions and earlier blocker references are exempt. Free-text replies keep every blocker. ${c('0')} turns it off.`],
   [c('freshVoice'), d('consensus.freshVoice'), 'Final sign-off reviewer. Automatic selection prefers a vendor outside the main panel.'],
   [c('policyRemote'), d('consensus.policyRemote'), 'First matching remote name in preference order, otherwise the sole remote. Its HEAD supplies checks and signers.'],
   [c('signersFallback'), d('consensus.signersFallback'), 'Trusted checkout and named remote for keys when the review policy lacks allowed_signers. Never supplies checks.'],

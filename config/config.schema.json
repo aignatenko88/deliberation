@@ -176,7 +176,7 @@
           "minimum": 0,
           "not": { "const": 1 },
           "default": 3,
-          "description": "Stop rule for /consensus (consensus-step): from this round on, in a reviewer's second and later structured (JSON) replies of the run, the run ends as stopped, without agreement and with the blockers open, when no objection left concerns correctness or security. A reviewer's first verdict, a condition of the closing round, a blocker that names an earlier blocker id and a free-text reply do not trigger it. 0 turns the rule off; 1 is not allowed (round 1 collects every blocker). Default 3."
+          "description": "Stop rule for /consensus (consensus-step): from this round on, in a reviewer's second and later structured (JSON) replies of the run, the run ends as stopped, without agreement and with the blockers open, when no objection left states the failure it causes as Input: ... Result: ... Expected: ..., whatever its category (sign-off: when no objection left concerns correctness or security). A reviewer's first verdict, a condition of the closing round, a blocker that names an earlier blocker id and a free-text reply do not trigger it. 0 turns the rule off; 1 is not allowed (round 1 collects every blocker). Default 3."
         },
         "maxWallMs": {
           "type": "integer",
