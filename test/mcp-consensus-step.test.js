@@ -200,8 +200,8 @@ test("CS3c: end or closing that is not a JSON boolean fails and changes nothing"
     assert.equal(bad.field, field);
     assert.match(bad.note, /true or false/);
   }
-  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "fix", closing: false }, 45);
-  assert.equal(rev.round, 2, "the run is where it was, and a boolean false still works");
+  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "fix", closing: false, end: null }, 45);
+  assert.equal(rev.round, 2, "the run is where it was; false works, and null counts as left out");
   assert.equal(rev.closing, false);
 });
 
