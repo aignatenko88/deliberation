@@ -328,12 +328,24 @@ test("filing a large sign-off reply returns a copy and leaves the stored reply w
   const dir = path.join(temp(t), "run");
   const reply = { status: "converged", sessionId: "s1", finalReport: "r".repeat(REPLY_CAP), ledger: [{ id: "R1-1", description: "d".repeat(100) }], carry: "token" };
   const before = JSON.stringify(reply);
-  const wire = fileLargeFields(reply, dir, "submit_adjudication-r2-1");
+  const wire = fileLargeFields(reply, dir, "submit_adjudication-r2");
   assert.equal(JSON.stringify(reply), before, "the reply the server keeps is unchanged");
   assert.deepEqual(wire.filed, ["finalReport"]);
   assert.deepEqual([wire.status, wire.sessionId, wire.carry, wire.ledger.length], ["converged", "s1", "token", 1]);
   assert.equal(fs.readFileSync(wire.finalReportPath, "utf8"), reply.finalReport);
-  assert.equal(path.basename(wire.finalReportPath), "submit_adjudication-r2-1-finalReport.md");
+  assert.equal(path.basename(wire.finalReportPath), "submit_adjudication-r2-finalReport.md");
   const small = { status: "await_peers", blindPrompt: "short" };
   assert.equal(fileLargeFields(small, dir, "x"), small, "a small reply goes out as it is");
+});
+
+test("a field whose file cannot be written stays inline, and filing goes on with the next largest", t => {
+  const { fileLargeFields, REPLY_CAP } = require("../core/signoff-summary.js");
+  const dir = path.join(temp(t), "run");
+  fs.mkdirSync(path.join(dir, "submit_adjudication-r2-ledger.json"), { recursive: true });
+  const reply = { status: "unresolved", finalReport: "r".repeat(REPLY_CAP), ledger: ["l".repeat(REPLY_CAP / 2)], opinions: ["o".repeat(REPLY_CAP / 2 - 10)] };
+  const wire = fileLargeFields(reply, dir, "submit_adjudication-r2");
+  assert.deepEqual(wire.filed, ["finalReport", "opinions"]);
+  assert.deepEqual(wire.ledger, reply.ledger);
+  assert.ok(JSON.stringify(wire).length <= REPLY_CAP);
+  assert.equal(fileLargeFields(reply, dir, "submit_adjudication-r2").finalReportPath, wire.finalReportPath, "one file per action, round and field");
 });

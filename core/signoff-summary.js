@@ -95,20 +95,18 @@ function fileLargeFields(reply, dir, prefix) {
   const wire = { ...reply };
   /** @type {string[]} */
   const filed = [];
-  try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const largest = FILEABLE.filter(k => wire[k] !== undefined).sort((a, b) => JSON.stringify(wire[b]).length - JSON.stringify(wire[a]).length);
-    for (const k of largest) {
-      if (size <= REPLY_CAP) break;
-      const value = wire[k];
-      const file = path.join(dir, `${prefix}-${k}.${typeof value === "string" ? "md" : "json"}`);
-      writePrivate(file, typeof value === "string" ? value : JSON.stringify(value, null, 2));
-      delete wire[k];
-      wire[k + "Path"] = file;
-      filed.push(k);
-      size = JSON.stringify(wire).length;
-    }
-  } catch { /* stays inline */ }
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return reply; }
+  const largest = FILEABLE.filter(k => wire[k] !== undefined).sort((a, b) => JSON.stringify(wire[b]).length - JSON.stringify(wire[a]).length);
+  for (const k of largest) {
+    if (size <= REPLY_CAP) break;
+    const value = wire[k];
+    const file = path.join(dir, `${prefix}-${k}.${typeof value === "string" ? "md" : "json"}`);
+    try { writePrivate(file, typeof value === "string" ? value : JSON.stringify(value, null, 2)); } catch { continue; }
+    delete wire[k];
+    wire[k + "Path"] = file;
+    filed.push(k);
+    size = JSON.stringify(wire).length;
+  }
   return filed.length ? { ...wire, filed } : reply;
 }
 

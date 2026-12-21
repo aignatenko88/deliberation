@@ -452,7 +452,10 @@ private files (0600) in the same folder, largest first, until it fits: `blindPro
 can move. `filed` names the moved fields and `<field>Path` holds each file (`.md` for text,
 `.json` otherwise). Control fields (status, ids, progress, card, checks, carry, scope) stay
 inline. Hosts refuse a tool reply of a few hundred KB, and a sign-off reply inlines whole files;
-the state the server keeps is unchanged. A field that cannot be written stays inline.
+the state the server keeps is unchanged. A field that cannot be written stays inline, and the
+next largest is tried. A file is named after the action, the round and the field
+(`submit_revision-r2-blindPrompt.md`), so a repeated call replaces it; the folder is kept like
+the run's other sign-off files.
 
 Sign-off updates `progress.json` atomically (0600) on each step reply and
 reviewer dispatch transition. It records `sessionId`, the first 200 characters
