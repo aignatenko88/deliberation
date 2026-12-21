@@ -26,7 +26,7 @@ function analyzeConfigs(events,records,runs,cfg,meta={}) {
   const chosenRecords=records.filter(r=>inTime(r.provenance?.startedAt??Date.parse(r.createdAt))&&matches(r));
   /** @type {Map<string,number>} */ const origins=new Map(/** @type {any} */ ([...runs.map(r=>[r.runId,r.startedAt]),...records.map(r=>[r.runId,r.provenance?.startedAt??Date.parse(r.createdAt)])]));
   const chosenEvents=events.filter(e=>matches(e)&&inTime(e.runStartedAt??origins.get(e.runId)??e.at));
-  /** @type {any} */ const result=core.buildAnalysis(chosenEvents,chosenRecords,cfg,{...meta,cohortSelected:true,configuredOnly:grouped?false:meta.configuredOnly});
+  /** @type {any} */ const result=core.buildAnalysis(chosenEvents,chosenRecords,cfg,{...meta,cohortSelected:true,configuredOnly:grouped?false:meta.configuredOnly},chosenRuns);
   result.meta.timeBoundary='run start in closed [from, now]; legacy sessions without a recorded start use record time, uncorrelated events use event time';
   /** @type {Map<string,any>} */const groups=new Map();
   const allEvidence=[...(meta.history||[]),...runs,...records,...events];
@@ -55,7 +55,7 @@ function analyzeConfigs(events,records,runs,cfg,meta={}) {
     }
     // Recommendations only compare peers of the same tool/expert/context cohort.
     // Mixed overrides are shown as distinct partitions, never a config quality ranking.
-    const detail=core.buildAnalysis(es,recs,cfg,{...meta,windowMs:null,configuredOnly:false});
+    const detail=core.buildAnalysis(es,recs,cfg,{...meta,windowMs:null,configuredOnly:false},rs);
     const workloads=new Map();
     for(const e of es.filter(e=>e.event==='provider_result'&&!e.cached)) {
       const key=JSON.stringify([e.tool||'unknown',e.expert||null,e.context||'unknown']);
@@ -79,7 +79,7 @@ function analyzeConfigs(events,records,runs,cfg,meta={}) {
       measuredTokens:rs.reduce((n,r)=>n+(r.tokens||0),0),tokenCoverageRuns:rs.filter(r=>r.tokenCoverage>0).length,
       reusedResults:Math.max(es.filter(e=>e.cached).length,rs.reduce((n,r)=>n+(r.reused||0),0)),retries:rs.reduce((n,r)=>n+(r.retries||0),0),attempts:es.filter(e=>!e.cached&&e.event==='provider_result').length,
       consensus:{runs:terminal.filter(r=>r.workflow?.startsWith('consensus')).length,converged:terminal.filter(r=>r.status==='converged').length,rounds:terminal.reduce((n,r)=>n+(r.rounds||0),0)},
-      stats:detail.stats,agreement:detail.agreement,partitions:[...partitions.entries()].map(([key,ev])=>({key,stats:core.aggregateByModel(ev)})),recommendations,
+      stats:detail.stats,agreement:detail.agreement,contribution:detail.contribution,partitions:[...partitions.entries()].map(([key,ev])=>({key,stats:core.aggregateByModel(ev)})),recommendations,
       warnings:[...(rs.length<5?['Small sample: fewer than five whole runs.']:[]),...(rs.some(r=>r.legacy)?['Session-only runs count as evidence; elapsed/outcome quality uses journals only. Legacy sessions without a recorded start use record time.']:[]),'Workload and override partitions are descriptive; no causal config-quality comparison.']});
   }
   /** @type {any} */const out={...result,configs:groupsOut.filter(g=>(!meta.configId||g.configId===meta.configId)),configOptions:[...groups.values()],cohortRuns:chosenRuns};

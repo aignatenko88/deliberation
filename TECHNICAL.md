@@ -1678,7 +1678,7 @@ No fetch, check execution, signing or login occurs.
 | `provider:bedrock` | model records with that provider, and `AWS_BEARER_TOKEN_BEDROCK` (or `apiKeyEnv`); with `auth: "aws"`, an access key in the environment or `aws` on PATH | `ok` key set or credentials source present, `warn` neither; `info` the voice `ask-gpt` goes to while codex is off or unavailable. The endpoint is not probed and the AWS CLI is not run |
 | `sessions-dir` | the session store dir this server resolved | `warn` when missing |
 | `sessions-path` | `shellSessionsDir` argument, only when passed | `fail` on drift |
-| `sessions-verdicts` | `analyze` meta, only with `sessions.persist` on | `info` when records carry no per-opinion verdicts |
+| `sessions-verdicts` | `analyze` meta, only with `sessions.persist` on | `info` when no record gives an agreement vote |
 | `registrations` | plugin installs only: `~/.claude.json` user-scope `deliberation*` entries | `warn` when they shadow the plugin manifest |
 
 The tool never starts a login, never writes and makes no network call; key values are never
@@ -1729,7 +1729,7 @@ call already running is aborted and reported as `cancelled` too, not as a timeou
 
 `core/analyze.js` is pure (zero-dep, unit-tested); the read-only `analyze` MCP tool does the
 IO and calls it. It answers "is my model panel pulling its weight?" from real measured data,
-in two lenses that are **never joined** (the debug log and the session store share no run id):
+in lenses that are **never joined** (the debug log, the session store and the journals share no run id):
 
 - **Lens A - timing/cost** (debug log): `aggregateByModel` -> per provider+model count,
   error rate, p50/p95/max latency, mean tokens (HTTP only), reasoning efforts + tools seen,
@@ -1746,14 +1746,23 @@ in two lenses that are **never joined** (the debug log and the session store sha
   would have made an all-error model the fastest-peer baseline).
 - **Lens B - agreement** (sessions): `aggregateAgreement` -> per model, the share of its
   review verdicts that matched the run's FINAL verdict. In records of older versions, a verdict the stop rule counted as an
-  approval is compared as the model gave it (`demotedFrom`). Only consensus-loop records (which
-  carry a final verdict) contribute votes; ask-all opinions are abstentions. This is the
-  "uniqueness" proxy (a model that rarely dissents adds little), without reading opinion text
-  or an LLM pass.
+  approval is compared as the model gave it (`demotedFrom`). Only records of the `consensus`
+  tool with a server arbiter contribute votes. Ask-all opinions are abstentions, and so are the
+  opinions of a `/consensus` (`consensus-step`) record: that loop agrees only when its reviewers
+  approve, so its final verdict matches them by construction. This is the "uniqueness" proxy (a
+  model that rarely dissents adds little), without reading opinion text or an LLM pass.
+- **Lens C - accepted blockers** (run journals): `aggregateContribution` -> per model, the
+  `/consensus` runs it reviewed and how many of its blockers Claude accepted or kept as a
+  condition (`perRun`), keyed by the model that answered. Each run summary counts them
+  (`voices`) from the ledger in the run's last `progress` event, so a later re-ruling counts;
+  a journal without one falls back to the last `submit_adjudication` of each round. Host
+  findings are not counted. Journals are written only with `dashboard.enabled`.
 
 `detectOutliers` flags slow (relative to the fastest-peer baseline, or absolute) and
-high-error models; `recommend` turns those + the agreement signal into advisory `Suggestion`s
-naming the exact `config.json` key (`models.<id>.askAll`, `models.<id>.reasoningEffort`,
+high-error models; `recommend` turns those + the agreement signal into advisory `Suggestion`s.
+A slow model whose `/consensus` blockers were accepted is never called a cut candidate: its
+rationale gives the accepted count instead. Suggestions name
+the exact `config.json` key (`models.<id>.askAll`, `models.<id>.reasoningEffort`,
 `providers.codex.reasoningEffort`, `routing.maxFanout`). Gemini reasoning is flagged as external
 (agy) since it is outside Deliberation's config. The tool writes nothing; `/deliberation:analyze`
 renders it for humans and prints suggested edits without applying them. Needs `debug.enabled`
@@ -3515,7 +3524,7 @@ and the journal is the history.
 | `server/dashboard/ui/telemetry.js` | Pure debate convergence trajectory and provider latency breakdown analytics |
 | `server/dashboard/analyzer.js` | Pure Analyzer report over journal runs: models that agree more than they add, per-project health, request size vs latency and timeouts (see Analyzer) |
 | `server/dashboard/stop.js` | `dashboard --stop`: signals the pidfile's pid only when it is provably the dashboard |
-| `core/project.js` | `resolveProject(dir)`: the calling project (grouped by git remote `org/repo`, then the checkout as a workspace) for `run_start`; `normalizeProject` upgrades runs recorded before workspaces |
+| `core/project.js` | `resolveProject(dir)`: the calling project; `resolveRunProject` files a review copy in the temp folder under the server's folder (grouped by git remote `org/repo`, then the checkout as a workspace) for `run_start`; `normalizeProject` upgrades runs recorded before workspaces |
 
 ### Configuration
 
@@ -3567,9 +3576,11 @@ after agreement a sign-off still asks for signatures, and a late finding can reo
 index therefore reports `progressAt` and `live` (the server may still hold the loop) for these
 runs; the page shows no owed signature once `live` is false.
 
-**`project`** is `core/project.js` `resolveProject` of the tool call's `cwd` argument, or
+**`project`** is `core/project.js` `resolveRunProject` of the tool call's `cwd` argument, or
 the server's own cwd when the call passes none. It walks up to the nearest `.git` (the
-checkout) and groups runs in two levels:
+checkout; a `.git` folder counts only with a `HEAD` file) and groups runs in two levels. A
+`cwd` in the system temp folder outside any checkout is a copy made for the review, such as a
+masked copy, so its run is filed under the server's own folder instead:
 
 - **Repo group** (`id`, `name`). The main git dir's `config` is read for the `origin`
   remote, else the first remote. `name` is the remote path (`org/repo`, the full path for

@@ -20,6 +20,7 @@ function tmp() {
 function mainRepo(/** @type {string} */ base, name = "app") {
   const root = path.join(base, name);
   fs.mkdirSync(path.join(root, ".git", "worktrees"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.mkdirSync(path.join(root, "src", "deep"), { recursive: true });
   return root;
 }
@@ -93,6 +94,7 @@ test("PRJ5: a missing dir returns null and is retried, never memoized as a miss"
   const dir = path.join(tmp(), "later");
   assert.equal(resolveProject(dir), null);
   fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
   const p = resolveProject(dir);
   assert.ok(p);
   assert.equal(p.name, "later");
@@ -174,4 +176,54 @@ test("PRJ11: normalizeProject regroups a pre-ws run whose root still exists, kee
   const current = { id: "cccccccccccc", name: "acme/svc", root: "/elsewhere", ws: "dddddddddddd" };
   assert.deepEqual(normalizeProject(current), current, "a run that has ws is taken as recorded");
   assert.equal(normalizeProject("/raw"), null);
+});
+
+test("PRJ-HEAD: a .git folder without HEAD is not a repository, so the walk goes past it", () => {
+  const base = tmp();
+  fs.mkdirSync(path.join(base, ".git"));
+  const copy = path.join(base, "copy");
+  fs.mkdirSync(copy);
+  assert.notEqual(resolveProject(copy)?.root, base);
+  const repo = mainRepo(base, "real");
+  assert.equal(resolveProject(path.join(repo, "src"))?.root, repo);
+});
+
+test("PRJ-RUN: a review copy in the temp folder outside git is filed under the server's folder; others keep their own", () => {
+  const { resolveRunProject } = require("../core/project.js");
+  const base = tmp();
+  const temp = path.join(base, "temp");
+  const copy = path.join(temp, "review-copy");
+  fs.mkdirSync(copy, { recursive: true });
+  const server = mainRepo(base, "service");
+  const plain = path.join(base, "plain");
+  fs.mkdirSync(plain);
+  const cloned = mainRepo(temp, "clone");
+  assert.equal(resolveRunProject(copy, server, temp)?.root, server);
+  assert.equal(resolveRunProject(copy, server, temp)?.name, "service");
+  assert.equal(resolveRunProject(cloned, server, temp)?.root, cloned, "a git checkout in the temp folder keeps its own project");
+  assert.equal(resolveRunProject(plain, server, temp)?.root, plain, "a plain folder outside the temp folder keeps its own project");
+  assert.equal(resolveRunProject(copy, path.join(base, "missing"), temp)?.root, copy, "an unreadable server folder keeps the copy");
+});
+
+test("PRJ-RUN-2: the temp root itself is a review folder too, and a HEAD folder makes no repository", () => {
+  const { resolveRunProject } = require("../core/project.js");
+  const base = tmp();
+  const temp = path.join(base, "temp");
+  fs.mkdirSync(temp);
+  const server = mainRepo(base, "service");
+  assert.equal(resolveRunProject(temp, server, temp)?.root, server);
+  const odd = path.join(base, "odd");
+  fs.mkdirSync(path.join(odd, ".git", "HEAD"), { recursive: true });
+  assert.equal(resolveRunProject(odd, server, base)?.root, server, "a .git folder whose HEAD is a folder is no checkout");
+});
+
+test("PRJ-HEAD-2: an unreadable nested .git keeps the walk going to the checkout above", (t) => {
+  if (process.getuid?.() === 0) return t.skip("root reads every folder");
+  const repo = mainRepo(tmp(), "outer");
+  const nested = path.join(repo, "sub", ".git");
+  fs.mkdirSync(path.join(repo, "sub", "leaf"), { recursive: true });
+  fs.mkdirSync(nested);
+  fs.chmodSync(nested, 0o000);
+  t.after(() => fs.chmodSync(nested, 0o700));
+  assert.equal(resolveProject(path.join(repo, "sub", "leaf"))?.root, repo);
 });

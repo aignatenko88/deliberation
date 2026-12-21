@@ -583,3 +583,48 @@ test("A5b: aggregateAgreement compares a stop-rule approval as the verdict the m
   assert.ok(codex);
   assert.deepEqual([codex.votes, codex.agreed], [1, 0]);
 });
+
+test("A5c: a /consensus loop record does not vote, because its final verdict follows its reviewers", () => {
+  /** @type {any[]} */
+  const records = [
+    { tool: "consensus", verdict: "APPROVE", arbiter: { mode: "host", provider: null }, opinions: [{ provider: "codex", model: "m", verdict: "APPROVE" }] },
+    { tool: "consensus", verdict: "REQUEST_CHANGES", arbiter: { mode: "host", provider: null }, opinions: [{ provider: "codex", model: "m", verdict: "REQUEST_CHANGES" }] },
+    { tool: "consensus", verdict: "APPROVE", arbiter: { mode: "server", provider: "grok" }, opinions: [{ provider: "codex", model: "m", verdict: "REJECT" }] },
+  ];
+  const [codex] = aggregateAgreement(records);
+  assert.deepEqual([codex.votes, codex.agreed, codex.abstained], [1, 0, 2]);
+});
+
+test("A5d: accepted blockers per run come from /consensus runs only, per provider and model", () => {
+  const { aggregateContribution } = require("../core/analyze.js");
+  /** @type {any[]} */
+  const runs = [
+    { workflow: "consensus-step", voices: { codex: { model: "m", accepted: 4 }, gemini: { model: "g", accepted: 0 } } },
+    { workflow: "consensus-step", voices: { codex: { model: "m", accepted: 2 } } },
+    { workflow: "consensus-step", voices: { codex: { model: "other", accepted: 1 } } },
+    { workflow: "consensus", voices: { codex: { model: "m", accepted: 9 } } },
+    { workflow: "consensus-step" },
+  ];
+  assert.deepEqual(aggregateContribution(runs), [
+    { provider: "codex", model: "m", runs: 2, accepted: 6, perRun: 3 },
+    { provider: "codex", model: "other", runs: 1, accepted: 1, perRun: 1 },
+    { provider: "gemini", model: "g", runs: 1, accepted: 0, perRun: 0 },
+  ]);
+});
+
+test("A5e: a slow model whose blockers were accepted is never called a cut candidate, and the analysis shows its accepted blockers", () => {
+  const stats = aggregateByModel([
+    ...Array.from({ length: 4 }, () => ev("codex", "m", 400000, { tool: "consensus-step" })),
+    ...Array.from({ length: 4 }, () => ev("grok", "grok-m", 1000, { tool: "consensus-step" })),
+  ]);
+  const agreement = [{ provider: "codex", model: "m", votes: 10, agreed: 10, agreementRate: 1, abstained: 0 }];
+  const contribution = [{ provider: "codex", model: "m", runs: 5, accepted: 20, perRun: 4 }];
+  const rec = recommend(stats, agreement, {}, contribution).find((r) => r.subject === "codex");
+  assert.ok(rec);
+  assert.doesNotMatch(rec.rationale, /strongest cut candidate|rarely adds dissent/);
+  assert.match(rec.rationale, /In \/consensus its blockers were accepted 20 times in 5 runs \(4 per run\), so a lower effort may cost findings\./);
+  const plain = recommend(stats, agreement, {}).find((r) => r.subject === "codex");
+  assert.match(/** @type {any} */ (plain).rationale, /strongest cut candidate/, "agreement from other tools still counts");
+  const out = /** @type {any} */ (buildAnalysis([], [], {}, { configuredOnly: false }, [{ workflow: "consensus-step", voices: { codex: { model: "m", accepted: 3 } } }]));
+  assert.deepEqual(out.contribution, [{ provider: "codex", model: "m", runs: 1, accepted: 3, perRun: 3 }]);
+});

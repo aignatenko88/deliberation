@@ -241,9 +241,10 @@ on their own:
   panel, so it cannot reshape its opinion to match the others.
 - Disagreement that stays visible. Every dismissed issue keeps a written reason in the report,
   and `/ask-all` compares the answers side by side.
-- Measured value per model. The built-in analyzer reads the opt-in debug log and your sessions.
-  It reports per-model latency, tokens, and verdict agreement, and flags the models that agree
-  more than they add as drop candidates.
+- Measured value per model. The built-in analyzer reads the opt-in debug log, your sessions and
+  the run journals. It reports per-model latency, tokens, verdict agreement and, for `/consensus`,
+  how many of each reviewer's blockers were accepted, and flags the models that agree more than
+  they add as drop candidates.
 
 Consensus can be wrong: several models can share one blind spot. Deliberation advises and shows
 the dissent; the final call stays with a human.

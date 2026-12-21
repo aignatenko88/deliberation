@@ -402,4 +402,4 @@ function createJournal(opts) {
   return { enabled, newRunId, emit, prune };
 }
 
-module.exports = { createJournal, NULL_JOURNAL, JOURNAL_KEYS, procStartedAt, isSafeId };
+module.exports = { createJournal, NULL_JOURNAL, JOURNAL_KEYS, MAX_FINDINGS, procStartedAt, isSafeId };

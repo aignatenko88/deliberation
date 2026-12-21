@@ -309,6 +309,7 @@ test("MJ18: run_start records the calling project from the tool's cwd, else the 
   const { journal, events } = setup();
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "delib-mj-proj-")));
   fs.mkdirSync(path.join(repo, ".git"));
+  fs.writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
   fs.mkdirSync(path.join(repo, "sub"));
   const srv = buildServer({ providers: [fakeProvider("codex"), fakeProvider("grok")], getConfig: () => config, journal });
   await callTool(srv, "ask-one", { provider: "codex", prompt: "q", cwd: path.join(repo, "sub") });
@@ -333,6 +334,7 @@ test("MJ19: consensus-step init records the project from its cwd", async () => {
   const { journal, events } = setup();
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "delib-mj-cs-")));
   fs.mkdirSync(path.join(repo, ".git"));
+  fs.writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
   const srv = buildServer({ providers: [fakeProvider("codex")], getConfig: () => config, journal });
   await callTool(srv, "consensus-step", { action: "init", prompt: "plan", cwd: repo });
   const start = events().find((e) => e.kind === "run_start");
