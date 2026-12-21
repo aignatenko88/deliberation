@@ -2383,6 +2383,11 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       }
 
       if (action === "submit_revision") {
+        for (const field of ["end", "closing"]) {
+          if (args[field] !== undefined && typeof args[field] !== "boolean") {
+            return { error: "argument-invalid", field, note: `${field} must be the JSON boolean true or false, not ${JSON.stringify(args[field])}. Nothing changed: call submit_revision again` };
+          }
+        }
         // A revision may replace the files under review: a file-blind voice sees nothing else.
         /** @type {{root:string, paths:string[]}|null} */
         let review = full || Array.isArray(cur.reviewFiles) && cur.reviewFiles.length ? { root: cur.reviewRoot, paths: cur.reviewFiles } : null;

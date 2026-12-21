@@ -1209,18 +1209,22 @@ function submitDecisionAdjudication(state, verdict, decisions) {
   const mine = ledger.filter((e) => e.round === state.round);
   let n = mine.length;
   const described = (/** @type {Decision} */ d) => typeof d.description === "string" ? d.description : "";
+  const yours = mine.filter((e) => e.source === "host").map((e) => e.id);
+  const idsOfRound = `The ids of round ${state.round}: ${mine.map((e) => e.id).join(", ") || "none"}${yours.length ? ` (yours: ${yours.join(", ")})` : ""}`;
+  const conditions = mine.filter((e) => e.condition).map((e) => e.id);
+  const conditionIds = conditions.length ? `The CONDITION lines of round ${state.round}: ${conditions.join(", ")}` : "This round has no CONDITION line";
   decisions.forEach((d, i) => {
     /** @type {LedgerEntry|undefined} */
     let entry;
     if (typeof d.id === "string" && d.id) {
       entry = mine.find((e) => e.id === d.id);
-      if (!entry) throw new Error(`submitAdjudication: decision at index ${i} names id '${d.id}', which is not a blocker of round ${state.round}`);
+      if (!entry) throw new Error(`submitAdjudication: decision at index ${i} names id '${d.id}', which is not a blocker of round ${state.round}. ${idsOfRound}`);
     } else {
       entry = mine.find((e) => (e.action === null || state.status === "await_revision") && (e.source === d.source || (e.source === "host" && !mine.some((x) => x.fromPeer && x.source === d.source)))
         && samePlan(e.description, described(d)));
     }
     if (d.action === "condition" && !(entry && entry.condition)) {
-      throw new Error(`submitAdjudication: decision at index ${i} (condition) must name the id of a CONDITION line from the closing round`);
+      throw new Error(`submitAdjudication: decision at index ${i} (condition) must name the id of a CONDITION line from the closing round. ${conditionIds}`);
     }
     if (!entry) {
       entry = {
