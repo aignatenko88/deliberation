@@ -86,8 +86,10 @@ $ARGUMENTS
    - `decision` asks one yes/no question tied to the next action, e.g. "Is this diff safe to merge?"
      For a design that is not built yet (a new service, an API, a migration, a module), ask instead
      "Build as designed, build a smaller version, or don't build?": APPROVE means as designed, REQUEST_CHANGES a smaller version whose blockers
-     name what to cut or change, and REJECT don't build. In `prompt` ask for the three strongest
-     ways the design fails and for simpler existing tools that already do the job.
+     name what to cut or change, and REJECT don't build. In `prompt` state that mapping, and ask
+     for the three strongest ways the design fails and for simpler existing tools that already do
+     the job. A rejection never converges: when you agree with "don't build", end the run with
+     `submit_revision` and `end: true`, and report "don't build" as the answer you both gave.
    - `bar` says in one or two sentences what blocks it and where other points get settled.
      Bound open-ended classes ("missing tests block only for new behavior") or make them notes.
      For code, unless the user gave a bar, use the harm bar: "A point blocks only when it is
