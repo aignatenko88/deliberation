@@ -78,8 +78,8 @@ test("RO6: /consensus asks Claude to check each blocker against the material bef
   assert.ok(at > 0 && end > at);
   const section = cmd.slice(at, end).replace(/\s+/g, " ");
   assert.match(section, /\*\*Check a blocker before you rule on it\.\*\* A reviewer's blocker is a claim\. Before you `accept` or `dismiss` it, open the file and line it cites, or run the smallest command that shows the failure/);
-  assert.match(section, /and say in `reason` what you checked\./);
-  assert.match(section, /`accept` it unchecked only when the failure it names would be costly, and otherwise `defer` it to the step where it can be checked\./);
+  assert.match(section, /and put what you checked in `evidence`: `checked <path>:<line>` or `ran <command> -> <result>`, in one line\./);
+  assert.match(section, /give `unchecked: <why>`: `accept` it unchecked only when the failure it names would be costly, and otherwise `defer` it to the step where it can be checked\./);
 });
 
 test("RO7: /consensus frames code with the harm bar unless the user gave one, and a design not yet built as build, smaller or don't build", () => {

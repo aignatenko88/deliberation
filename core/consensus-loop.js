@@ -580,11 +580,16 @@ function prepareRound(state, pass) {
  * @returns {string}
  */
 function ledgerOutcome(e, max) {
-  if (e.action === "accept") return e.change ? `accepted; answered: ${sanitizeDesc(e.change, max)}` : "accepted";
-  if (e.action === "dismiss") return `dismissed: ${sanitizeDesc(e.reason || "", max)}`;
-  if (e.action === "defer") return `deferred: ${sanitizeDesc(e.reason || "", max)}`;
-  if (e.action === "condition") return KEPT_OUTCOME;
+  if (e.action === "accept") return (e.change ? `accepted; answered: ${sanitizeDesc(e.change, max)}` : "accepted") + checkShown(e, max);
+  if (e.action === "dismiss") return `dismissed: ${sanitizeDesc(e.reason || "", max)}${checkShown(e, max)}`;
+  if (e.action === "defer") return `deferred: ${sanitizeDesc(e.reason || "", max)}${checkShown(e, max)}`;
+  if (e.action === "condition") return KEPT_OUTCOME + checkShown(e, max);
   return "no decision recorded";
+}
+
+/** How the arbiter checked a blocker, after its outcome. @param {LedgerEntry} e @param {number} max */
+function checkShown(e, max) {
+  return e.evidence ? `; arbiter's check: ${sanitizeDesc(e.evidence, max)}` : "";
 }
 
 /**
@@ -1254,7 +1259,19 @@ function submitDecisionAdjudication(state, verdict, decisions) {
       if (entry.action && entry.action !== d.action) delete entry.reason;
       entry.action = d.action;
     }
-    if (state.mode === "signoff" && typeof d.evidence === "string") entry.evidence = d.evidence;
+    if (state.mode === "signoff") {
+      if (typeof d.evidence === "string") entry.evidence = d.evidence;
+    } else if (d.evidence == null) {
+      delete entry.evidence;
+    } else {
+      const problem = signoff.evidenceProblem(d.action, d.evidence);
+      if (problem) {
+        throw new Error(`submitAdjudication: decision at index ${i}, ${entry.id}: ${problem === "evidence-invalid"
+          ? "evidence must be checked <path>:<line>, ran <command> -> <result> or unchecked: <why>, in one line"
+          : "a dismissal needs a check; defer it instead"}`);
+      }
+      entry.evidence = /** @type {string} */ (d.evidence).trim();
+    }
     if (typeof d.reason === "string" && d.reason.trim()) entry.reason = d.reason.trim();
   });
   const unruled = mine.filter((e) => e.source === "host" && !e.action);
@@ -1448,6 +1465,8 @@ function submitRevision(state, revisedPlan, diffSummary, opts) {
  * @property {number} unmetNeeds  material the reviewer asked for in the last round and did not get
  * @property {{raised:number, accepted:number, dismissed:number, deferred:number, asCondition:number, undecided:number}} blockers  reviewer blockers of this run, by the arbiter's decision; the five add up to `raised`
  * @property {number[]} blockersPerRound
+ * @property {{ran:number, checked:number, unchecked:number, none:number}} [rulingChecks]
+ *   advisory decision mode: the reviewer blockers accepted, dismissed or deferred, by the form of the arbiter's recorded check
  * @property {{round:number, verdict:(("APPROVE"|"REQUEST_CHANGES"|"REJECT")|null), accepted:number}[]} blind
  *   per round: the arbiter's blind verdict (null when its text names none) and the reviewer blockers the arbiter then accepted
  */
@@ -1522,8 +1541,17 @@ function evidenceOf(state) {
       undecided: peer.filter((e) => !e.action).length,
     },
     blockersPerRound: Array.from({ length: last }, (_, i) => roundCounts(state, i + 1).raised),
+    ...(state.frame && state.mode !== "signoff" ? { rulingChecks: rulingChecks(peer) } : {}),
     blind,
   };
+}
+
+/** The reviewer blockers accepted, dismissed or deferred, by how the arbiter checked them. @param {LedgerEntry[]} peer */
+function rulingChecks(peer) {
+  const decided = peer.filter((e) => e.action && e.action !== "condition");
+  const starts = (/** @type {string} */ word) => decided.filter((e) => e.evidence?.startsWith(word)).length;
+  const ran = starts("ran "), checked = starts("checked "), unchecked = starts("unchecked:");
+  return { ran, checked, unchecked, none: decided.length - ran - checked - unchecked };
 }
 
 /**
@@ -1558,6 +1586,11 @@ function renderEvidence(ev, decisionMode) {
   if (decisionMode) {
     const b = ev.blockers;
     lines.push(`- Reviewer blockers: ${b.raised} raised (${b.accepted} accepted, ${b.dismissed} dismissed, ${b.deferred} deferred${b.asCondition ? `, ${b.asCondition} kept as a condition` : ""}${b.undecided ? `, ${b.undecided} undecided` : ""})${ev.blockersPerRound.length ? `; per round: ${ev.blockersPerRound.join(", ")}` : ""}`);
+    const c = ev.rulingChecks;
+    const decided = c ? c.ran + c.checked + c.unchecked + c.none : 0;
+    if (c && decided) {
+      lines.push(`- Arbiter's check of the ${decided} reviewer blocker${decided === 1 ? "" : "s"} it accepted, dismissed or deferred: ran ${c.ran}, read ${c.checked}, unchecked ${c.unchecked}, no check recorded ${c.none}`);
+    }
     lines.push(`- Conditions of approval: ${ev.conditions}; material asked for and not given: ${ev.unmetNeeds}`);
     const hit = ev.blind.filter((x) => x.accepted > 0);
     if (hit.length) {
@@ -1612,8 +1645,8 @@ function finalize(state) {
  */
 function arbiterPosition(e) {
   if (e.action === "accept") {
-    if (e.change) return `accepted; ${e.closedRound ? "answered, but named again" : "answer not reviewed"}: ${sanitizeDesc(e.change, 400)}`;
-    return e.reason ? `accepted; proposed, not reviewed: ${sanitizeDesc(e.reason, 400)}` : "accepted";
+    if (e.change) return `accepted; ${e.closedRound ? "answered, but named again" : "answer not reviewed"}: ${sanitizeDesc(e.change, 400)}${checkShown(e, 400)}`;
+    return (e.reason ? `accepted; proposed, not reviewed: ${sanitizeDesc(e.reason, 400)}` : "accepted") + checkShown(e, 400);
   }
   return ledgerOutcome(e, 400);
 }

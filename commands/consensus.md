@@ -415,10 +415,13 @@ retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs 
 
 **Check a blocker before you rule on it.** A reviewer's blocker is a claim. Before you
 `accept` or `dismiss` it, open the file and line it cites, or run the smallest command that
-shows the failure (a parser, a test, a template render), and say in `reason` what you checked.
+shows the failure (a parser, a test, a template render), and put what you checked in `evidence`:
+`checked <path>:<line>` or `ran <command> -> <result>`, in one line.
 When it rests on something you cannot check from the material (a cloud API, a chart you do
-not have, runtime behaviour), say so in `reason`: `accept` it unchecked only when the failure
-it names would be costly, and otherwise `defer` it to the step where it can be checked.
+not have, runtime behaviour), give `unchecked: <why>`: `accept` it unchecked only when the failure
+it names would be costly, and otherwise `defer` it to the step where it can be checked. A dismissal
+cannot be unchecked. In an advisory run `evidence` is optional; a malformed one fails the call. The
+reviewer sees it next to the outcome in the next round, and the run's evidence counts it.
 
 **Fresh blockers.** The fresh reviewer gets a discovery pass. Never defer a
 `fresh:<voice>` blocker or turn it into a condition (`fresh-not-deferrable`).

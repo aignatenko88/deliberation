@@ -712,7 +712,7 @@ can change it.
   the material, so it is `true`, except for a voice whose own run changed the workspace.
   The `consensus` tool leaves this flag unset, so its converged runs are at most `medium`. `evidence` is
   `{rounds, approvals, unstructured, withMaterial, materialUnknown, conditions, unmetNeeds, blockers:
-  {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound,
+  {raised, accepted, dismissed, deferred, asCondition, undecided}, blockersPerRound, rulingChecks,
   blind}`. `approvals` counts the replies that count as APPROVE (in decision mode an
   APPROVE that lists a blocker does not) in the last round that got replies: a loop
   stopped after a revision takes them from the round before. `conditions` is the number of
@@ -720,7 +720,12 @@ can change it.
   `NEEDS:` lines of the last reviewed round, also those of a reply without a verdict.
   `blockers` counts the reviewers' blockers of this run by the arbiter's decision, without
   the arbiter's own points; the five outcomes add up to `raised`, and so do the counts per
-  reviewed round in `blockersPerRound`. `blind` has, per round,
+  reviewed round in `blockersPerRound`. `rulingChecks` (advisory decision mode only) is
+  `{ran, checked, unchecked, none}`: the reviewer blockers accepted, dismissed or deferred, by the form of the arbiter's
+  `evidence` (`ran <command> -> <result>`, `checked <path>:<line>`, `unchecked: <why>`, or none).
+  A ruling's `evidence` uses the sign-off form, one line; a malformed one, or `unchecked:` on a
+  dismissal, fails the call, and a later ruling without it clears the earlier one. The next
+  round's ledger and the carry show it after the outcome as `arbiter's check: ...`. `blind` has, per round,
   the arbiter's blind verdict (`blindVerdictOf`: the one verdict word on the first line of
   the blind text that starts with "Verdict", with or without emphasis marks around it
   and with no letter or digit of any script next to it, else `null`) and the reviewer blockers

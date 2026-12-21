@@ -329,6 +329,19 @@ function invalidIds(expected, given) {
   return [...remaining, ...invalid];
 }
 
+const EVIDENCE_RE = /^(?:checked \S.*:[1-9]\d*|ran \S.* -> \S.*|unchecked: \S.*)$/;
+
+/**
+ * Why a ruling's record of the arbiter's check is refused, or null when it stands.
+ * @param {string} action @param {unknown} evidence
+ * @returns {("evidence-invalid"|"dismiss-unchecked"|null)}
+ */
+function evidenceProblem(action, evidence) {
+  const text = typeof evidence === "string" ? evidence.trim() : "";
+  if (!EVIDENCE_RE.test(text)) return "evidence-invalid";
+  return action === "dismiss" && text.startsWith("unchecked:") ? "dismiss-unchecked" : null;
+}
+
 /** @param {State} state @param {Decision[]} decisions @param {RiskDecision[]} rulings @param {string} prefix */
 function adjudicate(state, decisions, rulings, prefix) {
   if (!Array.isArray(rulings)) throw new SignoffError("adjudication-incomplete", "riskDecisions must be an array");
@@ -350,11 +363,11 @@ function adjudicate(state, decisions, rulings, prefix) {
       throw new SignoffError("fresh-not-deferrable", "Accept or dismiss " + entry.id + " with evidence", [entry.id]);
     }
     if (d.action !== "dismiss" && d.action !== "defer") continue;
-    const evidence = typeof d.evidence === "string" ? d.evidence.trim() : "";
-    if (!/^(?:checked \S.*:[1-9]\d*|ran \S.* -> \S.*|unchecked: \S.*)$/.test(evidence)) {
+    const problem = evidenceProblem(d.action, d.evidence);
+    if (problem === "evidence-invalid") {
       throw new SignoffError("evidence-invalid", "Expected checked <path>:<line>, ran <command> -> <result> or unchecked: <why> for " + d.id);
     }
-    if (d.action === "dismiss" && evidence.startsWith("unchecked:")) throw new SignoffError("dismiss-unchecked", "Defer " + d.id + " instead");
+    if (problem) throw new SignoffError("dismiss-unchecked", "Defer " + d.id + " instead");
   }
   const riskById = new Map(rulings.map(r => [r.id, r]));
   const ledger = [...(state.ledger || [])];
@@ -575,4 +588,4 @@ function renderReport(fields) {
 }
 
 module.exports = { recordDelivery, freshApproved, selectFresh, reopen, checkRevision, checkEvidence, unverifiedClaims, revisionSummary, reportFields, renderReport, renderSignatures, DECISION_CLASSES, DEFAULT_EXPERT, REQUEST_LIMIT, CHECKLIST_PROMPT, initialize, requestBlock, binding, reviewNote, acknowledge, unacknowledged,
-  ADVISORY_NOTICE, SignoffError, adjudicate, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };
+  ADVISORY_NOTICE, SignoffError, adjudicate, evidenceProblem, answerNeeds, ledgerLine, reportLine, fullLedger, limitLedger, concerns };
