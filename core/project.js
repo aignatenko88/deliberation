@@ -1,5 +1,6 @@
 "use strict";
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
@@ -16,6 +17,8 @@ const crypto = require("node:crypto");
 const MEMO_MAX = 256;
 /** @type {Map<string, ProjectRef>} successes only, so a dir that appears later is resolved again */
 const memo = new Map();
+/** @type {WeakSet<ProjectRef>} refs found inside a git checkout */
+const inGit = new WeakSet();
 
 /** @param {string} basis @returns {string} */
 const projectIdOf = (basis) => crypto.createHash("sha256").update(basis).digest("hex").slice(0, 12);
@@ -117,8 +120,10 @@ function resolveProject(dir) {
       const dotGit = path.join(cur, ".git");
       let st = null;
       try { st = fs.statSync(dotGit); } catch { /* keep walking */ }
-      if (st && st.isDirectory()) {
+      // Git itself needs HEAD; a stray empty `.git` folder (seen in a shared temp folder) is no repository.
+      if (st && st.isDirectory() && fs.existsSync(path.join(dotGit, "HEAD"))) {
         ref = gitRef(dotGit, path.basename(cur) || cur, cur);
+        inGit.add(ref);
         break;
       }
       if (st && st.isFile()) {
@@ -127,6 +132,7 @@ function resolveProject(dir) {
         else {
           const mainRoot = path.dirname(g.mainGitDir);
           ref = gitRef(g.mainGitDir, path.basename(g.worktree ? mainRoot : cur) || cur, cur);
+          inGit.add(ref);
         }
         break;
       }
@@ -138,6 +144,22 @@ function resolveProject(dir) {
   if (memo.size >= MEMO_MAX) memo.delete(/** @type {string} */ (memo.keys().next().value));
   memo.set(start, ref);
   return ref;
+}
+
+/**
+ * The project a run is filed under. A review folder in the temp folder outside any git checkout is
+ * a copy made for the review, so the run goes under the folder the server runs in.
+ * @param {string} cwd  the review folder
+ * @param {string} serverCwd
+ * @param {string} [tempRoot]
+ * @returns {(ProjectRef|null)}
+ */
+function resolveRunProject(cwd, serverCwd, tempRoot = os.tmpdir()) {
+  const own = resolveProject(cwd);
+  if (!own || inGit.has(own)) return own;
+  const rel = path.relative(real(tempRoot), real(own.root));
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return own;
+  return resolveProject(serverCwd) || own;
 }
 
 const HEX12 = /^[0-9a-f]{12}$/;
@@ -160,4 +182,4 @@ function normalizeProject(p) {
   return { ...base, ws: projectIdOf(root || v.id) };
 }
 
-module.exports = { resolveProject, normalizeProject, parseRemote, projectIdOf };
+module.exports = { resolveProject, resolveRunProject, normalizeProject, parseRemote, projectIdOf };

@@ -24,7 +24,7 @@ const { qualify } = require("../../core/qualify.js");
 const { readCarry, openCarried } = require("../../core/carry.js");
 const { SignoffError, ADVISORY_NOTICE } = signoff;
 const reviewFiles = require("../../core/review-files.js");
-const { resolveProject } = require("../../core/project.js");
+const { resolveRunProject } = require("../../core/project.js");
 const { PROMPTS } = require("../../core/prompts/index.js");
 const analyzeCore = require("../../core/analyze.js");
 const { fitToHostBudget } = require("../../core/host-budget.js");
@@ -492,7 +492,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    * @returns {{project?: import("../../core/project.js").ProjectRef}}
    */
   function projectField(cwd) {
-    const project = resolveProject(typeof cwd === "string" && cwd ? cwd : process.cwd());
+    const project = resolveRunProject(typeof cwd === "string" && cwd ? cwd : process.cwd(), process.cwd());
     return project ? { project } : {};
   }
   /**

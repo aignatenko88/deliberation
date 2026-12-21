@@ -3505,7 +3505,7 @@ and the journal is the history.
 | `server/dashboard/ui/telemetry.js` | Pure debate convergence trajectory and provider latency breakdown analytics |
 | `server/dashboard/analyzer.js` | Pure Analyzer report over journal runs: models that agree more than they add, per-project health, request size vs latency and timeouts (see Analyzer) |
 | `server/dashboard/stop.js` | `dashboard --stop`: signals the pidfile's pid only when it is provably the dashboard |
-| `core/project.js` | `resolveProject(dir)`: the calling project (grouped by git remote `org/repo`, then the checkout as a workspace) for `run_start`; `normalizeProject` upgrades runs recorded before workspaces |
+| `core/project.js` | `resolveProject(dir)`: the calling project; `resolveRunProject` files a review copy in the temp folder under the server's folder (grouped by git remote `org/repo`, then the checkout as a workspace) for `run_start`; `normalizeProject` upgrades runs recorded before workspaces |
 
 ### Configuration
 
@@ -3557,9 +3557,11 @@ after agreement a sign-off still asks for signatures, and a late finding can reo
 index therefore reports `progressAt` and `live` (the server may still hold the loop) for these
 runs; the page shows no owed signature once `live` is false.
 
-**`project`** is `core/project.js` `resolveProject` of the tool call's `cwd` argument, or
+**`project`** is `core/project.js` `resolveRunProject` of the tool call's `cwd` argument, or
 the server's own cwd when the call passes none. It walks up to the nearest `.git` (the
-checkout) and groups runs in two levels:
+checkout; a `.git` folder counts only with a `HEAD` file) and groups runs in two levels. A
+`cwd` in the system temp folder outside any checkout is a copy made for the review, such as a
+masked copy, so its run is filed under the server's own folder instead:
 
 - **Repo group** (`id`, `name`). The main git dir's `config` is read for the `origin`
   remote, else the first remote. `name` is the remote path (`org/repo`, the full path for
