@@ -391,7 +391,7 @@ Send `decisions: [{ id, source, category, description, action, reason, evidence?
 reason for **each** ruling. In sign-off, take every current-round entry without an action from
 `ledger[]`, including source `host`. Supply exactly one ruling per id. For `dismiss`
 and `defer` also give `evidence` in the form `checked <path>:<line>` or
-`ran <command> -> <result>`. Only `defer` allows `unchecked: <why>`.
+`ran <command> -> <result>`. Of those two, only `defer` allows `unchecked: <why>`.
 For every unrated entry in `risks[]`, include a `riskDecisions` entry
 `{id, action: "blocker"|"noted"|"duplicate", reason, evidence?, of?}`. A blocker is accepted for revision.
 When a risk restates one already noted, rule it `duplicate` with `of` set to the noted risk's id.

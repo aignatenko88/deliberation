@@ -1061,3 +1061,13 @@ test("RE5: the carry keeps the check, and a follow-up still reads which blockers
   const next = loop.finalize({ ...start({ carry }), status: "unresolved" });
   assert.deepEqual(next.openBlockers.map((/** @type {any} */ e) => [e.id, e.description]), [["R2-1", "too wide"]]);
 });
+
+test("RE6: the dismissal rule holds for the action the blocker ends with, also when a later call sends no or an unknown action", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const dismissed = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "dismiss", reason: "covered", evidence: "checked a.js:3" }] });
+  for (const d of [{ id: "R1-1", evidence: "unchecked: no cluster" }, { id: "R1-1", action: "Dismiss", evidence: "unchecked: no cluster" }]) {
+    assert.throws(() => loop.submitAdjudication(dismissed, { verdict: "REQUEST_CHANGES", decisions: [d] }), /R1-1: a dismissal needs a check; defer it instead/, JSON.stringify(d));
+  }
+  const deferred = loop.submitAdjudication(dismissed, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", action: "defer", reason: "needs the cluster", evidence: "unchecked: no cluster" }] });
+  assert.deepEqual([deferred.ledger[0].action, deferred.ledger[0].evidence], ["defer", "unchecked: no cluster"]);
+});

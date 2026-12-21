@@ -333,7 +333,7 @@ const EVIDENCE_RE = /^(?:checked \S.*:[1-9]\d*|ran \S.* -> \S.*|unchecked: \S.*)
 
 /**
  * Why a ruling's record of the arbiter's check is refused, or null when it stands.
- * @param {string} action @param {unknown} evidence
+ * @param {(string|null|undefined)} action @param {unknown} evidence
  * @returns {("evidence-invalid"|"dismiss-unchecked"|null)}
  */
 function evidenceProblem(action, evidence) {

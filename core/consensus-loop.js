@@ -1264,7 +1264,7 @@ function submitDecisionAdjudication(state, verdict, decisions) {
     } else if (d.evidence == null) {
       delete entry.evidence;
     } else {
-      const problem = signoff.evidenceProblem(d.action, d.evidence);
+      const problem = signoff.evidenceProblem(entry.action, d.evidence);
       if (problem) {
         throw new Error(`submitAdjudication: decision at index ${i}, ${entry.id}: ${problem === "evidence-invalid"
           ? "evidence must be checked <path>:<line>, ran <command> -> <result> or unchecked: <why>, in one line"

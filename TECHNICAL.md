@@ -723,7 +723,7 @@ can change it.
   reviewed round in `blockersPerRound`. `rulingChecks` (advisory decision mode only) is
   `{ran, checked, unchecked, none}`: the reviewer blockers accepted, dismissed or deferred, by the form of the arbiter's
   `evidence` (`ran <command> -> <result>`, `checked <path>:<line>`, `unchecked: <why>`, or none).
-  A ruling's `evidence` uses the sign-off form, one line; a malformed one, or `unchecked:` on a
+  In an advisory run a ruling's `evidence` uses the sign-off form, one line; a malformed one, or `unchecked:` on a
   dismissal, fails the call, and a later ruling without it clears the earlier one. The next
   round's ledger and the carry show it after the outcome as `arbiter's check: ...`. `blind` has, per round,
   the arbiter's blind verdict (`blindVerdictOf`: the one verdict word on the first line of
