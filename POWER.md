@@ -76,6 +76,9 @@ Fan-out and single-provider:
   Use sign-off only when the user asks for it by name or the run continues an earlier sign-off.
   If you do not know the mode of an earlier review, ask. In an advisory run Codex and `agy`-backed
   Gemini can read the live project folder, including files Git ignores. Sign-off gives them a snapshot.
+  To keep files or values from them in an advisory run, review a copy that holds only what the
+  decision needs, and mask values so that they keep their format (a valid UUID of the same version,
+  a number of the same length), or the placeholder itself becomes a finding.
   After `session-expired` start a new `init` in the same mode with the latest plan and the latest
   `files` and `diff` that run used. An advisory run idle for 2 hours ends unresolved on its next
   call and returns `carry`: pass it as `carry`. After a server restart list its unresolved findings in `prompt`.

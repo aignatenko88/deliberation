@@ -55,6 +55,11 @@ test("RO5: the pre-review of /consensus runs only on request, on Opus, Fable or 
   assert.match(read("rules/consensus.md"), /Start a consensus run only when the user asks for it in the current session/);
 });
 
+test("RO8: /consensus asks for a review copy whose masked values keep their format", () => {
+  const cmd = read("commands/consensus.md").replace(/\s+/g, " ");
+  assert.match(cmd, /Only sign-off gives them a snapshot\. To keep a file or a value from them, review a copy \(`cwd`\) that holds only what the decision needs\. When you mask a value in that copy, keep its format, so a placeholder cannot turn into a finding: a UUID stays a valid UUID of the same version \(`00000000-0000-4000-8000-000000000000` for version 4\), a number keeps its length \(a 12-digit account id becomes `000000000000`\), an email address becomes one at `example\.com`, and a key or token keeps its prefix and length\. Say in `prompt` that masked values are placeholders\./);
+});
+
 test("RO6: /consensus asks Claude to check each blocker against the material before ruling, and to defer what it cannot check", () => {
   const cmd = read("commands/consensus.md");
   const at = cmd.indexOf("### `await_adjudication` → `submit_adjudication`");

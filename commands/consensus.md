@@ -22,8 +22,13 @@ Use `mode: "signoff"` only when the user asks for it by name ("sign off", "signe
 and you do not know its mode, ask before `init`: only a sign-off init can find an earlier sign-off.
 A risky change is not a request: run advisory and say in one line that sign-off is available.
 In an advisory run Codex and `agy`-backed Gemini can read the live project folder, including
-files Git ignores. Only sign-off gives them a snapshot. Sign-off needs valid structured JSON from every
-selected voice in the deciding round. Tell the user if a selected voice is text-only.
+files Git ignores. Only sign-off gives them a snapshot. To keep a file or a value from them, review
+a copy (`cwd`) that holds only what the decision needs. When you mask a value in that copy, keep its
+format, so a placeholder cannot turn into a finding: a UUID stays a valid UUID of the same version
+(`00000000-0000-4000-8000-000000000000` for version 4), a number keeps its length (a 12-digit account
+id becomes `000000000000`), an email address becomes one at `example.com`, and a key or token keeps
+its prefix and length. Say in `prompt` that masked values are placeholders. Sign-off needs valid
+structured JSON from every selected voice in the deciding round. Tell the user if a selected voice is text-only.
 You cannot self-approve. Consensus requires a quorum and every peer's approval in its last answer.
 
 ## Input
