@@ -957,13 +957,17 @@ test("SR13: from strictFrom on, a blocker keeps blocking only when its text stat
   assert.match(loop.prepareRound(s).structuredPrompt, /a blocker blocks only when its text states the failure it causes as Input: \.\.\. Result: \.\.\. Expected: \.\.\./);
   for (const [category, text] of [["correctness", "the parser looks fragile"], ["security", "token handling is weak"],
     ["correctness", "Input: x. Expected: z."], ["security", "Input: Result: Expected:"], ["correctness", "**Input**: **Result**: _Expected_: ."],
-    ["correctness", "the input is wrong, so the result differs from the expected one"]]) {
+    ["correctness", "the input is wrong, so the result differs from the expected one"],
+    ["correctness", "Input: — Result: — Expected: —"], ["security", "Input: ? Result: … Expected: !"]]) {
     const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [[category, text]])]);
     assert.deepEqual([r.status, r.stopReason], ["stopped", "stopped-by-stop-rule"], text);
   }
   for (const [category, text] of [["ops", "Input: deploy.sh run twice. Result: the old release is deleted. Expected: it stays."],
     ["scope", "input: a key with a space\nactual: HTTP 500\nexpected: HTTP 400"], ["performance", "**Input**: 10k rows. **Result**: 9 minutes. **Expected**: under 1 minute."],
-    ["ambiguity", "Expected: one owner. Input: two teams edit the file. Result: both overwrite."]]) {
+    ["ambiguity", "Expected: one owner. Input: two teams edit the file. Result: both overwrite."],
+    ["correctness", "Input: a key with a space. Result: HTTP 500. Expected result: HTTP 400."],
+    ["correctness", "Inputs: two rows. Expected result: one merged row. Actual result: two rows."],
+    ["correctness", "Input: an empty list. Output: a crash. Expected output: an empty page."]]) {
     const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [[category, text]])]);
     assert.equal(r.status, "await_adjudication", text);
   }

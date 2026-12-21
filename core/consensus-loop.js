@@ -95,15 +95,16 @@ const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What b
 const strictRule = (from) => `From round ${from} on, in your second and later verdicts of this run, a blocker blocks only when its text states the failure it causes as Input: ... Result: ... Expected: ... (for a design, the input is the situation). Its category does not matter. Put every other point (a risk you cannot show, wording, a missing test that shows no failure) under NOTES. If you still request changes and no blocker states its failure, the run stops without agreement and the user decides. Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id (R1-2).`;
 // Sign-off reviewers are not told the stop rule, so there it keeps blocking on these categories.
 const SIGNOFF_STRICT_CATEGORIES = ["correctness", "security"];
-const FAILURE_LABEL_RE = /(?<![\p{L}\p{N}])(input|result|actual|expected)[*_`\s]*:/giu;
-const LABEL_FILLER_RE = /[\s*_`.,;:-]/gu;
-/** A blocker states its failure when it gives the input, the result (or actual) and the expected result, each with some text. @param {string} text */
+// "Expected result" is one label: the alternatives are tried longest first at each place.
+const FAILURE_LABEL_RE = /(?<![\p{L}\p{N}])(inputs?|expected(?:\s+(?:results?|outputs?))?|actual(?:\s+(?:results?|outputs?))?|results?|outputs?)[*_`\s]*:/giu;
+/** A blocker states its failure when it gives the input, the result and the expected result, each with a word or number. @param {string} text */
 function statesFailure(text) {
   const marks = [...text.matchAll(FAILURE_LABEL_RE)];
   const given = new Set();
   marks.forEach((m, i) => {
     const body = text.slice(/** @type {number} */ (m.index) + m[0].length, marks[i + 1]?.index ?? text.length);
-    if (body.replace(LABEL_FILLER_RE, "")) given.add(m[1].toLowerCase() === "actual" ? "result" : m[1].toLowerCase());
+    const label = m[1].toLowerCase();
+    if (/[\p{L}\p{N}]/u.test(body)) given.add(label.startsWith("input") ? "input" : label.startsWith("expected") ? "expected" : "result");
   });
   return given.size === 3;
 }

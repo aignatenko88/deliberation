@@ -783,7 +783,8 @@ can change it.
   lists `openBlockers`, and includes `stopped-by-stop-rule` in `missing`.
   Advisory mode ends the same way when every reviewer that still objects is returning and
   none of its blockers states the failure it causes as `Input: ... Result: ... Expected: ...`
-  (`Actual:` stands for `Result:`; each label needs text after it), whatever its category,
+  (`Actual`, `Output` and `Actual result` count as `Result`, `Expected result` as `Expected`,
+  `Inputs` as `Input`; each label needs a word or number after it), whatever its category,
   also when its reply is an `APPROVE` that lists such a blocker. The run goes on while another
   reviewer gives a stated failure, or objected and then failed. Sign-off reviewers are not told
   the rule, so sign-off keeps the category test.
