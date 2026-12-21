@@ -1071,3 +1071,11 @@ test("RE6: the dismissal rule holds for the action the blocker ends with, also w
   const deferred = loop.submitAdjudication(dismissed, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", action: "defer", reason: "needs the cluster", evidence: "unchecked: no cluster" }] });
   assert.deepEqual([deferred.ledger[0].action, deferred.ledger[0].evidence], ["defer", "unchecked: no cluster"]);
 });
+
+test("RE7: an advisory check with a line break that the ledger would fold away is refused, so what is stored is what is shown", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  for (const evidence of ["ran npm test -> \u0085", "ran npm test -> 1 failed\u000bsee log", "checked a\u000cb.js:3"]) {
+    assert.throws(() => loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "accept", evidence }] }),
+      /R1-1: evidence must be checked <path>:<line>, ran <command> -> <result> or unchecked: <why>, in one line/, JSON.stringify(evidence));
+  }
+});
