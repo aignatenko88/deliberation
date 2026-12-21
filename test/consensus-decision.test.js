@@ -231,6 +231,16 @@ test("DM10b: from round 3 a round is stalled when its new blockers are at least 
   assert.equal(stalledAt([2, 1, 2], ["R1-1: still open"]).stalled, true, "new blockers count even beside one raised again");
 });
 
+test("DM10c: in a follow-up run a blocker that raises a carried id again is not new", () => {
+  const carry = "- R2-1 [ops] no rollback -> open when the run ended\n- R2-2 [ops] no drain -> open when the run ended";
+  let s = start({ maxRounds: 10, carry });
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "a"], ["ops", "b"]])]);
+  s = revisedRound(s, [review("codex", "REQUEST_CHANGES", [["ops", "c"]])]);
+  const third = reviewed(s, [review("codex", "REQUEST_CHANGES", [["ops", "R2-1: still open"], ["ops", "R2-2: still open"]])]);
+  assert.deepEqual(third.ledger.filter((/** @type {any} */ e) => e.reopens).map((/** @type {any} */ e) => e.reopens), ["R2-1", "R2-2"]);
+  assert.deepEqual(loop.progress(third), { blockersPerRound: [2, 1, 0], stalled: false });
+});
+
 test("DM11: the ledger in a prompt stays within its limit", () => {
   let s = start({ maxRounds: 12 });
   for (let i = 0; i < 9; i++) s = revisedRound(s, [review("codex", "REQUEST_CHANGES", Array.from({ length: 6 }, (_, k) => /** @type {[string, string]} */ (["ops", `blocker ${i}-${k} ${"x".repeat(500)}`])))]);
@@ -633,16 +643,16 @@ test("FU9: a follow-up run numbers its blockers after every id in the text it wa
   const given = "- R1-1 [ops] no rollback -> accepted; answered: fixed\n- R2-1 [ops] R1-1: still open -> not raised again in a later run; arbiter: accepted";
   const s1 = first(followUp(given));
   assert.equal(s1.idBase, "2");
-  assert.deepEqual(s1.ledger.map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R3-1", 1, null], ["R3-2", 1, null]]);
+  assert.deepEqual(s1.ledger.map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R3-1", 1, null], ["R3-2", 1, "R1-1"]]);
   const adj = loop.submitAdjudication(s1, { verdict: "REQUEST_CHANGES", decisions: [
     { id: "R3-1", source: "codex", category: "ops", description: "", action: "accept" },
     { id: "R3-2", source: "codex", category: "ops", description: "", action: "accept" },
     { source: "claude", category: "scope", description: "my own point", action: "accept" },
   ] });
   assert.deepEqual(adj.ledger.map((/** @type {any} */ e) => e.id), ["R3-1", "R3-2", "R3-3"]);
-  // Round 2 gives out R4-x, and a line that starts with an id of this run raises that blocker again.
+  // Round 2 gives out R4-x, and a line that starts with an id of this run or of the carry raises that blocker again.
   const s2 = reviewed(loop.submitRevision(adj, "PLAN v2", "fixed"), [review("codex", "REQUEST_CHANGES", [["ops", "R3-1: not fixed"], ["ops", "R2-1: this one too"]])]);
-  assert.deepEqual(s2.ledger.slice(3).map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R4-1", 2, "R3-1"], ["R4-2", 2, null]]);
+  assert.deepEqual(s2.ledger.slice(3).map((/** @type {any} */ e) => [e.id, e.round, e.reopens || null]), [["R4-1", 2, "R3-1"], ["R4-2", 2, "R2-1"]]);
   // What it returns starts with what it was given, and its own lines keep their text.
   const out = /** @type {any} */ (loop.finalize({ ...loop.submitAdjudication(s2, { verdict: "REQUEST_CHANGES", decisions: [] }), status: "unresolved" })).carry.split("\n");
   assert.deepEqual(out.slice(0, 2), [

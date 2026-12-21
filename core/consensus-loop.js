@@ -975,7 +975,7 @@ function addDecisionOpinions(state, owned) {
   const prefix = "R" + idRound(state) + "-";
   let riskNumber = risks.filter(r => r.round === state.round).length;
   let needNumber = (state.needs || []).filter(n => n.round === state.round).length;
-  const known = new Set(ledger.map((e) => e.id));
+  const known = new Set([...ledger.map((e) => e.id), ...(full ? [] : idsIn(state.carry || ""))]);
   const notes = (state.notes || []).slice();
   const strict = strictApplies(state);
   /** @type {Map<string, number>} */

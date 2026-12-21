@@ -825,7 +825,9 @@ can change it.
   blockers of each round (a condition, or a blocker that raises an earlier one again, is
   not new), and `stalled`: from round 3 on, a round that brings at least as many new
   blockers as the round two before it, when that round brought one. So 4, 2, 1, 2 stalls at
-  round 4 and 7, 6, 8 at round 3; 0, 0, 1 does not. `/consensus` then stops patching and
+  round 4 and 7, 6, 8 at round 3; 0, 0, 1 does not. A blocker that names an id of an advisory
+  run's `carry` is raised again too. In a sign-off follow-up, round 1 also counts the carried
+  blockers, and a blocker that is reopened in place counts in the round it was first raised. `/consensus` then stops patching and
   closes the loop early with a changed approach.
 - **Where free-text blockers are read from.** The format asks for the blockers after the `VERDICT:`
   line, one point per line with the place it concerns. Reviewers also write bracketed
