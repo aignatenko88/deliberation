@@ -30,6 +30,11 @@ correlated by timestamp:
 - **Lens B - agreement** (sessions): how often a model's review verdict matched
   the run's final verdict. A model that is both slow (A) AND near-100% agreement
   (B) is the strongest cut candidate - presented as a candidate, not a fact.
+  `/consensus` runs give no votes here: their final verdict follows the reviewers.
+- **Lens C - accepted blockers** (run journals, `contribution`): per model, the
+  `/consensus` runs it reviewed and how many of its blockers Claude accepted or kept as
+  a condition, per run. This is what a reviewer added; a model with accepted blockers
+  is never a cut candidate.
 
 ## Workflow
 
@@ -101,10 +106,12 @@ correlated by timestamp:
      different sessions dir than where records were written (an `XDG_CACHE_HOME` /
      `DELIBERATION_SESSIONS` drift). Print `meta.sessionsDir` and point to
      `/deliberation:doctor`, which compares it to the shell-resolved path.
-   - `sessionsRead` > 0 but `meta.agreementVotes` is 0 -> records exist but none carry a
-     per-opinion verdict (they are old records or `ask-all` runs, which have no verdict).
-     Tell the user to run a fresh `/consensus` to populate Lens B - the data is not lost,
-     it just predates verdict capture / wasn't a consensus run.
+   - `sessionsRead` > 0 but `meta.agreementVotes` is 0 -> records exist but none can vote:
+     old records, `ask-all` runs (no verdict) and `/consensus` runs (their verdict follows
+     the reviewers). Point to Lens C for `/consensus` reviewers.
+
+   **Render Lens C** (only if `contribution` is non-empty) - a table:
+   `provider | model | runs | accepted blockers | per run`, most per run first.
 
 5. **Render keep/cut candidates** from `outliers` + `recommendations`. For each
    recommendation print its `action` and `rationale`. Separate the two targets:

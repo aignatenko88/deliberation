@@ -332,7 +332,8 @@ Fan-out and single-provider:
 - `analyze` - read-only run analytics. Reads the opt-in debug log (per-model p50/p95/max
   latency over SUCCESSFUL calls, mean tokens, cached share of prompt tokens, error rate,
   reasoning effort) and the session
-  store (verdict agreement rate), then returns advisory tuning suggestions (disable a
+  store (verdict agreement rate) and the run journals (`contribution`: accepted blockers per
+  `/consensus` run, per model), then returns advisory tuning suggestions (disable a
   slow/redundant model in `ask-all`, lower an OpenRouter model's reasoning, adjust
   `maxFanout`), plus OpenRouter compare links. Two lenses reported side by side - timing and
   agreement are NOT joined. `configuredOnly` (default true) hides models missing from the

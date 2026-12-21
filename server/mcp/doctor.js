@@ -379,7 +379,7 @@ async function runDoctor(o) {
   checkSessions(o.sessionsDir, o.shellSessionsDir, findings);
   const m = o.analyzeMeta;
   if (m && (m.sessionsRead || 0) > 0 && m.agreementVotes === 0) {
-    findings.push({ check: "sessions-verdicts", status: "info", message: "session records exist but carry no per-opinion verdicts (old or ask-all runs)", fix: "run a fresh consensus to populate /analyze Lens B" });
+    findings.push({ check: "sessions-verdicts", status: "info", message: "session records exist but none gives an agreement vote (old, ask-all or /consensus runs, whose verdict follows the reviewers)", fix: "for /consensus reviewers read Lens C (accepted blockers) in /deliberation:analyze" });
   }
   if (plugin) checkShadowing(home, findings);
   /** @type {Record<Status, number>} */ const summary = { ok: 0, warn: 0, fail: 0, info: 0 };

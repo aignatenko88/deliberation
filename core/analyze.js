@@ -9,11 +9,14 @@
  * config; this module only aggregates and recommends. That keeps it host-neutral
  * and unit-testable with plain fixtures.
  *
- * Two lenses, NEVER joined:
+ * Lenses, NEVER joined:
  *   - Lens A (timing/cost) comes from the debug log (`provider_result` events):
  *     latency + tokens + reasoning effort per model. No text.
  *   - Lens B (agreement-rate) comes from session records: how often a model's
- *     review verdict matched the run's final verdict. No timing.
+ *     review verdict matched the run's final verdict. No timing. A /consensus loop
+ *     record has no vote: its final verdict follows its reviewers by construction.
+ *   - Lens C (contribution) comes from the run journals: per /consensus run, how many
+ *     of a reviewer's blockers the host accepted or kept as a condition.
  * The debug log and the session store share NO run id, so the two lenses are
  * reported side by side and a "slow AND low-value" call is a CANDIDATE, never a
  * joined fact. All recommendations are advisory; nothing here writes anything.
@@ -141,7 +144,16 @@ const COMPARE_BASE = "https://openrouter.ai/compare";
  * @property {number} votes  records where this model cast a verdict AND the run had a final verdict
  * @property {number} agreed  of those, how many matched the final verdict
  * @property {(number|null)} agreementRate  agreed/votes, or null when votes === 0
- * @property {number} abstained  opinions with no verdict (e.g. ask-all runs, or errors)
+ * @property {number} abstained  opinions that cannot vote: no verdict (ask-all runs, errors) or a /consensus loop record
+ */
+
+/**
+ * @typedef {Object} ContributionStat
+ * @property {string} provider
+ * @property {string} model
+ * @property {number} runs  /consensus runs in which this model reviewed
+ * @property {number} accepted  its blockers the host accepted or kept as a condition, over those runs
+ * @property {number} perRun  accepted / runs
  */
 
 /**
@@ -187,6 +199,7 @@ const COMPARE_BASE = "https://openrouter.ai/compare";
  * @typedef {Object} Analysis
  * @property {ModelStat[]} stats  Lens A (timing/cost), slowest p95 first
  * @property {AgreementStat[]} agreement  Lens B (verdict agreement), least-agreeing first
+ * @property {ContributionStat[]} contribution  Lens C (accepted blockers per /consensus run), most per run first
  * @property {Outlier[]} outliers
  * @property {Suggestion[]} recommendations
  * @property {CompareLink[]} compare
@@ -345,7 +358,9 @@ function aggregateAgreement(records) {
   const groups = new Map();
   for (const rec of Array.isArray(records) ? records : []) {
     if (!rec || !Array.isArray(rec.opinions)) continue;
-    const finalVerdict = typeof rec.verdict === "string" ? rec.verdict : null;
+    // A host-arbitrated loop agrees only when its reviewers approve, so its verdict says nothing about them.
+    const loop = /** @type {any} */ (rec).arbiter?.mode === "host";
+    const finalVerdict = typeof rec.verdict === "string" && !loop ? rec.verdict : null;
     for (const op of rec.opinions) {
       if (!op || typeof op.provider !== "string") continue;
       const provider = op.provider;
@@ -387,6 +402,32 @@ function aggregateAgreement(records) {
     return ar - br;
   });
   return out;
+}
+
+/**
+ * Lens C. Per provider+model, the blockers the host accepted or kept as a condition
+ * in /consensus (consensus-step) runs, from the run summaries' `voices`. A model that
+ * reviewed a run and had nothing accepted counts that run with 0. Most per run first.
+ * @param {any[]} runs  run summaries (server/dashboard/runs.js)
+ * @returns {ContributionStat[]}
+ */
+function aggregateContribution(runs) {
+  /** @type {Map<string, ContributionStat>} */
+  const groups = new Map();
+  for (const run of Array.isArray(runs) ? runs : []) {
+    if (!run || run.workflow !== "consensus-step" || !run.voices || typeof run.voices !== "object") continue;
+    for (const [provider, v] of Object.entries(run.voices)) {
+      if (!v || !Number.isInteger(v.accepted) || v.accepted < 0) continue;
+      const model = typeof v.model === "string" ? v.model : "";
+      const key = rowKey(provider, model);
+      const g = groups.get(key) || { provider, model, runs: 0, accepted: 0, perRun: 0 };
+      g.runs += 1;
+      g.accepted += v.accepted;
+      g.perRun = Math.round((g.accepted / g.runs) * 10) / 10;
+      groups.set(key, g);
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.perRun - a.perRun || b.runs - a.runs);
 }
 
 /**
@@ -552,9 +593,10 @@ function excludeReason(provider, levers, model) {
  * @param {ModelStat[]} stats
  * @param {AgreementStat[]} agreement
  * @param {any} config  the RESOLVED config (see ResolvedConfigView)
+ * @param {ContributionStat[]} [contribution]  Lens C: accepted blockers outweigh agreement
  * @returns {Suggestion[]}
  */
-function recommend(stats, agreement, config) {
+function recommend(stats, agreement, config, contribution = []) {
   const levers = configLevers(config);
   const outliers = detectOutliers(stats);
   // Keyed by provider|model, matching every other aggregation in this module. Keying on
@@ -563,6 +605,9 @@ function recommend(stats, agreement, config) {
   /** @type {Map<string, AgreementStat>} */
   const agreeBy = new Map();
   for (const a of Array.isArray(agreement) ? agreement : []) agreeBy.set(`${a.provider}|${a.model}`, a);
+  /** @type {Map<string, ContributionStat>} */
+  const addedBy = new Map();
+  for (const c of Array.isArray(contribution) ? contribution : []) addedBy.set(`${c.provider}|${c.model}`, c);
   /** @type {Suggestion[]} */
   const out = [];
   let slowOpenRouterCount = 0;
@@ -583,8 +628,11 @@ function recommend(stats, agreement, config) {
     // A slow model. Find which alias-config key to suggest, and fold in agreement.
     const lever = leverFor(o.provider);
     const agree = agreeBy.get(`${o.provider}|${o.model}`);
+    const added = addedBy.get(`${o.provider}|${o.model}`);
     const rarelyDissents = !!(agree && agree.agreementRate != null && agree.votes >= MIN_VOTES && agree.agreementRate >= HIGH_AGREEMENT);
-    const valueNote = rarelyDissents
+    const valueNote = added && added.accepted > 0
+      ? ` In /consensus its blockers were accepted ${added.accepted} times in ${added.runs} runs (${added.perRun} per run), so a lower effort may cost findings.`
+      : rarelyDissents
       ? ` It also agreed with the final verdict ${agree ? Math.round((agree.agreementRate || 0) * 100) : 0}% of ${agree ? agree.votes : 0} votes (rarely adds dissent), so it is the strongest cut candidate.`
       : "";
 
@@ -765,9 +813,10 @@ function buildCompare(stats, outliers, variants, levers) {
  * @param {SessionRecord[]} records  already time-filtered by the caller
  * @param {any} config  the RESOLVED config
  * @param {{logPath?:string, debugEnabled?:boolean, sessionsPersist?:boolean, sessionsDir?:(string|null), windowMs?:(number|null), cohortSelected?:boolean, since?:(string|null), nowMs?:number, configuredOnly?:boolean, configError?:(string|null), truncated?:{log?:boolean, sessions?:boolean}}} [meta]
+ * @param {any[]} [runs]  run summaries, already time-filtered by the caller, for Lens C
  * @returns {Analysis}
  */
-function buildAnalysis(events, records, config, meta) {
+function buildAnalysis(events, records, config, meta, runs = []) {
   const m = meta || {};
   const recs = Array.isArray(records) ? records : [];
   // The caller passes nowMs so both lenses share one clock (and so tests are deterministic).
@@ -788,6 +837,7 @@ function buildAnalysis(events, records, config, meta) {
 
   const allStats = aggregateByModel(evs);
   const allAgreement = aggregateAgreement(recs);
+  const allContribution = aggregateContribution(runs);
 
   // Counters come from the UNFILTERED aggregates. doctor reads them as read-path signals,
   // and a zero produced by the configured-model filter would masquerade as broken
@@ -806,6 +856,7 @@ function buildAnalysis(events, records, config, meta) {
 
   let stats = allStats;
   let agreement = allAgreement;
+  let contribution = allContribution;
   /**
    * Rows visible in the report, as `provider|model` keys - the only data allowed to set
    * window coverage. Evaluated AFTER the configured-model filter and BEFORE the window is
@@ -832,6 +883,7 @@ function buildAnalysis(events, records, config, meta) {
     };
     for (const s of allStats) consider(s.provider, s.model);
     for (const a of allAgreement) consider(a.provider, a.model);
+    for (const c of allContribution) consider(c.provider, c.model);
 
     for (const s of allStats) {
       const reason = reasonByKey.get(rowKey(s.provider, s.model));
@@ -856,6 +908,7 @@ function buildAnalysis(events, records, config, meta) {
       return {
         stats,
         agreement,
+        contribution,
         outliers,
         recommendations: [],
         compare: [],
@@ -872,14 +925,16 @@ function buildAnalysis(events, records, config, meta) {
     }
     stats = kept;
     agreement = allAgreement.filter((a) => !reasonByKey.has(rowKey(a.provider, a.model)));
+    contribution = allContribution.filter((c) => !reasonByKey.has(rowKey(c.provider, c.model)));
   }
 
   const outliers = detectOutliers(stats);
-  const recommendations = recommend(stats, agreement, config);
+  const recommendations = recommend(stats, agreement, config, contribution);
   const modelVariants = detectModelVariants(stats);
   return {
     stats,
     agreement,
+    contribution,
     outliers,
     recommendations,
     compare: buildCompare(stats, outliers, modelVariants, levers),
@@ -987,6 +1042,7 @@ module.exports = {
   percentile,
   aggregateByModel,
   aggregateAgreement,
+  aggregateContribution,
   detectOutliers,
   detectModelVariants,
   leverFor,

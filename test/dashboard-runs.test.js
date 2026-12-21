@@ -378,3 +378,18 @@ test("RR17: a running check outlives the idle limit while its server is alive, a
   alive = false;
   assert.deepEqual(live(), { checking: false, converged: false });
 });
+
+test("RUNS-VOICES: a /consensus run counts each reviewer's accepted blockers and conditions, from the last ruling of each round", () => {
+  const base = { v: 1, runId: "r1" };
+  const events = [
+    { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex", "gemini"] },
+    { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", role: "peer", round: 1 },
+    { ...base, kind: "call_start", at: 2, seq: 2, callId: "g1", provider: "gemini", model: "g", role: "peer", round: 1 },
+    { ...base, kind: "arbiter", at: 3, seq: 3, action: "submit_adjudication", round: 1, decisions: [{ source: "codex", action: "dismiss" }] },
+    { ...base, kind: "arbiter", at: 4, seq: 4, action: "submit_adjudication", round: 1, decisions: [
+      { source: "codex", action: "accept" }, { source: "codex", action: "defer" }, { source: "host", action: "accept" }, { source: "gemini", action: "dismiss" }] },
+    { ...base, kind: "arbiter", at: 5, seq: 5, action: "submit_adjudication", round: 2, decisions: [{ source: "codex", action: "condition" }, { source: "arbiter", action: "accept" }] },
+  ];
+  const s = /** @type {any} */ (summarize(events, () => false, 10));
+  assert.deepEqual(s.voices, { codex: { model: "m", accepted: 2 }, gemini: { model: "g", accepted: 0 } });
+});
