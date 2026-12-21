@@ -1736,8 +1736,10 @@ in lenses that are **never joined** (the debug log, the session store and the jo
   model that rarely dissents adds little), without reading opinion text or an LLM pass.
 - **Lens C - accepted blockers** (run journals): `aggregateContribution` -> per model, the
   `/consensus` runs it reviewed and how many of its blockers Claude accepted or kept as a
-  condition (`perRun`). Each run summary counts them from the last `submit_adjudication` of
-  every round (`voices`); host findings are not counted.
+  condition (`perRun`), keyed by the model that answered. Each run summary counts them
+  (`voices`) from the ledger in the run's last `progress` event, so a later re-ruling counts;
+  a journal without one falls back to the last `submit_adjudication` of each round. Host
+  findings are not counted. Journals are written only with `dashboard.enabled`.
 
 `detectOutliers` flags slow (relative to the fastest-peer baseline, or absolute) and
 high-error models; `recommend` turns those + the agreement signal into advisory `Suggestion`s.

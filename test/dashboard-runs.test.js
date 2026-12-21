@@ -393,3 +393,21 @@ test("RUNS-VOICES: a /consensus run counts each reviewer's accepted blockers and
   const s = /** @type {any} */ (summarize(events, () => false, 10));
   assert.deepEqual(s.voices, { codex: { model: "m", accepted: 2 }, gemini: { model: "g", accepted: 0 } });
 });
+
+test("RUNS-VOICES-2: the last progress ledger wins over partial re-rulings, and the model is the one that answered", () => {
+  const base = { v: 1, runId: "r2" };
+  const events = [
+    { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex"] },
+    { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: null, role: "peer", round: 1 },
+    { ...base, kind: "call_end", at: 3, seq: 2, callId: "c1", provider: "codex", model: "answered-model", isError: false },
+    { ...base, kind: "arbiter", at: 4, seq: 3, action: "submit_adjudication", round: 1, decisions: [
+      { source: "codex", action: "accept" }, { source: "codex", action: "accept" }, { source: "codex", action: "accept" }] },
+    { ...base, kind: "progress", at: 5, seq: 4, findings: [
+      { id: "R1-1", source: "codex", action: "accept" }, { id: "R1-2", source: "codex", action: "accept" }, { id: "R1-3", source: "codex", action: "accept" }] },
+    { ...base, kind: "arbiter", at: 6, seq: 5, action: "submit_adjudication", round: 1, decisions: [{ action: "dismiss" }] },
+    { ...base, kind: "progress", at: 7, seq: 6, findings: [
+      { id: "R1-1", source: "codex", action: "accept" }, { id: "R1-2", source: "codex", action: "condition" }, { id: "R1-3", source: "codex", action: "dismiss" },
+      { id: "R1-4", source: "host", action: "accept" }] },
+  ];
+  assert.deepEqual(/** @type {any} */ (summarize(events, () => false, 10)).voices, { codex: { model: "answered-model", accepted: 2 } });
+});

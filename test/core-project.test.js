@@ -204,3 +204,15 @@ test("PRJ-RUN: a review copy in the temp folder outside git is filed under the s
   assert.equal(resolveRunProject(plain, server, temp)?.root, plain, "a plain folder outside the temp folder keeps its own project");
   assert.equal(resolveRunProject(copy, path.join(base, "missing"), temp)?.root, copy, "an unreadable server folder keeps the copy");
 });
+
+test("PRJ-RUN-2: the temp root itself is a review folder too, and a HEAD folder makes no repository", () => {
+  const { resolveRunProject } = require("../core/project.js");
+  const base = tmp();
+  const temp = path.join(base, "temp");
+  fs.mkdirSync(temp);
+  const server = mainRepo(base, "service");
+  assert.equal(resolveRunProject(temp, server, temp)?.root, server);
+  const odd = path.join(base, "odd");
+  fs.mkdirSync(path.join(odd, ".git", "HEAD"), { recursive: true });
+  assert.equal(resolveRunProject(odd, server, base)?.root, server, "a .git folder whose HEAD is a folder is no checkout");
+});

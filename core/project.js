@@ -121,7 +121,7 @@ function resolveProject(dir) {
       let st = null;
       try { st = fs.statSync(dotGit); } catch { /* keep walking */ }
       // Git itself needs HEAD; a stray empty `.git` folder (seen in a shared temp folder) is no repository.
-      if (st && st.isDirectory() && fs.existsSync(path.join(dotGit, "HEAD"))) {
+      if (st && st.isDirectory() && fs.statSync(path.join(dotGit, "HEAD"), { throwIfNoEntry: false })?.isFile()) {
         ref = gitRef(dotGit, path.basename(cur) || cur, cur);
         inGit.add(ref);
         break;
@@ -158,7 +158,7 @@ function resolveRunProject(cwd, serverCwd, tempRoot = os.tmpdir()) {
   const own = resolveProject(cwd);
   if (!own || inGit.has(own)) return own;
   const rel = path.relative(real(tempRoot), real(own.root));
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return own;
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return own;
   return resolveProject(serverCwd) || own;
 }
 

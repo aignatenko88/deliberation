@@ -34,7 +34,8 @@ correlated by timestamp:
 - **Lens C - accepted blockers** (run journals, `contribution`): per model, the
   `/consensus` runs it reviewed and how many of its blockers Claude accepted or kept as
   a condition, per run. This is what a reviewer added; a model with accepted blockers
-  is never a cut candidate.
+  is never a cut candidate. The journal is written only with `dashboard.enabled: true`;
+  when `contribution` is empty, say so.
 
 ## Workflow
 
