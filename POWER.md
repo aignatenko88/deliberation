@@ -249,8 +249,10 @@ Fan-out and single-provider:
   Follow the returned status for the fresh pass and any reopened review.
   Terminal replies list `conditions[]` or `openBlockers[]` as applicable. Give
   every condition the action `condition` with its `id`: a dismissed, deferred or undecided
-  condition leaves the run unresolved. When `submit_adjudication` returns `stalled: true`,
-  pass `closing: true` on `submit_revision` to make the next round the closing round.
+  condition leaves the run unresolved. When `submit_adjudication` returns `stalled: true` (from
+  round 3, a round with at least as many new blockers as the round two before it), stop
+  patching: revise to a changed approach and pass `closing: true` on `submit_revision` to make
+  the next round the closing round.
   `init` takes an optional `voices` (names from `panel` with `for: "consensus"`): the loop
   uses those for the main panel and caps the quorum floor at their count. A name that
   is not in the panel fails `init` with `voices-unavailable` (it lists `available`).

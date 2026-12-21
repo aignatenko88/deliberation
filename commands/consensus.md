@@ -412,13 +412,16 @@ reference to an earlier blocker id prevents this stop. It is not agreement: the 
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
 is insufficient.
 
-**Watch the trend (from round 7).** From round 7 on, before you revise, compare this round's
-accepted blockers with the earlier rounds. When the count has not shrunk for two rounds, or
-new blockers sit in what the last revision added, say so to the user in one line before
-revising and recommend a change of approach: a narrower decision, cutting the part that keeps
-failing, or a bar tied to real harm, where a point blocks only when it is shown concretely,
-can do damage in what the decision lets run, and is not a limit the user already accepted.
-Do not change the bar yourself.
+**Watch the trend (from round 3).** The reply to `submit_adjudication` gives `blockersPerRound`,
+the new reviewer blockers of each round, and `stalled`. From round 3 a round is stalled when it
+brings at least as many new blockers as the round two before it, and that round brought one:
+4, 2, 1, 2 stalls at round 4, and 7, 6, 8 at round 3. Treat it the same when round 2 brings major
+blockers in the same area as round 1, or new blockers sit in what the last revision added. Then
+stop patching that area. Before you revise, tell the user in one line, with the counts and the
+premise the blockers share, and recommend a change of approach: cutting the part that keeps
+failing, a narrower decision, or a bar tied to real harm, where a point blocks only when it is
+shown concretely, can do damage in what the decision lets run, and is not a limit the user
+already accepted. Do not change the bar yourself.
 
 **Closing round (`closing: true` at the cap or on early close).** Follow the
 returned status even here. Sign-off can reopen after a fresh pass or lineage check.
@@ -472,8 +475,10 @@ Call `submit_revision` with the full `revisedPlan`, a one-line `diffSummary` and
   Adding or removing a path invalidates the existing scope signature. Removing
   a path also adds it to `droppedPaths` and prevents sign-off even after signing again.
   Include `cwd` when introducing files for the first time. Edits in place need no new list.
-- If `stalled: true`, tell the user in one line that the plan is too broad to sign off
-  as text. Add `closing: true` to this call so the next round closes early.
+- If `stalled: true`, or the trend above says stop, do not patch that area again. Put the
+  changed approach in `revisedPlan` (cut the part, narrow the decision, or name the limits
+  you accept), ask the reviewer there for its own simplest alternative, and add `closing: true`
+  so the next round closes early. In Final output give the user both approaches to pick from.
 
 Return to `await_blind` with the new round and closing flag.
 

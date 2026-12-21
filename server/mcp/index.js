@@ -2067,7 +2067,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         const { blockersPerRound, stalled } = loop.progress(next);
         return { ...(full ? { ledger: next.ledger, needs: next.needs, risks: next.risks, unacknowledged: signoff.unacknowledged(next) } : { rulings: next.ledger.filter((/** @type {any} */ e) => e.round === next.round).map((/** @type {any} */ e) => ({ id: e.id, source: e.source, action: e.action })) }), sessionId: sid, status: next.status, round: next.round, blockersPerRound, stalled, ...stepMetrics(next),
           note: stalled
-            ? "not converged, and the loop has stalled: this round brought no fewer new blockers than round 1. Revise with the smallest change and call submit_revision with closing: true"
+            ? "not converged, and the loop has stalled: this round brought at least as many new blockers as the round two before it. Stop patching: name the premise the blockers share, tell the user, revise to a changed approach (cut the part that keeps failing, narrow the decision, or name the limits you accept), ask the reviewer for its simplest alternative, and call submit_revision with closing: true"
             : "not converged - revise the plan, then call submit_revision" };
       }
 

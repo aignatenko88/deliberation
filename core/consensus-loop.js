@@ -99,7 +99,7 @@ const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
 // Any blocker id, wherever it stands: a blocker that names one keeps blocking under the stop rule.
 const ANY_ID_RE = /R\d+-\d+/;
-// From this round on, a round that brings no fewer new blockers than round 1 counts as stalled.
+// From this round on, a round that brings at least as many new blockers as the round two before it counts as stalled.
 const STALL_FROM_ROUND = 3;
 
 /**
@@ -1705,8 +1705,9 @@ function finalizeDecision(state) {
 }
 
 /**
- * Decision mode: peer blockers per reviewed round, and whether the loop has stalled: a late
- * round that brings no fewer new blockers than round 1 and raises none of the earlier ones again.
+ * Decision mode: new peer blockers per reviewed round, and whether the loop has stalled: from
+ * round 3, a round that brings at least as many new blockers as the round two before it, when
+ * that round brought one. A blocker that raises an earlier one again is not new.
  * @param {Pick<LoopState,"ledger"|"reviewedRound"> & Partial<Pick<LoopState,"history">>} state
  * @returns {{blockersPerRound:number[], stalled:boolean}}
  */
@@ -1715,9 +1716,12 @@ function progress(state) {
   const last = state.reviewedRound || 0;
   /** @type {number[]} */
   const blockersPerRound = [];
-  for (let r = 1; r <= last; r++) blockersPerRound.push(roundCounts(state, r).blockers);
-  const repeats = ledger.some((e) => e.round === last && e.reopens);
-  const stalled = last >= STALL_FROM_ROUND && blockersPerRound[0] > 0 && blockersPerRound[last - 1] >= blockersPerRound[0] && !repeats;
+  for (let r = 1; r <= last; r++) {
+    const again = ledger.filter((e) => e.fromPeer && !e.condition && e.reopens && (e.raisedRound ?? e.round) === r).length;
+    blockersPerRound.push(roundCounts(state, r).blockers - again);
+  }
+  const before = blockersPerRound[last - 3];
+  const stalled = last >= STALL_FROM_ROUND && before > 0 && blockersPerRound[last - 1] >= before;
   return { blockersPerRound, stalled };
 }
 

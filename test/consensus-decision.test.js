@@ -194,7 +194,7 @@ test("DM9: closing: true on a revision closes the loop before the limit", () => 
   assert.equal(end.status, "unresolved");
 });
 
-test("DM10: stalled = a late round with no fewer new blockers than round 1 and none raised again", () => {
+test("DM10: a round whose only extra blocker raises an earlier one again is not stalled", () => {
   /** @param {string} third */
   const run = (third) => {
     let s = start();
@@ -205,6 +205,30 @@ test("DM10: stalled = a late round with no fewer new blockers than round 1 and n
   };
   assert.deepEqual(run("d"), { blockersPerRound: [2, 1, 2], stalled: true });
   assert.equal(run("R1-1: still open").stalled, false);
+});
+
+test("DM10b: from round 3 a round is stalled when its new blockers are at least those of the round two before, and that round had one", () => {
+  /** @param {number[]} counts @param {string[]} [again] lines of the last round that raise an earlier blocker */
+  const stalledAt = (counts, again = []) => {
+    let s = start({ maxRounds: 10 });
+    /** @type {[string, string][][]} */
+    const rounds = counts.map((n, r) => Array.from({ length: n }, (_, k) => /** @type {[string, string]} */ (["ops", `point ${r + 1}-${k}`])));
+    rounds[rounds.length - 1].push(...again.map((t) => /** @type {[string, string]} */ (["ops", t])));
+    for (const issues of rounds.slice(0, -1)) s = revisedRound(s, [review("codex", "REQUEST_CHANGES", issues)]);
+    return loop.progress(reviewed(s, [review("codex", "REQUEST_CHANGES", rounds[rounds.length - 1])]));
+  };
+  assert.equal(stalledAt([4, 2, 1, 2]).stalled, true, "round 4 brings 2, as many as round 2");
+  assert.equal(stalledAt([14, 4, 3, 4]).stalled, true);
+  assert.equal(stalledAt([12, 8, 7, 11]).stalled, true);
+  assert.equal(stalledAt([12, 8, 7]).stalled, false);
+  assert.equal(stalledAt([7, 6, 8]).stalled, true);
+  assert.equal(stalledAt([0, 0, 1]).stalled, false, "the round two before had none");
+  assert.equal(stalledAt([20, 9, 5, 2]).stalled, false);
+  assert.equal(stalledAt([3, 3]).stalled, false, "not before round 3");
+  const reraised = stalledAt([2, 1, 1], ["R1-1: still open"]);
+  assert.deepEqual(reraised.blockersPerRound, [2, 1, 1], "a blocker raised again is not a new one");
+  assert.equal(reraised.stalled, false);
+  assert.equal(stalledAt([2, 1, 2], ["R1-1: still open"]).stalled, true, "new blockers count even beside one raised again");
 });
 
 test("DM11: the ledger in a prompt stays within its limit", () => {
