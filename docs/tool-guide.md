@@ -62,7 +62,8 @@ Fan-out and single-provider:
   `init` (returns a `sessionId` + blind prompt) -> `record_blind` (your pre-commit
   verdict) -> `dispatch_peers` (the server fans out to the panel) ->
   `submit_adjudication` (your verdict + per-issue accept/dismiss/defer, each dismiss
-  needs a reason; a ruling may carry `evidence` of your check (in sign-off a dismissal or deferral\n  must), `checked <path>:<line>`,
+  needs a reason; a ruling may carry `evidence` of your check (in sign-off a dismissal or deferral
+  must), `checked <path>:<line>`,
   `ran <command> -> <result>` or `unchecked: <why>` (never on a dismissal), which the reviewer
   sees next round) -> `submit_revision` (your revised plan), looping until a terminal status. State is held server-side by `sessionId` (ephemeral).
   Raw `init` defaults to `mode: "advisory"`. Its terminal notice reads “Advisory run: not a sign-off.”
