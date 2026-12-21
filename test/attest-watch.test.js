@@ -40,7 +40,7 @@ beforeEach(t => {
     process.env[key] = value;
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
-  t.after(() => fs.rmSync(cache, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(cache, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   fs.writeFileSync(path.join(cache, "calls"), "");
   function stub(name, script) {
     fs.writeFileSync(path.join(cache, name), '#!/bin/sh\nprintf "%s\\n" "' + name + ' $*" >> "$PATH/calls"\n' + script, { mode: 0o700 });

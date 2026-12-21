@@ -80,8 +80,8 @@ test('effective effort precedence and model-encoded Gemini introspection are dis
 });
 
 test('longest peer gives shorter peer time to finish; per-provider retains its ceiling',async()=>{
- const slow=fake('short',20,55),long=fake('long',120,2);
- const common=await askAll([slow,long],{prompt:'p'});assert.equal(common[0].isError,false);assert.equal(common[0].provenance.configuredTimeoutMs,20);
+ const slow=fake('short',100,275),long=fake('long',600,2);
+ const common=await askAll([slow,long],{prompt:'p'});assert.equal(common[0].isError,false);assert.equal(common[0].provenance.configuredTimeoutMs,100);
  const own=await askAll([slow,long],{prompt:'p',timeoutPolicy:'per-provider'});assert.equal(own[0].errorKind,'timeout');
 });
 
@@ -104,7 +104,7 @@ test('progressive groups start at first dispatch, reject duplicates/replays and 
 });
 
 test('member host caps/cancellation do not shorten progressive siblings; shutdown aborts siblings',async t=>{
- const groups=makeFanoutGroups();t.after(()=>groups.close());const p=fake('a',100,50),q=fake('b',100,50);const id=groups.create([p,q],{});
+ const groups=makeFanoutGroups();t.after(()=>groups.close());const p=fake('a',500,250),q=fake('b',500,250);const id=groups.create([p,q],{});
  const a=groups.join(id,'a',{hostBudgetRemainingMs:10});const b=groups.join(id,'b',{});assert.equal(a.deadlineAt,b.deadlineAt);
  const first=await askOne(p,{prompt:'p',deadlineAt:a.deadlineAt,signal:a.signal,hostBudgetRemainingMs:10});assert.equal(first.errorKind,'timeout');assert.equal(b.signal.aborted,false);
  const second=await askOne(q,{prompt:'p',deadlineAt:b.deadlineAt,signal:b.signal});assert.equal(second.isError,false);
