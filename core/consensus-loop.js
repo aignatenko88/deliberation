@@ -1717,7 +1717,7 @@ function progress(state) {
   /** @type {number[]} */
   const blockersPerRound = [];
   for (let r = 1; r <= last; r++) {
-    const again = ledger.filter((e) => e.fromPeer && !e.condition && e.reopens && (e.raisedRound ?? e.round) === r).length;
+    const again = ledger.filter((e) => e.fromPeer && !e.condition && e.reopens && e.reopens !== e.id && (e.raisedRound ?? e.round) === r).length;
     blockersPerRound.push(roundCounts(state, r).blockers - again);
   }
   const before = blockersPerRound[last - 3];
