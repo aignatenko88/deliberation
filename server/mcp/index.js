@@ -2005,8 +2005,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         if (lapsed && lapsed.mode !== "signoff" && !lapsed.terminalReply && !lapsed.dispatching) {
           if (lapsed.provenance) runContext.enterWith({ ...lapsed.provenance, config: lapsed.config, signal: runContext.getStore()?.signal });
           loopStore.put(sid, lapsed);
-          return { ...await terminateLoop(sid, lapsed, "idle-expired"), error: "session-expired",
-            note: "the run sat idle too long and ended unresolved with its findings open. Start a new init in the same mode with the latest plan and files, and pass this carry unchanged as carry" };
+          const ended = await terminateLoop(sid, lapsed, "idle-expired");
+          return { ...ended, error: "session-expired",
+            note: "the run sat idle too long and ended unresolved. Start a new init in the same mode with the latest plan and files" + (ended.carry ? ", and pass this carry unchanged as carry" : "") };
         }
       }
       const signingAction = action === "confirm_scope" || action === "accept_unverified";

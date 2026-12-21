@@ -126,6 +126,17 @@ test("CS4b: an advisory run idle past the TTL ends on its next call, keeps its r
   assert.match(next.blindPrompt, new RegExp(id));
 });
 
+test("CS4c: a run that lapses with no finding ends without a carry, and its note asks for none", async () => {
+  const srv = buildServer({ providers: [approve("codex")], getConfig: () => config, loopTtlMs: 200 });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 27)).sessionId;
+  await new Promise((r) => setTimeout(r, 300));
+  const late = await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 28);
+  assert.equal(late.error, "session-expired");
+  assert.equal(late.stopReason, "idle-expired");
+  assert.equal(late.carry, undefined);
+  assert.doesNotMatch(late.note, /carry/);
+});
+
 test("CS5: dissent -> revise -> converge in round 2", async () => {
   const srv = buildServer({ providers: [revSensitive("codex"), revSensitive("grok")], getConfig: () => config });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 10)).sessionId;
