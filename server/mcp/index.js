@@ -2100,11 +2100,14 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         // Guard the status BEFORE the fan-out so a skipped record_blind cannot
         // burn provider calls (addOpinions would otherwise throw only AFTER askAll).
         const expected = discovery ? "await_fresh" : "await_peers";
+        if (!full && cur.status === "await_adjudication" && cur.dispatchReply?.round === cur.round) {
+          return { ...cur.dispatchReply, repeated: true };
+        }
         if (cur.status !== expected) {
           return { error: "unexpected-action-for-status", detail: `${action} expects status '${expected}', got '${cur.status}'` };
         }
         // Reserve the dispatch before any await to prevent duplicate provider calls.
-        if (cur.dispatching) return { error: "dispatch-in-flight", note: "a " + action + " for this round is still running; wait for its result" };
+        if (cur.dispatching) return { error: "dispatch-in-flight", note: "a " + action + " for this round is still running; wait for its result" + (full ? "" : ", or call dispatch_peers again in a minute: once the round has landed it returns the same reply") };
         loopStore.put(sid, { ...cur, dispatching: true });
         let settled = false;
         try {
@@ -2315,7 +2318,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
           state: "adjudicate", round: cur.round, status: next.status,
           verdicts: (next.results || []).map(journalVerdict),
         });
-        return {
+        const reply = {
           sessionId: sid,
           status: next.status,
           round: next.round,
@@ -2355,6 +2358,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
             : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)"
               + (full ? ". " + KEEP_FILES : ""),
         };
+        // An interrupted call loses this reply on the host's side; a repeated dispatch_peers returns it.
+        const held = !full && !stopped && loopStore.get(sid);
+        if (held) loopStore.put(sid, { ...held, dispatchReply: reply });
+        return reply;
         } finally {
           // Any exit without a recorded round (an error return, a throw) releases the reservation,
           // so the session stays retryable. terminateLoop already took the session out.
