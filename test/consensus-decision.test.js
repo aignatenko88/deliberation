@@ -958,7 +958,8 @@ test("SR13: from strictFrom on, a blocker keeps blocking only when its text stat
   for (const [category, text] of [["correctness", "the parser looks fragile"], ["security", "token handling is weak"],
     ["correctness", "Input: x. Expected: z."], ["security", "Input: Result: Expected:"], ["correctness", "**Input**: **Result**: _Expected_: ."],
     ["correctness", "the input is wrong, so the result differs from the expected one"],
-    ["correctness", "Input: — Result: — Expected: —"], ["security", "Input: ? Result: … Expected: !"]]) {
+    ["correctness", "Input: — Result: — Expected: —"], ["security", "Input: ? Result: … Expected: !"],
+    ["correctness", "raw_input: a, test_result: b, expected_value: c"]]) {
     const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [[category, text]])]);
     assert.deepEqual([r.status, r.stopReason], ["stopped", "stopped-by-stop-rule"], text);
   }
@@ -967,7 +968,8 @@ test("SR13: from strictFrom on, a blocker keeps blocking only when its text stat
     ["ambiguity", "Expected: one owner. Input: two teams edit the file. Result: both overwrite."],
     ["correctness", "Input: a key with a space. Result: HTTP 500. Expected result: HTTP 400."],
     ["correctness", "Inputs: two rows. Expected result: one merged row. Actual result: two rows."],
-    ["correctness", "Input: an empty list. Output: a crash. Expected output: an empty page."]]) {
+    ["correctness", "Input: an empty list. Output: a crash. Expected output: an empty page."],
+    ["correctness", "Input： two users. Actual behavior: both saved. Expected behaviour: one saved."]]) {
     const r = reviewed(s, [sreview("codex", "REQUEST_CHANGES", [[category, text]])]);
     assert.equal(r.status, "await_adjudication", text);
   }

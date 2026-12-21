@@ -96,7 +96,7 @@ const strictRule = (from) => `From round ${from} on, in your second and later ve
 // Sign-off reviewers are not told the stop rule, so there it keeps blocking on these categories.
 const SIGNOFF_STRICT_CATEGORIES = ["correctness", "security"];
 // "Expected result" is one label: the alternatives are tried longest first at each place.
-const FAILURE_LABEL_RE = /(?<![\p{L}\p{N}])(inputs?|expected(?:\s+(?:results?|outputs?))?|actual(?:\s+(?:results?|outputs?))?|results?|outputs?)[*_`\s]*:/giu;
+const FAILURE_LABEL_RE = /(?<![\p{L}\p{N}_])(inputs?|expected(?:\s+(?:results?|outputs?|behaviou?r))?|actual(?:\s+(?:results?|outputs?|behaviou?r))?|results?|outputs?)[*_`\s]*[:\uff1a]/giu;
 /** A blocker states its failure when it gives the input, the result and the expected result, each with a word or number. @param {string} text */
 function statesFailure(text) {
   const marks = [...text.matchAll(FAILURE_LABEL_RE)];
