@@ -426,7 +426,7 @@ A signature alone cannot prove passphrase use or local engine integrity.
   `{principal, keyFingerprint, digest, keyType, hardware, signersSource, policyCommit}`. Only matching digests qualify.
   The reply includes updated qualification and, after convergence, the full
   terminal report. These actions and the two check actions remain available after convergence until
-  the normal 30-minute idle timeout, eviction or restart. Restoring a record
+  the normal 2-hour idle timeout, eviction or restart. Restoring a record
   from disk permanently adds `resumed-from-disk` to qualification. Saved audit
   records cannot restart an expired loop.
 
@@ -2399,8 +2399,10 @@ waiting for the user) does not count; `spent` reports it as `hostMs`.
   rounds (`spent.reviewerMs`) with the budget, and gives each call what is left of it as
   its deadline. A fan-out that runs up to that deadline is counted as the whole rest of
   the budget (a timer can fire a millisecond or two early), so no further fan-out starts
-  on a remainder of a millisecond. An idle loop is not kept for ever: the loop store drops a session that no
-  call has touched for 30 minutes.
+  on a remainder of a millisecond. An idle loop is not kept for ever: a session that no call has
+  touched for 2 hours lapses. The next call on a lapsed advisory run ends it as `unresolved` with
+  `stopReason: "idle-expired"`, saves its record when persistence is on, and returns the terminal reply
+  with `error: "session-expired"` and its `carry`. A lapsed sign-off returns only `session-expired`.
 
 ### pricing
 
@@ -3606,7 +3608,7 @@ not depend on time. The first rule that matches wins:
 | 2 | `fanout`, every provider `run_start` lists has a latest call with a `call_end` | `done`. Calls pair by `callId`, so a retry still in flight after an errored first attempt keeps the run open. |
 | 3 | `fanout`, at least one `call_start`, none still open, nothing written for 60 s | `done`, with the listed providers that were never called in `undispatched` (drawn as skipped branches, not failures). |
 | 4 | `fanout`, no `call_start` 20 minutes after it started | `abandoned`, `stopReason: "never-dispatched"`. |
-| 5 | `consensus-step`, last event older than the loop store TTL (30 minutes) | `abandoned`, `stopReason: "expired"`: the host stopped driving it and its loop state is gone. |
+| 5 | `consensus-step`, last event older than the loop store TTL (2 hours) | `abandoned`, `stopReason: "expired"`: the host stopped driving it and its loop state is gone. |
 | 6 | Anything else | `running` while the MCP process that wrote it is alive, else `abandoned`. |
 
 Rule 6 reads `pid` and `procStartedAt` from `run_start`: the run is abandoned when that pid

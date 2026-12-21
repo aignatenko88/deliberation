@@ -499,6 +499,7 @@ function stepText(p, reviewer) {
         case "budget-exhausted": return budgetMs ? `Stopped: the ${timeSpan(budgetMs).replace(/ minutes?$/, "-minute")} review time limit was reached.` : "";
         case "all-providers-circuit-broken": return `Stopped: ${reviewer} failed two rounds in a row.`;
         case "ended-by-host": return `Ended by ${host} with ${quantity(openProblems, "finding")} open.`;
+        case "idle-expired": return `Ended: the run sat idle too long, with ${quantity(openProblems, "finding")} open.`;
         case "objector-dropped": return "Stopped: a reviewer that had not approved failed two rounds in a row.";
         case "ledger-too-large": return "Stopped: the open findings no longer fit in one review.";
         case "no-providers": return "Stopped: no reviewer could answer.";

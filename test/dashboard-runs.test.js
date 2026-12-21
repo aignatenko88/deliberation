@@ -372,7 +372,7 @@ test("RR17: a running check outlives the idle limit while its server is alive, a
       { kind: "run_end", seq: 1, at, status: "converged" }, { kind: "progress", seq: 2, at, step }]);
   }
   let alive = true;
-  const index = createRunIndex({ runsDir, isAlive: () => alive, now: () => at + 31 * 60_000 });
+  const index = createRunIndex({ runsDir, isAlive: () => alive, now: () => at + DEFAULT_TTL_MS + 60_000 });
   const live = () => Object.fromEntries(index.list().map((r) => [r.runId, r.live]));
   assert.deepEqual(live(), { checking: true, converged: false });
   alive = false;

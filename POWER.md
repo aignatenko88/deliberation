@@ -77,7 +77,8 @@ Fan-out and single-provider:
   If you do not know the mode of an earlier review, ask. In an advisory run Codex and `agy`-backed
   Gemini can read the live project folder, including files Git ignores. Sign-off gives them a snapshot.
   After `session-expired` start a new `init` in the same mode with the latest plan and the latest
-  `files` and `diff` that run used. List its unresolved findings in `prompt`.
+  `files` and `diff` that run used. An advisory run idle for 2 hours ends unresolved on its next
+  call and returns `carry`: pass it as `carry`. After a server restart list its unresolved findings in `prompt`.
   In sign-off change the reviewed files or commit only while the status is `await_revision`.
   At other times either one can end the run.
   For sign-off pass `mode: "signoff"`, `decision`, `bar`
