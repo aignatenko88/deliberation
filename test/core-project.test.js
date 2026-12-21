@@ -216,3 +216,14 @@ test("PRJ-RUN-2: the temp root itself is a review folder too, and a HEAD folder 
   fs.mkdirSync(path.join(odd, ".git", "HEAD"), { recursive: true });
   assert.equal(resolveRunProject(odd, server, base)?.root, server, "a .git folder whose HEAD is a folder is no checkout");
 });
+
+test("PRJ-HEAD-2: an unreadable nested .git keeps the walk going to the checkout above", (t) => {
+  if (process.getuid?.() === 0) return t.skip("root reads every folder");
+  const repo = mainRepo(tmp(), "outer");
+  const nested = path.join(repo, "sub", ".git");
+  fs.mkdirSync(path.join(repo, "sub", "leaf"), { recursive: true });
+  fs.mkdirSync(nested);
+  fs.chmodSync(nested, 0o000);
+  t.after(() => fs.chmodSync(nested, 0o700));
+  assert.equal(resolveProject(path.join(repo, "sub", "leaf"))?.root, repo);
+});

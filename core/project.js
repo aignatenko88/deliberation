@@ -23,6 +23,9 @@ const inGit = new WeakSet();
 /** @param {string} basis @returns {string} */
 const projectIdOf = (basis) => crypto.createHash("sha256").update(basis).digest("hex").slice(0, 12);
 
+/** @param {string} p */
+const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+
 /** @param {string} p @returns {string} */
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
 
@@ -121,7 +124,7 @@ function resolveProject(dir) {
       let st = null;
       try { st = fs.statSync(dotGit); } catch { /* keep walking */ }
       // Git itself needs HEAD; a stray empty `.git` folder (seen in a shared temp folder) is no repository.
-      if (st && st.isDirectory() && fs.statSync(path.join(dotGit, "HEAD"), { throwIfNoEntry: false })?.isFile()) {
+      if (st && st.isDirectory() && isFile(path.join(dotGit, "HEAD"))) {
         ref = gitRef(dotGit, path.basename(cur) || cur, cur);
         inGit.add(ref);
         break;

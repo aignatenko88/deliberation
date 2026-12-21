@@ -1,4 +1,5 @@
 "use strict";
+const { MAX_FINDINGS } = require("../../core/journal.js");
 
 /**
  * server/dashboard/runs.js - journal reader and run index for the local dashboard.
@@ -390,7 +391,8 @@ function foldRun(events) {
         if (ev.action === "submit_adjudication" && typeof ev.round === "number" && Array.isArray(ev.decisions)) rulings.set(ev.round, ev.decisions);
         break;
       case "progress":
-        if (Array.isArray(ev.findings)) findings = ev.findings;
+        // The journal keeps the first MAX_FINDINGS entries; a cut ledger cannot replace the rulings.
+        if (Array.isArray(ev.findings)) findings = ev.findings.length < MAX_FINDINGS ? ev.findings : null;
         break;
       case "state":
         if (typeof ev.round === "number") maxRound = Math.max(maxRound, ev.round);

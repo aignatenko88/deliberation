@@ -411,3 +411,15 @@ test("RUNS-VOICES-2: the last progress ledger wins over partial re-rulings, and 
   ];
   assert.deepEqual(/** @type {any} */ (summarize(events, () => false, 10)).voices, { codex: { model: "answered-model", accepted: 2 } });
 });
+
+test("RUNS-VOICES-3: a progress ledger cut at the journal's limit falls back to the rulings", () => {
+  const { MAX_FINDINGS } = require("../core/journal.js");
+  const base = { v: 1, runId: "r3" };
+  const events = [
+    { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex"] },
+    { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", role: "peer", round: 1 },
+    { ...base, kind: "arbiter", at: 3, seq: 2, action: "submit_adjudication", round: 1, decisions: Array.from({ length: 3 }, () => ({ source: "codex", action: "accept" })) },
+    { ...base, kind: "progress", at: 4, seq: 3, findings: Array.from({ length: MAX_FINDINGS }, (_, i) => ({ id: "R1-" + i, source: "host", action: "accept" })) },
+  ];
+  assert.deepEqual(/** @type {any} */ (summarize(events, () => false, 10)).voices, { codex: { model: "m", accepted: 3 } });
+});
