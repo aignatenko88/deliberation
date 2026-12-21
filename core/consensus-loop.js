@@ -79,6 +79,7 @@ const STOP_TEXT = {
   "stopped-by-stop-rule": "the reviewer still asks for changes, and none of its blockers concerns correctness or security. You decide",
   "text-only-review": "a reviewer that answers in free text cannot approve. Read its answer below and decide",
   "ended-by-host": "the host ended the run and left the findings open",
+  "idle-expired": "the run sat idle too long. A new run can start from its carry",
   "material-changed": "a reviewed file changed after it was sent to the reviewer",
   "ledger-too-large": "the open findings no longer fit in one review",
   "objector-dropped": "a reviewer that had not approved failed two rounds in a row. Start again, without it if it stays down",

@@ -99,6 +99,44 @@ test("CS4: unknown/expired sessionId -> session-expired error", async () => {
   assert.match(out.note, /in the same mode/);
 });
 
+test("CS4b: an advisory run idle past the TTL ends on its next call, keeps its record and returns its carry", async () => {
+  const dir = tmpDir();
+  const srv = buildServer({ providers: [reject("codex")], getConfig: () => ({ ...config, sessions: { persist: true } }), sessionsDir: dir, loopTtlMs: 200 });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 20)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "REQUEST_CHANGES" }, 21);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 22);
+  const id = dp.opinions[0].criticalIssues[0].id;
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id, source: "codex", category: "ops", description: "", action: "accept" }] }, 23);
+  await new Promise((r) => setTimeout(r, 300));
+  const late = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "fix" }, 24);
+  assert.equal(late.error, "session-expired");
+  assert.equal(late.status, "unresolved");
+  assert.equal(late.stopReason, "idle-expired");
+  assert.deepEqual(late.openBlockers.map((/** @type {any} */ b) => b.id), [id]);
+  assert.match(late.carry, new RegExp(`^- ${id} \\[ops\\]`, "m"));
+  assert.match(late.note, /carry/);
+  assert.equal(late.persisted, true);
+  const rec = sessions.readSession(late.sessionId, { dir });
+  assert.equal(rec.question, "ship it");
+  assert.equal(rec.converged, false);
+  const again = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "fix" }, 25);
+  assert.equal(again.error, "session-expired");
+  assert.equal(again.carry, undefined, "the run ends once");
+  const next = await step(srv, { action: "init", prompt: "v2", carry: late.carry }, 26);
+  assert.match(next.blindPrompt, new RegExp(id));
+});
+
+test("CS4c: a run that lapses with no finding ends without a carry, and its note asks for none", async () => {
+  const srv = buildServer({ providers: [approve("codex")], getConfig: () => config, loopTtlMs: 200 });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 27)).sessionId;
+  await new Promise((r) => setTimeout(r, 300));
+  const late = await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "APPROVE" }, 28);
+  assert.equal(late.error, "session-expired");
+  assert.equal(late.stopReason, "idle-expired");
+  assert.equal(late.carry, undefined);
+  assert.doesNotMatch(late.note, /carry/);
+});
+
 test("CS5: dissent -> revise -> converge in round 2", async () => {
   const srv = buildServer({ providers: [revSensitive("codex"), revSensitive("grok")], getConfig: () => config });
   const sid = (await step(srv, { action: "init", prompt: "ship it" }, 10)).sessionId;

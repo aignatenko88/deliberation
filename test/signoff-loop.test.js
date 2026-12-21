@@ -68,8 +68,8 @@ beforeEach(t => {
   git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 });
 
-async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
-  const srv = buildServer({ providers, sessionsDir, getConfig: () => ({
+async function start(providers, init = {}, maxRounds = 4, sessionsDir, loopTtlMs) {
+  const srv = buildServer({ providers, sessionsDir, loopTtlMs, getConfig: () => ({
     sessions: { persist: !!sessionsDir },
     consensus: { quorumFloor: 1, maxRounds, strictFromRound: 2 }, providers: {}, orientation: { enabled: false },
   }) });
@@ -94,6 +94,16 @@ async function start(providers, init = {}, maxRounds = 4, sessionsDir) {
   const revise = (args = {}) => step("submit_revision", { revisedPlan: "updated", ...args });
   return { initial, step, dispatch, rule, revise };
 }
+
+test("a sign-off idle past the loop TTL expires as before: no ending and no carry of its own", async () => {
+  const s = await start([voice("codex", [dissent(blocker("first"))])], {}, 4, undefined, 200);
+  assert.equal((await s.dispatch()).status, "await_adjudication");
+  await new Promise(r => setTimeout(r, 300));
+  const out = await s.rule([accept("R1-1")], [], "REQUEST_CHANGES");
+  assert.equal(out.error, "session-expired");
+  assert.equal(out.status, undefined);
+  assert.equal(out.carry, undefined);
+});
 
 test("blind shape, exact host and peer rulings, evidence and revision checks are retryable", async () => {
   const peer = voice("codex", [dissent(blocker("first"), blocker("second")), settled("R1-1", "R1-2", "R1-3")]);

@@ -217,7 +217,7 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 | A model "is not in the Codex CLI's model catalog" | Run `npm install -g @openai/codex`, then `codex login` |
 | Gemini unavailable | Start Claude Code from a terminal that has `GEMINI_API_KEY` set |
 | `/consensus` is an unknown command | Use `/deliberation:consensus`, or rerun `/deliberation:setup` |
-| `session-expired` | The run sat idle for 30 minutes or the server restarted. Start a new run |
+| `session-expired` | The run sat idle for 2 hours or the server restarted. Start a new run, with the `carry` the reply gives |
 
 ### Gemini as a backup or as the only reviewer (optional)
 

@@ -127,3 +127,26 @@ test("LS12: take() on a missing or expired id returns null", () => {
   assert.equal(s.take("b"), null, "expired -> null");
   assert.equal(s.size(), 0, "expired entry is removed by take");
 });
+
+test("LS13: the default TTL keeps a loop that sat idle for 40 minutes while the host fixed things", () => {
+  const now = clock();
+  const s = makeLoopStore({ now });
+  s.put("a", { round: 2 });
+  now.advance(40 * 60 * 1000);
+  assert.deepEqual(s.get("a"), { round: 2 });
+});
+
+test("LS14: an expired entry can be taken once as lapsed; a live or missing one cannot", () => {
+  const now = clock();
+  const s = makeLoopStore({ ttlMs: 1000, maxEntries: 10, now });
+  s.put("a", { round: 1 });
+  s.put("b", { round: 3 });
+  assert.equal(s.takeLapsed("b"), null, "live entries are not lapsed");
+  assert.equal(s.takeLapsed("nope"), null);
+  now.advance(1001);
+  assert.equal(s.get("a"), null, "get still reports an expired entry as gone");
+  assert.equal(s.size(), 0, "neither entry is live");
+  assert.deepEqual(s.takeLapsed("a"), { round: 1 });
+  assert.equal(s.takeLapsed("a"), null, "a lapsed entry is taken at most once");
+  assert.deepEqual(s.takeLapsed("b"), { round: 3 }, "expiry without a read lapses too");
+});

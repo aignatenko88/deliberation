@@ -6,13 +6,16 @@
  * Claude-driven multi-round loop survives across stateless MCP tool calls
  * WITHOUT requiring `sessions.persist` (which governs only the durable audit
  * record). State is intentionally ephemeral: a server restart drops it and the
- * driver restarts the loop (see PLAN_point1.md).
+ * driver restarts the loop (see PLAN_point1.md). An entry that expired stays,
+ * lapsed, until `takeLapsed` hands it over once or the size cap evicts it, so the
+ * server can still end that run with its findings.
  *
  * Zero deps. The clock is injectable (`opts.now`) so the TTL/eviction logic is
  * deterministically testable.
  */
 
-const DEFAULT_TTL_MS = 30 * 60 * 1000; // 30 min
+// The host's own fix between two calls of one run can take 40 minutes.
+const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_MAX_ENTRIES = 100;
 
 /**
@@ -21,6 +24,7 @@ const DEFAULT_MAX_ENTRIES = 100;
  *   put:(id:string, state:any)=>void,
  *   get:(id:string)=>any,
  *   take:(id:string)=>any,
+ *   takeLapsed:(id:string)=>any,
  *   delete:(id:string)=>boolean,
  *   sweep:()=>number,
  *   size:()=>number,
@@ -32,7 +36,7 @@ function makeLoopStore(opts) {
   const maxEntries = Number.isInteger(o.maxEntries) && /** @type {number} */ (o.maxEntries) > 0 ? /** @type {number} */ (o.maxEntries) : DEFAULT_MAX_ENTRIES;
   const now = typeof o.now === "function" ? o.now : Date.now;
 
-  /** @type {Map<string, {state:any, touchedAt:number, seq:number}>} */
+  /** @type {Map<string, {state:any, touchedAt:number, seq:number, lapsed?:boolean}>} */
   const map = new Map();
   // Monotonic access counter for TRUE LRU eviction, independent of wall-clock
   // resolution (Date.now() ms-granularity collisions would otherwise break the
@@ -40,8 +44,8 @@ function makeLoopStore(opts) {
   let seq = 0;
 
   /** @param {number} t */
-  function isExpired(/** @type {{touchedAt:number}} */ entry, t) {
-    return t - entry.touchedAt > ttlMs;
+  function isExpired(/** @type {{touchedAt:number, lapsed?:boolean}} */ entry, t) {
+    return !!entry.lapsed || t - entry.touchedAt > ttlMs;
   }
 
   /** Evict the single least-recently-used entry (lowest seq) after a put pushes over cap. */
@@ -64,7 +68,7 @@ function makeLoopStore(opts) {
       const entry = map.get(id);
       if (!entry) return null;
       const t = now();
-      if (isExpired(entry, t)) { map.delete(id); return null; }
+      if (isExpired(entry, t)) { entry.lapsed = true; return null; }
       entry.touchedAt = t; // sliding TTL: access keeps an active loop alive
       entry.seq = ++seq;   // mark as most-recently-used for LRU eviction
       return entry.state;
@@ -79,6 +83,12 @@ function makeLoopStore(opts) {
       if (isExpired(entry, now())) return null;
       return entry.state;
     },
+    takeLapsed(id) {
+      const entry = map.get(id);
+      if (!entry || !isExpired(entry, now())) return null;
+      map.delete(id);
+      return entry.state;
+    },
     delete(id) {
       return map.delete(id);
     },
@@ -91,7 +101,10 @@ function makeLoopStore(opts) {
       return removed;
     },
     size() {
-      return map.size;
+      const t = now();
+      let live = 0;
+      for (const entry of map.values()) if (!isExpired(entry, t)) live++;
+      return live;
     },
   };
 }

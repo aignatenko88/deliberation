@@ -234,8 +234,10 @@ of `progressLines` word for word, one per line. Never rebuild the card or either
 These errors leave a started run alive, so follow their note and go on: `blind-outdated`,
 `revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
 reason. Report any other `consensus-step` `error` and stop the run. Recovery after `session-expired`
-(timeout or server restart) requires a new `init` in the same mode with the latest plan and the
-latest `files` and `diff` that run used. List every unresolved finding from the lost run in `prompt` and follow
+requires a new `init` in the same mode with the latest plan and the latest `files` and `diff` that
+run used. An advisory run left idle for 2 hours ends unresolved on its next call and returns `carry`:
+pass it unchanged as `carry`, which keeps its ids and outcomes. After a server restart there is no
+`carry`: list every unresolved finding from the lost run in `prompt`. Then follow
 step 6. The one setup retry is for `voices-unavailable`. Report it, reselect from `available` by
 step 4 and retry `init` once.
 

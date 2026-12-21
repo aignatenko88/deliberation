@@ -443,8 +443,9 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {(msg:any) => void} [deps.write]  // raw server->client JSON-RPC writer, for requests the server makes (elicitation); none -> no dialogs
  * @param {import("../../core/journal.js").Journal} [deps.journal]  // dashboard run journal; default NULL_JOURNAL (writes nothing)
  * @param {Record<string, string|undefined>} [deps.env]  // read for DELIBERATION_SURFACE only; default process.env
+ * @param {number} [deps.loopTtlMs]  // idle time after which a consensus-step loop lapses; default core/loop-store.js DEFAULT_TTL_MS
  */
-function buildServer({ providers, getConfig, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env }) {
+function buildServer({ providers, getConfig, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs }) {
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
@@ -574,7 +575,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
   const loop = /** @type {any} */ (require("../../core/consensus-loop.js"));
   const { parseReview } = require("../../core/provider.js");
   const { makeLoopStore } = require("../../core/loop-store.js");
-  const loopStore = makeLoopStore();
+  const loopStore = makeLoopStore({ ttlMs: loopTtlMs });
   const busyLoops = new Set();
   // Reviewer calls of consensus-step loops, for the estimate `init` returns. In memory only.
   const callSamples = runCost.newSamples();
@@ -1999,6 +2000,16 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
       const sid = String(args.sessionId == null ? "" : args.sessionId);
       if (!sid) return { error: "missing-sessionId", note: "sessionId is required for every action except init" };
       const cur = loopStore.get(sid);
+      if (!cur) {
+        const lapsed = loopStore.takeLapsed(sid);
+        if (lapsed && lapsed.mode !== "signoff" && !lapsed.terminalReply && !lapsed.dispatching) {
+          if (lapsed.provenance) runContext.enterWith({ ...lapsed.provenance, config: lapsed.config, signal: runContext.getStore()?.signal });
+          loopStore.put(sid, lapsed);
+          const ended = await terminateLoop(sid, lapsed, "idle-expired");
+          return { ...ended, error: "session-expired",
+            note: "the run sat idle too long and ended unresolved. Start a new init in the same mode with the latest plan and files" + (ended.carry ? ", and pass this carry unchanged as carry" : "") };
+        }
+      }
       const signingAction = action === "confirm_scope" || action === "accept_unverified";
       const checkAction = action === "run_checks" || action === "attest_check";
       if (!cur || (cur.terminalReply && !checkAction && !(signingAction && cur.status === "converged"))) return { error: "session-expired", note: "no live session for that id (server restart or TTL); restart with action:init in the same mode (init defaults to advisory). The open findings of an advisory run are only in this conversation: list them in the prompt" };
