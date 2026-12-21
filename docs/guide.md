@@ -53,7 +53,16 @@ Claude picks the reviewer (GPT for most work, Gemini if you set it up and GPT ca
 | **Unresolved** | Still open after the last round; each open point is listed with both views | Decide each point: fix it, accept the risk, or split the change |
 | **Stopped** | Only smaller objections are left, or the reviewer answered in plain text. This is not agreement | Read what is left and decide yourself |
 
-Use it for code diffs to shared code and for production changes. Skip it for small changes your tests already cover.
+Use it for code diffs to shared code and for production changes. Skip it for small changes your tests already cover. [When it fits](#when-it-fits) says more.
+
+## When it fits
+
+A run reviews one decision: a question with a yes-or-no answer tied to your next step. Claude starts one only when you ask for it.
+
+- **Good fits:** a diff to shared code, a database or data migration, a change to an API or event that others use, a production or infrastructure change, a design before you build it ("build as designed, build a smaller version, or don't build?"), and a choice between named options.
+- **Poor fits:** a small change your tests already cover, and a question with no decision behind it.
+- **An audit of a whole codebase** is many decisions. Split it into lanes, such as one service, one module or one concern, and ask for one run per lane. To review a lane again after fixes, say "get consensus again" on that lane, so the round limit, the trend check and the open points still apply. A series of reviews built by hand outside `/consensus` has none of these: in one project such a series ran eight rounds over three days, with about 7, 6 and 8 findings in rounds 6 to 8, and nothing said that it had stopped shrinking.
+- **When the rounds stop shrinking,** the run says so from round 3. Cut the part that keeps failing or narrow the decision, rather than patch it again.
 
 ## What you get
 

@@ -34,6 +34,17 @@ test("RO4: rules/ holds the consensus rule alone, and it runs only on request", 
   assert.doesNotMatch(rule, /PROACTIVE|every message|automatically/i);
 });
 
+test("RO9: the guide says when /consensus fits: one decision, on the user's request, and an audit split into lanes", () => {
+  const guide = read("docs/guide.md");
+  const at = guide.indexOf("## When it fits");
+  const end = guide.indexOf("\n## ", at + 1);
+  assert.ok(at > 0 && end > at);
+  const part = guide.slice(at, end).replace(/\s+/g, " ");
+  assert.match(part, /A run reviews one decision: a question with a yes-or-no answer tied to your next step\. Claude starts one only when you ask for it\./);
+  assert.match(part, /\*\*An audit of a whole codebase\*\* is many decisions\. Split it into lanes, such as one service, one module or one concern, and ask for one run per lane\./);
+  assert.match(part, /so the round limit, the trend check and the open points still apply/);
+});
+
 test("RO5: the pre-review of /consensus runs only on request, on Opus, Fable or the host model, hides the host's verdict and asks for a reproduction", () => {
   const cmd = read("commands/consensus.md");
   const at = cmd.indexOf("7. **Pre-review with a fresh reader, only when the user asks.**");
