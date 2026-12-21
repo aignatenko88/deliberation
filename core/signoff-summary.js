@@ -1,5 +1,6 @@
 "use strict";
 
+const fs = require("node:fs");
 const path = require("node:path");
 const { writePrivate } = require("./signing.js");
 const { formatDuration } = require("./display.js");
@@ -76,4 +77,39 @@ function writeSummary(state, reply, sessionsDir) {
   return file;
 }
 
-module.exports = { writeSummary };
+// Hosts refuse a tool reply of a few hundred KB, and a sign-off reply inlines whole files and the ledger.
+const REPLY_CAP = 50000;
+const FILEABLE = ["blindPrompt", "finalReport", "ledger", "openBlockers", "acknowledgements", "snapshots", "deliveries",
+  "securityFindings", "independentFrames", "opinions", "risks", "needs", "unverified", "raised"];
+
+/**
+ * A copy of a sign-off reply whose largest content fields, while its JSON passes REPLY_CAP, are
+ * written to private files in `dir` instead. Control fields stay inline; a field that cannot be
+ * written stays inline. The reply itself is never changed: the server keeps it as the run's state.
+ * @param {Record<string, any>} reply @param {string} dir @param {string} prefix
+ * @returns {Record<string, any>}
+ */
+function fileLargeFields(reply, dir, prefix) {
+  let size = JSON.stringify(reply).length;
+  if (size <= REPLY_CAP) return reply;
+  const wire = { ...reply };
+  /** @type {string[]} */
+  const filed = [];
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const largest = FILEABLE.filter(k => wire[k] !== undefined).sort((a, b) => JSON.stringify(wire[b]).length - JSON.stringify(wire[a]).length);
+    for (const k of largest) {
+      if (size <= REPLY_CAP) break;
+      const value = wire[k];
+      const file = path.join(dir, `${prefix}-${k}.${typeof value === "string" ? "md" : "json"}`);
+      writePrivate(file, typeof value === "string" ? value : JSON.stringify(value, null, 2));
+      delete wire[k];
+      wire[k + "Path"] = file;
+      filed.push(k);
+      size = JSON.stringify(wire).length;
+    }
+  } catch { /* stays inline */ }
+  return filed.length ? { ...wire, filed } : reply;
+}
+
+module.exports = { writeSummary, fileLargeFields, REPLY_CAP };

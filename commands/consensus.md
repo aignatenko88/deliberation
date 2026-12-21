@@ -252,6 +252,11 @@ step 4 and retry `init` once.
 | `await_revision` | Call `submit_revision` with the full plan. |
 | `converged`, `unresolved`, `stopped` | Go to Final output. |
 
+**Large sign-off replies.** A sign-off reply that would pass 50 KB moves its largest content
+fields (such as `blindPrompt`, `ledger`, `opinions` or `finalReport`) to private files: `filed`
+names them and `<field>Path` gives each file (`.md` for text, `.json` otherwise). Read every
+filed field from its file before you act on the reply, as if it were inline.
+
 ### `await_blind` → `record_blind`
 
 Use only `blindPrompt` and its files. Open and read every listed file first. Judge the

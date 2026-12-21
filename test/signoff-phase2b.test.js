@@ -306,3 +306,34 @@ test("a failed closing review leaves the last challenge visible without reusing 
   assert.ok(end.finalReport.includes(approval.challenge));
   assert.deepEqual(end.missing, ["dissent", "coverage", ...future]);
 });
+
+test("a sign-off reply over 50 KB moves its largest content fields to private files and names them in filed", async t => {
+  const cwd = temp(t);
+  fs.writeFileSync(path.join(cwd, "big"), "line of the reviewed file\n".repeat(6000));
+  const s = await start({ codex: [{}, {}] }, { cwd, files: [{ path: "big" }] });
+  const init = s.initial;
+  assert.ok(JSON.stringify(init).length <= 50000, String(JSON.stringify(init).length));
+  assert.deepEqual(init.filed, ["blindPrompt"]);
+  assert.ok(!("blindPrompt" in init));
+  assert.equal(path.dirname(init.blindPromptPath), path.join(cwd, "deliberation", "signoff", init.sessionId));
+  assert.equal(fs.statSync(init.blindPromptPath).mode & 0o777, 0o600);
+  assert.match(fs.readFileSync(init.blindPromptPath, "utf8"), /(line of the reviewed file\n){6000}/);
+  assert.equal((await s.dispatch()).status, "await_adjudication", "the run goes on as before");
+  const advisory = await start({ codex: [{}] }, { cwd, files: [{ path: "big" }], mode: "advisory", userRequest: undefined });
+  assert.ok(!("filed" in advisory.initial) && typeof advisory.initial.blindPrompt === "string", "an advisory reply keeps its fields inline");
+});
+
+test("filing a large sign-off reply returns a copy and leaves the stored reply whole", t => {
+  const { fileLargeFields, REPLY_CAP } = require("../core/signoff-summary.js");
+  const dir = path.join(temp(t), "run");
+  const reply = { status: "converged", sessionId: "s1", finalReport: "r".repeat(REPLY_CAP), ledger: [{ id: "R1-1", description: "d".repeat(100) }], carry: "token" };
+  const before = JSON.stringify(reply);
+  const wire = fileLargeFields(reply, dir, "submit_adjudication-r2-1");
+  assert.equal(JSON.stringify(reply), before, "the reply the server keeps is unchanged");
+  assert.deepEqual(wire.filed, ["finalReport"]);
+  assert.deepEqual([wire.status, wire.sessionId, wire.carry, wire.ledger.length], ["converged", "s1", "token", 1]);
+  assert.equal(fs.readFileSync(wire.finalReportPath, "utf8"), reply.finalReport);
+  assert.equal(path.basename(wire.finalReportPath), "submit_adjudication-r2-1-finalReport.md");
+  const small = { status: "await_peers", blindPrompt: "short" };
+  assert.equal(fileLargeFields(small, dir, "x"), small, "a small reply goes out as it is");
+});

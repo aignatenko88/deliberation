@@ -140,6 +140,12 @@ test("blind shape, exact host and peer rulings, evidence and revision checks are
   assert.ok(final.finalReport.includes(c.evidence));
 });
 
+/** A host reads each field a large sign-off reply moved to a file. @param {any} reply */
+const unfile = reply => ({ ...reply, ...Object.fromEntries((reply.filed || []).map((/** @type {string} */ k) => {
+  const text = fs.readFileSync(reply[k + "Path"], "utf8");
+  return [k, reply[k + "Path"].endsWith(".json") ? JSON.parse(text) : text];
+})) });
+
 test("the entire ledger and more than forty suggestions survive later prompts and the final report", async () => {
   const entries = Array.from({ length: 40 }, (_, i) => "z".repeat(1300) + " end" + i + ".");
   const suggestions = Array.from({ length: 60 }, (_, i) => ({ kind: "suggestion", text: "s".repeat(700) + i + "." }));
@@ -148,12 +154,13 @@ test("the entire ledger and more than forty suggestions survive later prompts an
     notes: suggestions.slice(i * 20, i * 20 + 20),
   }, settled(...entries.map((_, j) => "R1-" + (j + 1)))]));
   const s = await start(reviewers);
-  const round = await s.dispatch();
+  const round = unfile(await s.dispatch());
+  assert.deepEqual(round.filed, ["opinions", "ledger"], "the dispatch reply passes 50 KB");
   assert.equal(round.ledger.length, 40);
   await s.rule(round.ledger.map(e => dismiss(e.id, "ran tests -> passed")));
   await s.revise();
   await s.dispatch();
-  const result = await s.rule();
+  const result = unfile(await s.rule());
   for (const output of [reviewers[0].calls[1].prompt, result.finalReport, readCarry(result.carry).entries.map(e => e.description).join("\n")]) {
     assert.doesNotMatch(output, /earlier blockers are not shown/);
     for (const text of entries) assert.ok(output.includes(text));

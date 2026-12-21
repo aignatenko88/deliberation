@@ -2765,7 +2765,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
         try { reply.summaryPath = require("../../core/signoff-summary.js").writeSummary(state, reply, sessionsDir); }
         catch { delete reply.summaryPath; }
       }
-      return jsonResult(reply);
+      if (state?.mode !== "signoff") return jsonResult(reply);
+      const dir = path.join(resolveSignoffDir(), state.loopSessionId);
+      return jsonResult(require("../../core/signoff-summary.js").fileLargeFields(reply, dir, `${String(args.action)}-r${state.round}-${Date.now()}`));
     }
     if (name === "session-get") {
       if (!persistEnabled()) return disabledMsg();
