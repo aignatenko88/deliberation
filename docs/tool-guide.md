@@ -159,7 +159,8 @@ Fan-out and single-provider:
   request for changes with only blockers outside correctness and security ends
   sign-off at dispatch as `stopped`. Report `openBlockers` and stop. A closing
   condition or earlier blocker id reference prevents that stop. Advisory runs stop
-  the same way once no objection left concerns correctness or security. `stopped` is not
+  once no objection left states its failure as `Input: ... Result: ... Expected: ...`,
+  whatever its category. `stopped` is not
   agreement: show the open blockers and let the user decide.
   An advisory run agrees only when the last answer of every reviewer in it approves in
   valid JSON. A failed, refused, cut or free-text reply never clears an objection.

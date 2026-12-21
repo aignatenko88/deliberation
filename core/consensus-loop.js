@@ -76,7 +76,7 @@ const CARRY_MAX = 30000;
 const OPEN_MAX = 60000;
 /** @type {Record<string, string>} */
 const STOP_TEXT = {
-  "stopped-by-stop-rule": "the reviewer still asks for changes, and none of its blockers concerns correctness or security. You decide",
+  "stopped-by-stop-rule": "the reviewer still asks for changes, and none of its blockers states the failure it causes (in a sign-off: concerns correctness or security). You decide",
   "text-only-review": "a reviewer that answers in free text cannot approve. Read its answer below and decide",
   "ended-by-host": "the host ended the run and left the findings open",
   "idle-expired": "the run sat idle too long. A new run can start from its carry",
@@ -91,10 +91,23 @@ const DISCOVERY_NOTE = "List every blocker you can find in this round. The round
 const CARRY_NOTE = "This run continues an earlier review of the same material. First check each point under \"Raised in earlier runs\" against the plan and the files as they are now, and raise one again only if it is not settled.";
 /** @param {string} since */
 const lateBlockerRule = (since) => `Raise a new blocker only if it meets "What blocks" and either concerns something that changed since ${since}, or states the concrete failure it causes (for code: an input and the wrong result). Put every other new point under NOTES.`;
-// The categories that still block once the stop rule applies.
-const STRICT_CATEGORIES = ["correctness", "security"];
 /** @param {number} from */
-const strictRule = (from) => `From round ${from} on, in your second and later verdicts of this run, only a correctness or security blocker blocks: one that makes the result wrong or unsafe. Put every other point (scope, ambiguity, performance, ops, wording, a missing test that shows no failure) under NOTES. If you still request changes and no blocker is of these two kinds, the run stops without agreement and the user decides. Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id (R1-2).`;
+const strictRule = (from) => `From round ${from} on, in your second and later verdicts of this run, a blocker blocks only when its text states the failure it causes as Input: ... Result: ... Expected: ... (for a design, the input is the situation). Its category does not matter. Put every other point (a risk you cannot show, wording, a missing test that shows no failure) under NOTES. If you still request changes and no blocker states its failure, the run stops without agreement and the user decides. Every blocker still blocks in your first verdict of this run, as does a CONDITION in the closing round and a blocker that names an earlier blocker id (R1-2).`;
+// Sign-off reviewers are not told the stop rule, so there it keeps blocking on these categories.
+const SIGNOFF_STRICT_CATEGORIES = ["correctness", "security"];
+// "Expected result" is one label: the alternatives are tried longest first at each place.
+const FAILURE_LABEL_RE = /(?<![\p{L}\p{N}_])(inputs?|expected(?:\s+(?:results?|outputs?|behaviou?r))?|actual(?:\s+(?:results?|outputs?|behaviou?r))?|results?|outputs?)[*_`\s]*[:\uff1a]/giu;
+/** A blocker states its failure when it gives the input, the result and the expected result, each with a word or number. @param {string} text */
+function statesFailure(text) {
+  const marks = [...text.matchAll(FAILURE_LABEL_RE)];
+  const given = new Set();
+  marks.forEach((m, i) => {
+    const body = text.slice(/** @type {number} */ (m.index) + m[0].length, marks[i + 1]?.index ?? text.length);
+    const label = m[1].toLowerCase();
+    if (/[\p{L}\p{N}]/u.test(body)) given.add(label.startsWith("input") ? "input" : label.startsWith("expected") ? "expected" : "result");
+  });
+  return given.size === 3;
+}
 const FIRST_LOOK_NOTE = "This is your first review in this run: list every blocker you can find. The rule below for new blockers applies to you from the next round.";
 const CONDITION_RE = /^\s*CONDITION\s*[:\-]\s*/i;
 const LEDGER_ID_RE = /^\s*\(?(R\d+-\d+)\)?/;
@@ -1014,8 +1027,9 @@ function addDecisionOpinions(state, owned) {
     for (const ci of r.criticalIssues) {
       const raw = typeof ci.description === "string" ? ci.description : "";
       const condition = !!allowConditions && CONDITION_RE.test(raw);
-      // A condition, or a blocker that names an earlier one (in this run or a carried one), keeps blocking whatever its category.
-      if (strictHere && !condition && !ANY_ID_RE.test(raw) && !STRICT_CATEGORIES.includes(ci.category)) eligible++;
+      // A condition, or a blocker that names an earlier one (in this run or a carried one), keeps blocking whatever it shows.
+      const shown = full ? SIGNOFF_STRICT_CATEGORIES.includes(ci.category) : statesFailure(raw);
+      if (strictHere && !condition && !ANY_ID_RE.test(raw) && !shown) eligible++;
       kept.push(ci);
     }
     if (full && r.frame?.ok === false) kept.push({ category: "ambiguity", description: "Frame: " + r.frame.reason });
