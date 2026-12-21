@@ -244,6 +244,24 @@ test("CS9: config consensus.maxRounds caps the step loop -> unresolved (engine o
   assert.equal(late.error, "session-expired");
 });
 
+test("CS3c: end or closing that is not a JSON boolean fails and changes nothing", async () => {
+  const srv = buildServer({ providers: [reject("codex")], getConfig: () => config });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 40)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "REQUEST_CHANGES" }, 41);
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid }, 42);
+  const id = dp.opinions[0].criticalIssues[0].id;
+  await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id, source: "codex", category: "ops", description: "", action: "accept" }] }, 43);
+  for (const [field, value] of [["end", "true"], ["closing", "true"], ["end", 1], ["closing", "yes"]]) {
+    const bad = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "Ended by the arbiter", diffSummary: "stop", [field]: value }, 44);
+    assert.equal(bad.error, "argument-invalid", `${field}=${JSON.stringify(value)}`);
+    assert.equal(bad.field, field);
+    assert.match(bad.note, /true or false/);
+  }
+  const rev = await step(srv, { action: "submit_revision", sessionId: sid, revisedPlan: "v2", diffSummary: "fix", closing: false, end: null }, 45);
+  assert.equal(rev.round, 2, "the run is where it was; false works, and null counts as left out");
+  assert.equal(rev.closing, false);
+});
+
 test("CS10: HOST is the arbiter - a host REQUEST_CHANGES blocks convergence even when every peer APPROVES", async () => {
   // Regression for the consensus tool merge: consensus-step stays host-arbitrated.
   // Peers all APPROVE, but the host's adjudication verdict gates the round.

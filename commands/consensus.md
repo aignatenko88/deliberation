@@ -231,7 +231,7 @@ print `card` exactly as given, even on terminal replies.** It is a complete code
 fence, box or comment of your own inside it. Without a `card`, as in a sign-off, print every entry
 of `progressLines` word for word, one per line. Never rebuild the card or either set of lines.
 
-These errors leave a started run alive, so follow their note and go on: `blind-outdated`,
+These errors leave a started run alive, so follow their note and go on: `argument-invalid`, `blind-outdated`,
 `revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
 reason. Report any other `consensus-step` `error` and stop the run. Recovery after `session-expired`
 requires a new `init` in the same mode with the latest plan and the latest `files` and `diff` that
@@ -355,7 +355,7 @@ or that one fails too, report it.
 ### `await_adjudication` → `submit_adjudication`
 
 Decide every responding voice's `criticalIssues[]` and every blocker from your blind
-verdict (advisory lists those in `hostFindings` with ids). Use `excerpt` to address dissent without parsed bullets. Read `notes[]`
+verdict (advisory lists those in `hostFindings` with ids). Rule only on those ids: for any other, `step-failed` lists the ids of the round, and the CONDITION lines when a `condition` names a point that is not one. Use `excerpt` to address dissent without parsed bullets. Read `notes[]`
 for useful suggestions and leave them out of adjudication.
 
 - For any panel size, an APPROVE with an ordinary blocker counts as REQUEST_CHANGES
@@ -462,7 +462,8 @@ data and the missing facts.
 
 In advisory mode you may first call `submit_adjudication` again to change a ruling, with its id
 (see `rulings`) and the reason. When you were asked only to review, or cannot fix an accepted blocker now, call
-`submit_revision` with `end: true`: the run ends with the findings open. Otherwise an accepted
+`submit_revision` with `end: true`: the run ends with the findings open. Send `end` and `closing` as the JSON
+booleans `true` or `false`. A string such as `"true"` returns `argument-invalid` and changes nothing. Otherwise an accepted
 blocker needs a changed plan or file, else the call returns `revision-unchanged`.
 When only acknowledgements are pending, resubmit the unchanged plan for review.
 Make the smallest change settling accepted blockers. Avoid unrelated additions.

@@ -813,6 +813,10 @@ can change it.
   return `revision-unchanged` when the plan and the content of the review files are the same as in the last
   dispatch. A file that only joins or leaves the list is no change. `files: []` clears the list. The reply to `submit_adjudication` lists `rulings` with ids. The host can call `submit_adjudication` again before it revises to change a ruling, with
   a reason, or pass `end: true` on `submit_revision` (in any status except during a dispatch) to end the run as `ended-by-host` with the findings open.
+  `end` and `closing` must be JSON booleans or left out (`null` counts as left out): any other value,
+  such as the string `"true"`, returns `argument-invalid` with the `field` and changes nothing. A ruling that names an id outside the round,
+  or a `condition` on a point that is no `CONDITION:` line, fails with `step-failed`, and its detail
+  lists the ids that would fit.
 - **The same files for everyone.** Advisory runs hash the review files when the blind prompt goes out. A
   change before the dispatch returns `blind-outdated` and asks for a new blind verdict. A change
   between the dispatch and an agreement ends the run with `material-changed`. The report lists

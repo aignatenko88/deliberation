@@ -129,6 +129,19 @@ test("DM5: a decision must name a blocker of this round; a note-less match by te
   assert.equal(adj.ledger[0].action, "accept");
 });
 
+test("DM5b: a wrong id, or a condition on a point that is no CONDITION line, names the ids that fit", () => {
+  const blind = (/** @type {any} */ state, /** @type {string} */ text) => loop.recordBlindVerdict(state, text);
+  const s = loop.addOpinions(blind(start(), "VERDICT: REQUEST_CHANGES\n- [ops] my own point"), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"], ["scope", "too wide"]])]);
+  assert.throws(() => loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "H1", source: "claude", category: "ops", description: "x", action: "accept" }] }),
+    /names id 'H1', which is not a blocker of round 1\. The ids of round 1: R1-1, R1-2, R1-3 \(yours: R1-3\)/);
+  const c = loop.addOpinions(blind(start({ maxRounds: 1 }), "VERDICT: APPROVE\n- [ops] CONDITION: mine too"), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback"], ["ops", "plain point"]])]);
+  assert.throws(() => loop.submitAdjudication(c, { verdict: "APPROVE", decisions: [{ id: "R1-2", source: "codex", category: "ops", description: "x", action: "condition" }] }),
+    /must name the id of a CONDITION line from the closing round\. The CONDITION lines of round 1: R1-1, R1-3/);
+  const none = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  assert.throws(() => loop.submitAdjudication(none, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "condition" }] }),
+    /This round has no CONDITION line/);
+});
+
 test("DM6: the round at the limit is the closing round, and CONDITION lines count only there", () => {
   const early = reviewed(start({ maxRounds: 3 }), [review("codex", "APPROVE", [["ops", "CONDITION: add a rollback before step 2"]])]);
   assert.equal(early.closing, false);
