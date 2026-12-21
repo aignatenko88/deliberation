@@ -65,3 +65,14 @@ test("RO6: /consensus asks Claude to check each blocker against the material bef
   assert.match(section, /and say in `reason` what you checked\./);
   assert.match(section, /`accept` it unchecked only when the failure it names would be costly, and otherwise `defer` it to the step where it can be checked\./);
 });
+
+test("RO7: /consensus frames code with the harm bar unless the user gave one, and a design not yet built as build, smaller or don't build", () => {
+  const cmd = read("commands/consensus.md");
+  const at = cmd.indexOf("5. **Frame one decision.**");
+  const end = cmd.indexOf("\n6. **Follow-ups.**", at);
+  assert.ok(at > 0 && end > at);
+  const step = cmd.slice(at, end).replace(/\s+/g, " ");
+  assert.match(step, /- `decision` asks one yes\/no question tied to the next action, e\.g\. "Is this diff safe to merge\?" For a design that is not built yet \(a new service, an API, a migration, a module\), ask instead "Build as designed, build a smaller version, or don't build\?": APPROVE means as designed, REQUEST_CHANGES a smaller version whose blockers name what to cut or change, and REJECT don't build\. In `prompt` ask for the three strongest ways the design fails and for simpler existing tools that already do the job\./);
+  assert.match(step, /For code, unless the user gave a bar, use the harm bar: "A point blocks only when it is shown concretely \(input, result, expected\), can do damage in what the decision lets run, and is not a limit the user already accepted\. Edge inputs that no user or caller would send are notes\." The printed frame shows it, so the user can change it\./);
+  assert.match(read("README.md"), /For code Claude uses a harm bar unless you give one, and for a design not yet built it asks whether to build it as designed, build a smaller version, or not build it\./);
+});

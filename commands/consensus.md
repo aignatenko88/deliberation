@@ -84,8 +84,16 @@ $ARGUMENTS
 5. **Frame one decision.** Use the user's words where given. If too broad, say so and
    take the first decision. Reviewers may block on the frame itself.
    - `decision` asks one yes/no question tied to the next action, e.g. "Is this diff safe to merge?"
+     For a design that is not built yet (a new service, an API, a migration, a module), ask instead
+     "Build as designed, build a smaller version, or don't build?": APPROVE means as designed, REQUEST_CHANGES a smaller version whose blockers
+     name what to cut or change, and REJECT don't build. In `prompt` ask for the three strongest
+     ways the design fails and for simpler existing tools that already do the job.
    - `bar` says in one or two sentences what blocks it and where other points get settled.
      Bound open-ended classes ("missing tests block only for new behavior") or make them notes.
+     For code, unless the user gave a bar, use the harm bar: "A point blocks only when it is
+     shown concretely (input, result, expected), can do damage in what the decision lets run,
+     and is not a limit the user already accepted. Edge inputs that no user or caller would send
+     are notes." The printed frame shows it, so the user can change it.
    - `outOfScope` says what this run excludes. Omit when empty.
 
    For sign-off, list `requiredChecks` as a nonempty array of checks to execute before

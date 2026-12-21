@@ -130,7 +130,7 @@ Once the main panel agrees, sign-off asks a fresh reviewer to check the final pl
 
 Sign-off reports model identities, blocker impact, unverified claims and files removed from review. Set `consensus.qualifyQuorum` in config to require more distinct known approving models (default 1). Aliases of one model count once.
 
-Each run reviews one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
+Each run reviews one decision, such as "is this plan ready to start step 1?". Claude prints the decision and what blocks it before the first round. For code Claude uses a harm bar unless you give one, and for a design not yet built it asks whether to build it as designed, build a smaller version, or not build it. To set them yourself, say so: "get consensus: is this safe to merge? Only data loss blocks."
 
 - The reviewer separates blockers from suggestions. In sign-off, Claude must also rule on every risk and answer each request for missing material. Every reviewer must agree to accepted, dismissed and deferred blockers and noted risks on the final plan and material. The reviewer who raised a duplicate risk must acknowledge its own ruling. Disagreement reopens the same issue.
 - In the last round the reviewer may approve on conditions. The report lists each condition in the reviewer's words. Conditions prevent sign-off.
