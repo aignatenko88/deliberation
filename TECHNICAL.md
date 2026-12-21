@@ -874,8 +874,10 @@ its provider arbiter, always uses the whole panel.
 
 A `dispatch_peers` reserves its round before any await: a second, concurrent call on the same
 session returns `dispatch-in-flight` instead of fanning out again, and any exit without a
-recorded round (an error, a throw) releases the reservation so the session stays retryable. The cap is
-`consensus.maxRounds` (default 5).
+recorded round (an error, a throw) releases the reservation so the session stays retryable. In an
+advisory run the loop keeps the reply of the round it recorded: a later `dispatch_peers` while that
+round waits for adjudication returns it again with `repeated: true` and calls no reviewer, so a host
+whose call was interrupted does not lose the round. The cap is `consensus.maxRounds` (default 5).
 
 ### Structured replies
 

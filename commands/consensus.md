@@ -272,6 +272,10 @@ Never edit it after seeing the panel.
 
 Call `dispatch_peers` with `cwd`. Check these even on a terminal reply.
 
+If the call was interrupted, or its reply never reached you, call `dispatch_peers` again. In an
+advisory run, once the round has landed, it returns the same reply with `repeated: true` and calls
+no reviewer. While the round still runs it returns `dispatch-in-flight`: wait a minute and call again.
+
 - After the round-1 sign-off dispatch, print the host's `frame.decision` from init
   next to each reviewer's `independentFrames[].frame.decision`, labelled by source.
   For a failed pass show its `error` in place of the decision. Each reviewer framed

@@ -92,6 +92,25 @@ test("CS3: out-of-order action -> structured error (no throw)", async () => {
   assert.equal(bad.error, "unexpected-action-for-status");
 });
 
+test("CS3b: dispatch_peers again after the round landed returns the same reply and calls no reviewer", async () => {
+  let calls = 0;
+  const srv = buildServer({ providers: [peer("codex", () => { calls++; return "**Verdict**: REQUEST_CHANGES\n- [ops] needs work"; })], getConfig: () => config });
+  const sid = (await step(srv, { action: "init", prompt: "ship it" }, 30)).sessionId;
+  await step(srv, { action: "record_blind", sessionId: sid, blindVerdict: "REQUEST_CHANGES" }, 31);
+  const first = await step(srv, { action: "dispatch_peers", sessionId: sid }, 32);
+  const again = await step(srv, { action: "dispatch_peers", sessionId: sid }, 33);
+  assert.equal(calls, 1);
+  assert.equal(again.error, undefined);
+  assert.equal(again.repeated, true);
+  assert.equal(again.status, "await_adjudication");
+  assert.deepEqual(again.opinions, first.opinions);
+  assert.deepEqual(again.hostFindings, first.hostFindings);
+  const id = again.opinions[0].criticalIssues[0].id;
+  const adj = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "REQUEST_CHANGES", decisions: [{ id, source: "codex", category: "ops", description: "", action: "accept" }] }, 34);
+  assert.equal(adj.status, "await_revision");
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId: sid }, 35)).error, "unexpected-action-for-status", "after the ruling the round is not repeated");
+});
+
 test("CS4: unknown/expired sessionId -> session-expired error", async () => {
   const srv = buildServer({ providers: [approve("codex")], getConfig: () => config });
   const out = await step(srv, { action: "record_blind", sessionId: "nope-not-real", blindVerdict: "x" }, 8);
@@ -1252,7 +1271,6 @@ test("progress: repeated and premature actions preserve the round, panel and rul
   const panel = await send("dispatch_peers");
   assert.equal(panel.round, 1);
   assert.equal(panel.progress.blockers.pending, 3);
-  await send("dispatch_peers", {}, wrong);
   await send("submit_revision", { revisedPlan: "too soon", closing: true }, wrong);
   const decisions = panel.opinions[0].criticalIssues.map(({ id }, i) => ({
     id, action: ["accept", "dismiss", "defer"][i], reason: ["needed", "already covered", "later"][i],
