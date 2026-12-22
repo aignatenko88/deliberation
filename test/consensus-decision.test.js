@@ -771,12 +771,14 @@ test("EV3: the evidence counts the reviewer's blockers by outcome and sets the b
     rounds: 3, approvals: 1, unstructured: 0, withMaterial: 1, materialUnknown: 0, conditions: 0, unmetNeeds: 0,
     blockers: { raised: 4, accepted: 2, dismissed: 1, deferred: 1, asCondition: 0, undecided: 0 },
     blockersPerRound: [3, 1, 0],
+    rulingChecks: { ran: 0, checked: 0, unchecked: 0, none: 4 },
     blind: [{ round: 1, verdict: "APPROVE", accepted: 1 }, { round: 2, verdict: "REQUEST_CHANGES", accepted: 1 }, { round: 3, verdict: null, accepted: 0 }],
   });
   assert.ok(out.finalReport.includes([
     "**Evidence** (what the confidence label rests on):",
     "- Approvals in the last round: 1; 1 had the material under review",
     "- Reviewer blockers: 4 raised (2 accepted, 1 dismissed, 1 deferred); per round: 3, 1, 0",
+    "- Arbiter's check of the 4 reviewer blockers it accepted, dismissed or deferred: ran 0, read 0, unchecked 0, no check recorded 4",
     "- Conditions of approval: 0; material asked for and not given: 0",
     "- Arbiter's blind verdict: APPROVE in 1 of the 2 round(s) in which it then accepted a reviewer blocker",
   ].join("\n") + "\n\n**Decision**"), out.finalReport);
@@ -990,4 +992,90 @@ test("SR12: the journal keeps a stopped review as the reviewer gave it, so the d
   ];
   const codex = analyze([{ summary: { runId: "sr12", status: "stopped", project: null, startedAt: 1000 }, events }]).models.find((/** @type {any} */ m) => m.provider === "codex");
   assert.equal(codex.addsNothing, 0, JSON.stringify(codex));
+});
+
+test("RE1: an advisory ruling keeps the arbiter's check, and the next round shows it next to the outcome", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["correctness", "parser takes the quoted verdict"], ["scope", "too wide"], ["ops", "no rollback"]])]);
+  const adj = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R1-1", source: "codex", category: "correctness", description: "x", action: "accept", evidence: "ran node t.js -> printed APPROVE for the quoted line" },
+    { id: "R1-2", source: "codex", category: "scope", description: "x", action: "dismiss", reason: "step 2 is out of scope", evidence: "  checked core/plan.js:12  " },
+    { id: "R1-3", source: "codex", category: "ops", description: "x", action: "defer", reason: "rollback is step 3", evidence: null },
+  ] });
+  assert.deepEqual(adj.ledger.map((/** @type {any} */ e) => [e.id, e.evidence]), [["R1-1", "ran node t.js -> printed APPROVE for the quoted line"], ["R1-2", "checked core/plan.js:12"], ["R1-3", undefined]]);
+  const { peerPrompt } = loop.prepareRound(loop.submitRevision(adj, "PLAN v2", "fix", { answers: [{ id: "R1-1", change: "take the last verdict line" }] }));
+  assert.ok(peerPrompt.includes("- R1-1 [correctness] codex: parser takes the quoted verdict -> accepted; answered: take the last verdict line; arbiter's check: ran node t.js -> printed APPROVE for the quoted line"), peerPrompt);
+  assert.ok(peerPrompt.includes("- R1-2 [scope] codex: too wide -> dismissed: step 2 is out of scope; arbiter's check: checked core/plan.js:12"), peerPrompt);
+  assert.ok(peerPrompt.includes("- R1-3 [ops] codex: no rollback -> deferred: rollback is step 3\n"), peerPrompt);
+});
+
+test("RE2: a ruling's check must have the sign-off form, a dismissal cannot rest on no check, and a bad one changes nothing", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const rule = (/** @type {any} */ d) => loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", reason: "r", ...d }] });
+  for (const evidence of ["I looked at it", "", "checked core/a.js", "ran npm test", 7, ["ran a -> b"]]) {
+    assert.throws(() => rule({ action: "accept", evidence }), /R1-1: evidence must be checked <path>:<line>, ran <command> -> <result> or unchecked: <why>/, JSON.stringify(evidence));
+  }
+  assert.throws(() => rule({ action: "dismiss", evidence: "unchecked: no cluster here" }), /R1-1: a dismissal needs a check; defer it instead/);
+  assert.equal(s.ledger[0].action, null);
+  assert.equal(rule({ action: "defer", evidence: "unchecked: needs the live cluster" }).ledger[0].evidence, "unchecked: needs the live cluster");
+  assert.equal(rule({ action: "accept" }).ledger[0].evidence, undefined);
+});
+
+test("RE3: a later ruling replaces the check, and one without a check clears it", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const first = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "accept", evidence: "checked deploy.sh:4" }] });
+  const again = loop.submitAdjudication(first, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "dismiss", reason: "the drain step rolls back", evidence: "ran ./deploy.sh --dry-run -> old release kept" }] });
+  assert.equal(again.ledger[0].evidence, "ran ./deploy.sh --dry-run -> old release kept");
+  const cleared = loop.submitAdjudication(again, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "accept" }] });
+  assert.equal(cleared.ledger[0].evidence, undefined);
+});
+
+test("RE4: the evidence counts how the arbiter checked the reviewer blockers it ruled on, conditions aside; sign-off has no such count", () => {
+  const blind = loop.recordBlindVerdict(start(), "VERDICT: REQUEST_CHANGES\n- [ops] my own point");
+  const s = loop.addOpinions(blind, [review("codex", "REQUEST_CHANGES", [["ops", "a"], ["ops", "b"], ["ops", "c"], ["ops", "d"], ["ops", "e"]])]);
+  const adj = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R1-1", source: "codex", category: "ops", description: "a", action: "accept", evidence: "ran npm test -> 1 failed" },
+    { id: "R1-2", source: "codex", category: "ops", description: "b", action: "dismiss", reason: "handled", evidence: "checked a.js:3" },
+    { id: "R1-3", source: "codex", category: "ops", description: "c", action: "defer", reason: "later", evidence: "unchecked: needs the cluster" },
+    { id: "R1-4", source: "codex", category: "ops", description: "d", action: "accept" },
+    { id: "R1-6", source: "host", category: "ops", description: "my own point", action: "accept", evidence: "ran x -> y" },
+  ] });
+  const ev = loop.evidenceOf(adj);
+  assert.deepEqual(ev.rulingChecks, { ran: 1, checked: 1, unchecked: 1, none: 1 });
+  const { finalReport } = loop.finalize({ ...adj, status: "unresolved" });
+  assert.ok(finalReport.includes("- Arbiter's check of the 4 reviewer blockers it accepted, dismissed or deferred: ran 1, read 1, unchecked 1, no check recorded 1"), finalReport);
+  assert.equal(loop.evidenceOf({ ...adj, mode: "signoff" }).rulingChecks, undefined);
+});
+
+test("RE5: the carry keeps the check, and a follow-up still reads which blockers were open", () => {
+  const r1 = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const adj1 = loop.submitAdjudication(r1, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R1-1", source: "codex", category: "ops", description: "x", action: "accept", evidence: "ran ./deploy.sh -> old release deleted" }] });
+  const r2 = reviewed(loop.submitRevision(adj1, "PLAN v2", "fix", { answers: [{ id: "R1-1", change: "keep the old release" }] }),
+    [review("codex", "REQUEST_CHANGES", [["scope", "too wide"]])]);
+  const adj2 = loop.submitAdjudication(r2, { verdict: "REQUEST_CHANGES", decisions: [
+    { id: "R2-1", source: "codex", category: "scope", description: "x", action: "dismiss", reason: "step 2 is later", evidence: "ran grep -n step2 plan.md -> line 40 -> out of frame" }] });
+  const { carry, openBlockers } = loop.finalize({ ...adj2, status: "unresolved" });
+  assert.deepEqual(openBlockers.map((/** @type {any} */ e) => e.id), ["R2-1"]);
+  assert.ok(carry.includes("- R1-1 [ops] no rollback -> accepted; answered: keep the old release; arbiter's check: ran ./deploy.sh -> old release deleted"), carry);
+  assert.ok(carry.includes("- R2-1 [scope] too wide -> open when the run ended; arbiter: dismissed: step 2 is later; arbiter's check: ran grep -n step2 plan.md -> line 40 -> out of frame"), carry);
+  const next = loop.finalize({ ...start({ carry }), status: "unresolved" });
+  assert.deepEqual(next.openBlockers.map((/** @type {any} */ e) => [e.id, e.description]), [["R2-1", "too wide"]]);
+});
+
+test("RE6: the dismissal rule holds for the action the blocker ends with, also when a later call sends no or an unknown action", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  const dismissed = loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "dismiss", reason: "covered", evidence: "checked a.js:3" }] });
+  for (const d of [{ id: "R1-1", evidence: "unchecked: no cluster" }, { id: "R1-1", action: "Dismiss", evidence: "unchecked: no cluster" }]) {
+    assert.throws(() => loop.submitAdjudication(dismissed, { verdict: "REQUEST_CHANGES", decisions: [d] }), /R1-1: a dismissal needs a check; defer it instead/, JSON.stringify(d));
+  }
+  const deferred = loop.submitAdjudication(dismissed, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", action: "defer", reason: "needs the cluster", evidence: "unchecked: no cluster" }] });
+  assert.deepEqual([deferred.ledger[0].action, deferred.ledger[0].evidence], ["defer", "unchecked: no cluster"]);
+});
+
+test("RE7: an advisory check with a line break that the ledger would fold away is refused, so what is stored is what is shown", () => {
+  const s = reviewed(start(), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
+  for (const evidence of ["ran npm test -> \u0085", "ran npm test -> 1 failed\u000bsee log", "checked a\u000cb.js:3"]) {
+    assert.throws(() => loop.submitAdjudication(s, { verdict: "REQUEST_CHANGES", decisions: [{ id: "R1-1", source: "codex", category: "ops", description: "x", action: "accept", evidence }] }),
+      /R1-1: evidence must be checked <path>:<line>, ran <command> -> <result> or unchecked: <why>, in one line/, JSON.stringify(evidence));
+  }
 });
