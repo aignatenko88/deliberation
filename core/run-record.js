@@ -31,7 +31,12 @@ const PROVIDERS = ["codex", "claude", "gemini", "grok", "openrouter", "bedrock",
 const OWN_MODELS = ["codex", "claude", "gemini", "grok"];
 const MODEL_WORDS = ["astra", "sol", "luna", "terra", "neon", "carbon", "helium", "argon", "opus", "sonnet", "haiku", "fable", "mythos", "codex", "code",
   "nano", "mini", "flash", "flashx", "lite", "pro", "max", "fast", "turbo", "preview", "latest", "low", "medium", "high"];
-const MODEL_RE = new RegExp(`^(?:gpt|claude|gemini|grok)(?:-(?:\\d{1,2}(?:\\.\\d{1,2})?o?|${MODEL_WORDS.join("|")})(?![a-z0-9.])){1,5}$`);
+const MODEL_RE = new RegExp(`^(?:auto-)?(?:gpt|claude|gemini|grok)(?:-(?:\\d{1,2}(?:\\.\\d{1,2})?o?|${MODEL_WORDS.join("|")})(?![a-z0-9.])){1,5}$`);
+/** Four digits hold a version. More could hold a date or a number of the user's. @param {string} id */
+const vendorModel = (id) => {
+  const name = id.replace(/^(claude-.*)-20[2-9]\d[01]\d[0-3]\d$/, "$1");
+  return MODEL_RE.test(name) && name.replace(/\D/g, "").length <= 4 ? id : "other";
+};
 
 /** @param {readonly string[]} list @param {unknown} v @returns {string|null} */
 const word = (list, v) => (v === undefined || v === null ? null : list.includes(/** @type {string} */ (v)) ? String(v) : "other");
@@ -48,7 +53,7 @@ const tally = (list, test) => list.filter(test).length;
 function reviewer(v) {
   const base = String(v.source || "").split(":")[0];
   const provider = word(PROVIDERS, base);
-  const model = OWN_MODELS.includes(base) && typeof v.model === "string" ? (MODEL_RE.test(v.model) ? v.model : "other") : null;
+  const model = OWN_MODELS.includes(base) && typeof v.model === "string" ? vendorModel(v.model) : null;
   return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
 }
 

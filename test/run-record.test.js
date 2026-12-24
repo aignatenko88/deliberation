@@ -53,10 +53,11 @@ test("RR1: nothing that a user, a reviewer or a config wrote gets into a record"
 test("RR1b: a model id is kept only when every part of it is the vendor's own word or number", () => {
   const model = (/** @type {string} */ m, source = "codex") => runRecord({ status: "converged" }, {}, { voices: [{ source, model: m }] }, AT).reviewers[0].model;
   const panel = require("../core/codex-panel.js");
-  const shipped = [...new Set(JSON.stringify(panel).match(/gpt-[a-z0-9.-]+/g)), require("../core/gemini-panel.js").GEMINI_VOICE.apiModel, "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "grok-4.6", "gpt-4o-mini", "gemini-3.8-flash"];
-  assert.ok(shipped.length >= 9, String(shipped));
+  const shipped = [...new Set(JSON.stringify(panel).match(/gpt-[a-z0-9.-]+/g)), require("../core/gemini-panel.js").GEMINI_VOICE.apiModel, "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-4-5-20251001", "gpt-4o-mini", "gemini-3.8-flash",
+    ...["gemini", "grok"].map((p) => require("../core/settings.js").resolveSettings(p, {}, {}, {}).model)];
+  assert.ok(shipped.includes("auto-gemini-3") && shipped.length >= 11, String(shipped));
   for (const m of shipped) assert.equal(model(m), m);
-  for (const m of ["gpt-4o-acme-payroll-prod", "gpt-john.smith-at-acme.com", "gpt-acme-1234-5678-9012", "gpt-1234-5678-9012", "claude-opus-5-5-acme", "gemini-", "gpt", "GPT-6.3-astra", "gpt-6.3-astra\nacme", "constructor", "__proto__"]) assert.equal(model(m), "other", m);
+  for (const m of ["gpt-4o-acme-payroll-prod", "gpt-john.smith-at-acme.com", "gpt-acme-1234-5678-9012", "gpt-1234-5678-9012", "claude-opus-5-5-acme", "gpt-max-luna-12-03-85", "gpt-12.34-56.78-90.12", "claude-opus-5-19850312", "gemini-", "gpt", "GPT-6.3-astra", "gpt-6.3-astra\nacme", "constructor", "__proto__"]) assert.equal(model(m), "other", m);
 });
 
 test("RR2: every stop reason and expert in the code has its word in the record", () => {

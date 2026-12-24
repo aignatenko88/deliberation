@@ -154,12 +154,12 @@ What each one holds:
   Records are kept for 30 days and at most 200 records by default (`sessions.maxAgeDays`,
   `sessions.maxRecords`).
 - **Run records**: one line of numbers per finished consensus run: the day, the plugin version, the
-  mode, the built-in expert, the result, the stop reason, the confidence, rounds and their limit,
+  record format, the mode, the built-in expert, the result, the stop reason, the confidence, rounds and their limit,
   whether it continued an earlier run, how many files were attached, counts of findings by round,
-  category and ruling, how often a ruling rested on a check, Claude's first verdicts, the time spent
-  by reviewers and by Claude, and per reviewer the provider, the model, calls, errors, time and
+  category and ruling, how often a ruling rested on a check, Claude's first verdicts and how
+  often it accepted a finding after approving, the reviewers' time and the rest of the run's time, and per reviewer the provider, the model, calls, errors, time and
   tokens. A model name is kept only for GPT, Claude, Gemini and Grok voices, and only when every
-  part of it is a short number or a word that these vendors use in model names; any other name is
+  part of it is a short number, a release date or a word that these vendors use in model names; any other name is
   stored as `other`. A record never holds a prompt, a reply, a finding's text, a file path, a project, a user
   name or an id. Deliberation sends it nowhere. `/deliberation:stats` prints every field.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never

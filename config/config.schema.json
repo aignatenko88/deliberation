@@ -263,7 +263,7 @@
     },
     "sessions": {
       "type": "object",
-      "description": "Opt-in per-session persistence (decision records + revisit + audit trail). Default OFF; no question, answer or finding is written to disk unless persist is true.",
+      "description": "Opt-in per-session persistence (decision records + revisit + audit trail). Default OFF; this store is written only when persist is true. Sign-off records, run records and the dashboard journal are separate.",
       "additionalProperties": false,
       "properties": {
         "persist": {

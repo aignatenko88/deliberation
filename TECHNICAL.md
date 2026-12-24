@@ -1655,7 +1655,8 @@ never called again leaves none, and neither do a sign-off that sat idle too long
 
 The record is built field by field from counts and from fixed word lists. A word that is not in its
 list, such as a custom expert, becomes `other`. A model id is kept only for a voice of `codex`,
-`claude`, `gemini` or `grok`, and only when each part is a short number or a word in `MODEL_WORDS`;
+`claude`, `gemini` or `grok`, and only when each part is a short number or a word in `MODEL_WORDS`, with four digits at most and a
+release date after a Claude name;
 elsewhere the user chose the name, so `model` is `null`. `test/run-record.test.js` fails when a
 shipped model, an expert or a reason in `STOP_TEXT` is missing from the lists.
 
@@ -3349,8 +3350,9 @@ Notes:
 ## Session persistence
 
 An opt-in, single-user local store that records each `/consensus` and `/ask-all`
-run so it can be fetched, re-run, and annotated later. Default OFF - no question,
-answer or finding is written to disk unless `sessions.persist` is true. Implemented in `core/sessions.js`
+run so it can be fetched, re-run, and annotated later. Default OFF - this store
+is written only when `sessions.persist` is true. Sign-off records, run records and the
+dashboard journal are separate stores ([PRIVACY.md](PRIVACY.md#what-it-stores-on-your-machine)). Implemented in `core/sessions.js`
 (synchronous, zero-dep); the store directory is resolved by `resolveSessionsDir` in
 `core/paths.js`; config is validated by `resolveSessions` in
 `server/openrouter/config.js`; the MCP wiring lives in `server/mcp/index.js`.

@@ -181,7 +181,7 @@ ${tbl('Session tools', ['Tool', 'What it does'], [
   [c('session-annotate'), "Appends a note to a run's audit trail."],
 ])}
 ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it controls'], [
-  [c('persist'), d('sessions.persist'), 'Writes one record per run, with its question and findings. Off means neither is written to disk.'],
+  [c('persist'), d('sessions.persist'), 'Writes one record per run, with its question and findings, to this store. Sign-off keeps its own records either way.'],
   [c('captureText'), d('sessions.captureText'), "Also stores each provider's response body, secret-scrubbed. Sign-off records keep the final plan even when this setting is off."],
   [c('maxRecords'), d('sessions.maxRecords'), `Newest records kept. ${c('-1')} keeps all.`],
   [c('maxAgeDays'), d('sessions.maxAgeDays'), `Days a record is kept. ${c('-1')} keeps all.`],
