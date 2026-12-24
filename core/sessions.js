@@ -61,7 +61,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
 /**
  * Input attachment REF (never the body). Mirrors the request FileRef shape so a
  * revisit re-runs with the same context regardless of ref kind. Location strings
- * (path/dir) are scrubbed; file_id/file_url/mode pass through.
+ * (path/dir/file_url) are scrubbed; file_id/mode pass through.
  * @typedef {Object} SessionFileRef
  * @property {string} [path]
  * @property {string} [dir]
@@ -273,7 +273,7 @@ function newSessionId() {
 /**
  * Scrub secrets + cap large text on a record before it is written. Returns a NEW
  * record; never mutates the input. Applies to question, each opinion text,
- * verdict, blindVerdict, and the `files[].path` refs.
+ * verdict, blindVerdict, and the `files[]` paths and links.
  * @param {SessionRecord} record
  * @returns {SessionRecord}
  */
@@ -344,7 +344,7 @@ function sanitizeRecord(record) {
       if (f && typeof f.path === "string") ref.path = scrubSecrets(f.path);
       if (f && typeof f.dir === "string") ref.dir = scrubSecrets(f.dir);
       if (f && typeof f.file_id === "string") ref.file_id = f.file_id;
-      if (f && typeof f.file_url === "string") ref.file_url = f.file_url;
+      if (f && typeof f.file_url === "string") ref.file_url = scrubSecrets(f.file_url);
       if (f && typeof f.mode === "string") ref.mode = f.mode;
       return ref;
     });
@@ -414,7 +414,7 @@ function writeSession(record, opts) {
     removeFile(tmp);
     throw e;
   }
-  pruneSessions({ dir, maxRecords: opts.maxRecords, maxAgeDays: opts.maxAgeDays });
+  pruneSessions({ dir, maxRecords: opts.maxRecords, maxAgeDays: opts.maxAgeDays, keep: id });
   return id;
 }
 
@@ -505,8 +505,9 @@ function removeFile(file) {
  *
  * `-1` means UNLIMITED for either limit (skip that retention rule): maxAgeDays:-1
  * never deletes by age, maxRecords:-1 never trims by count. Any other non-positive
- * or non-integer value falls back to the default.
- * @param {{dir:string, maxRecords?:number, maxAgeDays?:number}} opts
+ * or non-integer value falls back to the default. `keep` is the record that was just written: when
+ * the clock went back it is not the newest by time, and it must not go.
+ * @param {{dir:string, maxRecords?:number, maxAgeDays?:number, keep?:string}} opts
  * @returns {{removed:number}}
  */
 function pruneSessions(opts) {
@@ -529,7 +530,8 @@ function pruneSessions(opts) {
     }
   } catch { /* missing dir: nothing to sweep */ }
 
-  const entries = listSessions({ dir: opts.dir });
+  const listed = listSessions({ dir: opts.dir });
+  const entries = listed.filter((e) => e.id === opts.keep).concat(listed.filter((e) => e.id !== opts.keep));
   // maxAgeDays === -1 -> unlimited age: never delete by age (cutoff stays null).
   const cutoff = maxAgeDays === -1 ? null : Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   let removed = 0;
@@ -542,7 +544,7 @@ function pruneSessions(opts) {
       survivors.push(e);
     }
   }
-  // survivors stays newest-first; trim the tail beyond maxRecords. maxRecords === -1
+  // survivors stays newest-first after `keep`; trim the tail beyond maxRecords. maxRecords === -1
   // -> unlimited count: never trim.
   if (maxRecords !== -1 && survivors.length > maxRecords) {
     for (const e of survivors.slice(maxRecords)) {

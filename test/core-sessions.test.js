@@ -545,6 +545,31 @@ test("S20b: non-path file refs (dir/file_id/file_url/mode) survive a round-trip"
   assert.deepEqual(back.files, files); // preserved so session-revisit keeps context
 });
 
+test("S20c: a key inside a file link is not saved, and the rest of the link is", () => {
+  const dir = tmpDir();
+  const key = "AIza" + "B".repeat(35);
+  const id = writeSession(rec({ files: [{ file_url: `https://example.com/x.pdf?page=2&key=${key}` }, { file_url: "https://user:hunter2hunter2@example.com/y.pdf" }] }), { dir });
+  const text = fs.readFileSync(path.join(dir, `${id}.json`), "utf8");
+  assert.ok(!text.includes(key) && !text.includes("hunter2hunter2"), text);
+  assert.match(text, /https:\/\/example\.com\/x\.pdf\?page=2&key=/);
+});
+
+test("S20d: a new record stays when older ones carry a later time, and the limit still holds", () => {
+  const dir = tmpDir();
+  const later = new Date(Date.now() + 3600_000);
+  const old = Array.from({ length: 5 }, () => {
+    const id = writeSession(rec({}), { dir });
+    fs.utimesSync(path.join(dir, `${id}.json`), later, later);
+    return id;
+  });
+  const id = writeSession(rec({}), { dir, maxRecords: 5, maxAgeDays: 30 });
+  assert.ok(readSession(id, { dir }), "the record that was just written");
+  assert.equal(fs.readdirSync(dir).length, 5);
+  assert.equal(old.filter((o) => readSession(o, { dir })).length, 4);
+  const only = writeSession(rec({}), { dir, maxRecords: 1, maxAgeDays: 30 });
+  assert.deepEqual(fs.readdirSync(dir), [`${only}.json`]);
+});
+
 // --- consensus-loop record fields (verdict / criticalIssues / loop summary) ---
 
 test("S21: the writer's SCHEMA_VERSION is 1 (single stamp, no dual-version support)", () => {

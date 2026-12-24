@@ -3437,7 +3437,7 @@ blocks (`[REDACTED_PRIVATE_KEY]`), compact serialized JWT tokens (`[REDACTED_JWT
 syntax-aware key-value secrets in JSON, YAML, .env, and Shell assignments (`api_key`,
 `secret_key`, `client_secret`, `access_token`, `auth_token`, `refresh_token`, `private_key`,
 `password`, `passwd` mapped to `[REDACTED]`) in the question, final plan, opinion/verdict text, each
-critical-issue description, `warnings`, annotation notes, and the file `path`/`dir` strings; the question, final plan and each opinion/verdict
+critical-issue description, `warnings`, annotation notes, and the file `path`/`dir`/`file_url` strings; the question, final plan and each opinion/verdict
 are capped at ~100 KB, and an opinion `verdict` is whitelisted to the closed enum (anything
 else is coerced to `null`) so no free text rides the unscrubbed verdict field. Scrubbing is
 best-effort - user transcript text may still carry secrets in unrecognized shapes.

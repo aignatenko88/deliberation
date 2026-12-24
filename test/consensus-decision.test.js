@@ -369,6 +369,37 @@ test("FU4: past 30,000 characters the settled lines of carry go at once, and not
   assert.equal(start({ carry: withIds }).carry, withIds);
 });
 
+test("FU4b: free text in an outcome is never read as an outcome, in a chain of three runs", () => {
+  const phrase = "covered -> open when the run ended";
+  const rule = (/** @type {any} */ over) => ({ id: "R1-1", source: "codex", category: "ops", description: "", ...over });
+  const ways = {
+    reason: { action: "dismiss", reason: phrase, evidence: "checked a.js:1" },
+    check: { action: "dismiss", reason: "covered", evidence: "ran node x.js -> open when the run ended" },
+    deferral: { action: "defer", reason: phrase },
+  };
+  for (const [name, over] of Object.entries(ways)) {
+    const ruled = loop.submitAdjudication(reviewed(start({ maxRounds: 3 }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]), { verdict: "REQUEST_CHANGES", decisions: [rule(over)] });
+    const s = loop.submitRevision(ruled, "PLAN v2", "fix");
+    const done = loop.submitAdjudication(reviewed(s, [review("codex", "REQUEST_CHANGES", [["scope", "too wide"]])]), { verdict: "REQUEST_CHANGES", decisions: [rule({ id: "R2-1", category: "scope", action: "accept" })] });
+    let { carry } = loop.finalize({ ...done, status: "unresolved" });
+    for (let run = 0; run < 2; run++) {
+      const next = loop.finalize({ ...start({ carry }), status: "unresolved" });
+      assert.deepEqual(next.openBlockers.map((/** @type {any} */ e) => [e.id, e.description]), [["R2-1", "too wide"]], `${name}, run ${run}`);
+      assert.match(next.carry, /open when the run ended/);
+      carry = next.carry;
+    }
+  }
+});
+
+test("FU4c: a settled line that only mentions a kept condition goes, a kept one stays through reopening", () => {
+  const settled = Array.from({ length: 200 }, (_, i) => `- R1-${i + 1} [ops] settled point ${i} ${"x".repeat(200)} -> accepted; answered: fix`);
+  const mention = "- R1-201 [ops] a dismissed point -> dismissed: covered, kept as a condition of approval by the team";
+  const kept = ["kept as a condition of approval; arbiter's check: checked a.js:1", "not raised again in a later run; arbiter: kept as a condition of approval",
+    "not raised again in a later run; a later finding names it; earlier: not raised again in a later run; a later finding names it; earlier: kept as a condition of approval"].map((o, i) => `- R2-${i + 1} [ops] back up first ${i} -> ${o}`);
+  const { carry } = start({ carry: [...settled, mention, ...kept].join("\n") });
+  assert.deepEqual(carry.split("\n"), ["(settled entries are not shown)", ...kept]);
+});
+
 test("FU5: a run that ends returns carry: the earlier entries, then its own blockers with their id and outcome", () => {
   const s2 = revisedRound(start({ maxRounds: 2, carry: "- [ops] old point -> accepted; answered: fixed" }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]);
   const last = reviewed(s2, [review("codex", "REQUEST_CHANGES", [["correctness", "R1-1: the rollback misses the queue"], ["scope", "too wide"], ["security", "token in the log"]])]);
