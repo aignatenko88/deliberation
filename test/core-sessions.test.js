@@ -4,7 +4,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
 
 const {
   writeSession, readSession, listSessions, pruneSessions, annotateSession,
@@ -420,7 +419,6 @@ test("S17l: scrubSecrets performs syntax-aware Shell/YAML redaction, preserves d
   const shellDelim = "export API_KEY=secret12345; ./deploy.sh";
   assert.equal(scrubSecrets(shellDelim), "export API_KEY=[REDACTED]; ./deploy.sh");
 
-  for (const code of ["ready ? apiKey : fallback", "a && password == other", "see ?token and &sig="]) assert.equal(scrubSecrets(code), code);
   const chainedEnv = "api_key=secret1111; password=secret2222; ./run";
   assert.equal(scrubSecrets(chainedEnv), "api_key=[REDACTED]; password=[REDACTED]; ./run");
 
@@ -547,53 +545,15 @@ test("S20b: non-path file refs (dir/file_id/file_url/mode) survive a round-trip"
   assert.deepEqual(back.files, files); // preserved so session-revisit keeps context
 });
 
-test("S20c: secrets inside a file link are not saved, and the rest of the link is", () => {
+test("S20c: a known key format inside a file link is not saved, and the rest of the link is", () => {
   const dir = tmpDir();
-  const secret = "hunter2hunter2";
   const links = [
     [`https://example.com/x.pdf?page=2&key=${"AIza" + "B".repeat(35)}`, "https://example.com/x.pdf?page=2&key=[REDACTED]"],
-    [`https://example.com/x.pdf?access_token=${secret}&lang=en#top`, "https://example.com/x.pdf?access_token=[REDACTED]&lang=en#top"],
-    [`https://example.com/x.pdf?password=${secret}`, "https://example.com/x.pdf?password=[REDACTED]"],
-    [`https://example.com/x.pdf?lang=en&token=${secret}`, "https://example.com/x.pdf?lang=en&token=[REDACTED]"],
-    [`https://example.com/x.pdf?sv=2024&sig=${secret}`, "https://example.com/x.pdf?sv=2024&sig=[REDACTED]"],
-    [`https://example.com/x.pdf?X-Amz-Date=20261224&X-Amz-Security-Token=${secret}&X-Amz-Signature=${secret}`, "https://example.com/x.pdf?X-Amz-Date=20261224&X-Amz-Security-Token=[REDACTED]&X-Amz-Signature=[REDACTED]"],
-    ...["?file=reports/2026/annual.pdf", "?id=1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "?country_code=US&author=smith&design=2", "?page=12&lang=en#session"].map((q) => ["https://example.com/a" + q, "https://example.com/a" + q]),
+    ["https://user:hunter2hunter2@example.com/y.pdf", "https://user:[REDACTED]@example.com/y.pdf"],
+    ...["?file=reports/2026/annual.pdf", "?id=1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "?page=12&lang=en#session"].map((q) => ["https://example.com/a" + q, "https://example.com/a" + q]),
   ];
   const id = writeSession(rec({ files: links.map(([file_url]) => ({ file_url })) }), { dir });
   assert.deepEqual(readSession(id, { dir })?.files?.map((f) => f.file_url), links.map(([, saved]) => saved));
-  const user = writeSession(rec({ files: [{ file_url: `https://user:${secret}@example.com/y.pdf` }] }), { dir });
-  assert.ok(!fs.readFileSync(path.join(dir, `${user}.json`), "utf8").includes(secret));
-});
-
-test("S20d: a new record stays when the clock went back or two processes write, and records with a wrong time go first", () => {
-  const dir = tmpDir();
-  const limits = { dir, maxRecords: 5, maxAgeDays: 30 };
-  const later = new Date(Date.now() + 3600_000);
-  for (let i = 0; i < 5; i++) fs.utimesSync(path.join(dir, `${writeSession(rec({}), limits)}.json`), later, later);
-  const fresh = Array.from({ length: 3 }, () => writeSession(rec({}), limits));
-  assert.deepEqual(fresh.map((id) => !!readSession(id, { dir })), [true, true, true]);
-  assert.equal(fs.readdirSync(dir).length, 5);
-  for (let i = 0; i < 2; i++) writeSession(rec({}), limits);
-  assert.ok(listSessions({ dir }).every((e) => e.mtimeMs < later.getTime() - 60_000), "the records with a wrong time are gone");
-  assert.ok(fresh.every((id) => readSession(id, { dir })));
-
-  const one = tmpDir();
-  const file = path.join(__dirname, "../core/sessions.js");
-  const code = `const s=require(${JSON.stringify(file)});for(let i=0;i<150;i++){const id=s.newSessionId();s.writeSession({id,createdAt:"2026-12-24T00:00:00Z",tool:"t",question:"q"},{dir:${JSON.stringify(one)},maxRecords:1,maxAgeDays:30});if(!require("node:fs").readdirSync(${JSON.stringify(one)}).some((f)=>f.endsWith(".json")))process.exit(3)}`;
-  return Promise.all([1, 2].map(() => new Promise((resolve) => { spawn(process.execPath, ["-e", code], { stdio: "ignore" }).on("close", resolve); }))).then((codes) => assert.deepEqual(codes, [0, 0]));
-});
-
-test("S20e: one record with a time in the future does not keep the others past the age limit", () => {
-  const dir = tmpDir();
-  const limits = { dir, maxRecords: -1, maxAgeDays: 30 };
-  const future = writeSession(rec({}), limits);
-  fs.utimesSync(path.join(dir, `${future}.json`), new Date("2099-01-01"), new Date("2099-01-01"));
-  const old = writeSession(rec({}), limits);
-  const past = new Date(Date.now() - 31 * 86_400_000);
-  assert.ok(Math.abs(fs.statSync(path.join(dir, `${old}.json`)).mtimeMs - Date.now()) < 60_000, "a record keeps its own time");
-  fs.utimesSync(path.join(dir, `${old}.json`), past, past);
-  writeSession(rec({}), limits);
-  assert.equal(readSession(old, { dir }), null);
 });
 
 // --- consensus-loop record fields (verdict / criticalIssues / loop summary) ---

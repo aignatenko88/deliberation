@@ -162,8 +162,6 @@ function scrubSecrets(text) {
     .replace(/\bAIza[0-9A-Za-z_-]{35,}/g, "[REDACTED]")
     // URL-embedded credentials: scheme://user:SECRET@host -> redact the password only.
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]{6,}@/gi, "$1[REDACTED]@")
-    // Link parameters: ?access_token=..., &password=..., a signature. No spaces, so code like `a ? apiKey : b` stays.
-    .replace(/([?&](?:[\w.-]*(?:api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|password|passwd)|(?:x-amz-(?:security-)?)?token|(?:x-amz-)?signature|sig)=)[^&#\s"']{4,}/gi, "$1[REDACTED]")
     // Non-Bearer \"Token <value>\" auth headers (e.g. GitHub \"Authorization: token ...\").
     .replace(/\bToken\s+[A-Za-z0-9._~+/-]{20,}={0,2}/g, "Token [REDACTED]")
     // `Bearer <token>` headers. No `i` flag (HTTP uses capital \"Bearer\") so the
@@ -407,7 +405,6 @@ function writeSession(record, opts) {
   const dest = path.join(dir, `${id}.json`);
   const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, json, { mode: 0o600 });
-  const at = fs.statSync(tmp).mtimeMs;
   try {
     fs.renameSync(tmp, dest);
   } catch (e) {
@@ -417,7 +414,7 @@ function writeSession(record, opts) {
     removeFile(tmp);
     throw e;
   }
-  pruneSessions({ dir, maxRecords: opts.maxRecords, maxAgeDays: opts.maxAgeDays, at });
+  pruneSessions({ dir, maxRecords: opts.maxRecords, maxAgeDays: opts.maxAgeDays });
   return id;
 }
 
@@ -508,9 +505,8 @@ function removeFile(file) {
  *
  * `-1` means UNLIMITED for either limit (skip that retention rule): maxAgeDays:-1
  * never deletes by age, maxRecords:-1 never trims by count. Any other non-positive
- * or non-integer value falls back to the default. `at` is the file time of the record that was just
- * written: one that is over a minute later was dated by a clock that has gone back, so it goes first.
- * @param {{dir:string, maxRecords?:number, maxAgeDays?:number, at?:number}} opts
+ * or non-integer value falls back to the default.
+ * @param {{dir:string, maxRecords?:number, maxAgeDays?:number}} opts
  * @returns {{removed:number}}
  */
 function pruneSessions(opts) {
@@ -533,9 +529,7 @@ function pruneSessions(opts) {
     }
   } catch { /* missing dir: nothing to sweep */ }
 
-  const listed = listSessions({ dir: opts.dir });
-  const wrongClock = (/** @type {SessionListEntry} */ e) => opts.at !== undefined && e.mtimeMs > opts.at + 60_000;
-  const entries = listed.filter((e) => !wrongClock(e)).concat(listed.filter(wrongClock));
+  const entries = listSessions({ dir: opts.dir });
   // maxAgeDays === -1 -> unlimited age: never delete by age (cutoff stays null).
   const cutoff = maxAgeDays === -1 ? null : Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   let removed = 0;
@@ -548,7 +542,7 @@ function pruneSessions(opts) {
       survivors.push(e);
     }
   }
-  // survivors stays newest-first, with wrong times last; trim the tail beyond maxRecords. maxRecords === -1
+  // survivors stays newest-first; trim the tail beyond maxRecords. maxRecords === -1
   // -> unlimited count: never trim.
   if (maxRecords !== -1 && survivors.length > maxRecords) {
     for (const e of survivors.slice(maxRecords)) {
