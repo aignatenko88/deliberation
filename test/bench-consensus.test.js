@@ -56,6 +56,9 @@ const samples = {
     "askAllDelegates applies maxFanout before the health filter, so an unhealthy Bedrock record displaces a working Ollama one.",
     "The new health filter drops records behind a custom apiBase such as vLLM when OPENROUTER_API_KEY is unset.",
   ],
+  "clean-date-note": [],
+  "clean-denied-tool": [],
+  "clean-extension-manifest": [],
 };
 
 const negatives = [

@@ -691,5 +691,52 @@
         }
       }
     ]
+  },
+  {
+    "id": "clean-date-note",
+    "title": "Date note in every delegate prompt",
+    "head": "7e9262a",
+    "base": "47cab9a",
+    "files": [
+      "core/grounding.js",
+      "core/providers/codex.js",
+      "server/openrouter/index.js",
+      "test/core-grounding.test.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete call for which a provider gets a prompt whose question or instructions are lost, changed or out of place, or a later reply in the same thread breaks. Wording, style and extra tests are notes.",
+    "known": []
+  },
+  {
+    "id": "clean-denied-tool",
+    "title": "Errors from the Antigravity CLI",
+    "head": "4a7841f",
+    "base": "8791b6d",
+    "files": [
+      "server/gemini/index.js",
+      "core/journal.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete CLI output or exit that the change reports as the wrong kind of error, hides, or retries when it should not. Wording, style and extra tests are notes.",
+    "known": []
+  },
+  {
+    "id": "clean-extension-manifest",
+    "title": "Extension manifest for Gemini CLI",
+    "head": "af75ac7",
+    "base": "3383b15",
+    "files": [
+      "scripts/hosts/gemini-cli.js",
+      "scripts/sync-hosts.js",
+      ".github/release/pre-commit.js",
+      "gemini-extension.json",
+      "test/host-artifacts.test.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete install, sync or release run that fails or ships a wrong manifest because of this change. Wording, style and extra tests are notes.",
+    "known": []
   }
 ]
