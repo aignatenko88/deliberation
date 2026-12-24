@@ -70,7 +70,7 @@ npm run bench:verify
 npm run bench:verify -- --full
 ```
 
-Each known bug has a `proof`: tests of the commit that fixed it. The command calls no model. It runs those tests on the case's code, where they must fail, and on the fix, where they must pass. A test that fails only because something it needs does not exist yet is not accepted. `estimate-budget` K2 has no such test. The fix of `subsecond` is on a branch: `git fetch https://github.com/aignatenko88/deliberation.git 4001469` if it is missing.
+Each known bug has a `proof`: tests of the commit that fixed it. The command calls no model. It runs those tests on the case's code, where they must fail, and on the fix, where they must pass. A test that fails only because something it needs does not exist yet is not accepted. `estimate-budget` K2 has no such test. The fix of `subsecond` is on a branch: `git fetch https://github.com/aignatenko88/deliberation.git 4001469ef29c00b82ffec0172267cf39b098b465` if it is missing.
 
 ## Score an independent review
 
