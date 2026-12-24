@@ -825,9 +825,12 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     return !!sessionsDir && sessionsCfg().persist;
   }
 
-  /** Every finished consensus-step run comes through here once. A failure never reaches the run. @param {any} state @param {any} report */
-  function recordStats(state, report) {
-    if (!statsFile || getConfig()?.stats?.enabled !== true) return;
+  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Set<string>} */
+  const recordedRuns = new Set();
+  /** Every finished consensus-step run comes through here. A failure never reaches the run. @param {any} state @param {string} loopSid @param {any} report */
+  function recordStats(state, loopSid, report) {
+    if (!statsFile || getConfig()?.stats?.enabled !== true || recordedRuns.has(loopSid)) return;
+    recordedRuns.add(loopSid);
     try {
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
@@ -997,7 +1000,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
    * @returns {{id:(string|null), persisted:boolean, errorCode:(string|null)}}  errorCode is null when persistence is off; a content-free kind when a write was attempted and failed.
    */
   function persistConsensusStep(state, loopSid, report) {
-    recordStats(state, report);
+    recordStats(state, loopSid, report);
     if (!persistEnabled()) return { id: null, persisted: false, errorCode: null };
     const ex = state.expert || undefined;
     /** @type {DelegationRequest} */

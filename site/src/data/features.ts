@@ -181,7 +181,7 @@ ${tbl('Session tools', ['Tool', 'What it does'], [
   [c('session-annotate'), "Appends a note to a run's audit trail."],
 ])}
 ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it controls'], [
-  [c('persist'), d('sessions.persist'), 'Writes one record per run. Off means nothing is written to disk.'],
+  [c('persist'), d('sessions.persist'), 'Writes one record per run, with its question and findings. Off means neither is written to disk.'],
   [c('captureText'), d('sessions.captureText'), "Also stores each provider's response body, secret-scrubbed. Sign-off records keep the final plan even when this setting is off."],
   [c('maxRecords'), d('sessions.maxRecords'), `Newest records kept. ${c('-1')} keeps all.`],
   [c('maxAgeDays'), d('sessions.maxAgeDays'), `Days a record is kept. ${c('-1')} keeps all.`],
@@ -206,10 +206,11 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
     {
       id: 'privacy',
       title: 'Privacy defaults',
-      brief: 'No telemetry, no update check. History, debug log and dashboard are off until you turn them on.',
+      brief: 'No telemetry, no update check. History, debug log and dashboard are off until you turn them on. A numbers-only run record stays on your disk.',
       html: `
 <p>Deliberation sends nothing to its author. There is no telemetry, analytics, crash reporting or update check. Your prompt, attached files and the orientation bundle go only to the providers you enabled.</p>
 ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Meaning'], [
+  [c('stats.enabled'), onOff('stats.enabled'), 'One line of numbers per finished consensus run on your disk: counts, times, tokens and model names. No text, no paths, never sent.'],
   [c('sessions.persist'), onOff('sessions.persist'), 'No run history on disk.'],
   [c('sessions.captureText'), onOff('sessions.captureText'), 'No response bodies stored, even with history on.'],
   [c('debug.enabled'), 'off', 'No latency and token log.'],

@@ -26,9 +26,12 @@ const STOP_REASONS = ["stopped-by-stop-rule", "text-only-review", "ended-by-host
 const CATEGORIES = REVIEW_SCHEMA.properties.blockers.items.properties.category.enum;
 const RULINGS = ["accept", "dismiss", "defer", "condition"];
 const PROVIDERS = ["codex", "claude", "gemini", "grok", "openrouter", "bedrock", "ollama", "lmstudio"];
-// These providers serve their vendor's own models. Elsewhere the user picks the name, so it is left out.
+// Elsewhere the user picks the name, so it is left out. Here a config can still name a custom
+// deployment, so every part of the id must be a short number or one of the vendors' own words.
 const OWN_MODELS = ["codex", "claude", "gemini", "grok"];
-const MODEL_RE = /^(?:gpt|claude|gemini|grok)-[a-z0-9.-]{1,40}$/;
+const MODEL_WORDS = ["astra", "sol", "luna", "terra", "neon", "carbon", "helium", "argon", "opus", "sonnet", "haiku", "fable", "mythos", "codex", "code",
+  "nano", "mini", "flash", "flashx", "lite", "pro", "max", "fast", "turbo", "preview", "latest", "low", "medium", "high"];
+const MODEL_RE = new RegExp(`^(?:gpt|claude|gemini|grok)(?:-(?:\\d{1,2}(?:\\.\\d{1,2})?o?|${MODEL_WORDS.join("|")})(?![a-z0-9.])){1,5}$`);
 
 /** @param {readonly string[]} list @param {unknown} v @returns {string|null} */
 const word = (list, v) => (v === undefined || v === null ? null : list.includes(/** @type {string} */ (v)) ? String(v) : "other");
@@ -45,7 +48,7 @@ const tally = (list, test) => list.filter(test).length;
 function reviewer(v) {
   const base = String(v.source || "").split(":")[0];
   const provider = word(PROVIDERS, base);
-  const model = OWN_MODELS.includes(base) && typeof v.model === "string" ? (MODEL_RE.test(v.model) && !/\d{9}/.test(v.model) ? v.model : "other") : null;
+  const model = OWN_MODELS.includes(base) && typeof v.model === "string" ? (MODEL_RE.test(v.model) ? v.model : "other") : null;
   return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
 }
 
@@ -100,12 +103,12 @@ function appendRecord(file, record) {
   fs.appendFileSync(file, JSON.stringify(record) + "\n", { mode: 0o600 });
 }
 
-/** The saved records, oldest first. A damaged line is skipped. @param {string} file @returns {any[]} */
+/** The saved records, oldest first. A line that is no record is skipped. @param {string} file @returns {any[]} */
 function readRecords(file) {
   return [file + ".old", file].flatMap((f) => {
     let text;
     try { text = fs.readFileSync(f, "utf8"); } catch { return []; }
-    return text.split("\n").flatMap((line) => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
+    return text.split("\n").flatMap((line) => { try { const r = JSON.parse(line); return r && typeof r === "object" && !Array.isArray(r) ? [r] : []; } catch { return []; } });
   });
 }
 

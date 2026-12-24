@@ -54,7 +54,7 @@ only cleans up the user-scope MCP registrations, rules, cache, and copied aliase
   still have `XAI_API_KEY` and want to drain xAI-side uploads before
   uninstalling, run `/grok-files prune --older-than 0s --yes` (or `/grok-files gc` to see what is
   already gone) BEFORE Step 2.
-- Sign-off records, saved sessions, run history and the debug log are left in place in
+- Sign-off records, run records, saved sessions, run history and the debug log are left in place in
   `~/.cache/deliberation` (or under `XDG_CACHE_HOME`). The script prints the path. Remove the
   folder manually for a full wipe.
 - Copies of edited files stay in `~/.claude/deliberation-off`.

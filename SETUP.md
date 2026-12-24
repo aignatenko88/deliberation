@@ -970,8 +970,9 @@ consensus cost model, and error kinds, see
 
 ## Session persistence
 
-Opt-in, **default off**: nothing about your questions or results is written to disk
-unless you turn it on. Enable it with a `sessions` block in the config:
+Opt-in, **default off**: your questions, answers and findings are not written to disk
+unless you turn it on. The numbers-only [run records](PRIVACY.md#what-it-stores-on-your-machine)
+are separate and on by default. Enable sessions with a `sessions` block in the config:
 
 ```json
 "sessions": { "persist": true, "maxRecords": 200, "maxAgeDays": 30, "captureText": false }

@@ -50,6 +50,15 @@ test("RR1: nothing that a user, a reviewer or a config wrote gets into a record"
   });
 });
 
+test("RR1b: a model id is kept only when every part of it is the vendor's own word or number", () => {
+  const model = (/** @type {string} */ m, source = "codex") => runRecord({ status: "converged" }, {}, { voices: [{ source, model: m }] }, AT).reviewers[0].model;
+  const panel = require("../core/codex-panel.js");
+  const shipped = [...new Set(JSON.stringify(panel).match(/gpt-[a-z0-9.-]+/g)), require("../core/gemini-panel.js").GEMINI_VOICE.apiModel, "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "grok-4.6", "gpt-4o-mini", "gemini-3.8-flash"];
+  assert.ok(shipped.length >= 9, String(shipped));
+  for (const m of shipped) assert.equal(model(m), m);
+  for (const m of ["gpt-4o-acme-payroll-prod", "gpt-john.smith-at-acme.com", "gpt-acme-1234-5678-9012", "gpt-1234-5678-9012", "claude-opus-5-5-acme", "gemini-", "gpt", "GPT-6.3-astra", "gpt-6.3-astra\nacme", "constructor", "__proto__"]) assert.equal(model(m), "other", m);
+});
+
 test("RR2: every stop reason and expert in the code has its word in the record", () => {
   const source = fs.readFileSync(path.join(root, "core/consensus-loop.js"), "utf8");
   const block = /const STOP_TEXT = \{([\s\S]*?)\n\};/.exec(source);
@@ -109,7 +118,7 @@ test("RR4: nothing is written when stats is off, unreadable or without a file, a
 test("RR5: stats is on by default, and any value that is not a plain true or left out turns it off with a warning", () => {
   const of = (/** @type {any} */ raw) => { const r = validateConfig(raw).resolved; return [r.stats.enabled, r.consensusWarnings.filter((/** @type {string} */ w) => /^stats/.test(w)).length]; };
   assert.deepEqual([of({}), of({ stats: {} }), of({ stats: { enabled: true } }), of({ stats: { enabled: false } })], [[true, 0], [true, 0], [true, 0], [false, 0]]);
-  for (const bad of ["false", false, null, [], { enabled: "false" }, { enabled: 0 }]) assert.deepEqual(of({ stats: bad }), [false, 1], JSON.stringify(bad));
+  for (const bad of ["false", false, null, [], { enabled: "false" }, { enabled: 0 }, { enable: false }, { Enabled: false }, { enabled: true, x: 1 }]) assert.deepEqual(of({ stats: bad }), [false, 1], JSON.stringify(bad));
   assert.equal(resolveStatsPath({ home: "/h", env: {}, platform: "linux" }), "/h/.cache/deliberation/stats/runs.jsonl");
   assert.equal(resolveStatsPath({ home: "/h", env: { DELIBERATION_STATS: "/x/y.jsonl" }, platform: "linux" }), "/x/y.jsonl");
 });
@@ -122,8 +131,8 @@ test("RR6: the file keeps two parts at most, and a damaged line does not hide th
   const kept = readRecords(file).map((r) => r.n);
   assert.equal(kept.at(-1), 14);
   assert.deepEqual(kept, Array.from({ length: kept.length }, (_, i) => 15 - kept.length + i));
-  fs.appendFileSync(file, '{"cut\n{"n":15}\n');
-  assert.equal(readRecords(file).at(-1).n, 15);
+  fs.appendFileSync(file, '{"cut\nnull\n7\n[]\n{"n":15}\n');
+  assert.deepEqual(readRecords(file).slice(-2).map((r) => r.n), [14, 15]);
 });
 
 test("RR7: stats prints the whole latest record, raw records on request, and refuses an unknown option", (t) => {

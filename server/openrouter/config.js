@@ -359,12 +359,12 @@ function resolveSessions(raw) {
 }
 
 // Resolve the optional `stats` block (core/run-record.js: numbers only, on this machine).
-// On by default. A value that cannot be read turns it off, so a misspelt "false" never records.
+// On by default. A value or a key that cannot be read turns it off, so a misspelt off switch never records.
 // @param {*} raw  the raw stats block (untrusted)
 // @returns {{stats:{enabled:boolean}, warnings:string[]}}
 function resolveStats(raw) {
   if (raw === undefined) return { stats: { enabled: true }, warnings: [] };
-  if (isObject(raw) && (raw.enabled === undefined || typeof raw.enabled === "boolean")) return { stats: { enabled: raw.enabled !== false }, warnings: [] };
+  if (isObject(raw) && Object.keys(raw).every((k) => k === "enabled") && (raw.enabled === undefined || typeof raw.enabled === "boolean")) return { stats: { enabled: raw.enabled !== false }, warnings: [] };
   return { stats: { enabled: false }, warnings: [`stats must be { "enabled": true or false } (got ${JSON.stringify(raw)}); no run is recorded`] };
 }
 
