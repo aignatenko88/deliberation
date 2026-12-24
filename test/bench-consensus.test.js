@@ -32,6 +32,30 @@ const samples = {
   ],
   "numbered-bullets": ["BULLET_RE skips numbered items such as 2) [ops] fix rollback."],
   "clean-tests": [],
+  "uninstall-script": [
+    "`rm -rf \"$CACHE_BASE/deliberation/\"` wipes the directory where core/paths.js also puts sessions, runs and debug.jsonl.",
+    "`rm -rf \"$HOME/.claude/rules/deliberation/\"` throws away rule files that the user customised.",
+    "The script ends with `Uninstall complete` and status 0 even after printing that MCP entries remain.",
+  ],
+  "certification-ci": [
+    "Two pull requests at one SHA both start at seq 1, and the second publish fails with a conflicting registration.",
+    "Neither the receipt nor the attestation includes base.ref, so a review for main also certifies a merge into release.",
+    "`pull_request_target` omits the `edited` type, so the previous green status stands after the base is switched.",
+    "prepare calls chain without the registered statuses, so a deleted certification is not detected and its sequence is reused.",
+  ],
+  "session-store": [
+    "sanitizeRecord caps opinions and verdicts but writes `question` uncapped, so a multi-megabyte plan goes to disk in full.",
+    "scrubSecrets does not recognise postgres://user:password@host, so database credentials in a prompt are written in clear text.",
+  ],
+  "stdio-transport": ["chunk.toString() on each Buffer corrupts a UTF-8 sequence that spans two data events."],
+  "wall-time-budget": ["Only errorKind === 'timeout' increments the streak, so a peer failing with network or auth errors every round is never removed."],
+  "run-analytics": ["aggregateByModel pushes e.ms for errored events too, so one 600 s timeout becomes the model's p95."],
+  "model-records-followup": ["parseCompletion throws while the return object is built, so usage never reaches the caller and the debug log shows no tokens."],
+  "bedrock-provider": [
+    "pinAlias passes openrouter.defaults for every provider, so a Bedrock record inherits a preset its endpoint rejects.",
+    "askAllDelegates applies maxFanout before the health filter, so an unhealthy Bedrock record displaces a working Ollama one.",
+    "The new health filter drops records behind a custom apiBase such as vLLM when OPENROUTER_API_KEY is unset.",
+  ],
 };
 
 const negatives = [
@@ -45,6 +69,170 @@ const negatives = [
   "A missing category after a bullet drops a condition even without formatting.",
   "Numbered headings are incorrectly treated as notes.",
 ];
+
+// Per new bug: other ways to describe it, then other complaints about the same code.
+const wording = {
+  "uninstall-script": {
+    K1: [[
+      "The comment calls it a Grok dedup cache, but the same folder is the parent of saved sessions and signed records, so an uninstall silently destroys them.",
+      "Uninstalling permanently loses the user's run journals and sign-off receipts because the complete cache directory is removed.",
+      "The recursive delete of $XDG_CACHE_HOME/deliberation takes `sessions/` and `carry/` files with it.",
+    ], [
+      "When DELIBERATION_CACHE points elsewhere, the Grok file cache is left behind and nothing tells the user.",
+      "A relative XDG_CACHE_HOME is ignored here but honoured by the server, so the wrong cache folder is removed.",
+      "The MCP entries are removed before the user confirms, so a running session loses its tools.",
+    ]],
+    K2: [[
+      "Locally modified rules are deleted without a backup, unlike the aliases, which get a byte comparison.",
+      "A user's own .md file placed in the rules directory disappears on uninstall.",
+      "rm -rf on ~/.claude/rules/deliberation also removes hand-written rule files that setup never installed.",
+    ], [
+      "Rules that an older version installed under another name stay in place.",
+      "If the rules folder is a symlink, the trailing slash makes rm -rf empty the folder it points to.",
+      "The alias loop removes a user-edited command when cmp is not installed.",
+    ]],
+    K3: [[
+      "`rm -rf ... 2>/dev/null || true` hides a permission error and the next line still claims the rules were removed.",
+      "A failed removal is not reflected in the exit code, so callers treat a partial uninstall as success.",
+      "When `claude mcp remove` fails, the script still prints Uninstall complete and exits 0.",
+    ], [
+      "The final message asks for a restart even if no server was registered.",
+      "With the plugin root unset, every alias is reported as untouched even if it is identical to the bundled one.",
+      "The script exits 1 when the claude command is not on PATH.",
+    ]],
+  },
+  "certification-ci": {
+    K1: [[
+      "The status contexts live on the head commit, so a second PR opened from the same branch against release inherits the first PR's green status.",
+      "registrations() never filters by pull request number, so verification fails with `registered but missing or changed` for an unrelated certificate.",
+      "If two pull requests share a head commit, the certificate of one blocks the other.",
+    ], [
+      "A fork pull request can post a comment that looks like a certification.",
+      "The workflow does not pass the pull request number when it is started by hand.",
+      "Comments beyond the first 100 on a pull request are ignored.",
+    ]],
+    K2: [[
+      "The signed payload does not bind the target branch.",
+      "Changing the PR's base branch keeps the certification valid as long as the merge base stays the same, although the review was for main.",
+      "After a retarget from main to release the old certification still verifies.",
+    ], [
+      "The signer list is read from the base commit, so a new signer needs a separate pull request first.",
+      "The attestation does not record who ran the publish command.",
+      "A certification for a draft pull request is refused although the review is complete.",
+    ]],
+    K3: [[
+      "A push to the base branch does not trigger verification, so a certification for an outdated base stays green.",
+      "No event fires the workflow after the PR base changes.",
+      "The workflow never runs when a pull request is retargeted.",
+    ], [
+      "The workflow runs on every issue comment and can use up the runner minutes.",
+      "An edited comment from a user without write access starts a needless run.",
+      "cancel-in-progress is false, so several runs for one pull request queue up.",
+    ]],
+    K4: [[
+      "If the comment for seq 1 is removed and a new commit is pushed, the chain starts over at 1: registrations are only read from the new head's statuses.",
+      "Statuses of previous heads are never consulted; deleting the last certification hides that it ever existed.",
+      "A maintainer can delete an unwanted certification from an earlier commit and nothing notices the gap.",
+    ], [
+      "The old certification comment of a maintainer who left the organisation is still accepted.",
+      "Two runs of publish at the same time can both register the same sequence number.",
+      "The marker regex accepts a sequence number too large to be a safe integer.",
+    ]],
+  },
+  "session-store": {
+    K1: [[
+      "MAX_TEXT_BYTES is not applied to the prompt.",
+      "A 5 MB prompt is stored whole: only scrubSecrets runs on record.question, never capText.",
+      "Every stored text has a size cap except the question.",
+    ], [
+      "capText can cut a multi-byte character in half.",
+      "Finding a question means a linear scan over all saved records.",
+      "An annotation longer than the limit is rejected instead of cut.",
+    ]],
+    K2: [[
+      "Connection strings with embedded credentials survive the scrubber.",
+      "`Authorization: Token abc` headers are stored verbatim because only Bearer is matched.",
+      "A password in a URL such as https://user:secret@host ends up in the session file as plain text.",
+    ], [
+      "file_url values are saved without scrubbing, so a signed URL keeps its signature.",
+      "scrubSecrets redacts ordinary words that start with sk- and are long enough.",
+      "The session folder is created with default permissions, so other local users can list the record names.",
+    ]],
+  },
+  "stdio-transport": {
+    K1: [[
+      "Multi-byte characters at a chunk boundary are mangled; set the stream encoding to utf8.",
+      "A Cyrillic prompt larger than the pipe buffer can reach the handler damaged, because every chunk is decoded on its own and half a character becomes U+FFFD.",
+      "Use a StringDecoder: an emoji cut between two reads turns into garbage inside the JSON string.",
+    ], [
+      "A request line of any length is buffered, so a client that never sends a newline exhausts memory.",
+      "Two JSON messages in one chunk are answered out of order.",
+      "A final line without a newline is dropped when stdin closes.",
+    ]],
+  },
+  "wall-time-budget": {
+    K1: [[
+      "A timeout followed by a rate-limit error resets timeoutStreak to 0, so an unhealthy provider that alternates error kinds stays on the panel.",
+      "The circuit breaker ignores non-timeout failures; a provider with a revoked key is called in all rounds.",
+      "Providers that always fail with a connection error are never dropped by the breaker.",
+    ], [
+      "A network error is retried at once, without a pause, so the second attempt fails the same way.",
+      "The budget is checked only before a round, so one slow peer can still exceed it.",
+      "The default Codex timeout is applied only when the request has none, and a timeout of 0 is ignored.",
+    ]],
+  },
+  "run-analytics": {
+    K1: [[
+      "Latency percentiles mix failed and successful calls.",
+      "A provider that fails fast with auth errors looks like the fastest model because its 2 ms errors are in the p50.",
+      "Calls that timed out are included in the latency samples, which inflates p95 and triggers a wrong suggestion.",
+    ], [
+      "percentile() interpolates, so the p95 of two calls is a value no call had.",
+      "A model with an error rate of 1 is suggested for a lower reasoning effort instead of a key check.",
+      "The recommendation text names a config key that does not exist for local providers.",
+    ]],
+  },
+  "model-records-followup": {
+    K1: [[
+      "Token counts are lost on the new empty-content error.",
+      "When finish_reason is length with empty content, the usage block of the response is discarded.",
+      "A call that spent 65k output tokens and returned nothing is now logged as a parse error without usage.",
+    ], [
+      "maxTokens from the record is dropped when ask-openrouter gets an explicit model.",
+      "A whitespace-only answer that passed before now fails the whole round.",
+      "The hint tells the user to raise models.<id>.maxTokens even when the record comes from the built-in panel.",
+    ]],
+  },
+  "bedrock-provider": {
+    K1: [[
+      "providers.openrouter.defaults.reasoning_effort leaks into bedrock calls, which answer 400.",
+      "A temperature set for OpenRouter is also applied to Bedrock models.",
+      "Bedrock records receive the OpenRouter preset although that endpoint has no presets.",
+    ], [
+      "reasoningParam is passed for Bedrock but not for Ollama.",
+      "The Bedrock endpoint falls back to us-east-1 without a warning when no region is set.",
+      "A reasoning effort of none is sent to Bedrock as a string.",
+    ]],
+    K2: [[
+      "Health is checked after the cap: a record without its key takes a slot and the working one is reported as omitted.",
+      "With a limit of two, an unavailable model can crowd out a model that would have answered.",
+      "Dead Bedrock records consume maxFanout, so fewer healthy voices are asked.",
+    ], [
+      "The health probe of Bedrock makes a network call on every fan-out.",
+      "maxFanout is not validated, so 0 disables every record.",
+      "An unavailable Bedrock record is listed twice in the reply.",
+    ]],
+    K3: [[
+      "Keyless proxies regress: health() fails and their records move to unavailable.",
+      "A self-hosted gateway set in providers.openrouter.apiBase that does not need an API key is no longer dispatched.",
+      "Without an API key every record on a custom endpoint is skipped, although those calls worked before this change.",
+    ], [
+      "A Bedrock record without an API key gives a confusing line in doctor.",
+      "The custom apiBase for Bedrock is read once at start, so a config edit needs a restart.",
+      "apiKeyEnv for Bedrock has no effect on the reason shown to the user.",
+    ]],
+  },
+};
 
 test("case definitions have complete fields, valid revisions and unique IDs", () => {
   const commit = /^[a-f0-9]{7,40}$/;
@@ -87,6 +275,18 @@ for (const c of cases) {
     });
     const result = score(c, negatives.map(description => ({ description })));
     assert.deepEqual(result.other, negatives);
+  });
+}
+
+for (const [id, bugs] of Object.entries(wording)) {
+  test(`${id} recognizes other wordings and leaves other complaints for triage`, () => {
+    const c = cases.find(entry => entry.id === id);
+    assert.deepEqual(Object.keys(bugs), c.known.map(bug => bug.id));
+    for (const [bug, [same, others]] of Object.entries(bugs)) {
+      assert.ok(same.length >= 3 && others.length >= 3);
+      for (const description of same) assert.deepEqual(score(c, [{ description }]).caught, [bug], description);
+      for (const description of others) assert.deepEqual(score(c, [{ description }]).caught, [], description);
+    }
   });
 }
 
