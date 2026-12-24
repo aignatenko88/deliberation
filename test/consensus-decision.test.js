@@ -398,7 +398,7 @@ test("FU4c: a settled line that only mentions a kept condition goes, a kept one 
   const kept = ["kept as a condition of approval; arbiter's check: checked a.js:1", "not raised again in a later run; arbiter: kept as a condition of approval",
     "not raised again in a later run; a later finding names it; earlier: not raised again in a later run; a later finding names it; earlier: kept as a condition of approval"].map((o, i) => `- R2-${i + 1} [ops] back up first ${i} -> ${o}`);
   // Older versions wrote a text with arrows as it was.
-  kept.push("- R3-1 [ops] state pending -> accepted needs a backup first -> kept as a condition of approval", "- R3-2 [ops] a -> deferred: b -> kept as a condition of approval");
+  kept.push("- R3-1 [ops] state pending -> accepted needs a backup first -> kept as a condition of approval", "- R3-2 [ops] a -> deferred: b -> kept as a condition of approval", "- R3-3 [scope] - [ops] -> -> kept as a condition of approval");
   const { carry } = start({ carry: [...settled, mention, ...kept].join("\n") });
   assert.deepEqual(carry.split("\n"), ["(settled entries are not shown)", ...kept]);
 });

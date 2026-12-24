@@ -140,7 +140,7 @@ What each one holds:
   off. The local key authenticates these plaintext records. Anyone with the
   key can forge them. Deleting a record
   invalidates its token. Deleting the key invalidates all prior tokens.
-- **Session store**: the question, the paths and links of attached files (credentials in a link removed), sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
+- **Session store**: the question, the paths and links of attached files (with recognised secrets removed), sign-off material, persona and frame hashes, Git refs, the host-reported confirmation flag, sign-off outcome, missing facts, per-round inline delivery hashes and per-voice approval metadata, each provider's verdict,
   the synthesis and the critical issues of a consensus or ask-all run. Sign-off
   records also keep plan versions, parsed reviews, independent frames, lineage findings,
   check results, signed payloads and signatures in `signoffRecord` even with response
