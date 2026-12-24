@@ -53,7 +53,7 @@ So repeat a surprising result before you act on it, and read the table also when
 
 ## Round 1
 
-Use a clone with the case commits available and a working voice in your consensus panel. **Each run makes real model calls and uses time and plan quota.** In earlier runs GPT used about 100,000 tokens and one minute per case. From the repository root, run all cases once with `codex`, or choose a subset and repeat it.
+Use a clone with the case commits available and a working voice in your consensus panel. **Each run makes real model calls and uses time and plan quota.** In December 2026 GPT used about 58,000 tokens and 96 seconds per call, on average over the six older cases. One pass over both sets is 32 to 44 calls. From the repository root, run all cases once with `codex`, or choose a subset and repeat it.
 
 ```sh
 npm run bench:consensus
