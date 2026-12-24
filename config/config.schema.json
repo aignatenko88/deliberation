@@ -387,6 +387,18 @@
         }
       }
     },
+    "stats": {
+      "type": "object",
+      "description": "Numbers-only record of each finished consensus run, kept on this machine and never sent. Default ON. Holds counts, times, tokens and model names; never prompts, replies, paths or names. See it with /deliberation:stats.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Append one line per finished consensus run to <cache>/deliberation/stats/runs.jsonl (override via DELIBERATION_STATS). Default ON."
+        }
+      }
+    },
     "debug": {
       "type": "object",
       "description": "Opt-in debug log for performance debugging (per-provider latency, token counts, voting/approval outcomes). Default OFF. Never records prompts, responses, or issue descriptions.",

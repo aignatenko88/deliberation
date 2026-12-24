@@ -1643,6 +1643,25 @@ adjudicate, revise) are not logged here, the same boundary as the metrics log; p
 path, including `consensus-step`, are. Standalone bridge tools (`openrouter`, `grok`, `gemini`) do not
 write it.
 
+### Run records (`stats.enabled`, ON by default)
+
+`core/run-record.js` appends one JSON line per finished `consensus-step` run to
+`<cache>/deliberation/stats/runs.jsonl` (`DELIBERATION_STATS` overrides the path; mode 0600). At
+512 KB the file moves to `runs.jsonl.old`, which replaces the earlier one. The record is written
+where a run leaves the loop store, so a run gets one line, also when the host ends it or it sat
+idle too long. A run that is never called again leaves none, and neither does the one-call
+`consensus` tool.
+
+The record is built field by field from counts and from fixed word lists. A word that is not in its
+list, such as a custom expert, becomes `other`. A model id is kept only for a voice of `codex`,
+`claude`, `gemini` or `grok` whose id has that vendor's form; elsewhere the user chose the name, so
+`model` is `null`. Add a new stop reason or expert to the lists there: `test/run-record.test.js`
+fails until you do.
+
+`node server/mcp/index.js stats` (`/deliberation:stats`) prints a summary and the latest record in
+full. `--json` prints the raw records, `--last N` limits them. A `stats` value that cannot be read
+turns the record off and adds a config warning. A failed write never reaches the run.
+
 ### In-session result cache
 
 `core/result-cache.js` is an in-memory (process-lifetime) dedup cache wired to the advisory

@@ -1,0 +1,112 @@
+"use strict";
+
+/**
+ * core/run-record.js - one line of numbers per finished consensus run, on this machine only.
+ *
+ * Privacy contract: a record is built field by field from counts and from words in the fixed
+ * lists below. Nothing is copied from a prompt, a reply, a path, a config name or an error text,
+ * and a word that is not in its list becomes "other". Nothing here opens a network connection.
+ */
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { REVIEW_SCHEMA } = require("./review-schema.js");
+
+const SCHEMA = 1;
+const FILE_MAX = 512 * 1024;
+const COUNT_MAX = 1e9;
+
+const MODES = ["advisory", "signoff"];
+const RESULTS = ["converged", "unresolved", "stopped"];
+const CONFIDENCE = ["high", "medium", "low", "none"];
+const EXPERTS = ["architect", "plan-reviewer", "scope-analyst", "code-reviewer", "security-analyst", "researcher", "debugger", "writing-editor", "signoff-reviewer"];
+const STOP_REASONS = ["stopped-by-stop-rule", "text-only-review", "ended-by-host", "idle-expired", "material-changed", "ledger-too-large", "objector-dropped",
+  "budget-exhausted", "quorum-lost", "all-providers-circuit-broken", "no-providers", "closing-round", "unacknowledged", "voice-failed", "voice-dropped",
+  "fresh-invalid", "fresh-reopened-twice"];
+const CATEGORIES = REVIEW_SCHEMA.properties.blockers.items.properties.category.enum;
+const RULINGS = ["accept", "dismiss", "defer", "condition"];
+const PROVIDERS = ["codex", "claude", "gemini", "grok", "openrouter", "bedrock", "ollama", "lmstudio"];
+// These providers serve their vendor's own models. Elsewhere the user picks the name, so it is left out.
+const OWN_MODELS = ["codex", "claude", "gemini", "grok"];
+const MODEL_RE = /^(?:gpt|claude|gemini|grok)-[a-z0-9.-]{1,40}$/;
+
+/** @param {readonly string[]} list @param {unknown} v @returns {string|null} */
+const word = (list, v) => (v === undefined || v === null ? null : list.includes(/** @type {string} */ (v)) ? String(v) : "other");
+/** @param {unknown} v @returns {number|null} */
+const number = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(COUNT_MAX, Math.round(v)) : null);
+/** @param {unknown} v */
+const count = (v) => number(v) ?? 0;
+/** @param {unknown} ms */
+const seconds = (ms) => (number(ms) === null ? null : Math.round(count(ms) / 1000));
+/** @param {any[]} list @param {(x:any) => boolean} test */
+const tally = (list, test) => list.filter(test).length;
+
+/** @param {any} v one voice of `spent` */
+function reviewer(v) {
+  const base = String(v.source || "").split(":")[0];
+  const provider = word(PROVIDERS, base);
+  const model = OWN_MODELS.includes(base) && typeof v.model === "string" ? (MODEL_RE.test(v.model) && !/\d{9}/.test(v.model) ? v.model : "other") : null;
+  return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
+}
+
+/**
+ * @param {any} state  the finished loop state
+ * @param {any} report  what loop.finalize returned for it
+ * @param {any} spent  what run-cost.summarizeSpent returned for it
+ * @param {{version:string, now:number}} at
+ */
+function runRecord(state, report, spent, at) {
+  const ledger = (state.ledger || []).filter((/** @type {any} */ e) => e && e.fromPeer);
+  const ev = report?.evidence || {};
+  const blind = Array.isArray(ev.blind) ? ev.blind : [];
+  const checks = ev.rulingChecks;
+  const ruled = (/** @type {any[]} */ list) => ({
+    ...Object.fromEntries(RULINGS.map((r) => [r, tally(list, (e) => e.action === r)])),
+    open: tally(list, (e) => !RULINGS.includes(e.action)),
+  });
+  const verdicts = (/** @type {string} */ v) => tally(blind, (b) => b?.verdict === v);
+  return {
+    schema: SCHEMA,
+    plugin: /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(at.version) ? at.version : "other",
+    day: new Date(at.now).toISOString().slice(0, 10),
+    mode: word(MODES, state.mode || "advisory"),
+    expert: word(EXPERTS, state.expert || null),
+    result: word(RESULTS, state.status),
+    stopReason: state.status === "converged" ? null : word(STOP_REASONS, state.stopReason || "closing-round"),
+    confidence: word(CONFIDENCE, report?.confidence),
+    rounds: count(state.reviewedRound ?? ev.rounds),
+    maxRounds: count(state.maxRounds),
+    followUp: !!(state.carry || state.carriedLedger?.length),
+    files: Array.isArray(state.reviewFiles) ? count(state.reviewFiles.length) : 0,
+    findings: {
+      perRound: (Array.isArray(ev.blockersPerRound) ? ev.blockersPerRound : []).slice(0, 60).map(count),
+      byCategory: Object.fromEntries(CATEGORIES.map((/** @type {string} */ c) => [c, ruled(ledger.filter((/** @type {any} */ e) => e.category === c))])),
+    },
+    checks: checks ? { ran: count(checks.ran), read: count(checks.checked), unchecked: count(checks.unchecked), none: count(checks.none) } : null,
+    blind: { approve: verdicts("APPROVE"), requestChanges: verdicts("REQUEST_CHANGES"), reject: verdicts("REJECT"), unread: tally(blind, (b) => !b?.verdict),
+      approvedThenAccepted: tally(blind, (b) => b?.verdict === "APPROVE" && count(b.accepted) > 0) },
+    reviewers: (Array.isArray(spent?.voices) ? spent.voices : []).slice(0, 20).map(reviewer),
+    seconds: { reviewers: seconds(spent?.reviewerMs), host: seconds(spent?.hostMs) },
+  };
+}
+
+/**
+ * Append one record. The file keeps to two parts of FILE_MAX bytes, so the oldest runs go.
+ * @param {string} file @param {object} record
+ */
+function appendRecord(file, record) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > FILE_MAX) fs.renameSync(file, file + ".old");
+  fs.appendFileSync(file, JSON.stringify(record) + "\n", { mode: 0o600 });
+}
+
+/** The saved records, oldest first. A damaged line is skipped. @param {string} file @returns {any[]} */
+function readRecords(file) {
+  return [file + ".old", file].flatMap((f) => {
+    let text;
+    try { text = fs.readFileSync(f, "utf8"); } catch { return []; }
+    return text.split("\n").flatMap((line) => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
+  });
+}
+
+module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, runRecord, appendRecord, readRecords };

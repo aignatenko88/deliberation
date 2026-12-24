@@ -62,6 +62,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
   [c('/deliberation:ping-models'), 'Sends one short call to every model in ask-all or consensus and prints status, time against timeout, tokens in and out. Billed: one call per model, plus one retry on a transient error.'],
   [c('/deliberation:dashboard'), 'Starts the local read-only dashboard and prints its URL.'],
   [c('/deliberation:analyze'), 'Reads recent runs and suggests model, reasoning effort and fan-out changes. Advisory.'],
+  [c('/deliberation:stats'), 'Shows the numbers-only records of finished runs, with every field of the latest one. Read-only, nothing is sent.'],
   [c('/deliberation:codex-login'), 'Logs GPT in on this machine with a ChatGPT device login: a link and a one-time code.'],
   [c('/deliberation:reload-mcp'), 'Cycles the dashboard process and audits the MCP processes after an update.'],
   [c('/deliberation:grok-files'), 'Lists, prunes or garbage-collects files uploaded to Grok.'],

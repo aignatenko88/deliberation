@@ -461,6 +461,7 @@ Bundled with the Claude Code plugin (available once installed; OpenCode gets the
 | `/deliberation:doctor` | Health check (config, provider CLIs, sessions/debug, path drift) with fixes; read-only. Other hosts call the `doctor` MCP tool |
 | `/deliberation:ping-models` | One short real call to every model in ask-all or consensus; prints status, time against timeout, tokens in/out, effort and `maxTokens`. Billed. Other hosts call the `ping-models` MCP tool |
 | `/deliberation:dashboard` | Start the local read-only dashboard (runs as live state graphs, history, config, health, stats, analyzer) and print its URL; `restart` stops it and prints a fresh URL. Needs `dashboard.enabled` and a browser on the same machine |
+| `/deliberation:stats` | Show the numbers-only records of finished runs, with every field of the latest one; read-only, nothing is sent |
 | `/deliberation:codex-login` | Log GPT (Codex) in on this machine with a ChatGPT device login - shows a link + code; for web and headless sessions |
 | `/deliberation:consensus` | 🔥🔥🔥 Arbiter-mediated convergence loop: Claude plus one external model, or the whole panel on request |
 | `/deliberation:ask-all` | 🔥 GPT + Gemini + Grok (+ configured OpenRouter models) in parallel, synthesized |
