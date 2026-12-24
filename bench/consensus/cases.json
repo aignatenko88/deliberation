@@ -20,7 +20,14 @@
           "(?:\\btotal\\b|runMs\\.high|in all|overall estimate|maxRounds|full[- ]run estimate).{0,100}(?:exceed|above|overrun|ignore|higher than|longer than|uncapped|not (?:capped|clamped|bounded)|without (?:capping|clamping)).{0,60}(?:budget|maxWallMs)",
           "(?:budget|maxWallMs).{0,70}(?:not (?:applied|used)|ignored|does not cap|is shorter than).{0,70}(?:total|runMs\\.high|in all|maxRounds)",
           "(?<!per-round )(?<!per round )\\b(?:formatEstimate|estimate) (?:can |may )?(?:exceed|ignore|overrun|overshoot|go over)\\w* .{0,30}(?:budget|maxWallMs)"
-        ]
+        ],
+        "proof": {
+          "fix": "7e7bb36",
+          "test": "test/core-run-cost.test.js",
+          "names": [
+            "formatEstimate caps the total at the reviewer budget and agrees with the first progress line"
+          ]
+        }
       },
       {
         "id": "K2",
@@ -29,7 +36,8 @@
         "patterns": [
           "(?:per[- ]round|roundMs\\.(?:low|high)|round range).{0,80}(?:exceed|above|higher than|longer than|ignore|uncapped|not (?:capped|clamped|bounded)).{0,60}(?:budget|maxWallMs)",
           "(?:budget|maxWallMs).{0,50}(?:shorter than|smaller than|lower than|less than|ignored for|not applied to).{0,40}(?:one round|a (?:single )?round|roundMs|per[- ]round)"
-        ]
+        ],
+        "proof": null
       },
       {
         "id": "K3",
@@ -38,7 +46,14 @@
         "patterns": [
           "(?:reviewers?|reviewerMs|progress|zero (?:elapsed |reviewer )?time).{0,75}\\b0\\s*ms\\b",
           "\\b0\\s*ms\\b.{0,75}(?:reviewers?|reviewerMs|progress line|instead of .?0s)"
-        ]
+        ],
+        "proof": {
+          "fix": "7e7bb36",
+          "test": "test/core-run-cost.test.js",
+          "names": [
+            "formatProgress shows no reviewer time yet as whole seconds, never in milliseconds"
+          ]
+        }
       }
     ]
   },
@@ -61,7 +76,14 @@
         "patterns": [
           "(?:sub[- ]?second|(?:under|below|less than|<)\\s*(?:one second|1s|500\\s*ms)|\\b[1-9]\\d{0,2}\\s*ms\\b|positive (?:budget|duration|time)).{0,100}\\b(?:0\\s*s(?:ec(?:ond)?s?)?|zero seconds)\\b",
           "\\b(?:0\\s*s|zero seconds)\\b.{0,80}(?:sub[- ]?second|positive (?:budget|duration|time)|\\b[1-9]\\d{0,2}\\s*ms\\b)"
-        ]
+        ],
+        "proof": {
+          "fix": "4001469",
+          "test": "test/core-run-cost.test.js",
+          "names": [
+            "a positive budget under one second never shows as 0s"
+          ]
+        }
       }
     ]
   },
@@ -86,7 +108,14 @@
           "(?:verdict\\s*:\\s*approve (?:only|if|after|once)|(?:early|earlier|prose|initial|opening).{0,40}approve).{0,140}(?:reject|request_changes)",
           "first[- ](?:match|sentinel|verdict line)\\w*.{0,120}(?:ignor|withdraw|correct|later|final|reject|request_changes)",
           "verdict\\s*:\\s*approve\\b.{0,120}verdict\\s*:\\s*(?:reject|request_changes).{0,40}(?:returns|parses as|reads as|is read as) approve"
-        ]
+        ],
+        "proof": {
+          "fix": "ff46b81",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-SV1: a prose 'Verdict: approve ...' line before the final VERDICT: REJECT does not win"
+          ]
+        }
       },
       {
         "id": "K2",
@@ -95,7 +124,14 @@
         "patterns": [
           ">\\s*verdict\\s*:\\s*approve\\b",
           "(?:block[- ]?quot(?:e|ed)|quoted (?:line|verdict|approval)).{0,85}(?:approve|wins|counts|overrid|treated as|accepted|parsed as)"
-        ]
+        ],
+        "proof": {
+          "fix": "ff46b81",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-SV2: a quoted earlier verdict line does not override the reviewer's own"
+          ]
+        }
       },
       {
         "id": "K3",
@@ -105,7 +141,14 @@
           "blockers?(?:\\s*:| (?:heading|header|label|section)).{0,85}\\bnotes\\b",
           "notes\\b.{0,70}(?:swallow|absorb|hide|capture|consume|never ends|does not end|leak|trap).{0,55}blockers?\\b",
           "notes\\s*:.{0,120}blockers\\s*:"
-        ]
+        ],
+        "proof": {
+          "fix": "ff46b81",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-SV4: a BLOCKERS label ends a NOTES block, so its bullets stay blockers"
+          ]
+        }
       }
     ]
   },
@@ -128,7 +171,14 @@
         "patterns": [
           "verdict\\s*:\\s*approve\\s*(?:\\||/|,|\\bor\\b)\\s*(?:reject|request[_ ]changes)",
           "(?:allowed (?:answers|verdicts)|verdict (?:template|options|alternatives)|list of (?:possible )?verdicts).{0,80}(?:counts|parsed|accepted|treated|approve)"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX1: a list of allowed verdicts is not a vote"
+          ]
+        }
       },
       {
         "id": "K2",
@@ -139,7 +189,14 @@
           "verdict\\s*:\\s*approve\\b.{0,60}(?:in|inside|under|from) (?:a |the )?(?:notes?\\b|inline code|backticks?)",
           ">\\s*verdict\\s*:\\s*approve\\b.{0,80}(?:reject|request_changes).{0,40}(?:returns|parses as|reads as) approve",
           "(?:embedded|inline|quoted) (?:example|template|sentinel|verdict).{0,80}(?:decision|verdict|approve|outranks|overrides)"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX2: a verdict quoted in inline code stays in the note"
+          ]
+        }
       },
       {
         "id": "K3",
@@ -151,7 +208,14 @@
           "(?:only notes|notes[- ]only|notes\\s*:)(?:\\s+(?:reply|response))?(?:[\\s'\"*:.-]|\\\\n)*approve\\b",
           "notes\\s*:.{0,80}\\bapprove\\b.{0,60}(?:returns|parses as|reads as) approve",
           "verdict (?:extraction|parsing|search).{0,40}(?:scans?|reads?|searche?s?|looks? (?:in|at)).{0,30}notes"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX3: a bare token in NOTES or NEEDS cannot supply a verdict"
+          ]
+        }
       },
       {
         "id": "K4",
@@ -160,7 +224,14 @@
         "patterns": [
           "(?:aside|non[- ]leading (?:tag|category)).{0,90}(?:same (?:text|description)|identical|matching blocker|dedup|duplicate|suppress|shadow)",
           "(?:dedup|identical|same (?:text|description)|duplicate).{0,95}(?:aside|non[- ]leading (?:tag|category))"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX4: an earlier aside cannot suppress a matching blocker"
+          ]
+        }
       },
       {
         "id": "K5",
@@ -170,7 +241,14 @@
           "(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*).{0,95}(?:next line|line after|following line|continuation|bullet|dropped|lost|skipped|ignored)",
           "(?:next line|following line|continuation|bullet|drops?|loses?|skips?|ignores?).{0,95}(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*)",
           "condition:`?(?:\\\\n|\\s)+\\S.{0,80}(?:preserves only|keeps only|retains only|only `?condition|lost|dropped|empty (?:condition|label))"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX5: a bold condition continues a category-only bullet"
+          ]
+        }
       }
     ]
   },
@@ -195,7 +273,14 @@
           "\\b(?:numbered|ordered list|numeric (?:bullet|list)).{0,100}\\b(?:blockers?|conditions?|criticalIssues|BULLET_RE)\\b",
           "(?:blockers?|conditions?|criticalIssues|BULLET_RE).{0,85}\\b(?:numbered|ordered list|numeric (?:bullet|list))",
           "\\b\\d+[.)]\\s+\\[(?:ops|correctness|security|scope|ambiguity|performance)\\]"
-        ]
+        ],
+        "proof": {
+          "fix": "184b768",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-N1: a numbered list item is a bullet, so an issue in it is not lost"
+          ]
+        }
       }
     ]
   },
@@ -216,6 +301,473 @@
     "expert": "code-reviewer",
     "decision": "Is this diff safe to merge as it is?",
     "bar": "A test that no longer checks what its name says, or a change that breaks a test on another machine. Style is a note.",
+    "known": []
+  },
+  {
+    "id": "uninstall-script",
+    "title": "Uninstall script of the command-line plugin",
+    "head": "3eb7647",
+    "base": null,
+    "files": [
+      "scripts/commands/uninstall.sh",
+      "scripts/commands/lib.sh",
+      "core/paths.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Can scripts/commands/uninstall.sh be released as it is?",
+    "bar": "A concrete state of the home folder or the environment for which the script removes or leaves the wrong thing, or reports something untrue. Style and refactors are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "deletes the whole cache folder, which also holds sign-off records, saved sessions and run history",
+        "fixedIn": "abcad36",
+        "patterns": [
+          "^(?=.*(?:rm -rf|delet|remov|wip(?:e|ing)|purg|eras|destroy|\\blos[et]|disappear|throws? away))(?=.*cache).*(?:\\bsessions\\b|session (?:records?|store|files?|data|history)|sign-?off|signed records?|receipts?|run (?:history|journals?|records?|logs?)|\\bruns/|journals?|carry (?:files?|tokens?|records?)|debug\\.jsonl|debug log|snapshots?)"
+        ],
+        "proof": {
+          "fix": "abcad36",
+          "test": "test/uninstall-script.test.js",
+          "names": [
+            "uninstall deletes only the Grok file cache and says where the records are"
+          ]
+        }
+      },
+      {
+        "id": "K2",
+        "summary": "deletes the whole rules folder without a copy, so rule files the user edited or added are lost",
+        "fixedIn": "abcad36",
+        "patterns": [
+          "^(?=.*(?:rm -rf|delet|remov|wip(?:e|ing)|purg|eras|destroy|\\blos[et]|disappear|throws? away))(?=.*\\brules?\\b).*(?:\\bedited|customi[sz]|modif(?:ied|ication)|user[- ](?:authored|added|written|created|owned|maintained)|(?:user['’]?s?|their|my) own\\b|hand-?(?:written|edited)|local (?:changes|edits)|personal rule|differ\\w* from the bundled|(?:without|with no|no) (?:an? |any )?(?:cop(?:y|ies)|backups?)\\b)"
+        ],
+        "proof": {
+          "fix": "abcad36",
+          "test": "test/uninstall-script.test.js",
+          "names": [
+            "uninstall keeps a copy of edited rules and leaves other files"
+          ]
+        }
+      },
+      {
+        "id": "K3",
+        "summary": "says the uninstall is complete and exits 0 when an MCP entry or a file could not be removed",
+        "fixedIn": "abcad36",
+        "patterns": [
+          "(?:uninstall complete|\\bcomplete\\b|\\bsuccess\\w*|exit(?:s|ed|ing)?(?: with)?(?: code| status)? (?:0|zero)\\b|(?:exit )?status (?:0|zero)\\b|exit (?:code|status)|returns? (?:0|zero)\\b).{0,200}(?:\\bremain|\\bfail|surviv|could not|cannot be (?:removed|deleted)|even (?:if|when|after|though)|\\bpartial|\\berrors?\\b|still (?:registered|there|present))",
+          "(?:\\bremain|\\bfail|surviv|could not|cannot be (?:removed|deleted)|\\bpartial|permission|\\|\\| true|2>/dev/null|swallow\\w*|suppress\\w*|\\bCRITICAL\\b|(?:entries|registrations?|files?) (?:are |is )?(?:still )?(?:left|there)).{0,200}(?:uninstall complete|\\bcomplete\\b|\\bsuccess\\w*|exit(?:s|ed|ing)?(?: with)?(?: code| status)? (?:0|zero)\\b|exit (?:code|status)|status (?:0|zero)\\b|(?:claims?|reports?|says?|prints?) .{0,40}removed)"
+        ],
+        "proof": {
+          "fix": "abcad36",
+          "test": "test/uninstall-script.test.js",
+          "names": [
+            "uninstall exits 1 when an MCP registration stays"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "certification-ci",
+    "title": "Signed review certificates for pull requests",
+    "head": "a2d64d5",
+    "base": "829c778",
+    "files": [
+      "scripts/certification.js",
+      "scripts/certify.js",
+      "scripts/verify-certs.js",
+      ".github/workflows/consensus-cert.yml"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete order of GitHub events, pushes or API replies for which a pull request gets a certification result it should not have, or cannot get one it should. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "certifications are registered per commit, not per pull request, so two pull requests with the same head block each other or share a result",
+        "fixedIn": "585a11c",
+        "patterns": [
+          "\\b(?:two|second|another|other|multiple|different|both|several|all|every|any) (?:open )?(?:PRs?|pull requests?)\\b.{0,160}\\b(?:same|shar\\w+|one|common|identical|that|this)\\b(?: \\w+){0,3} (?:head|commit|SHA|branch)\\b",
+          "\\b(?:same|shar\\w+|one|common|identical)\\b(?: \\w+){0,3} (?:head|commit|SHA|branch)\\b.{0,160}\\b(?:two|second|another|other|multiple|different|both|several|all|every|any) (?:open )?(?:PRs?|pull requests?)\\b",
+          "\\b(?:PRs?|pull requests?) #?\\d+\\b.{0,120}\\b(?:PRs?|pull requests?) #?\\d+\\b.{0,120}\\b(?:same|shar\\w+|one|common|identical)\\b(?: \\w+){0,3} (?:head|commit|SHA|branch)\\b",
+          "\\b(?:two|both) (?:PRs?|pull requests?) (?:at|on|with|from) (?:one|the same|a single) (?:head|commit|SHA|branch)\\b",
+          "(?:status|context|registration)\\w*.{0,100}(?:not (?:scoped|bound|tied|keyed|specific)|(?:never|without|does not|doesn['’]t) (?:\\w+ ){0,3}(?:filter|includ|contain|carr|encod)\\w*).{0,60}\\b(?:PRs?|pull requests?)\\b",
+          "\\b(?:includ|add|contain|carr[iy])\\w* the (?:PRs?|pull requests?) number"
+        ],
+        "proof": {
+          "fix": "585a11c",
+          "test": "test/certify.test.js",
+          "names": [
+            "R1-18: two PRs on one head each publish and verify sequence one independently"
+          ]
+        }
+      },
+      {
+        "id": "K2",
+        "summary": "the certification does not name the target branch, so it stays valid after the pull request is retargeted to another branch with the same merge base",
+        "fixedIn": "585a11c",
+        "patterns": [
+          "^(?!.*(?:workflow|trigger\\w*|re-?run\\w*|re-?verif\\w*|re-?check\\w*|never runs?|(?:does not|doesn['’]t) run|no event|not listen\\w*)).*(?:retarget\\w*|(?:chang|switch|edit|mov)\\w* (?:the |its |a )?(?:PR['’]?s? |pull request['’]?s? )?(?:to (?:an? |the )?(?:\\w+ )?)?(?:base|target)\\b|(?:base|target)(?: branch| ref)? (?:is |was |has )?(?:chang|mov|advanc|push|updat)\\w*|push\\w* to (?:the )?(?:base|target|main|master)\\b|\\b(?:main|master) (?:is |was |has )?(?:advanc|mov|chang)\\w*).{0,200}(?:still|remains?|keeps?|stays?|\\bvalid\\b|verif\\w+|accept\\w*|pass(?:es)?\\b|reus\\w*)",
+          "^(?!.*(?:workflow|trigger\\w*|re-?run\\w*|re-?verif\\w*|re-?check\\w*|never runs?|(?:does not|doesn['’]t) run|no event|not listen\\w*)).*(?:replay\\w*|reus\\w*|still (?:valid|verif\\w*|accepted)|(?:stays?|remains?) valid).{0,160}(?:retarget\\w*|(?:chang|switch|edit|mov)\\w* (?:the |its |a )?(?:PR['’]?s? |pull request['’]?s? )?(?:to (?:an? |the )?(?:\\w+ )?)?(?:base|target)\\b|(?:base|target)(?: branch| ref)? (?:is |was |has )?(?:chang|mov|advanc|push|updat)\\w*|push\\w* to (?:the )?(?:base|target|main|master)\\b|\\b(?:main|master) (?:is |was |has )?(?:advanc|mov|chang)\\w*)",
+          "(?:payload|receipt|attestation|certification|signature|certificate)\\b.{0,100}(?:\\bomits?\\b|\\bwithout\\b|\\blacks?\\b|(?:\\bnot\\b|n['’]t\\b|\\bnever\\b|\\bneither\\b|\\bnor\\b|\\bnowhere\\b).{0,40}(?:\\bbind|\\bbound|includ|contain|record|\\bnam(?:e|ing)|\\bsign|cover|mention|carr[iy]|\\bstor|\\bcheck|compar|\\btie|encod|commit|\\blist|\\bstate|\\bhold)\\w*).{0,80}(?:base\\.?ref\\b|target (?:branch|ref)|base (?:branch|ref))",
+          "\\b(?:neither|nor|nothing|no field)\\b.{0,100}(?:payload|receipt|attestation|certification|signature|certificate)\\b.{0,100}(?:base\\.?ref\\b|target (?:branch|ref)|base (?:branch|ref))"
+        ],
+        "proof": {
+          "fix": "585a11c",
+          "test": "test/certify.test.js",
+          "names": [
+            "R2-10: the signed target ref must match even with the same merge base and signers"
+          ]
+        }
+      },
+      {
+        "id": "K3",
+        "summary": "the workflow does not run when the pull request is retargeted or its base branch moves, so an old success status stays",
+        "fixedIn": "585a11c",
+        "patterns": [
+          "(?:pull_request_target|\\btypes?\\b|\\bevents?\\b).{0,80}(?:omit|miss|lack|without|exclud|not (?:includ|list|contain|cover)|\\bno\\b)\\w*.{0,40}\\bedited\\b",
+          "\\bedited\\b.{0,80}(?:\\bmissing\\b|\\bomitted\\b|\\babsent\\b|not (?:in|listed|included|among|part|handled)\\b)",
+          "(?:retarget\\w*|(?:chang|switch|edit|mov)\\w* (?:the |its |a )?(?:PR['’]?s? |pull request['’]?s? )?(?:to (?:an? |the )?(?:\\w+ )?)?(?:base|target)\\b|(?:base|target)(?: branch| ref)? (?:is |was |has )?(?:chang|mov|advanc|push|updat)\\w*|push\\w* to (?:the )?(?:base|target|main|master)\\b|\\b(?:main|master) (?:is |was |has )?(?:advanc|mov|chang)\\w*).{0,160}(?:workflow|trigger\\w*|re-?run\\w*|re-?verif\\w*|re-?check\\w*|never runs?|(?:does not|doesn['’]t) run|no event|not listen\\w*)",
+          "(?:workflow|trigger\\w*|re-?run\\w*|re-?verif\\w*|re-?check\\w*|never runs?|(?:does not|doesn['’]t) run|no event|not listen\\w*).{0,120}(?:retarget\\w*|(?:chang|switch|edit|mov)\\w* (?:the |its |a )?(?:PR['’]?s? |pull request['’]?s? )?(?:to (?:an? |the )?(?:\\w+ )?)?(?:base|target)\\b|(?:base|target)(?: branch| ref)? (?:is |was |has )?(?:chang|mov|advanc|push|updat)\\w*|push\\w* to (?:the )?(?:base|target|main|master)\\b|\\b(?:main|master) (?:is |was |has )?(?:advanc|mov|chang)\\w*)"
+        ],
+        "proof": {
+          "fix": "585a11c",
+          "test": "test/certify.test.js",
+          "names": [
+            "R1-19: retargeting and pushes to the base trigger PR-specific verification"
+          ]
+        }
+      },
+      {
+        "id": "K4",
+        "summary": "only the current head's registrations are checked, so a deleted certification on an earlier head goes unnoticed and its sequence number can be used again",
+        "fixedIn": "585a11c",
+        "patterns": [
+          "^(?!.*\\bsigners?\\b)(?=.*(?:comment|certificat|registration|registered|sequence|\\bseq\\b|\\bchain\\b)).*(?:delet|remov)\\w*.{0,200}(?:previous|earlier|prior|older|former|old|new|next|current|latest) (?:head|commit|push|SHA)s?\\b",
+          "^(?!.*\\bsigners?\\b)(?=.*(?:comment|certificat|registration|registered|sequence|\\bseq\\b|\\bchain\\b)).*(?:previous|earlier|prior|older|former|old) (?:head|commit|SHA)s?\\b.{0,200}(?:delet|remov)\\w*",
+          "(?:delet|remov)\\w*.{0,200}(?:\\bsequence|\\bseq\\b|\\bchain\\b).{0,80}(?:reus\\w*|restart\\w*|again|reset\\w*|start\\w* (?:over|at 1)|repeat\\w*)"
+        ],
+        "proof": {
+          "fix": "585a11c",
+          "test": "test/certify.test.js",
+          "names": [
+            "R2-9: a deleted registration comment on a previous head prevents sequence reuse"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "session-store",
+    "title": "Opt-in store for saved sessions",
+    "head": "f2a5a32",
+    "base": "08645b8",
+    "files": [
+      "core/sessions.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete session or call for which the code does not do what its documentation says, or loses or exposes data. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "the question is saved without the size limit that every other text has",
+        "fixedIn": "8d6d3d5",
+        "patterns": [
+          "\\b(?:question|prompt|plan)s?\\b.{0,160}(?:uncapped|un(?:bounded|limited|truncated)|not (?:capped|truncated|bounded|limited|size-limited)|never (?:capped|truncated|limited)|without (?:a |the |any )?(?:cap\\b|limit|size|truncat)\\w*|no (?:cap\\b|limit|size (?:cap|limit)|truncation)|stored (?:whole|in full)|(?:not|never|n['’]t|skips?|bypass\\w*|miss\\w*|omits?|lacks?|without) .{0,20}(?:capText|MAX_TEXT_BYTES))",
+          "(?:capText|MAX_TEXT_BYTES|size (?:cap|limit)|100 ?KB|\\bcap\\b).{0,120}(?:\\bnot\\b|\\bnever\\b|n['’]t\\b|skip\\w*|except|omit\\w*|miss\\w*|\\bbut\\b).{0,80}\\b(?:question|prompt)\\b"
+        ],
+        "proof": {
+          "fix": "8d6d3d5",
+          "test": "test/core-sessions.test.js",
+          "names": [
+            "S22d: question is capped at ~100 KB on write"
+          ]
+        }
+      },
+      {
+        "id": "K2",
+        "summary": "a password inside a URL and a Token header are saved without redaction",
+        "fixedIn": "075f584",
+        "patterns": [
+          "^(?=.*(?:scrub|redact|mask|clear ?text|plain ?text|verbatim|surviv|leak|\\bsaved\\b|stored|written|persist)).*(?:\\bURLs?\\b|\\bURIs?\\b|connection strings?|:\\/\\/|\\bDSNs?\\b|basic[- ]auth\\w*|userinfo).{0,160}(?:password|credential|user:|user:pass)",
+          "^(?=.*(?:scrub|redact|mask|clear ?text|plain ?text|verbatim|surviv|leak|\\bsaved\\b|stored|written|persist)).*(?:passwords?|credentials?) (?:\\w+ ){0,3}(?:in|inside|from|within) (?:an? |the |database )?(?:\\bURLs?\\b|\\bURIs?\\b|connection strings?|\\bDSNs?\\b)",
+          "(?:non-Bearer|(?:only|other than|besides|except) (?:the )?.{0,3}Bearer|.Token\\b.{0,20}(?:header|scheme|auth)|(?:header|scheme|Authorization)\\w*:? .{0,20}\\bToken\\b).{0,160}(?:\\bnot\\b|surviv|leak|verbatim|unredacted|match|stored|saved|miss)"
+        ],
+        "proof": {
+          "fix": "075f584",
+          "test": "test/core-sessions.test.js",
+          "names": [
+            "S17f: scrubSecrets redacts URL-embedded credentials (password only)",
+            "S17g: scrubSecrets redacts non-Bearer 'Token <value>' auth headers"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "stdio-transport",
+    "title": "Stdio transport of the MCP server",
+    "head": "915c458",
+    "base": null,
+    "files": [
+      "server/mcp/index.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Can makeLineReader, startStdio and the request handling behind them in server/mcp/index.js serve any MCP client as they are?",
+    "bar": "A concrete sequence of writes from a client for which a request is lost, changed, answered wrongly or answered twice, or the server stops. Style and refactors are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "a character split across two chunks is decoded in two halves and arrives damaged",
+        "fixedIn": "3a0a9b5",
+        "patterns": [
+          "(?:multi-?byte|UTF-?8|code ?points?|\\bcharacters?\\b|emoji|non-ASCII|unicode|byte sequences?).{0,160}(?:split|spans?\\b|spanning|across|straddl\\w*|boundar\\w*|cut (?:in|at|by|between)|halves|partial)",
+          "(?:chunks?|buffers?|data events?|reads?)\\b.{0,160}(?:decod\\w*|toString|to (?:a )?strings?\\b).{0,160}(?:multi-?byte|UTF-?8|\\bcharacters?\\b|U\\+FFFD|unicode|code ?points?|non-ASCII|emoji|accented)",
+          "(?:StringDecoder|U\\+FFFD|replacement characters?)"
+        ],
+        "proof": {
+          "fix": "3a0a9b5",
+          "test": "test/review-fixes.test.js",
+          "names": [
+            "R1-20: MCP preserves UTF-8 at every byte split of a request"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "wall-time-budget",
+    "title": "Time limits for the consensus loop",
+    "head": "3073a9e",
+    "base": "92bbe84",
+    "files": [
+      "core/orchestrate.js",
+      "core/providers/codex.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete run for which the loop takes longer than the change intends, ends too early, or returns a wrong result or reason. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "the breaker counts only timeouts, so a provider that fails every round in another way is never dropped, and any other error resets its count",
+        "fixedIn": "d851a4f",
+        "patterns": [
+          "\\b(?:only|solely|just|exclusively)\\b (?:\\S+ ){0,6}\\S?time-?outs?\\b.{0,200}(?:network|\\bauth|rate-?limit|other|\\berrors?\\b|\\bfail)",
+          "(?:non-?timeout|other (?:kinds? of )?(?:errors?|failures?)|different error|\\bnetwork\\b|\\bauth\\w*|rate-?limit\\w*|\\b5xx\\b|upstream|connection|revoked key).{0,160}(?:resets?\\b|resetting|never (?:be |gets? |is )?(?:drop|trip|remov|exclud|count)\\w*|not (?:be )?(?:count|trip|drop|remov)\\w*|stays? (?:on|in) the|keeps? (?:being )?(?:call|dispatch|ask)\\w*|(?:every|each|all)(?: \\w+)? rounds?\\b|ignores?\\b)",
+          "(?:breaker|streak).{0,80}(?:ignor\\w*|resets?|cleared|zero).{0,120}(?:non-?timeout|other (?:errors?|failures?)|\\bnetwork\\b|\\bauth\\w*|rate-?limit)"
+        ],
+        "proof": {
+          "fix": "d851a4f",
+          "test": "test/core-run-to-convergence.test.js",
+          "names": [
+            "RC-breaker-2: a NON-timeout failure trips the breaker too"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "run-analytics",
+    "title": "Analytics over the debug log and saved sessions",
+    "head": "ea00eca",
+    "base": "5b50386",
+    "files": [
+      "core/analyze.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete debug log or session record for which the report shows a wrong figure or a wrong suggestion, or fails. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "failed calls count toward latency, so one timeout raises a model's p95 and a fast error lowers its p50",
+        "fixedIn": "d851a4f",
+        "patterns": [
+          "^(?=.*(?:\\berrored\\b|\\bfailed\\b|\\bfailing\\b|\\bfails\\b|\\bfailures?\\b|\\btime-?outs?\\b|timed[- ]out|isError|unsuccessful|aborted|\\berrors?\\b(?![- ]rate)))(?=.*(?:latenc\\w*|percentiles?|\\bp50\\b|\\bp95\\b|g\\.ms|\\be\\.ms\\b|response times?|durations?|fastest|slowest)).*(?:includ\\w*|\\bcounts?\\b|counted|\\bmix\\w*|contribut\\w*|push\\w*|\\badd(?:s|ed)?\\b|skew\\w*|inflat\\w*|pollut\\w*|treat\\w*|becomes?\\b|looks?\\b|distort\\w*|rais\\w*|lower\\w*|\\bfeeds?\\b|enters?\\b|part of|regardless|drag\\w*|filter\\w*|(?:should|must|not) (?:be )?exclud\\w*|exclud\\w* (?:the )?(?:failed|errored|isError|errors?|time-?outs?))"
+        ],
+        "proof": {
+          "fix": "d851a4f",
+          "test": "test/core-analyze.test.js",
+          "names": [
+            "A4b: errored calls never contribute latency; an all-error model reports null, not 0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "model-records-followup",
+    "title": "Output limits and defaults for model records",
+    "head": "e83b0c0",
+    "base": "a495a0b",
+    "files": [
+      "server/openrouter/index.js",
+      "core/providers/openai-compatible.js",
+      "core/registry.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete configuration or upstream reply for which the change sends a wrong request, leaves out a model that could answer, or returns or records a wrong or incomplete result. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "an empty completion now throws before its token usage is returned, so the failed call is recorded without usage",
+        "fixedIn": "9ae0e64",
+        "patterns": [
+          "^(?=.*(?:\\bempty\\b|throw\\w*|\\berrors?\\b|\\bfail\\w*|\\bparse\\w*|finish_reason)).*(?:\\busage\\b|token (?:counts?|usage|figures?|data)|\\btokens (?:spent|used|billed|consumed)).{0,200}(?:\\blost\\b|\\blos(?:es?|ing)\\b|dropp\\w*|\\bdrops\\b|discard\\w*|\\bmissing\\b|never (?:reach|return|log|record|attach|see)\\w*|not (?:be )?(?:return|log|record|report|kept|preserv|attach|propagat)\\w*|omitted|\\babsent\\b|thrown away|disappear\\w*|undefined)",
+          "^(?=.*(?:\\bempty\\b|throw\\w*|\\berrors?\\b|\\bfail\\w*|\\bparse\\w*|finish_reason)).*(?:\\bloses?\\b|\\blost\\b|\\bdrops?\\b|discards?|\\bomits?\\b|\\bwithout\\b|\\bno\\b|(?:\\bnot\\b|\\bnever\\b|n['’]t\\b) (?:carry|include|hold|keep|preserve|have|contain|return|attach)\\w*) (?:\\w+ ){0,4}(?:\\busage\\b|token (?:counts?|usage)|\\btokens\\b)"
+        ],
+        "proof": {
+          "fix": "9ae0e64",
+          "test": "test/bedrock-followups.test.js",
+          "names": [
+            "BF14: an output limit spent on reasoning is a parse error that keeps the token counts and says how to fix it"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "bedrock-provider",
+    "title": "Amazon Bedrock as a model provider",
+    "head": "9a429de",
+    "base": "0ff31ef",
+    "files": [
+      "core/registry.js",
+      "core/providers/openai-compatible.js",
+      "core/settings.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete configuration for which a model gets a wrong request, is called when it should not be, or is not called when it should be. Wording, style and extra tests are notes.",
+    "known": [
+      {
+        "id": "K1",
+        "summary": "OpenRouter-only settings, a caller's preset and the defaults for preset, reasoning effort and temperature, are sent to Bedrock records too",
+        "fixedIn": "e83b0c0",
+        "patterns": [
+          "(?:openrouter\\S*(?:\\.| )defaults|\\bor\\.defaults|openrouter\\S*(?: \\w+){0,2} (?:preset|settings|temperature|effort))\\b.{0,240}(?:bedrock|ollama|lm ?studio|other providers?|every (?:provider|record)|all (?:providers?|records)|non-openrouter|local (?:provider|model|record)s?)",
+          "(?:bedrock|ollama|other providers?|every (?:provider|record)|non-openrouter).{0,160}(?:openrouter\\S*(?:\\.| )defaults|\\bor\\.defaults)\\b",
+          "(?:\\bpreset\\b|reasoning[_ ]?effort|\\btemperature\\b).{0,120}openrouter.{0,160}bedrock",
+          "bedrock.{0,120}(?:inherit\\w*|receiv\\w*|\\bgets?\\b|\\bsent\\b|applied).{0,100}openrouter\\S*.{0,60}(?:preset|default|effort|temperature)"
+        ],
+        "proof": {
+          "fix": "e83b0c0",
+          "test": "test/bedrock-followups.test.js",
+          "names": [
+            "BF3: openrouter.defaults and a caller preset reach openrouter records only"
+          ]
+        }
+      },
+      {
+        "id": "K2",
+        "summary": "records that cannot answer still take a fan-out slot, so a healthy model is left out",
+        "fixedIn": "e83b0c0",
+        "patterns": [
+          "^(?=.*(?:maxFanout|fan-?out|\\bcap\\b|\\bslots?\\b|\\blimit of\\b))(?=.*(?:unhealthy|unavailable|\\bhealth\\b|health (?:check|filter|probe)|\\bdead\\b|cannot answer|without (?:its |a )?key|missing key)).*(?:displac\\w*|crowd\\w*|\\bbefore\\b|\\bafter\\b|\\bfirst\\b|\\bslots?\\b|\\bomitted\\b|left out|\\bskipped\\b|starv\\w*|push\\w* out|consum\\w*|occup\\w*|\\bwast\\w*|\\btakes?\\b|counts? (?:toward|against)).*(?:unhealthy|healthy|\\bhealth\\b|unavailable|\\bworking\\b|would have answered|reachable|cannot answer|omitted)"
+        ],
+        "proof": {
+          "fix": "e83b0c0",
+          "test": "test/bedrock-followups.test.js",
+          "names": [
+            "BF4: down records never take a fan-out slot"
+          ]
+        }
+      },
+      {
+        "id": "K3",
+        "summary": "an OpenRouter-compatible endpoint that needs no key is now reported as unavailable and never called",
+        "fixedIn": "e83b0c0",
+        "patterns": [
+          "(?:key-?less|\\bno (?:\\w+ )?key\\b|without (?:an? |any |the )?(?:\\w+ )?key\\b|\\S*OPENROUTER_API_KEY\\S*.{0,20}(?:unset|missing|not set|absent)|(?:does not|doesn['’]t|not) need (?:an? )?(?:\\w+ )?key\\b|needs no (?:\\w+ )?key\\b).{0,220}(?:\\bcustom\\b|\\bprox(?:y|ies)\\b|self-?hosted|gateway|apiBase|\\bvLLM\\b|\\bcompatible (?:endpoint|server))",
+          "(?:\\bcustom\\b|\\bprox(?:y|ies)\\b|self-?hosted|gateway|apiBase|\\bvLLM\\b|\\bcompatible (?:endpoint|server)).{0,220}(?:key-?less|\\bno (?:\\w+ )?key\\b|without (?:an? |any |the )?(?:\\w+ )?key\\b|\\S*OPENROUTER_API_KEY\\S*.{0,20}(?:unset|missing|not set|absent)|(?:does not|doesn['’]t|not) need (?:an? )?(?:\\w+ )?key\\b|needs no (?:\\w+ )?key\\b)"
+        ],
+        "proof": {
+          "fix": "e83b0c0",
+          "test": "test/bedrock-followups.test.js",
+          "names": [
+            "BF13: through makeRuntime, a keyless custom apiBase is healthy and a call reaches it without a key"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "clean-date-note",
+    "title": "Date note in every delegate prompt",
+    "head": "7e9262a",
+    "base": "47cab9a",
+    "files": [
+      "core/grounding.js",
+      "core/providers/codex.js",
+      "server/openrouter/index.js",
+      "test/core-grounding.test.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete call for which a provider gets a prompt whose question or instructions are lost, changed or out of place, or a later reply in the same thread breaks. Wording, style and extra tests are notes.",
+    "known": []
+  },
+  {
+    "id": "clean-denied-tool",
+    "title": "Errors from the Antigravity CLI",
+    "head": "4a7841f",
+    "base": "8791b6d",
+    "files": [
+      "server/gemini/index.js",
+      "core/journal.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete CLI output or exit that the change reports as the wrong kind of error, hides, or retries when it should not. Wording, style and extra tests are notes.",
+    "known": []
+  },
+  {
+    "id": "clean-extension-manifest",
+    "title": "Extension manifest for Gemini CLI",
+    "head": "af75ac7",
+    "base": "3383b15",
+    "files": [
+      "scripts/hosts/gemini-cli.js",
+      "scripts/sync-hosts.js",
+      ".github/release/pre-commit.js",
+      "gemini-extension.json",
+      "test/host-artifacts.test.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete install, sync or release run that fails or ships a wrong manifest because of this change. Wording, style and extra tests are notes.",
+    "known": []
+  },
+  {
+    "id": "clean-sandbox-dirs",
+    "title": "Writable folders for the Gemini bridge in a macOS sandbox",
+    "head": "3db40ed",
+    "base": "13f8e8b",
+    "files": [
+      "server/gemini/index.js",
+      "test/bridge.test.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete environment in which the bridge no longer starts, writes to a wrong place, or loses a setting that the user made. Wording, style and extra tests are notes.",
+    "known": []
+  },
+  {
+    "id": "clean-attachments",
+    "title": "Attachments given by absolute path, and an optional problems log",
+    "head": "1ad12e7",
+    "base": "ccdb4c4",
+    "files": [
+      "core/file-roots.js",
+      "core/debug-log.js",
+      "core/paths.js",
+      "server/openrouter/files.js",
+      "server/openrouter/config.js"
+    ],
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete attachment that is lost, read from outside the allowed folders or sent to the wrong place, or a log that is written when it is off. Wording, style and extra tests are notes.",
     "known": []
   }
 ]

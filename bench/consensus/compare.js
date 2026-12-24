@@ -120,13 +120,13 @@ if (require.main === module) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: { "fail-if-worse": { type: "boolean" } } });
     if (positionals.length !== 2) throw new Error();
-    const [before, after] = positionals.map(file => JSON.parse(fs.readFileSync(file, "utf8")));
+    const [before, after] = positionals.map(files => files.split(",").flatMap(file => JSON.parse(fs.readFileSync(file, "utf8"))));
     const result = compare(before, after);
     if (!result.measures.some(m => m.cases)) throw new Error();
     console.log(report(result));
     if (values["fail-if-worse"] && result.verdict === "WORSE") process.exitCode = 1;
   } catch {
-    console.error("Usage: node bench/consensus/compare.js before.json after.json [--fail-if-worse] (two results of run.js or of full.js with cases in common)");
+    console.error("Usage: node bench/consensus/compare.js before.json after.json [--fail-if-worse]. Each side is a result of run.js or full.js, or several joined by commas, with cases in common.");
     process.exitCode = 2;
   }
 }

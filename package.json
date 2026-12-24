@@ -8,6 +8,7 @@
   "scripts": {
     "bench:consensus": "node bench/consensus/run.js",
     "bench:full": "node bench/consensus/full.js",
+    "bench:verify": "node bench/consensus/verify.js",
     "test": "node --test test/*.test.js",
     "test:contracts": "node --test test/multihost-contracts.test.js",
     "typecheck": "tsc -p tsconfig.json",

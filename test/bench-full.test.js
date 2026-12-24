@@ -210,7 +210,7 @@ test("an error of the engine is the result of the case, and the next run goes on
   later.gone();
 });
 
-test("any other failure stops the benchmark and still removes the worktree", async t => {
+test("any other failure stops the benchmark and still removes the code", async t => {
   const wrap = server => ({ handle(msg) {
     if (msg.params.arguments.action === "submit_adjudication") throw new Error("disk full");
     return server.handle(msg);
