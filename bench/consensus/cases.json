@@ -20,7 +20,14 @@
           "(?:\\btotal\\b|runMs\\.high|in all|overall estimate|maxRounds|full[- ]run estimate).{0,100}(?:exceed|above|overrun|ignore|higher than|longer than|uncapped|not (?:capped|clamped|bounded)|without (?:capping|clamping)).{0,60}(?:budget|maxWallMs)",
           "(?:budget|maxWallMs).{0,70}(?:not (?:applied|used)|ignored|does not cap|is shorter than).{0,70}(?:total|runMs\\.high|in all|maxRounds)",
           "(?<!per-round )(?<!per round )\\b(?:formatEstimate|estimate) (?:can |may )?(?:exceed|ignore|overrun|overshoot|go over)\\w* .{0,30}(?:budget|maxWallMs)"
-        ]
+        ],
+        "proof": {
+          "fix": "7e7bb36",
+          "test": "test/core-run-cost.test.js",
+          "names": [
+            "formatEstimate caps the total at the reviewer budget and agrees with the first progress line"
+          ]
+        }
       },
       {
         "id": "K2",
@@ -29,7 +36,8 @@
         "patterns": [
           "(?:per[- ]round|roundMs\\.(?:low|high)|round range).{0,80}(?:exceed|above|higher than|longer than|ignore|uncapped|not (?:capped|clamped|bounded)).{0,60}(?:budget|maxWallMs)",
           "(?:budget|maxWallMs).{0,50}(?:shorter than|smaller than|lower than|less than|ignored for|not applied to).{0,40}(?:one round|a (?:single )?round|roundMs|per[- ]round)"
-        ]
+        ],
+        "proof": null
       },
       {
         "id": "K3",
@@ -38,7 +46,14 @@
         "patterns": [
           "(?:reviewers?|reviewerMs|progress|zero (?:elapsed |reviewer )?time).{0,75}\\b0\\s*ms\\b",
           "\\b0\\s*ms\\b.{0,75}(?:reviewers?|reviewerMs|progress line|instead of .?0s)"
-        ]
+        ],
+        "proof": {
+          "fix": "7e7bb36",
+          "test": "test/core-run-cost.test.js",
+          "names": [
+            "formatProgress shows no reviewer time yet as whole seconds, never in milliseconds"
+          ]
+        }
       }
     ]
   },
@@ -61,7 +76,14 @@
         "patterns": [
           "(?:sub[- ]?second|(?:under|below|less than|<)\\s*(?:one second|1s|500\\s*ms)|\\b[1-9]\\d{0,2}\\s*ms\\b|positive (?:budget|duration|time)).{0,100}\\b(?:0\\s*s(?:ec(?:ond)?s?)?|zero seconds)\\b",
           "\\b(?:0\\s*s|zero seconds)\\b.{0,80}(?:sub[- ]?second|positive (?:budget|duration|time)|\\b[1-9]\\d{0,2}\\s*ms\\b)"
-        ]
+        ],
+        "proof": {
+          "fix": "4001469",
+          "test": "test/core-run-cost.test.js",
+          "names": [
+            "a positive budget under one second never shows as 0s"
+          ]
+        }
       }
     ]
   },
@@ -86,7 +108,14 @@
           "(?:verdict\\s*:\\s*approve (?:only|if|after|once)|(?:early|earlier|prose|initial|opening).{0,40}approve).{0,140}(?:reject|request_changes)",
           "first[- ](?:match|sentinel|verdict line)\\w*.{0,120}(?:ignor|withdraw|correct|later|final|reject|request_changes)",
           "verdict\\s*:\\s*approve\\b.{0,120}verdict\\s*:\\s*(?:reject|request_changes).{0,40}(?:returns|parses as|reads as|is read as) approve"
-        ]
+        ],
+        "proof": {
+          "fix": "ff46b81",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-SV1: a prose 'Verdict: approve ...' line before the final VERDICT: REJECT does not win"
+          ]
+        }
       },
       {
         "id": "K2",
@@ -95,7 +124,14 @@
         "patterns": [
           ">\\s*verdict\\s*:\\s*approve\\b",
           "(?:block[- ]?quot(?:e|ed)|quoted (?:line|verdict|approval)).{0,85}(?:approve|wins|counts|overrid|treated as|accepted|parsed as)"
-        ]
+        ],
+        "proof": {
+          "fix": "ff46b81",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-SV2: a quoted earlier verdict line does not override the reviewer's own"
+          ]
+        }
       },
       {
         "id": "K3",
@@ -105,7 +141,14 @@
           "blockers?(?:\\s*:| (?:heading|header|label|section)).{0,85}\\bnotes\\b",
           "notes\\b.{0,70}(?:swallow|absorb|hide|capture|consume|never ends|does not end|leak|trap).{0,55}blockers?\\b",
           "notes\\s*:.{0,120}blockers\\s*:"
-        ]
+        ],
+        "proof": {
+          "fix": "ff46b81",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-SV4: a BLOCKERS label ends a NOTES block, so its bullets stay blockers"
+          ]
+        }
       }
     ]
   },
@@ -128,7 +171,14 @@
         "patterns": [
           "verdict\\s*:\\s*approve\\s*(?:\\||/|,|\\bor\\b)\\s*(?:reject|request[_ ]changes)",
           "(?:allowed (?:answers|verdicts)|verdict (?:template|options|alternatives)|list of (?:possible )?verdicts).{0,80}(?:counts|parsed|accepted|treated|approve)"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX1: a list of allowed verdicts is not a vote"
+          ]
+        }
       },
       {
         "id": "K2",
@@ -139,7 +189,14 @@
           "verdict\\s*:\\s*approve\\b.{0,60}(?:in|inside|under|from) (?:a |the )?(?:notes?\\b|inline code|backticks?)",
           ">\\s*verdict\\s*:\\s*approve\\b.{0,80}(?:reject|request_changes).{0,40}(?:returns|parses as|reads as) approve",
           "(?:embedded|inline|quoted) (?:example|template|sentinel|verdict).{0,80}(?:decision|verdict|approve|outranks|overrides)"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX2: a verdict quoted in inline code stays in the note"
+          ]
+        }
       },
       {
         "id": "K3",
@@ -151,7 +208,14 @@
           "(?:only notes|notes[- ]only|notes\\s*:)(?:\\s+(?:reply|response))?(?:[\\s'\"*:.-]|\\\\n)*approve\\b",
           "notes\\s*:.{0,80}\\bapprove\\b.{0,60}(?:returns|parses as|reads as) approve",
           "verdict (?:extraction|parsing|search).{0,40}(?:scans?|reads?|searche?s?|looks? (?:in|at)).{0,30}notes"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX3: a bare token in NOTES or NEEDS cannot supply a verdict"
+          ]
+        }
       },
       {
         "id": "K4",
@@ -160,7 +224,14 @@
         "patterns": [
           "(?:aside|non[- ]leading (?:tag|category)).{0,90}(?:same (?:text|description)|identical|matching blocker|dedup|duplicate|suppress|shadow)",
           "(?:dedup|identical|same (?:text|description)|duplicate).{0,95}(?:aside|non[- ]leading (?:tag|category))"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX4: an earlier aside cannot suppress a matching blocker"
+          ]
+        }
       },
       {
         "id": "K5",
@@ -170,7 +241,14 @@
           "(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*).{0,95}(?:next line|line after|following line|continuation|bullet|dropped|lost|skipped|ignored)",
           "(?:next line|following line|continuation|bullet|drops?|loses?|skips?|ignores?).{0,95}(?:bold(?:ed)? .{0,15}condition\\b|\\*\\*condition:\\*\\*)",
           "condition:`?(?:\\\\n|\\s)+\\S.{0,80}(?:preserves only|keeps only|retains only|only `?condition|lost|dropped|empty (?:condition|label))"
-        ]
+        ],
+        "proof": {
+          "fix": "c8b34ee",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-CX5: a bold condition continues a category-only bullet"
+          ]
+        }
       }
     ]
   },
@@ -195,7 +273,14 @@
           "\\b(?:numbered|ordered list|numeric (?:bullet|list)).{0,100}\\b(?:blockers?|conditions?|criticalIssues|BULLET_RE)\\b",
           "(?:blockers?|conditions?|criticalIssues|BULLET_RE).{0,85}\\b(?:numbered|ordered list|numeric (?:bullet|list))",
           "\\b\\d+[.)]\\s+\\[(?:ops|correctness|security|scope|ambiguity|performance)\\]"
-        ]
+        ],
+        "proof": {
+          "fix": "184b768",
+          "test": "test/core-review-parse.test.js",
+          "names": [
+            "RP-N1: a numbered list item is a bullet, so an issue in it is not lost"
+          ]
+        }
       }
     ]
   },

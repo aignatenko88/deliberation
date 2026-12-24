@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const { buildServer } = require("../server/mcp/index.js");
 const cases = require("../bench/consensus/cases.json");
 const { score } = require("../bench/consensus/score.js");
@@ -69,6 +69,11 @@ test("case definitions have complete fields, valid revisions and unique IDs", ()
         assert.match(pattern, /\S/);
         assert.doesNotThrow(() => new RegExp(pattern, "i"));
       }
+      if (b.proof === null) continue;
+      assert.match(b.proof.fix, commit);
+      assert.match(b.proof.test, /^test\/[\w-]+\.test\.js$/);
+      assert.ok(Array.isArray(b.proof.names) && b.proof.names.length);
+      for (const name of b.proof.names) assert.match(name, /\S/);
     }
   }
 });
@@ -303,4 +308,88 @@ test("a case file must be valid and --repo must be a directory", t => {
   assert.deepEqual(options(["--cases-file", write("ok.json", [good])]).selected, [good]);
   assert.throws(() => options(["--repo", path.join(dir, "missing")]), /--repo/);
   assert.throws(() => options(["--repo", write("plain.txt", "x")]), /--repo/);
+});
+
+function proofRepo(t) {
+  const repo = tempDir(t);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  const commit = files => {
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+      fs.writeFileSync(path.join(repo, name), text);
+      git("add", name);
+    }
+    git("commit", "-q", "-m", "change");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  const setup = 'const { test } = require("node:test");\nconst assert = require("node:assert/strict");\n';
+  const head = commit({ "lib.js": "exports.add = (a, b) => a - b;\n", "test/lib.test.js": setup });
+  const fix = commit({
+    "lib.js": "exports.add = (a, b) => a + b;\nexports.double = a => a * 2;\n",
+    "extra.js": "exports.value = 1;\n",
+    "test/lib.test.js": `${setup}const lib = require("../lib.js");
+console.log('{"name":"adds","ok":true}');
+test("adds", () => assert.equal(lib.add(2, 3), 5));
+test("adds nothing", () => assert.equal(lib.add(2, 0), 2));
+test("doubles", () => assert.equal(lib.double(2), 4));
+test("never right", () => assert.equal(lib.add(1, 1), 3));
+test("skipped", { skip: lib.add(1, 1) === 2 }, () => assert.fail("not ready"));
+`,
+    "test/extra.test.js": `${setup}const extra = require("../extra.js");\ntest("has a value", () => assert.equal(extra.value, 1));\n`,
+    "test/crash.test.js": `${setup}const lib = require("../lib.js");\ntest("no assertion", () => { if (lib.add(1, 1) !== 2) throw new Error("setup"); });\ntest("wrong sum", () => assert.equal(lib.add(1, 1), 2));\n`,
+  });
+  return { repo, git, head, fix };
+}
+
+function verifyCli(t, repo, list, ...args) {
+  const dir = tempDir(t);
+  const file = path.join(dir, "cases.json");
+  const tmp = path.join(dir, "tmp");
+  fs.mkdirSync(tmp);
+  fs.writeFileSync(file, JSON.stringify(list));
+  const { status, stdout, stderr } = spawnSync(process.execPath,
+    [require.resolve("../bench/consensus/verify.js"), "--cases-file", file, "--repo", repo, ...args],
+    { encoding: "utf8", env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
+  assert.deepEqual(fs.readdirSync(tmp), [], "nothing stays in the temporary folder");
+  return { status, stderr, lines: stdout.trim().split("\n") };
+}
+
+test("verify checks each proof at the head and at the fix, reports one line per bug and cleans up", t => {
+  const { repo, git, head, fix } = proofRepo(t);
+  const known = proofs => proofs.map((proof, i) => ({ id: `K${i + 1}`, summary: "a bug", proof }));
+  const proof = (name, test = "test/lib.test.js") => ({ fix, test, names: [name] });
+  const list = [
+    privateCase(head, null, { id: "good", known: known([proof("adds"), null, proof("wrong sum", "test/crash.test.js")]) }),
+    privateCase(head, null, { id: "bad", known: known([
+      proof("adds nothing"), proof("never right"), proof("has a value", "test/extra.test.js"), proof("doubles"),
+      proof("skipped"), proof("no assertion", "test/crash.test.js"), proof("adds", "test/gone.test.js"), { fix, test: "test/lib.test.js" },
+    ]) }),
+    privateCase("0".repeat(40), null, { id: "lost", known: known([proof("adds")]) }),
+  ];
+  const good = verifyCli(t, repo, list, "--cases", "good");
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(good.lines.length, 3);
+  assert.match(good.lines[0], /^ok +good K1: /);
+  assert.match(good.lines[1], /^none +good K2: no proof$/);
+  assert.match(good.lines[2], /^ok +good K3: /);
+
+  const all = verifyCli(t, repo, list);
+  assert.equal(all.status, 1);
+  assert.equal(all.lines.length, 12);
+  for (const [i, reason] of [
+    /"adds nothing" does not fail at the head/,
+    /"never right" does not pass at the fix/,
+    /test\/extra\.test\.js does not load at the head/,
+    /"doubles" fails at the head only because what it calls does not exist there/,
+    /"skipped" does not pass at the fix/,
+    /no test in test\/crash\.test\.js passes at the head, and "no assertion" fails there without a failed assertion/,
+    /has no test\/gone\.test\.js/,
+    /needs fix, test and names/,
+  ].entries()) {
+    assert.match(all.lines[i + 3], new RegExp(`^FAIL +bad K${i + 1}: `));
+    assert.match(all.lines[i + 3], reason);
+  }
+  assert.match(all.lines[11], /^FAIL +lost K1: Could not check out 0{40}/);
+  assert.equal(git("worktree", "list").split("\n").length, 1);
 });
