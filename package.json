@@ -13,6 +13,7 @@
     "check": "npm run typecheck && npm test",
     "dashboard:restart": "CLAUDE_PLUGIN_ROOT=\"$PWD\" bash scripts/commands/dashboard-restart.sh",
     "sync": "node scripts/sync-prompts.js && node scripts/sync-hosts.js && node scripts/sync-fallbacks.js",
+    "release:version": "node scripts/set-version.js",
     "sync:check": "node scripts/sync-prompts.js --check && node scripts/sync-hosts.js --check && node scripts/sync-fallbacks.js --check",
     "build:social": "npx -y playwright screenshot --viewport-size=1280,640 \"file://$(pwd)/assets/social-preview.html\" assets/social-preview.png"
   },

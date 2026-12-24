@@ -20,7 +20,7 @@ names="consensus"
 for c in $names; do
   dest="$HOME/.claude/commands/$c.md"
   if [ -e "$dest" ] || [ -L "$dest" ]; then collisions="$collisions $c"
-  elif install_file "$(bundled_command "$PLUGIN_ROOT" "$c")" "$dest" ""; then echo "installed /$c"
+  elif install_file "$(short_command "$PLUGIN_ROOT" "$c")" "$dest" ""; then echo "installed /$c"
   else failed="$failed $c"; fi
 done
 echo "COLLISIONS:${collisions:- none}"

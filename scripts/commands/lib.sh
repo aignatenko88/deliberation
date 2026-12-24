@@ -43,6 +43,13 @@ bundled_command() {
   else printf '%s' "$1/extras/commands/$2.md"; fi
 }
 
+# Path of the file to install as the short name $2: a stub that calls the plugin's own command,
+# so a release never leaves an old copy behind, or the command itself when it has no stub.
+short_command() {
+  if [ -f "$1/extras/aliases/$2.md" ]; then printf '%s' "$1/extras/aliases/$2.md"
+  else bundled_command "$1" "$2"; fi
+}
+
 # Copy the .md file $1 into folder $2 under a name that is free, so no earlier copy is lost.
 # noclobber claims the name atomically: another run may be picking one at the same time, and
 # only a file this run created may be removed. It lets devices and pipes through, so the name

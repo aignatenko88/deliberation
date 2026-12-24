@@ -26,7 +26,7 @@ BACKUP="$HOME/.claude/deliberation-off/commands"
 failed=0
 mkdir -p "$HOME/.claude/commands" || exit 1
 for c in "$@"; do
-  src="$(bundled_command "$PLUGIN_ROOT" "$c")"
+  src="$(short_command "$PLUGIN_ROOT" "$c")"
   case "$c" in */*) src="" ;; esac
   if [ ! -f "$src" ]; then
     echo "Error: no bundled command named $c" >&2

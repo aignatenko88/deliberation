@@ -28,15 +28,15 @@ You need Claude Code, git, Node.js 18 or newer and a ChatGPT account. To use Gem
    npm install -g @openai/codex
    codex login
    ```
-2. Install the plugin. Keep the clone: Claude Code reads the plugin from it.
+2. Install the plugin:
 
    ```bash
-   git clone https://github.com/aignatenko88/deliberation.git ~/deliberation
-   claude plugin marketplace add ~/deliberation
+   claude plugin marketplace add aignatenko88/deliberation
    claude plugin install deliberation@antonbabenko-deliberation
    ```
-3. In Claude Code, run `/deliberation:setup` and accept the short command name. Then restart Claude Code.
-4. Run `/deliberation:doctor`. Both GPT lines should say OK. With Gemini only, the Gemini line should, and a warning about Codex is expected.
+3. Turn on automatic updates: in Claude Code run `/plugin`, open **Marketplaces**, pick `antonbabenko-deliberation` and turn on auto-update.
+4. Run `/deliberation:setup` and accept the short command name. Then restart Claude Code.
+5. Run `/deliberation:doctor`. Both GPT lines should say OK. With Gemini only, the Gemini line should, and a warning about Codex is expected.
 
 ## Use it
 
@@ -185,7 +185,7 @@ A normal run needs no signature. Ask for a **signed sign-off** only when you mus
 1. In your own terminal, start the signing window and leave it open:
 
    ```bash
-   node ~/deliberation/scripts/attest.js watch --popup
+   node ~/.claude/plugins/marketplaces/antonbabenko-deliberation/scripts/attest.js watch --popup
    ```
 2. Ask Claude: "signed sign-off: is this change safe to apply?"
 3. When the popup opens, compare it with what you asked for. Then type your passphrase and choose **Sign**. Close it with **Do not sign** if anything looks wrong.
@@ -232,8 +232,7 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 
 1. Create a Gemini API key in Google AI Studio and turn on billing for its project.
 2. Put `export GEMINI_API_KEY=...` in your shell profile. Never paste the key into a chat.
-3. In a new terminal, run `node ~/deliberation/server/mcp/index.js init --gemini --demo`. The ping Gemini line should say OK.
-4. Start Claude Code from that terminal.
+3. Start Claude Code from a new terminal and run `/deliberation:setup gemini`. The ping Gemini line should say OK.
 
 This sets up Gemini 4 Carbon. It then reviews when GPT cannot answer, or when you say "get consensus with Gemini". Without the Codex CLI it is the only reviewer. Each review is billed to the project of the key. Do not use the Antigravity CLI (`agy`) for this: its terms forbid access through third-party tools.
 
@@ -254,13 +253,24 @@ Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on
 
 ### Update and remove
 
-To update, run these, then run /mcp and pick Reconnect on the Deliberation server (or restart Claude Code):
+With auto-update on, you do nothing. Claude Code looks for a new version in the background, within about ten minutes of your first message in a session. The new version loads the next time you start Claude Code, or at once with `/reload-plugins`.
+
+To update by hand, run this and restart Claude Code:
 
 ```bash
-git -C ~/deliberation pull
-bash ~/deliberation/scripts/commands/setup.sh
-bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh consensus
+claude plugin marketplace update antonbabenko-deliberation
+claude plugin update deliberation@antonbabenko-deliberation
 ```
+
+If you installed from a clone (`claude plugin marketplace add ~/deliberation`), move to automatic updates once. Your settings and records stay.
+
+```bash
+claude plugin marketplace remove antonbabenko-deliberation
+claude plugin marketplace add aignatenko88/deliberation
+claude plugin install deliberation@antonbabenko-deliberation
+```
+
+Then turn on auto-update as in the installation steps, restart Claude Code, run `/deliberation:setup` and let it replace the old short command. You can delete the clone after that.
 
 To remove it, run `/deliberation:uninstall` in Claude Code, then:
 
@@ -269,4 +279,4 @@ claude plugin uninstall deliberation@antonbabenko-deliberation
 claude plugin marketplace remove antonbabenko-deliberation
 ```
 
-Where the upstream docs say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/deliberation/server/mcp/index.js ...` instead: the npx package has none of the fork's changes.
+Where the upstream docs say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/.claude/plugins/marketplaces/antonbabenko-deliberation/server/mcp/index.js ...` instead: the npx package has none of the fork's changes.

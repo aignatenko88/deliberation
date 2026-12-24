@@ -9,7 +9,7 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..");
 const read = (/** @type {string} */ file) => fs.readFileSync(file, "utf8");
-const bundled = read(path.join(root, "commands/consensus.md"));
+const bundled = read(path.join(root, "extras/aliases/consensus.md"));
 const posix = { skip: process.platform === "win32" && "POSIX shell scripts" };
 const locked = { skip: posix.skip || (process.getuid?.() === 0 && "root ignores file modes") };
 
@@ -133,16 +133,35 @@ test("setup keeps edited rules of both surfaces, drops unedited old ones and lea
   fs.writeFileSync(path.join(rules, "own.md"), "own");
   const r = run("setup.sh");
   assert.equal(r.status, 0, r.out);
-  assert.deepEqual(fs.readdirSync(rules).sort(), ["consensus.md", "own.md"]);
-  assert.equal(read(path.join(rules, "consensus.md")), read(path.join(root, "rules/consensus.md")));
+  assert.deepEqual(fs.readdirSync(rules), ["own.md"]);
   const off = at("deliberation-off/rules");
   assert.deepEqual(fs.readdirSync(off).sort(), ["consensus.md", "triggers.md"]);
   assert.equal(read(path.join(off, "consensus.md")), "my rule");
   assert.equal(read(path.join(off, "triggers.md")), "my triggers");
-  assert.match(r.out, /older or edited copies kept in .*: triggers\.md consensus\.md/);
+  assert.match(r.out, /older or edited copies kept in .*: consensus\.md triggers\.md/);
+  assert.match(r.out, /Rules: +loaded by the plugin at every session start; other files in .*: 1\n/);
   const again = run("setup.sh");
   assert.equal(again.status, 0);
   assert.doesNotMatch(again.out, /copies kept in/);
+});
+
+test("setup leaves no rule behind on the consensus surface, and never deletes through a linked folder", posix, (t) => {
+  const { dir, at, run } = home(t);
+  const rules = at("rules/deliberation");
+  fs.copyFileSync(path.join(root, "rules/consensus.md"), path.join(rules, "consensus.md"));
+  let r = run("setup.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(fs.existsSync(rules), false);
+  assert.equal(fs.existsSync(at("deliberation-off")), false);
+  assert.match(r.out, /Rules: +loaded by the plugin at every session start\n/);
+  const clone = path.join(dir, "clone-rules");
+  fs.mkdirSync(clone);
+  fs.writeFileSync(path.join(clone, "consensus.md"), "tracked in a clone");
+  fs.symlinkSync(clone, rules);
+  r = run("setup.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(read(path.join(clone, "consensus.md")), "tracked in a clone");
+  assert.match(r.out, /is a link, so setup left these old files behind it: consensus\.md/);
 });
 
 test("setup installs every rule of the full surface", posix, (t) => {
@@ -237,6 +256,7 @@ test("overlapping setup runs keep every edited file and report no failure", posi
   const { at, start } = home(t);
   for (let i = 0; i < 5; i++) {
     fs.rmSync(at("deliberation-off"), { recursive: true, force: true });
+    fs.mkdirSync(at("rules/deliberation"), { recursive: true });
     fs.writeFileSync(at("rules/deliberation/consensus.md"), "rule " + i);
     fs.writeFileSync(at("rules/deliberation/triggers.md"), "triggers " + i);
     const alias = `---\nname: ask-gpt\n---\nmcp__deliberation ${i}`;
