@@ -204,7 +204,7 @@ test("an error of the engine is the result of the case, and the next run goes on
   const wrap = server => ({ handle: msg => msg.params.arguments.action === "submit_revision"
     ? { result: { content: [{ text: JSON.stringify({ error: "step-failed", detail: "no such ruling" }) }] } } : server.handle(msg) });
   const later = await run(t, [changes(blocker("The total is off."))], { wrap });
-  await later.start();
+  assert.equal((await later.start()).failed, 1);
   const [r] = later.saved();
   assert.deepEqual([r.ended, r.error, r.bugs.K1, r.tokens.total], ["error", { action: "submit_revision", code: "step-failed", detail: "no such ruling" }, 1, 30]);
   later.gone();
