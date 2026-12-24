@@ -22,6 +22,7 @@ wins over it. Other hosts do not set the variable, so they list every tool as be
 2. Run `/deliberation:setup`. It installs the rule files from `extras/rules/`, and its
    short-name step installs `/ask-gpt` and the others from `extras/commands/`.
 3. Restart Claude Code, so the MCP servers list every tool again.
+4. Run `/deliberation:setup` again after each update: these rule files and short names are copies.
 
 The commands come back as short names only (`/ask-gpt`), not as `/deliberation:ask-gpt`.
 

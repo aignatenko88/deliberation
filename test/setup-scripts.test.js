@@ -114,6 +114,12 @@ test("overwrite never replaces the plugin's own command through a linked command
   assert.equal(r.status, 1);
   assert.match(r.out, /is the plugin's own file/);
   assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
+  fs.rmSync(at("commands"));
+  fs.mkdirSync(at("commands"));
+  fs.linkSync(path.join(plugin, "commands/consensus.md"), at("commands/consensus.md"));
+  assert.equal(run("setup-overwrite-commands.sh", "consensus").status, 0);
+  assert.equal(read(at("commands/consensus.md")), "bundled extras/aliases/consensus.md");
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
 });
 
 test("install reports an existing file or broken link, installs a missing one, and exits 0", posix, (t) => {
