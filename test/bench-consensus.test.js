@@ -9,7 +9,7 @@ const { execFileSync } = require("node:child_process");
 const { buildServer } = require("../server/mcp/index.js");
 const cases = require("../bench/consensus/cases.json");
 const { score } = require("../bench/consensus/score.js");
-const { options, runBenchmark, withWorktree } = require("../bench/consensus/run.js");
+const { gitIn, options, runBenchmark, withCode } = require("../bench/consensus/run.js");
 
 const samples = {
   "estimate-budget": [
@@ -148,7 +148,7 @@ test("runner drives one round per checkout, saves raw results and prints all unm
     } : { text: "VERDICT: APPROVE" };
   });
   const server = { handle(msg) { calls.push(msg.params); return real.handle(msg); } };
-  const worktree = (c, review) => {
+  const checkout = (c, review) => {
     const cwd = fs.realpathSync(tempDir(t));
     for (const file of [...c.files, ...(c.base ? [".review/bench.diff"] : [])]) {
       fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
@@ -157,7 +157,7 @@ test("runner drives one round per checkout, saves raw results and prints all unm
     return review(cwd);
   };
   const opts = options(["--cases", "subsecond,parser-five", "--runs", "2", "--voice", "codex", "--out", out]);
-  const { table, failed } = await runBenchmark({ server, worktree, ...opts });
+  const { table, failed } = await runBenchmark({ server, checkout, ...opts });
   assert.equal(failed, 0);
   const results = JSON.parse(fs.readFileSync(out, "utf8"));
   assert.deepEqual(results.map(r => [r.id, r.run]), [["subsecond", 1], ["subsecond", 2], ["parser-five", 1], ["parser-five", 2]]);
@@ -198,48 +198,63 @@ test("runner drives one round per checkout, saves raw results and prints all unm
   assert.ok(table.endsWith(other));
 });
 
+function twoCommits(t) {
+  const repo = tempDir(t);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repo, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  git("init", "-q", "-b", "main");
+  const [base, head] = ["one", "two"].map(word => {
+    fs.writeFileSync(path.join(repo, "app.sh"), `echo ${word}\n`);
+    git("add", "app.sh");
+    git("commit", "-q", "-m", word);
+    return git("rev-parse", "HEAD");
+  });
+  return { repo, git, base, head };
+}
+
 test("a provider error is recorded without a score, the run goes on and the checkout is removed", async t => {
   const server = stubServer(() => ({ isError: true, message: "private detail", errorKind: "auth", retryable: false }));
   const out = path.join(tempDir(t), "out.json");
-  const c = cases[1];
-  const operations = [];
-  const fakeGit = (...args) => {
-    operations.push(args);
-    if (args[1] === "add") {
-      fs.mkdirSync(path.join(args[3], "core"));
-      fs.writeFileSync(path.join(args[3], c.files[0]), "test");
-    } else if (args[0] === "diff") return "diff content";
-    else if (args[1] === "remove") fs.rmSync(args[3], { recursive: true });
-  };
-  const worktree = (def, review) => withWorktree(def, cwd => {
-    assert.equal(fs.readFileSync(path.join(cwd, ".review/bench.diff"), "utf8"), "diff content");
+  const { repo, base, head } = twoCommits(t);
+  const seen = [];
+  const checkout = (def, review) => withCode(def, cwd => {
+    seen.push(cwd);
+    assert.match(fs.readFileSync(path.join(cwd, ".review/bench.diff"), "utf8"), /-echo one\n\+echo two/);
     return review(cwd);
-  }, fakeGit);
-  const { table, failed } = await runBenchmark({ ...options(["--cases", c.id, "--runs", "2"]), out, server, worktree });
+  }, gitIn(repo));
+  const { table, failed } = await runBenchmark({ selected: [privateCase(head, base)], voice: "codex", runs: 2, out, server, checkout });
   assert.equal(failed, 2);
-  const cwd = operations[0][3];
-  assert.deepEqual(operations.slice(0, 3), [
-    ["worktree", "add", "--detach", cwd, c.head],
-    ["diff", c.base, c.head],
-    ["worktree", "remove", "--force", cwd],
-  ]);
-  assert.equal(operations.length, 6);
-  assert.ok(!fs.existsSync(cwd) && !fs.existsSync(operations[3][3]));
+  assert.equal(new Set(seen).size, 2);
+  assert.ok(seen.every(cwd => !fs.existsSync(cwd)));
   const results = JSON.parse(fs.readFileSync(out, "utf8"));
   assert.deepEqual(results.map(r => [r.id, r.run, r.error, "score" in r]), [
-    ["subsecond", 1, "No successful reviewer response for subsecond.", false],
-    ["subsecond", 2, "No successful reviewer response for subsecond.", false],
+    ["private-one", 1, "No successful reviewer response for private-one.", false],
+    ["private-one", 2, "No successful reviewer response for private-one.", false],
   ]);
-  assert.ok(table.includes("| subsecond | 1 | ERROR | — | — | — | — |"));
+  assert.ok(table.includes("| private-one | 1 | ERROR | — | — | — | — |"));
   assert.ok(table.includes("### Runs without a reviewer response"));
   assert.ok(!JSON.stringify(results).includes("private detail") && !table.includes("private detail"));
+});
+
+test("the reviewer sees the code of one commit and no history that could hold the fix", async t => {
+  const { repo, git, base, head } = twoCommits(t);
+  await withCode({ head: base, base: null }, async cwd => {
+    const own = gitIn(cwd);
+    assert.equal(fs.readFileSync(path.join(cwd, "app.sh"), "utf8"), "echo one\n");
+    assert.equal(own("log", "--all", "--format=%s").toString(), "Code under review\n");
+    assert.equal(own("status", "--porcelain").toString(), "");
+    assert.equal(own("remote").toString(), "");
+    for (const sha of [base, head]) assert.throws(() => own("cat-file", "-e", sha));
+    assert.ok(!fs.existsSync(path.join(cwd, ".review")));
+  }, gitIn(repo));
+  assert.equal(git("status", "--porcelain"), "");
+  await assert.rejects(withCode({ head: "0".repeat(40) }, () => assert.fail("must not run"), gitIn(repo)), /^Error: Could not check out 0+\. /);
 });
 
 test("a failure other than a missing reviewer response still stops the run", async t => {
   const server = stubServer(() => ({ text: "VERDICT: APPROVE" }));
   const out = path.join(tempDir(t), "out.json");
-  const worktree = () => { throw new Error("disk full"); };
-  await assert.rejects(runBenchmark({ ...options(["--cases", "subsecond"]), out, server, worktree }), /^Error: disk full$/);
+  const checkout = () => { throw new Error("disk full"); };
+  await assert.rejects(runBenchmark({ ...options(["--cases", "subsecond"]), out, server, checkout }), /^Error: disk full$/);
 });
 
 function privateCase(head, base, extra = {}) {

@@ -8,7 +8,7 @@ const { initConsensusLoop, prepareRound, MAX_ROUNDS_DEFAULT } = require("../../c
 const { PROMPTS } = require("../../core/prompts/index.js");
 const { parseFilesArg, snapshotReviewFiles } = require("../../core/review-files.js");
 const { scrubSecrets } = require("../../core/sessions.js");
-const { BenchError, diffPath, gitIn, ownRepo, withWorktree } = require("./run.js");
+const { BenchError, diffPath, gitIn, ownRepo, showCode, withCode } = require("./run.js");
 const { score } = require("./score.js");
 const bundledCases = require("./full-cases.json");
 
@@ -66,12 +66,6 @@ function checkCommits(cases, repo) {
 const reviewPaths = caseDef => [diffPath, ...caseDef.files];
 const openingPlan = caseDef => `Review “${caseDef.title}” using the attached files ${reviewPaths(caseDef).join(", ")}.`;
 
-function showStage(cwd, { base }, { head }) {
-  const git = gitIn(cwd);
-  git("checkout", "--quiet", "--force", "--detach", head);
-  fs.writeFileSync(path.join(cwd, diffPath), git("diff", base, head));
-}
-
 function readBlockers(opinion, stage, accepted) {
   return opinion.criticalIssues.map(issue => {
     const earlier = accepted.get(/^\s*\(?(R\d+-\d+)/.exec(issue.description)?.[1]) ?? [];
@@ -92,7 +86,7 @@ function decide(blocker, stage, source) {
     evidence: `ran node --test ${once(bugs.map(b => b.proof.test)).join(" ")} -> fails: ${once(bugs.flatMap(b => b.proof.names)).join("; ")}` };
 }
 
-async function replay(server, caseDef, voice, cwd) {
+async function replay(server, caseDef, voice, cwd, git) {
   const { stages } = caseDef;
   const rounds = [];
   const caught = new Map();
@@ -156,7 +150,7 @@ async function replay(server, caseDef, voice, cwd) {
       let left = [];
       let summary = "The code is the same: no blocker was accepted.";
       if (open.length) {
-        showStage(cwd, caseDef, stages[++at]);
+        showCode(cwd, { head: stages[++at].head, base: caseDef.base }, git);
         left = openIn(stages[at]);
         const fixed = open.filter(id => !left.includes(id));
         summary = `After round ${record.round}: the files and the diff show the revised code.`
@@ -233,7 +227,8 @@ async function runFull({ server, selected, voice, runs, out, repo = ownRepo }) {
   for (const caseDef of selected) {
     for (let run = 1; run <= runs; run++) {
       const first = { head: caseDef.stages[0].head, base: caseDef.base };
-      const result = await withWorktree(first, cwd => replay(server, caseDef, voice, cwd), gitIn(repo));
+      const git = gitIn(repo);
+      const result = await withCode(first, cwd => replay(server, caseDef, voice, cwd, git), git);
       results.push({ id: caseDef.id, run, ...result });
       fs.writeFileSync(out, JSON.stringify(results, null, 2) + "\n", { mode: 0o600 });
     }
@@ -260,10 +255,11 @@ async function dryRun({ selected, runs, maxRounds, repo = ownRepo }) {
   let most = least;
   for (const caseDef of selected) {
     const { id, base, stages, expert, decision, bar } = caseDef;
-    const sizes = await withWorktree({ head: stages[0].head, base }, cwd => stages.map((stage, i) => {
-      if (i) showStage(cwd, caseDef, stage);
+    const git = gitIn(repo);
+    const sizes = await withCode({ head: stages[0].head, base }, cwd => stages.map((stage, i) => {
+      if (i) showCode(cwd, { head: stage.head, base }, git);
       return material(cwd, caseDef, `${id}, stage ${i + 1}`);
-    }), gitIn(repo));
+    }), git);
     const state = initConsensusLoop({ mode: "advisory", plan: openingPlan(caseDef), expert, maxRounds, frame: { decision, bar } });
     const fixed = prepareRound(state).structuredPrompt.length + (PROMPTS[expert] ?? "").length;
     const tokens = sizes.map(s => Math.ceil((s.chars + fixed) / 4));

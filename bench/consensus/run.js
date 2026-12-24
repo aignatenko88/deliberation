@@ -16,7 +16,7 @@ class BenchError extends Error {}
 class ReviewerError extends BenchError {}
 
 function gitIn(repo) {
-  return (...args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "ignore"] });
+  return (...args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 2 ** 28 });
 }
 
 function loadCases(file) {
@@ -35,24 +35,35 @@ function loadCases(file) {
   return list;
 }
 
-async function withWorktree({ head, base }, review, git = gitIn(ownRepo)) {
+/** Fills cwd with one commit's files and a history of just that state, so that a reviewer cannot look up a later fix. */
+function showCode(cwd, { head, base }, git) {
+  const files = git("archive", "--format=tar", head);
+  const diff = base ? git("diff", base, head) : null;
+  if (diff && !diff.length) throw new BenchError("Git returned an empty review diff.");
+  for (const name of fs.readdirSync(cwd)) fs.rmSync(path.join(cwd, name), { recursive: true, force: true });
+  execFileSync("tar", ["-x", "-C", cwd], { input: files });
+  const own = (...args) => gitIn(cwd)("-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args);
+  own("init", "--quiet");
+  own("add", "--all", "--force");
+  own("commit", "--quiet", "--no-verify", "--message", "Code under review");
+  if (diff) {
+    fs.mkdirSync(path.join(cwd, ".review"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, diffPath), diff);
+  }
+}
+
+async function withCode(commits, review, git = gitIn(ownRepo)) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "consensus-"));
   try {
-    git("worktree", "add", "--detach", cwd, head);
-  } catch {
-    fs.rmSync(cwd, { recursive: true, force: true });
-    throw new BenchError(`Could not check out ${head}. Check that the local history includes this commit.`);
-  }
-  try {
-    if (base) {
-      fs.mkdirSync(path.join(cwd, ".review"), { recursive: true });
-      const diff = git("diff", base, head);
-      if (!diff.length) throw new BenchError("Git returned an empty review diff.");
-      fs.writeFileSync(path.join(cwd, diffPath), diff);
+    try {
+      git("cat-file", "-e", commits.head + "^{commit}");
+    } catch {
+      throw new BenchError(`Could not check out ${commits.head}. Check that the local history includes this commit.`);
     }
+    showCode(cwd, commits, git);
     return await review(cwd);
   } finally {
-    git("worktree", "remove", "--force", cwd);
+    fs.rmSync(cwd, { recursive: true, force: true });
   }
 }
 
@@ -116,14 +127,14 @@ function report(results) {
   return lines.join("\n");
 }
 
-async function runBenchmark({ server, selected, voice, runs, out, repo = ownRepo, worktree = (c, review) => withWorktree(c, review, gitIn(repo)) }) {
+async function runBenchmark({ server, selected, voice, runs, out, repo = ownRepo, checkout = (c, review) => withCode(c, review, gitIn(repo)) }) {
   const results = [];
   fs.mkdirSync(path.dirname(out), { recursive: true });
   for (const caseDef of selected) {
     for (let run = 1; run <= runs; run++) {
       const { id, head, base } = caseDef;
       try {
-        const review = await worktree(caseDef, cwd => reviewRound(server, caseDef, voice, cwd));
+        const review = await checkout(caseDef, cwd => reviewRound(server, caseDef, voice, cwd));
         results.push({ id, head, base, run, ...review, score: score(caseDef, review.criticalIssues) });
       } catch (error) {
         if (!(error instanceof ReviewerError)) throw error;
@@ -170,4 +181,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { BenchError, diffPath, gitIn, options, ownRepo, runBenchmark, withWorktree };
+module.exports = { BenchError, diffPath, gitIn, options, ownRepo, runBenchmark, showCode, withCode };
