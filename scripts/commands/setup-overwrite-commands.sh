@@ -26,7 +26,7 @@ BACKUP="$HOME/.claude/deliberation-off/commands"
 failed=0
 mkdir -p "$HOME/.claude/commands" || exit 1
 for c in "$@"; do
-  src="$(bundled_command "$PLUGIN_ROOT" "$c")"
+  src="$(short_command "$PLUGIN_ROOT" "$c")"
   case "$c" in */*) src="" ;; esac
   if [ ! -f "$src" ]; then
     echo "Error: no bundled command named $c" >&2
@@ -34,6 +34,11 @@ for c in "$@"; do
     continue
   fi
   dest="$HOME/.claude/commands/$c.md"
+  if commands_folder_is_plugin && ! cmp -s "$src" "$dest"; then
+    echo "Error: ~/.claude/commands is a link into a copy of the plugin, so $dest is that copy's own file. Remove the link and try again." >&2
+    failed=1
+    continue
+  fi
   kept=""
   if [ -e "$dest" ] && ! cmp -s "$src" "$dest"; then kept=" (the previous file is in $BACKUP)"; fi
   if install_file "$src" "$dest" "$BACKUP"; then

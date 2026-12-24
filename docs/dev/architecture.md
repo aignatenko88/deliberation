@@ -46,7 +46,10 @@ How the repo is put together. Read before changing `core/`, `server/`, or the co
   inline form is used so the manifest is NOT also auto-loaded as a project-scope `.mcp.json` when
   working inside this repo (which would duplicate every server with an unresolved
   `${CLAUDE_PLUGIN_ROOT}`). The args use `${CLAUDE_PLUGIN_ROOT}`, which Claude Code resolves to the
-  installed version on every load, so updating is just `/plugin marketplace update antonbabenko` + `/reload-plugins`. `/deliberation:setup` seeds config and installs rules; it does not register MCP servers.
+  installed version on every load, so an update needs no setup run. The manifest's `SessionStart` hook
+  (`scripts/session-rule.js`) prints `rules/consensus.md` for the same reason. It is declared inline, not in
+  `hooks/hooks.json`, because other hosts load that file from the repo root too. `/deliberation:setup` seeds
+  config; it does not register MCP servers.
 - **`server/dashboard/`** - the local read-only dashboard (`index.js` CLI + pidfile, `server.js`
   routes/guards/SSE, `runs.js` run index, `tail.js` byte-offset tailer, `ui/` static page),
   reached as `node server/mcp/index.js dashboard`. It reads the run journal that `core/journal.js`
@@ -189,7 +192,7 @@ Retries use multi-turn (`*-reply` with `threadId`) so the expert remembers previ
 
 | Component | Purpose | Notes |
 |-----------|---------|-------|
-| `rules/*.md`, `extras/rules/*.md` | When/how to delegate | Setup installs one set to `~/.claude/rules/deliberation/`: `rules/` for the consensus surface, `extras/rules/` for `"surface": "all"` |
+| `rules/*.md`, `extras/rules/*.md` | When/how to delegate | Consensus surface: the `SessionStart` hook prints `rules/`. `"surface": "all"`: setup installs `extras/rules/` in `~/.claude/rules/deliberation/`, because a hook may print 10,000 characters at most |
 | `prompts/*.md` | Expert personalities | Injected via `developer-instructions` |
 | `commands/*.md` | Slash commands | `/setup`, `/uninstall`, `/help`, `/doctor`, `/analyze`, `/dashboard` |
 | `server/dashboard/` | Local read-only dashboard | `deliberation-mcp dashboard`: loopback HTTP + SSE over the run journal; UI in `ui/` (shipped as `dist/dashboard-ui/` in the npm bundle). See Key Design Decision #17 |

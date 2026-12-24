@@ -7,11 +7,12 @@ timeout: 1860000
 
 # Setup
 
-Configure GPT (via Codex), Gemini, Grok, and OpenRouter as expert subagents via MCP, install the
-orchestration rules, and (optionally) the short command aliases. Grok and OpenRouter are
+Configure GPT (via Codex), Gemini, Grok, and OpenRouter as expert subagents via MCP, and
+(optionally) install the short command names. The rule for when to use them loads from the plugin at
+every session start; only `"surface": "all"` installs rule files. Grok and OpenRouter are
 advisory-only.
 
-This command runs in three phases: ONE main Bash call (checks + seed config + migrate + install rules + status), then
+This command runs in three phases: ONE main Bash call (checks + seed config + migrate + rules + status), then
 isolated question turns for the optional aliases and the optional GitHub star. Do not batch a Bash
 call with an AskUserQuestion, and do not split the main block.
 
@@ -32,7 +33,9 @@ or `--aws-region REGION` when they name one). It seats the two GPT voices on Ama
 A Gemini API key (`GEMINI_API_KEY`) seats no voice next to the GPT panel on its own. Do not
 add `--gemini` on your own either: its calls are billed per token to the key's Google project.
 With the user's yes, run the same line with `--gemini`; it adds Gemini 4 Carbon over the API key
-as one more voice.
+as one more voice. `gemini` typed after the command (see Arguments) is that yes.
+
+Arguments: $ARGUMENTS
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/server/mcp/index.js" init --yes
@@ -43,16 +46,16 @@ node "${CLAUDE_PLUGIN_ROOT}/server/mcp/index.js" init --yes
 > Run the block below as ONE Bash call. Do NOT split it into smaller calls, and do NOT batch it
 > with any other tool call. It is idempotent - safe to re-run.
 >
-> **Run it with the Bash sandbox DISABLED.** The block writes `~/.claude/rules/deliberation/`
+> **Run it with the Bash sandbox DISABLED.** The block changes `~/.claude/rules/deliberation/`
 > and `~/.claude.json`, both outside a typical sandbox write allowlist. Under a sandbox those
 > writes fail silently; the block verifies the result at the end and prints a `CRITICAL` block
 > telling you to re-run unsandboxed if it detects a problem.
 
 The MCP servers are registered by the plugin manifest (inline `mcpServers` in
 `.claude-plugin/plugin.json`), so they load automatically when the plugin is enabled and update
-with `/plugin marketplace update antonbabenko` + `/reload-plugins`.
-This block is non-interactive: it seeds a default `config.json`, checks the provider CLIs, installs
-the rules, and prints a status report.
+with the plugin.
+This block is non-interactive: it seeds a default `config.json`, checks the provider CLIs, removes
+rule files that an older version installed, and prints a status report.
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/commands/setup.sh"
@@ -94,7 +97,8 @@ the script exits 1: say what failed and do not call setup complete.
 ## Step 2: Optional short command names
 
 The commands are always available namespaced (`/deliberation:consensus`, `:doctor`, ...).
-The short name `/consensus` is an opt-in copy into `~/.claude/commands/`. With
+The short name `/consensus` is an opt-in file in `~/.claude/commands/` that only calls
+`/deliberation:consensus`, so an update never has to replace it. With
 `"surface": "all"` in the config the same step also installs `/ask-gpt`, `/ask-gemini`,
 `/ask-grok`, `/ask-openrouter`, `/ask-all` and `/grok-files` from `extras/commands/`;
 those have no namespaced form.

@@ -79,10 +79,12 @@ removed=""; kept=""; linked=""
 for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files analyze; do
   dest="$HOME/.claude/commands/$c.md"
   src="$(bundled_command "$PLUGIN_ROOT" "$c")"
+  # The short name is a stub now. Setup used to copy the whole command.
+  stub="$(short_command "$PLUGIN_ROOT" "$c")"
   [ ! -e "$dest" ] && continue
-  if [ ! -L "$dest" ] && [ "$src" -ef "$dest" ]; then
+  if [ ! -L "$dest" ] && { [ "$src" -ef "$dest" ] || [ "$stub" -ef "$dest" ]; }; then
     linked="$linked $dest"
-  elif [ -n "$PLUGIN_ROOT" ] && [ -f "$src" ] && cmp -s "$src" "$dest"; then
+  elif [ -n "$PLUGIN_ROOT" ] && { { [ -f "$src" ] && cmp -s "$src" "$dest"; } || { [ -f "$stub" ] && cmp -s "$stub" "$dest"; }; }; then
     if rm -f "$dest"; then removed="$removed /$c"; else FAILED="$FAILED $dest"; fi
   else
     kept="$kept /$c"

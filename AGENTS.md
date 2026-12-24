@@ -72,7 +72,8 @@ list above and `npm run sync:check`, which fails on any stale output.
 
 **Release files.** `CHANGELOG.md`, `version.json` and every synced version field belong to
 the release automation. Commits follow Conventional Commits; only `feat:`, `fix:` and
-breaking changes cut a release ([CONTRIBUTING.md](CONTRIBUTING.md#release-process)).
+breaking changes cut a release ([CONTRIBUTING.md](CONTRIBUTING.md#release-process)). On a fork with the
+release workflows off, `npm run release:version` sets the version fields and leaves the changelog ([docs/dev/fork-release.md](docs/dev/fork-release.md)).
 
 **Done means:** `npm run check` and `npm run sync:check` pass, the site's hand-written pages
 match the change (and `cd site && npm test && npm run build` passes when `site/` changed),

@@ -129,21 +129,21 @@ if [ "$(openrouter_enabled)" = "1" ]; then
   KEYENV="$(or_key_env)"; [ -z "$(printenv "$KEYENV" 2>/dev/null)" ] && echo "Note: \$$KEYENV is empty; OpenRouter calls return auth errors until you export it."
 fi
 
-# --- install the rules for the surface in use ---
-# rules/ serves the consensus surface and extras/rules/ the full one. The other set is
-# removed: it would tell the agent to call tools the servers do not list, or that the
-# tools they do list are off.
+# --- rules for the surface in use ---
+# rules/ serves the consensus surface: scripts/session-rule.js prints it at every session start,
+# so a copy here would only go stale. extras/rules/ serves the full surface and is too long for
+# a hook, so it is installed. Every other bundled rule file is removed, but never through a
+# linked folder: the files behind the link can be the plugin's own.
 SURFACE="$(resolve_surface "$PLUGIN_ROOT")"
 RULES_DIR="$HOME/.claude/rules/deliberation"
-if [ "$SURFACE" = "all" ]; then RULES_ON="$PLUGIN_ROOT/extras/rules"; RULES_OFF="$PLUGIN_ROOT/rules"
-else RULES_ON="$PLUGIN_ROOT/rules"; RULES_OFF="$PLUGIN_ROOT/extras/rules"; fi
 RULES_BACKUP="$HOME/.claude/deliberation-off/rules"
-RULES_REPLACED=""; RULES_FAILED=""
-mkdir -p "$RULES_DIR"
-for f in "$RULES_OFF"/*.md; do
+RULES_REPLACED=""; RULES_FAILED=""; RULES_LINKED=""
+for f in "$PLUGIN_ROOT"/rules/*.md "$PLUGIN_ROOT"/extras/rules/*.md; do
+  if [ "$SURFACE" = "all" ] && [ "${f#"$PLUGIN_ROOT/extras/"}" != "$f" ]; then continue; fi
   r="$(basename "$f")"
   dest="$RULES_DIR/$r"
   [ -e "$dest" ] || continue
+  if [ -L "$RULES_DIR" ]; then RULES_LINKED="$RULES_LINKED $r"; continue; fi
   differs=""
   cmp -s "$f" "$dest" || differs=1
   if { [ -n "$differs" ] && ! keep_copy "$dest" "$RULES_BACKUP"; } || ! rm -f "$dest"; then
@@ -151,14 +151,17 @@ for f in "$RULES_OFF"/*.md; do
     [ ! -e "$dest" ] || RULES_FAILED="$RULES_FAILED $r"
   elif [ -n "$differs" ]; then RULES_REPLACED="$RULES_REPLACED $r"; fi
 done
-for f in "$RULES_ON"/*.md; do
-  r="$(basename "$f")"
-  dest="$RULES_DIR/$r"
-  differs=""
-  if [ -e "$dest" ] && ! cmp -s "$f" "$dest"; then differs=1; fi
-  if ! install_file "$f" "$dest" "$RULES_BACKUP"; then RULES_FAILED="$RULES_FAILED $r"
-  elif [ -n "$differs" ]; then RULES_REPLACED="$RULES_REPLACED $r"; fi
-done
+if [ "$SURFACE" = "all" ]; then
+  mkdir -p "$RULES_DIR"
+  for f in "$PLUGIN_ROOT"/extras/rules/*.md; do
+    r="$(basename "$f")"
+    dest="$RULES_DIR/$r"
+    differs=""
+    if [ -e "$dest" ] && ! cmp -s "$f" "$dest"; then differs=1; fi
+    if ! install_file "$f" "$dest" "$RULES_BACKUP"; then RULES_FAILED="$RULES_FAILED $r"
+    elif [ -n "$differs" ]; then RULES_REPLACED="$RULES_REPLACED $r"; fi
+  done
+elif [ ! -L "$RULES_DIR" ]; then rmdir "$RULES_DIR" 2>/dev/null; fi
 RULE_COUNT=$(find "$RULES_DIR" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
 
 # --- short names of the commands that are turned off ---
@@ -210,7 +213,9 @@ echo "Sessions:        persistence $SESS_STATE (opt-in; default OFF)"
 [ "$SESS_STATE" = "OFF" ] && echo "                 turn on: set \"sessions\": { \"persist\": true } in $CFG"
 echo "                 store: $SESSIONS_DIR (max records: $SESS_RECS, max age: $SESS_AGE; -1 = unlimited)"
 echo "Surface:         $SURFACE$([ "$SURFACE" = "all" ] && echo " (every tool)" || echo " (consensus only; \"surface\": \"all\" in the config brings the other tools back)")"
-echo "Rules:           $RULE_COUNT files in ~/.claude/rules/deliberation/"
+if [ "$SURFACE" = "all" ]; then echo "Rules:           $RULE_COUNT files in ~/.claude/rules/deliberation/"
+else echo "Rules:           loaded by the plugin at every session start$([ "$RULE_COUNT" = "0" ] || echo "; other files in ~/.claude/rules/deliberation/: $RULE_COUNT")"; fi
+[ -n "$RULES_LINKED" ] && echo "                 $RULES_DIR is a link, so setup left these old files behind it:$RULES_LINKED. Remove the link."
 [ -n "$RULES_REPLACED" ] && echo "                 older or edited copies kept in $RULES_BACKUP:$RULES_REPLACED"
 if [ -n "$RULES_FAILED" ]; then
   echo "                 CRITICAL - could not install or remove:$RULES_FAILED"
@@ -232,6 +237,6 @@ else
   echo "                 'claude mcp list' shows them once the plugin loads."
 fi
 echo
-echo "Update flow: '/plugin update' then '/reload-plugins' (or restart Claude Code)."
+echo "Updates: turn on auto-update for this marketplace in /plugin > Marketplaces. A new version loads at the next start."
 echo "If the deliberation-* tools are not visible yet, run /reload-plugins or restart Claude Code."
 [ -z "$RULES_FAILED$ALIASES_FAILED$USERSCOPE_LEFT" ]

@@ -84,15 +84,14 @@ You need Claude Code, git, Node.js 18 or newer and a ChatGPT account. To use Gem
    codex login
    ```
 
-2. Clone the fork and install the plugin. Claude Code reads the plugin from this folder, so keep the clone.
+2. Install the plugin:
 
    ```bash
-   git clone https://github.com/aignatenko88/deliberation.git ~/deliberation
-   claude plugin marketplace add ~/deliberation
+   claude plugin marketplace add aignatenko88/deliberation
    claude plugin install deliberation@antonbabenko-deliberation
    ```
 
-3. Start Claude Code and run `/deliberation:setup`. Both `ping GPT` lines should say `OK`. Accept the short command name when setup offers it.
+3. Start Claude Code. Turn on automatic updates: run `/plugin`, open **Marketplaces**, pick `antonbabenko-deliberation` and turn on auto-update. Then run `/deliberation:setup`. Both `ping GPT` lines should say `OK`. Accept the short command name when setup offers it.
 
 4. Restart Claude Code. If you use the VS Code extension, restart VS Code.
 
@@ -177,7 +176,7 @@ What leaves your machine:
 3. Run this command in a new terminal. It shows the config change and asks before saving it.
 
    ```bash
-   node ~/deliberation/server/mcp/index.js init --gemini --demo
+   node ~/.claude/plugins/marketplaces/antonbabenko-deliberation/server/mcp/index.js init --gemini --demo
    ```
 
    The `ping Gemini gemini-4-carbon` line should say `OK`. Expect the demo verdict `REQUEST_CHANGES`: the models ask for changes to a sample plan.
@@ -205,15 +204,28 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 
 ### Update and remove
 
-To update, pull, run the setup script and restart Claude Code. If you use the short name `/consensus`, refresh it with the third command.
+With auto-update on, you do nothing. Claude Code looks for a new version in the background, within about ten minutes of your first message in a session. The new version loads the next time you start Claude Code, or at once with `/reload-plugins`.
+
+If your version was older than 4.11.0, run `/deliberation:setup` once after the update and let it replace the short command. Later updates need no setup, unless your config turns every tool back on (`"surface": "all"`).
+
+To update by hand, run this and restart Claude Code:
 
 ```bash
-git -C ~/deliberation pull
-bash ~/deliberation/scripts/commands/setup.sh
-bash ~/deliberation/scripts/commands/setup-overwrite-commands.sh consensus
+claude plugin marketplace update antonbabenko-deliberation
+claude plugin update deliberation@antonbabenko-deliberation
 ```
 
-The setup script installs the current rule file. It also removes what an older version left behind: the four long rule files and the `/ask-*` short names. A short name or rule file that differs from the bundled one is first copied to `~/.claude/deliberation-off/`. Earlier copies there are never replaced. Files that other tools or you added stay where they are.
+If you installed from a clone (`claude plugin marketplace add ~/deliberation`), move to automatic updates once. Your settings and records stay.
+
+```bash
+claude plugin marketplace remove antonbabenko-deliberation
+claude plugin marketplace add aignatenko88/deliberation
+claude plugin install deliberation@antonbabenko-deliberation
+```
+
+Then turn on auto-update as in the installation steps, restart Claude Code, run `/deliberation:setup` and let it replace the old short command. You can delete the clone after that.
+
+Setup copies one thing outside the plugin: the short `/consensus`, a few lines that call the installed command, so it never goes out of date. The rule that tells Claude when to start a review loads from the plugin at every session start. Setup also removes what an older version left behind: rule files in `~/.claude/rules/deliberation/` and the `/ask-*` short names. A file that differs from the bundled one is first copied to `~/.claude/deliberation-off/`. Earlier copies there are never replaced. Files that other tools or you added stay where they are.
 
 An earlier version of this guide suggested a `/consensus` line for `~/.claude/CLAUDE.md`. Remove that line if you want reviews only on request.
 
@@ -224,7 +236,7 @@ claude plugin uninstall deliberation@antonbabenko-deliberation
 claude plugin marketplace remove antonbabenko-deliberation
 ```
 
-The other sections of this README are the upstream documentation. Where they say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/deliberation/server/mcp/index.js ...` instead. The `npx` form downloads the upstream package, which has none of this fork's changes.
+The other sections of this README are the upstream documentation. Where they say `npx -y @antonbabenko/deliberation-mcp ...`, run `node ~/.claude/plugins/marketplaces/antonbabenko-deliberation/server/mcp/index.js ...` instead. The `npx` form downloads the upstream package, which has none of this fork's changes.
 
 ## What is Deliberation?
 

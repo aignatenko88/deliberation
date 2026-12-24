@@ -9,12 +9,12 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..");
 const read = (/** @type {string} */ file) => fs.readFileSync(file, "utf8");
-const bundled = read(path.join(root, "commands/consensus.md"));
+const bundled = read(path.join(root, "extras/aliases/consensus.md"));
 const posix = { skip: process.platform === "win32" && "POSIX shell scripts" };
 const locked = { skip: posix.skip || (process.getuid?.() === 0 && "root ignores file modes") };
 
-/** @param {import("node:test").TestContext} t @param {"consensus"|"all"} [surface] */
-function home(t, surface = "consensus") {
+/** @param {import("node:test").TestContext} t @param {"consensus"|"all"} [surface] @param {Record<string, string>} [more] */
+function home(t, surface = "consensus", more = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-setup-"));
   const at = (/** @type {string[]} */ ...parts) => path.join(dir, ".claude", ...parts);
   t.after(() => {
@@ -31,7 +31,7 @@ function home(t, surface = "consensus") {
   fs.mkdirSync(at("rules/deliberation"), { recursive: true });
   const config = path.join(dir, "config.json");
   fs.writeFileSync(config, JSON.stringify({ surface }));
-  const env = { HOME: dir, PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, DELIBERATION_CONFIG: config };
+  const env = { HOME: dir, PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, DELIBERATION_CONFIG: config, ...more };
   const run = (/** @type {string} */ script, /** @type {string[]} */ ...args) => {
     const r = spawnSync("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, encoding: "utf8", timeout: 60000 });
     return { status: r.status, out: r.stdout + r.stderr };
@@ -100,6 +100,36 @@ test("overwrite refuses a name that is not a bundled command and still does the 
   assert.equal(read(at("commands/consensus.md")), bundled);
 });
 
+test("overwrite never replaces the plugin's own command through a linked commands folder", posix, (t) => {
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-plugin-"));
+  t.after(() => fs.rmSync(plugin, { recursive: true }));
+  for (const rel of ["server/mcp/index.js", "commands/consensus.md", "extras/aliases/consensus.md"]) {
+    fs.mkdirSync(path.dirname(path.join(plugin, rel)), { recursive: true });
+    fs.writeFileSync(path.join(plugin, rel), "bundled " + rel);
+  }
+  fs.mkdirSync(path.join(plugin, ".claude-plugin"));
+  fs.copyFileSync(path.join(root, ".claude-plugin/plugin.json"), path.join(plugin, ".claude-plugin/plugin.json"));
+  // The same folder is linked while the installed plugin runs from it, and from another copy, as in the move from a clone.
+  const other = home(t);
+  fs.rmdirSync(other.at("commands"));
+  fs.symlinkSync(path.join(plugin, "commands"), other.at("commands"));
+  assert.equal(other.run("setup-overwrite-commands.sh", "consensus").status, 1);
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
+  const { at, run } = home(t, "consensus", { CLAUDE_PLUGIN_ROOT: plugin });
+  fs.rmdirSync(at("commands"));
+  fs.symlinkSync(path.join(plugin, "commands"), at("commands"));
+  const r = run("setup-overwrite-commands.sh", "consensus");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /is a link into a copy of the plugin/);
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
+  fs.rmSync(at("commands"));
+  fs.mkdirSync(at("commands"));
+  fs.linkSync(path.join(plugin, "commands/consensus.md"), at("commands/consensus.md"));
+  assert.equal(run("setup-overwrite-commands.sh", "consensus").status, 0);
+  assert.equal(read(at("commands/consensus.md")), "bundled extras/aliases/consensus.md");
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
+});
+
 test("install reports an existing file or broken link, installs a missing one, and exits 0", posix, (t) => {
   const { dir, at, run } = home(t);
   const dest = at("commands/consensus.md");
@@ -133,16 +163,35 @@ test("setup keeps edited rules of both surfaces, drops unedited old ones and lea
   fs.writeFileSync(path.join(rules, "own.md"), "own");
   const r = run("setup.sh");
   assert.equal(r.status, 0, r.out);
-  assert.deepEqual(fs.readdirSync(rules).sort(), ["consensus.md", "own.md"]);
-  assert.equal(read(path.join(rules, "consensus.md")), read(path.join(root, "rules/consensus.md")));
+  assert.deepEqual(fs.readdirSync(rules), ["own.md"]);
   const off = at("deliberation-off/rules");
   assert.deepEqual(fs.readdirSync(off).sort(), ["consensus.md", "triggers.md"]);
   assert.equal(read(path.join(off, "consensus.md")), "my rule");
   assert.equal(read(path.join(off, "triggers.md")), "my triggers");
-  assert.match(r.out, /older or edited copies kept in .*: triggers\.md consensus\.md/);
+  assert.match(r.out, /older or edited copies kept in .*: consensus\.md triggers\.md/);
+  assert.match(r.out, /Rules: +loaded by the plugin at every session start; other files in .*: 1\n/);
   const again = run("setup.sh");
   assert.equal(again.status, 0);
   assert.doesNotMatch(again.out, /copies kept in/);
+});
+
+test("setup leaves no rule behind on the consensus surface, and never deletes through a linked folder", posix, (t) => {
+  const { dir, at, run } = home(t);
+  const rules = at("rules/deliberation");
+  fs.copyFileSync(path.join(root, "rules/consensus.md"), path.join(rules, "consensus.md"));
+  let r = run("setup.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(fs.existsSync(rules), false);
+  assert.equal(fs.existsSync(at("deliberation-off")), false);
+  assert.match(r.out, /Rules: +loaded by the plugin at every session start\n/);
+  const clone = path.join(dir, "clone-rules");
+  fs.mkdirSync(clone);
+  fs.writeFileSync(path.join(clone, "consensus.md"), "tracked in a clone");
+  fs.symlinkSync(clone, rules);
+  r = run("setup.sh");
+  assert.equal(r.status, 0, r.out);
+  assert.equal(read(path.join(clone, "consensus.md")), "tracked in a clone");
+  assert.match(r.out, /is a link, so setup left these old files behind it: consensus\.md/);
 });
 
 test("setup installs every rule of the full surface", posix, (t) => {
@@ -237,6 +286,7 @@ test("overlapping setup runs keep every edited file and report no failure", posi
   const { at, start } = home(t);
   for (let i = 0; i < 5; i++) {
     fs.rmSync(at("deliberation-off"), { recursive: true, force: true });
+    fs.mkdirSync(at("rules/deliberation"), { recursive: true });
     fs.writeFileSync(at("rules/deliberation/consensus.md"), "rule " + i);
     fs.writeFileSync(at("rules/deliberation/triggers.md"), "triggers " + i);
     const alias = `---\nname: ask-gpt\n---\nmcp__deliberation ${i}`;

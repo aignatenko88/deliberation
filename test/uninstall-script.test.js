@@ -121,6 +121,16 @@ test("uninstall removes bundled short names, copies an old /ask-both and leaves 
   assert.equal(read(path.join(off, "commands/ask-both.md")), both);
 });
 
+test("uninstall removes the short name in both forms that setup has installed", posix, (t) => {
+  for (const form of ["extras/aliases/consensus.md", "commands/consensus.md"]) {
+    const { at, run } = home(t);
+    fs.copyFileSync(path.join(root, form), at(".claude/commands/consensus.md"));
+    const r = run();
+    assert.match(r.out, /Aliases removed: \/consensus/, form);
+    assert.equal(fs.existsSync(at(".claude/commands/consensus.md")), false, form);
+  }
+});
+
 test("uninstall names the new copy when an older one exists", posix, (t) => {
   const { rules, off, run } = home(t);
   fs.mkdirSync(path.join(off, "rules"), { recursive: true });
