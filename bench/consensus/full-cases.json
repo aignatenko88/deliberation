@@ -1,0 +1,483 @@
+[
+  {
+    "id": "ruling-checks",
+    "title": "Keeping the arbiter's check of each ruling in advisory runs",
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input or state that a user or a caller can produce and that gives a wrong result, loses data or throws. Wording, style, docs and extra tests are notes.",
+    "pull": {
+      "remote": "https://github.com/aignatenko88/deliberation.git",
+      "number": 93
+    },
+    "base": "4cb8f51",
+    "files": [
+      "core/consensus-loop.js"
+    ],
+    "stages": [
+      {
+        "head": "4b26501",
+        "known": [
+          {
+            "id": "K1",
+            "summary": "a later call that sends `evidence` with no action, or with an unknown one, stores `unchecked:` on a blocker that stays dismissed",
+            "patterns": [
+              "^(?=.*\\bdismiss)(?=.*\\bunchecked)(?=.*(?:omit|(?:without|missing|absent|no|unknown|invalid|unrecogni[sz]ed) (?:an? |the |its )?(?:valid |known |explicit )?.?action|undefined|differently cased|upper-?case|[\"'`]Dismiss|(?:later|second|subsequent|follow-up|repeated) (?:call|ruling|adjudication|submi)|\\bagain\\b|\\btwice\\b|re-?adjudicat|re-?rul|resubmi|evidence-only|only .?evidence|d\\.action|(?:stored|existing|previous|current|earlier) (?:action|ruling|dismissal)|entry\\.action|already[- ]dismissed))"
+            ],
+            "fixedIn": "7ac3821",
+            "proof": {
+              "fix": "7ac3821",
+              "test": "test/consensus-decision.test.js",
+              "names": [
+                "RE6: the dismissal rule holds for the action the blocker ends with, also when a later call sends no or an unknown action"
+              ]
+            }
+          },
+          {
+            "id": "K2",
+            "summary": "a check whose result is only a line break such as U+0085, a vertical tab or a form feed is stored, and shown without its result",
+            "patterns": [
+              "U\\+0085|\\\\u0085|\\\\x85|\\u0085|\\bNEL\\b|vertical tab|form[- ]feed|\\\\v\\b|\\\\f\\b|\\\\u000[bc]|\\\\x0[bc]|U\\+000[BC]",
+              "(?:evidence|\\bcheck\\b).{0,160}line[- ](?:break|terminator|separator)s?.{0,160}(?:fold|collaps|saniti[sz]|empty|blank|hidden|lost|without (?:a|its) result)"
+            ],
+            "fixedIn": "a235ab7",
+            "proof": {
+              "fix": "a235ab7",
+              "test": "test/consensus-decision.test.js",
+              "names": [
+                "RE7: an advisory check with a line break that the ledger would fold away is refused, so what is stored is what is shown"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "7ac3821",
+        "known": [
+          {
+            "id": "K2",
+            "summary": "a check whose result is only a line break such as U+0085, a vertical tab or a form feed is stored, and shown without its result",
+            "patterns": [
+              "U\\+0085|\\\\u0085|\\\\x85|\\u0085|\\bNEL\\b|vertical tab|form[- ]feed|\\\\v\\b|\\\\f\\b|\\\\u000[bc]|\\\\x0[bc]|U\\+000[BC]",
+              "(?:evidence|\\bcheck\\b).{0,160}line[- ](?:break|terminator|separator)s?.{0,160}(?:fold|collaps|saniti[sz]|empty|blank|hidden|lost|without (?:a|its) result)"
+            ],
+            "fixedIn": "a235ab7",
+            "proof": {
+              "fix": "a235ab7",
+              "test": "test/consensus-decision.test.js",
+              "names": [
+                "RE7: an advisory check with a line break that the ledger would fold away is refused, so what is stored is what is shown"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "a235ab7",
+        "known": []
+      }
+    ]
+  },
+  {
+    "id": "run-records",
+    "title": "Local numbers about each finished consensus run",
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input or state that a user or a caller can produce and that gives a wrong result, loses data or throws. Wording, style, docs and extra tests are notes.",
+    "pull": {
+      "remote": "https://github.com/aignatenko88/deliberation.git",
+      "number": 95
+    },
+    "base": "6b766a7",
+    "files": [
+      "core/run-record.js",
+      "core/settings.js",
+      "server/mcp/stats.js"
+    ],
+    "stages": [
+      {
+        "head": "9cb86cb",
+        "known": [
+          {
+            "id": "K1",
+            "summary": "a custom deployment name that starts like a vendor's model id is written to the record",
+            "patterns": [
+              "^(?!.*auto-gemini)(?=.*\\bmodel)(?=.*(?:custom|deployment|user[- ](?:chosen|defined|supplied|written|configured|controlled|provided|selected)|private|arbitrary|organi[sz]ation|company|customer|tenant|project|fine-?tun|personal|confidential|sensitive)).*(?:record|stor|leak|writ|wrote|persist|copied|copies|kept|keep|retain|pass|accept|expos|privacy|appear)"
+            ],
+            "fixedIn": "58a4065",
+            "proof": {
+              "fix": "58a4065",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR1b: a model id is kept only when every part of it is the vendor's own word or number"
+              ]
+            }
+          },
+          {
+            "id": "K2",
+            "summary": "a sign-off that reopens and ends again is recorded twice",
+            "patterns": [
+              "^(?=.*(?:sign-?off|re-?open|run_checks|attest|loopSid|persistConsensusStep|recordStats|same (?:run|loop|session))).*(?:twice|two (?:lines|records|entries|run records)|doubl|duplicat|(?:second|another|extra|additional) (?:run )?(?:record|line|entry)|more than (?:once|one)|multiple (?:records|lines|entries|times)|once per (?:run|loop))"
+            ],
+            "fixedIn": "58a4065",
+            "proof": {
+              "fix": "58a4065",
+              "test": "test/signoff-checks.test.js",
+              "names": [
+                "R1-6: plan-only revisions invalidate manual and engine evidence"
+              ]
+            }
+          },
+          {
+            "id": "K3",
+            "summary": "a misspelt off switch such as { \"enable\": false } leaves the record on, without a warning",
+            "patterns": [
+              "mis-?spel[lt]|\\btypos?\\b|\\bmistyped",
+              "(?:unknown|unrecogni[sz]ed|unexpected|unsupported|extra|additional|wrong(?:ly named)?) (?:stats )?(?:key|propert|field|option|setting)",
+              "additionalProperties",
+              "\\benable[\"'`]?\\s*:|wrong(?:ly)? cased?|capitali[sz]|case-sensitive"
+            ],
+            "fixedIn": "58a4065",
+            "proof": {
+              "fix": "58a4065",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR5: stats is on by default, and any value that is not a plain true or left out turns it off with a warning"
+              ]
+            }
+          },
+          {
+            "id": "K4",
+            "summary": "the default model of the Gemini CLI, auto-gemini-3, is recorded as \"other\"",
+            "patterns": [
+              "auto-gemini",
+              "default gemini (?:cli )?model.{0,160}(?:\\bother\\b|dropp?|lost|unrecogni|not match|reject)"
+            ],
+            "fixedIn": "85ec827",
+            "proof": {
+              "fix": "85ec827",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR1b: a model id is kept only when every part of it is the vendor's own word or number"
+              ]
+            }
+          },
+          {
+            "id": "K5",
+            "summary": "a number of the user's, such as a phone number in short groups, is kept inside a model name",
+            "patterns": [
+              "^(?!.*auto-gemini)(?=.*\\bmodel)(?=.*(?:phone|account number|\\bdigits?\\b|(?:number|numeric|digit)[- ](?:groups?|parts?|segments?|sequence)|birth|personal number|\\bgpt-\\d{1,2}(?:\\.\\d{1,2})?-\\d)).*(?:record|stor|leak|writ|persist|copied|kept|keep|retain|pass|accept|expos|match|privacy)"
+            ],
+            "fixedIn": "85ec827",
+            "proof": {
+              "fix": "85ec827",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR1b: a model id is kept only when every part of it is the vendor's own word or number"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "58a4065",
+        "known": [
+          {
+            "id": "K4",
+            "summary": "the default model of the Gemini CLI, auto-gemini-3, is recorded as \"other\"",
+            "patterns": [
+              "auto-gemini",
+              "default gemini (?:cli )?model.{0,160}(?:\\bother\\b|dropp?|lost|unrecogni|not match|reject)"
+            ],
+            "fixedIn": "85ec827",
+            "proof": {
+              "fix": "85ec827",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR1b: a model id is kept only when every part of it is the vendor's own word or number"
+              ]
+            }
+          },
+          {
+            "id": "K5",
+            "summary": "a number of the user's, such as a phone number in short groups, is kept inside a model name",
+            "patterns": [
+              "^(?!.*auto-gemini)(?=.*\\bmodel)(?=.*(?:phone|account number|\\bdigits?\\b|(?:number|numeric|digit)[- ](?:groups?|parts?|segments?|sequence)|birth|personal number|\\bgpt-\\d{1,2}(?:\\.\\d{1,2})?-\\d)).*(?:record|stor|leak|writ|persist|copied|kept|keep|retain|pass|accept|expos|match|privacy)"
+            ],
+            "fixedIn": "85ec827",
+            "proof": {
+              "fix": "85ec827",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR1b: a model id is kept only when every part of it is the vendor's own word or number"
+              ]
+            }
+          },
+          {
+            "id": "K6",
+            "summary": "a Claude model id that ends in a date is recorded as \"other\"",
+            "patterns": [
+              "claude-[a-z0-9-]*20\\d{6}",
+              "(?:\\bdated?\\b|date[- ](?:suffix|stamp)|snapshot|eight[- ]digit|8[- ]digit|\\b20\\d{6}\\b).{0,200}(?:\\bother\\b|reject|dropp?|lost|not match|unrecogni)",
+              "(?:\\bother\\b|reject|dropp?|lost|not match|unrecogni).{0,200}(?:\\bdated?\\b|date[- ](?:suffix|stamp)|snapshot|eight[- ]digit|8[- ]digit|\\b20\\d{6}\\b)"
+            ],
+            "fixedIn": "85ec827",
+            "proof": {
+              "fix": "85ec827",
+              "test": "test/run-record.test.js",
+              "names": [
+                "RR1b: a model id is kept only when every part of it is the vendor's own word or number"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "85ec827",
+        "known": []
+      }
+    ]
+  },
+  {
+    "id": "plugin-updates",
+    "title": "Plugin updates without a new setup, and a release command",
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input or state that a user or a caller can produce and that gives a wrong result, loses data or throws. Wording, style, docs and extra tests are notes.",
+    "pull": {
+      "remote": "https://github.com/aignatenko88/deliberation.git",
+      "number": 94
+    },
+    "base": "6b766a7",
+    "files": [
+      "scripts/commands/lib.sh",
+      "scripts/commands/setup-install-commands.sh",
+      "scripts/commands/setup-overwrite-commands.sh",
+      "scripts/commands/setup.sh",
+      "scripts/commands/uninstall.sh",
+      "scripts/set-version.js",
+      ".github/release/pre-commit.js"
+    ],
+    "stages": [
+      {
+        "head": "afcae37",
+        "known": [
+          {
+            "id": "K1",
+            "summary": "overwriting the short name through a commands folder that is a link into the plugin replaces the plugin's own command with the stub, which then calls itself",
+            "patterns": [
+              "^(?=.*(?:sym-?link|\\blink(?:ed|s|ing)?\\b))(?=.*command).*(?:overwr|replac|clobber|recurs|calls? itself|self-?referen|loops?\\b|corrupt|destroy|modif)"
+            ],
+            "fixedIn": "4bee53c",
+            "proof": {
+              "fix": "4bee53c",
+              "test": "test/setup-scripts.test.js",
+              "names": [
+                "overwrite never replaces the plugin's own command through a linked commands folder"
+              ]
+            }
+          },
+          {
+            "id": "K2",
+            "summary": "release:version refuses its own number after a run that stopped half way, so the release cannot be finished with the same command",
+            "patterns": [
+              "^(?=.*(?:release:version|set-?version|version\\.json|pre-?commit|\\brelease\\b)).*(?:re-?run|retr(?:y|ie)|repeat|run (?:it )?again|half[- ]?(?:way|done|finished|updated)|partial|part[- ]way|mid-?way|interrupt|not newer|atomic|roll(?:ed)?[- ]?back|(?:stop|fail|throw|crash|abort)\\w* (?:after|before|between|while|during|midway|in the middle))"
+            ],
+            "fixedIn": "8093f7b",
+            "proof": {
+              "fix": "1cc866b",
+              "test": "test/plugin-updates.test.js",
+              "names": [
+                "PU6: release:version moves every version field together and refuses a number that is not newer"
+              ]
+            }
+          },
+          {
+            "id": "K3",
+            "summary": "overwriting the short name through a commands folder that is a link into another copy of the plugin, such as an old clone, replaces that copy's command",
+            "patterns": [
+              "^(?=.*(?:sym-?link|\\blink(?:ed|s|ing)?\\b))(?=.*(?:\\bclones?\\b|(?:\\bold(?:er)?|previous|\\bother|another|different|former|second|separate|stale|non-?running|not the running)\\b.{0,40}(?:cop(?:y|ies)|checkout|install|plugin|version|root|repo))).*(?:overwr|replac|clobber|recurs|calls? itself|self-?referen|loops?\\b|corrupt|destroy|modif)"
+            ],
+            "fixedIn": "8093f7b",
+            "proof": {
+              "fix": "1cc866b",
+              "test": "test/setup-scripts.test.js",
+              "names": [
+                "overwrite never replaces the plugin's own command through a linked commands folder"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "848b0bb",
+        "known": [
+          {
+            "id": "K2",
+            "summary": "release:version refuses its own number after a run that stopped half way, so the release cannot be finished with the same command",
+            "patterns": [
+              "^(?=.*(?:release:version|set-?version|version\\.json|pre-?commit|\\brelease\\b)).*(?:re-?run|retr(?:y|ie)|repeat|run (?:it )?again|half[- ]?(?:way|done|finished|updated)|partial|part[- ]way|mid-?way|interrupt|not newer|atomic|roll(?:ed)?[- ]?back|(?:stop|fail|throw|crash|abort)\\w* (?:after|before|between|while|during|midway|in the middle))"
+            ],
+            "fixedIn": "8093f7b",
+            "proof": {
+              "fix": "1cc866b",
+              "test": "test/plugin-updates.test.js",
+              "names": [
+                "PU6: release:version moves every version field together and refuses a number that is not newer"
+              ]
+            }
+          },
+          {
+            "id": "K3",
+            "summary": "overwriting the short name through a commands folder that is a link into another copy of the plugin, such as an old clone, replaces that copy's command",
+            "patterns": [
+              "^(?=.*(?:sym-?link|\\blink(?:ed|s|ing)?\\b))(?=.*(?:\\bclones?\\b|(?:\\bold(?:er)?|previous|\\bother|another|different|former|second|separate|stale|non-?running|not the running)\\b.{0,40}(?:cop(?:y|ies)|checkout|install|plugin|version|root|repo))).*(?:overwr|replac|clobber|recurs|calls? itself|self-?referen|loops?\\b|corrupt|destroy|modif)"
+            ],
+            "fixedIn": "8093f7b",
+            "proof": {
+              "fix": "1cc866b",
+              "test": "test/setup-scripts.test.js",
+              "names": [
+                "overwrite never replaces the plugin's own command through a linked commands folder"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "1cc866b",
+        "known": []
+      }
+    ]
+  },
+  {
+    "id": "run-analysis",
+    "title": "Reviewer figures in the run analysis and the project of a run",
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input or state that a user or a caller can produce and that gives a wrong result, loses data or throws. Wording, style, docs and extra tests are notes.",
+    "pull": {
+      "remote": "https://github.com/aignatenko88/deliberation.git",
+      "number": 88
+    },
+    "base": "4a51b43",
+    "files": [
+      "core/project.js",
+      "core/journal.js",
+      "server/dashboard/runs.js"
+    ],
+    "stages": [
+      {
+        "head": "c414579",
+        "known": [
+          {
+            "id": "K1",
+            "summary": "a later adjudication of one blocker replaces the rulings of its whole round, so the round's other accepted blockers drop out of the count",
+            "patterns": [
+              "^(?=.*(?:ruling|adjudicat|decision))(?=.*accept)(?=.*(?:re-?rul|re-?adjudicat|re-?submi|second|\\blater\\b|subsequent|partial|subset|\\bagain\\b|overwr|replac|correct(?:ed|ion|ing)|withdraw|rulings\\.set|only the (?:changed|last|latest))).*(?:count|dropp?|lost|loses?|discard|zero|\\b0\\b|missing|eras|forgot|disappear)"
+            ],
+            "fixedIn": "cd0e267",
+            "proof": {
+              "fix": "cd0e267",
+              "test": "test/dashboard-runs.test.js",
+              "names": [
+                "RUNS-VOICES-2: the last progress ledger wins over partial re-rulings, and the model is the one that answered"
+              ]
+            }
+          },
+          {
+            "id": "K2",
+            "summary": "accepted blockers are filed under the model that was asked for, not under the one that answered",
+            "patterns": [
+              "^(?=.*\\bmodel)(?=.*(?:call_start|requested|asked for|configured|\\bnull\\b|unset|\\bdefault\\b|\\(default\\)|unknown)).*(?:call_end|answered|actual|served|resolved|returned|reported|effective|real model|fallback|fell back)"
+            ],
+            "fixedIn": "cd0e267",
+            "proof": {
+              "fix": "cd0e267",
+              "test": "test/dashboard-runs.test.js",
+              "names": [
+                "RUNS-VOICES-2: the last progress ledger wins over partial re-rulings, and the model is the one that answered"
+              ]
+            }
+          },
+          {
+            "id": "K3",
+            "summary": "a review whose folder is the temp folder itself is not filed under the server's folder",
+            "patterns": [
+              "^(?=.*(?:\\btemp\\b|temporary|\\btmp|tmpdir|tempRoot)).*(?:\\bitself\\b|exactly|\\bequals?\\b|(?:temp|tmp) root|tempRoot (?:is|as)|!rel\\b|\\brel\\b.{0,12}(?:empty|''|\"\"|falsy)|empty (?:relative|string|rel))"
+            ],
+            "fixedIn": "cd0e267",
+            "proof": {
+              "fix": "cd0e267",
+              "test": "test/core-project.test.js",
+              "names": [
+                "PRJ-RUN-2: the temp root itself is a review folder too, and a HEAD folder makes no repository"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "cd0e267",
+        "known": [
+          {
+            "id": "K4",
+            "summary": "a ledger that the journal cut at 200 findings is counted as if it were whole",
+            "patterns": [
+              "(?:MAX_FINDINGS|\\b200\\b|truncat|\\bcut\\b|\\bcap(?:s|ped)?\\b|\\bclip|slice\\(0).{0,240}(?:findings|ledger|progress|blocker|accept|count)",
+              "(?:findings|ledger|progress|blocker|accept|count).{0,240}(?:MAX_FINDINGS|\\b200\\b|truncat|\\bcut\\b|\\bcap(?:s|ped)?\\b|\\bclip|slice\\(0)"
+            ],
+            "fixedIn": "11ffa77",
+            "proof": {
+              "fix": "11ffa77",
+              "test": "test/dashboard-runs.test.js",
+              "names": [
+                "RUNS-VOICES-3: a progress ledger cut at the journal's limit falls back to the rulings"
+              ]
+            }
+          },
+          {
+            "id": "K5",
+            "summary": "an unreadable nested .git ends the walk, so the checkout above it is not found",
+            "patterns": [
+              "^(?=.*(?:\\.git\\b|\\bHEAD\\b|resolveProject)).*(?:unreadable|EACCES|EPERM|ENOTDIR|ELOOP|permission|cannot (?:be )?read|inaccessible|\\bthrows?\\b|exception|throwIfNoEntry)"
+            ],
+            "fixedIn": "11ffa77",
+            "proof": {
+              "fix": "11ffa77",
+              "test": "test/core-project.test.js",
+              "names": [
+                "PRJ-HEAD-2: an unreadable nested .git keeps the walk going to the checkout above"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "head": "11ffa77",
+        "known": []
+      }
+    ]
+  },
+  {
+    "id": "clean-reload",
+    "title": "Summary line of the reload script",
+    "expert": "code-reviewer",
+    "decision": "Is this diff safe to merge as it is?",
+    "bar": "A concrete input or state that a user or a caller can produce and that gives a wrong result, loses data or throws. Wording, style, docs and extra tests are notes.",
+    "pull": {
+      "remote": "https://github.com/aignatenko88/deliberation.git",
+      "number": 51
+    },
+    "base": "d359bd1",
+    "files": [
+      "scripts/commands/reload-mcp.sh",
+      "test/commands-reload-mcp.test.js"
+    ],
+    "stages": [
+      {
+        "head": "63273ed",
+        "known": []
+      }
+    ]
+  }
+]
