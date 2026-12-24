@@ -1705,7 +1705,7 @@ No fetch, check execution, signing or login occurs.
 | `sessions-dir` | the session store dir this server resolved | `warn` when missing |
 | `sessions-path` | `shellSessionsDir` argument, only when passed | `fail` on drift |
 | `sessions-verdicts` | `analyze` meta, only with `sessions.persist` on | `info` when no record gives an agreement vote |
-| `registrations` | plugin installs only: `~/.claude.json` user-scope `deliberation*` entries | `warn` when they shadow the plugin manifest |
+| `registrations` | plugin installs only: `~/.claude.json` user-scope entries with a name that the plugin registers | `warn` when they shadow the plugin manifest |
 
 The tool never starts a login, never writes and makes no network call; key values are never
 returned, only set/unset. A bad config is a finding, not an error. `/deliberation:doctor` and
@@ -3437,7 +3437,7 @@ blocks (`[REDACTED_PRIVATE_KEY]`), compact serialized JWT tokens (`[REDACTED_JWT
 syntax-aware key-value secrets in JSON, YAML, .env, and Shell assignments (`api_key`,
 `secret_key`, `client_secret`, `access_token`, `auth_token`, `refresh_token`, `private_key`,
 `password`, `passwd` mapped to `[REDACTED]`) in the question, final plan, opinion/verdict text, each
-critical-issue description, `warnings`, annotation notes, and the file `path`/`dir` strings; the question, final plan and each opinion/verdict
+critical-issue description, `warnings`, annotation notes, and the file `path`/`dir`/`file_url` strings; the question, final plan and each opinion/verdict
 are capped at ~100 KB, and an opinion `verdict` is whitelisted to the closed enum (anything
 else is coerced to `null`) so no free text rides the unscrubbed verdict field. Scrubbing is
 best-effort - user transcript text may still carry secrets in unrecognized shapes.

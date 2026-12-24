@@ -17,7 +17,7 @@ PLUGIN_ROOT="$(resolve_plugin_root || true)"
 # --- MCP registrations (namespaced + unified) ---
 # `deliberation-codex` is legacy: it was dropped from the manifest (codex-cli ships no MCP
 # server), but an older install may still have a user-scope copy. Keep removing it.
-for s in deliberation deliberation-codex deliberation-gemini deliberation-grok deliberation-openrouter; do
+for s in $PLUGIN_SERVERS; do
   claude mcp remove --scope user "$s" >/dev/null 2>&1 || true
 done
 echo "Removed MCP registrations (user scope)."
@@ -73,7 +73,7 @@ rmdir "$CACHE_DIR" 2>/dev/null
 [ -d "$CACHE_DIR" ] && echo "Kept the rest of $CACHE_DIR: by default it holds sign-off records, sessions and run history."
 
 # --- short command aliases: remove ONLY if byte-identical to the bundled command ---
-removed=""; kept=""; linked=""
+removed=""; kept=""; linked=""; broken=""
 # Superset of every name any setup version ever installed: `grok-files` and `analyze` are no
 # longer installed, but older installs still have them and should still be cleaned up.
 for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files analyze; do
@@ -81,7 +81,10 @@ for c in ask-gpt ask-gemini ask-grok ask-openrouter ask-all consensus grok-files
   src="$(bundled_command "$PLUGIN_ROOT" "$c")"
   # The short name is a stub now. Setup used to copy the whole command.
   stub="$(short_command "$PLUGIN_ROOT" "$c")"
-  [ ! -e "$dest" ] && continue
+  if [ ! -e "$dest" ]; then
+    if [ -L "$dest" ]; then broken="$broken /$c"; fi
+    continue
+  fi
   if [ ! -L "$dest" ] && { [ "$src" -ef "$dest" ] || [ "$stub" -ef "$dest" ]; }; then
     linked="$linked $dest"
   elif [ -n "$PLUGIN_ROOT" ] && { { [ -f "$src" ] && cmp -s "$src" "$dest"; } || { [ -f "$stub" ] && cmp -s "$stub" "$dest"; }; }; then
@@ -98,15 +101,20 @@ if [ -e "$ob" ] && grep -q "name: ask-both" "$ob" 2>/dev/null && grep -q "delibe
   [ -e "$ob" ] || removed="$removed /ask-both"
 elif [ -e "$ob" ]; then
   kept="$kept /ask-both"
+elif [ -L "$ob" ]; then
+  broken="$broken /ask-both"
 fi
 echo "Aliases removed:${removed:- none}"
 [ -n "$saved" ] && echo "Copies of files that may hold your edits:$saved"
 [ -n "$linked" ] && echo "Left in place because they are the plugin's own files (a linked folder or a hard link):$linked"
+[ -n "$broken" ] && echo "Broken links left in $HOME/.claude/commands:$broken"
 [ -n "$kept" ] && echo "Aliases left untouched (differ from bundled / user-authored):$kept"
 
 echo
 # --- verify the removals landed (catches silent sandbox write failures on ~/.claude.json) ---
-LEFT="$(node -e 'const fs=require("fs"),h=require("os").homedir();try{const j=JSON.parse(fs.readFileSync(h+"/.claude.json","utf8"));const m=j.mcpServers||{};process.stdout.write(Object.keys(m).filter(k=>k==="deliberation"||k.indexOf("deliberation-")===0).join(" "))}catch(e){process.stdout.write("")}')"
+LEFT="$(userscope_servers plugin)"
+own="$(userscope_servers own 2>/dev/null)"
+if [ -n "$own" ]; then echo "MCP entries that are not from this plugin, left in place: $own"; fi
 if [ -n "$LEFT" ]; then
   echo "CRITICAL: these MCP entries still remain: $LEFT"
   echo "A Bash sandbox likely blocked the write to ~/.claude.json. Re-run /deliberation:uninstall"

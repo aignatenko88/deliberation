@@ -119,6 +119,22 @@ test("D6: session records without per-opinion verdicts give an info finding, onl
   assert.equal(await has(null), 0);
 });
 
+test("D7: only a server with a name of the plugin counts as shadowing it", async () => {
+  const { configPath, sessionsDir } = setup({ version: 1 });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-home-"));
+  /** @param {string[]} names */
+  const status = async (...names) => {
+    fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ mcpServers: Object.fromEntries(names.map((n) => [n, {}])) }));
+    const [f] = byCheck(await runDoctor({ providers: [], configPath, sessionsDir, env: { HOME: home }, home }), "registrations");
+    return [f.status, f.message.split(": ")[1]];
+  };
+  assert.deepEqual(await status("deliberation-dev"), ["ok", undefined]);
+  assert.deepEqual(await status("deliberation-dev", "deliberation-gemini"), ["warn", "deliberation-gemini"]);
+  const listed = /PLUGIN_SERVERS="([^"]+)"/.exec(fs.readFileSync(path.join(__dirname, "../scripts/commands/lib.sh"), "utf8"));
+  assert.deepEqual(await status(...(listed?.[1] ?? "").split(" ")), ["warn", listed?.[1]]);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test("D-BR: the bedrock finding appears with model records and names the configured key variable", async () => {
   const records = { "gpt-bedrock": { provider: "bedrock", model: "openai.gpt-oss-120b-1:0" } };
   /** @param {any} config @param {any} health */

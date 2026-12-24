@@ -280,6 +280,10 @@ test("setup exits 1 when an old MCP registration stays", posix, (t) => {
   const r = run("setup.sh");
   assert.match(r.out, /CRITICAL - user-scope entries shadow the manifest:deliberation-gemini/);
   assert.equal(r.status, 1);
+  fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ mcpServers: { "deliberation-dev": {} } }));
+  const own = run("setup.sh");
+  assert.doesNotMatch(own.out, /shadow the manifest/);
+  assert.equal(own.status, 0, own.out);
 });
 
 test("overlapping setup runs keep every edited file and report no failure", posix, async (t) => {

@@ -5,6 +5,15 @@
 # once instead. The resolution order: the host's env var, the tree this file is in, the
 # newest version in the marketplace cache, then a checkout you are standing in.
 
+# Every name this plugin has ever registered in the user scope. `deliberation-codex` is from older installs.
+PLUGIN_SERVERS="deliberation deliberation-codex deliberation-gemini deliberation-grok deliberation-openrouter"
+
+# User-scope MCP entries in ~/.claude.json, space-joined: `plugin` for the names above, `own` for any
+# other deliberation-* name, which is the user's own server.
+userscope_servers() {
+  node -e 'const fs=require("fs"),h=require("os").homedir();const [kind,names]=process.argv.slice(1);const ours=new Set(names.split(" "));try{const j=JSON.parse(fs.readFileSync(h+"/.claude.json","utf8"));process.stdout.write(Object.keys(j.mcpServers||{}).filter(k=>kind==="plugin"?ours.has(k):k.startsWith("deliberation-")&&!ours.has(k)).join(" "))}catch(e){process.stdout.write("")}' "$1" "$PLUGIN_SERVERS"
+}
+
 resolve_plugin_root() {
   if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$CLAUDE_PLUGIN_ROOT/server/mcp/index.js" ]; then
     printf '%s' "$CLAUDE_PLUGIN_ROOT"

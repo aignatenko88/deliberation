@@ -545,6 +545,17 @@ test("S20b: non-path file refs (dir/file_id/file_url/mode) survive a round-trip"
   assert.deepEqual(back.files, files); // preserved so session-revisit keeps context
 });
 
+test("S20c: a known key format inside a file link is not saved, and the rest of the link is", () => {
+  const dir = tmpDir();
+  const links = [
+    [`https://example.com/x.pdf?page=2&key=${"AIza" + "B".repeat(35)}`, "https://example.com/x.pdf?page=2&key=[REDACTED]"],
+    ["https://user:hunter2hunter2@example.com/y.pdf", "https://user:[REDACTED]@example.com/y.pdf"],
+    ...["?file=reports/2026/annual.pdf", "?id=1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "?page=12&lang=en#session"].map((q) => ["https://example.com/a" + q, "https://example.com/a" + q]),
+  ];
+  const id = writeSession(rec({ files: links.map(([file_url]) => ({ file_url })) }), { dir });
+  assert.deepEqual(readSession(id, { dir })?.files?.map((f) => f.file_url), links.map(([, saved]) => saved));
+});
+
 // --- consensus-loop record fields (verdict / criticalIssues / loop summary) ---
 
 test("S21: the writer's SCHEMA_VERSION is 1 (single stamp, no dual-version support)", () => {

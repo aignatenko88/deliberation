@@ -88,11 +88,6 @@ remove_mcp() {
   local name="" ; for name in "$@"; do break; done
   claude mcp remove --scope user "$name" >/dev/null 2>&1 || true
 }
-# List any user-scope deliberation-* / deliberation entries in ~/.claude.json (a sandbox blocks
-# WRITES to it, not reads, so this read is the source of truth). Echoes a space-joined list.
-stale_userscope() {
-  node -e 'const fs=require("fs"),h=require("os").homedir();try{const j=JSON.parse(fs.readFileSync(h+"/.claude.json","utf8"));const m=j.mcpServers||{};process.stdout.write(Object.keys(m).filter(k=>k==="deliberation"||k.indexOf("deliberation-")===0).join(" "))}catch(e){process.stdout.write("")}'
-}
 
 # --- CLI presence (external tools; bridges ship with the plugin so are not checked) ---
 # Read --version from stdout only. Folding in stderr (2>&1) would capture codex's
@@ -120,7 +115,7 @@ else GEMINI_KEY_STATUS="MISSING (export GEMINI_API_KEY=...; key from https://ais
 # /consensus); the direct provider tools always load.
 # `deliberation-codex` is legacy: it was dropped from the manifest (codex-cli ships no MCP
 # server), but an older install may still have a user-scope copy. Keep removing it.
-for s in deliberation deliberation-codex deliberation-gemini deliberation-grok deliberation-openrouter; do
+for s in $PLUGIN_SERVERS; do
   remove_mcp "$s"
 done
 
@@ -190,7 +185,7 @@ fi
 # --- confirm no user-scope entry shadows the manifest (catches a sandbox-blocked write) ---
 # A sandbox blocks the WRITE to ~/.claude.json, so a user-scope entry can survive the removal
 # above. Collect anything that remains; clean state is empty.
-USERSCOPE_LEFT="$(stale_userscope)"
+USERSCOPE_LEFT="$(userscope_servers plugin)"
 
 # --- status ---
 echo

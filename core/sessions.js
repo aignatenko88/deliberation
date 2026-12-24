@@ -61,7 +61,7 @@ const DEFAULT_MAX_AGE_DAYS = 30;
 /**
  * Input attachment REF (never the body). Mirrors the request FileRef shape so a
  * revisit re-runs with the same context regardless of ref kind. Location strings
- * (path/dir) are scrubbed; file_id/file_url/mode pass through.
+ * (path/dir/file_url) are scrubbed; file_id/mode pass through.
  * @typedef {Object} SessionFileRef
  * @property {string} [path]
  * @property {string} [dir]
@@ -273,7 +273,7 @@ function newSessionId() {
 /**
  * Scrub secrets + cap large text on a record before it is written. Returns a NEW
  * record; never mutates the input. Applies to question, each opinion text,
- * verdict, blindVerdict, and the `files[].path` refs.
+ * verdict, blindVerdict, and the `files[]` paths and links.
  * @param {SessionRecord} record
  * @returns {SessionRecord}
  */
@@ -344,7 +344,7 @@ function sanitizeRecord(record) {
       if (f && typeof f.path === "string") ref.path = scrubSecrets(f.path);
       if (f && typeof f.dir === "string") ref.dir = scrubSecrets(f.dir);
       if (f && typeof f.file_id === "string") ref.file_id = f.file_id;
-      if (f && typeof f.file_url === "string") ref.file_url = f.file_url;
+      if (f && typeof f.file_url === "string") ref.file_url = scrubSecrets(f.file_url);
       if (f && typeof f.mode === "string") ref.mode = f.mode;
       return ref;
     });

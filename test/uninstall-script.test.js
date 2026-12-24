@@ -109,6 +109,29 @@ test("uninstall exits 1 when an MCP registration stays", posix, (t) => {
   assert.match(r.out, /CRITICAL: these MCP entries still remain: deliberation/);
 });
 
+test("uninstall leaves the user's own server with a similar name and does not call it a failure", posix, (t) => {
+  const { at, run } = home(t);
+  fs.writeFileSync(at(".claude.json"), JSON.stringify({ mcpServers: { "deliberation-dev": {}, other: {} } }));
+  const r = run();
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /CRITICAL|sandbox/);
+  assert.match(r.out, /MCP entries that are not from this plugin, left in place: deliberation-dev\n/);
+  fs.writeFileSync(at(".claude.json"), JSON.stringify({ mcpServers: { "deliberation-dev": {}, "deliberation-gemini": {} } }));
+  const both = run();
+  assert.equal(both.status, 1);
+  assert.match(both.out, /CRITICAL: these MCP entries still remain: deliberation-gemini\n/);
+  assert.match(both.out, /left in place: deliberation-dev\n/);
+});
+
+test("uninstall names a short name that is a broken link", posix, (t) => {
+  const { at, run } = home(t);
+  for (const name of ["ask-gpt", "ask-both"]) fs.symlinkSync(at(`gone/${name}.md`), at(`.claude/commands/${name}.md`));
+  const r = run();
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /Broken links left in .*\.claude\/commands: \/ask-gpt \/ask-both\n/);
+  assert.deepEqual(fs.readdirSync(at(".claude/commands")).sort(), ["ask-both.md", "ask-gpt.md"]);
+});
+
 test("uninstall removes bundled short names, copies an old /ask-both and leaves edited ones", posix, (t) => {
   const { at, off, run } = home(t);
   fs.copyFileSync(path.join(root, "extras/commands/ask-gpt.md"), at(".claude/commands/ask-gpt.md"));
