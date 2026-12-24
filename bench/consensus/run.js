@@ -43,9 +43,12 @@ function showCode(cwd, { head, base, history = true }, git) {
   for (const name of fs.readdirSync(cwd)) fs.rmSync(path.join(cwd, name), { recursive: true, force: true });
   const index = cwd + ".index";
   const copy = (...args) => execFileSync("git", args, { cwd: git.repo, env: { ...process.env, GIT_INDEX_FILE: index }, stdio: "ignore" });
-  copy("read-tree", head);
-  copy("checkout-index", "--all", `--prefix=${cwd}${path.sep}`);
-  fs.rmSync(index);
+  try {
+    copy("read-tree", head);
+    copy("checkout-index", "--all", `--prefix=${cwd}${path.sep}`);
+  } finally {
+    fs.rmSync(index, { force: true });
+  }
   if (!history) return;
   const own = (...args) => gitIn(cwd)("-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args);
   own("init", "--quiet");
@@ -140,7 +143,7 @@ async function runBenchmark({ server, selected, voice, runs, out, repo = ownRepo
       const { id, head, base } = caseDef;
       try {
         const review = await checkout(caseDef, cwd => reviewRound(server, caseDef, voice, cwd));
-        results.push({ id, head, base, run, ...review, score: score(caseDef, review.criticalIssues) });
+        results.push({ id, head, base, run, question: `${caseDef.decision}\n${caseDef.bar}`, ...review, score: score(caseDef, review.criticalIssues) });
       } catch (error) {
         if (!(error instanceof ReviewerError)) throw error;
         results.push({ id, head, base, run, error: error.message });

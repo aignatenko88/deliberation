@@ -23,7 +23,7 @@ A **clean** case is a merged change of which no code line needed a repair later.
    node bench/consensus/judge.js before.json before-full.json after.json after-full.json --out sheet.json
    ```
 
-   Fill in each `answer`: the ids of the bugs that the blocker really describes, `["real"]` for another true defect that the list does not have, or `[]` for anything else. A `real` one counts neither for nor against the rule. A person can do it, or a fresh Claude session that is told to follow `how` in the file and nothing about the change.
+   Fill in each `answer`: the ids of the bugs that the blocker really describes, `["real"]` for another true defect that the list does not have, or `[]` for anything else. A `real` one never counts against the rule. The table shows how many there were, because losing them is a loss. A person can do it, or a fresh Claude session that is told to follow `how` in the file and nothing about the change.
 3. Compare. Join the two sets with a comma.
 
    ```sh
@@ -36,7 +36,7 @@ A **clean** case is a merged change of which no code line needed a repair later.
 | **BETTER** | At least one measure rose that clearly, and none visibly fell. Approving bugs less often is not enough: the reviewer must also find more |
 | **MIXED** | One rose clearly and another looks worse: read the table and decide yourself |
 | **NO CLEAR DIFFERENCE** | Not the same as "equal": see below |
-| **INCOMPLETE** | In one of the sets more than one run in ten has no full answer. Repeat those cases and join the new file with a comma |
+| **INCOMPLETE** | A case is missing on one side, or in one of the sets more than one run in ten has no full answer. Repeat those cases and join the new file with a comma |
 
 `DRAFT` in front means that blockers were not judged yet. `--fail-if-worse` gives exit code 1 for WORSE, MIXED and INCOMPLETE.
 

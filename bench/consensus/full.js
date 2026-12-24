@@ -69,7 +69,7 @@ const openingPlan = caseDef => `Review “${caseDef.title}” using the attached
 function readBlockers(opinion, stage, rounds) {
   const earlier = new Map(rounds.flatMap(r => r.blockers.map(b => [b.id, b.refersTo ?? b.description])));
   return opinion.criticalIssues.map(issue => {
-    const refersTo = earlier.get(/^\s*\(?(R\d+-\d+)/.exec(issue.description)?.[1]);
+    const refersTo = earlier.get(/\bR\d+-\d+\b/.exec(issue.description)?.[0]);
     return { id: issue.id, category: issue.category, description: clean(issue.description), ...(refersTo ? { refersTo } : {}), ...(issue.condition ? { condition: true } : {}),
       bugs: score(stage, [issue, ...(refersTo ? [{ description: refersTo }] : [])]).caught, ruling: null };
   });
@@ -225,7 +225,7 @@ async function runFull({ server, selected, voice, runs, out, repo = ownRepo }) {
       const first = { head: caseDef.stages[0].head, base: caseDef.base };
       const git = gitIn(repo);
       const result = await withCode(first, cwd => replay(server, caseDef, voice, cwd, git), git);
-      results.push({ id: caseDef.id, run, commits: [caseDef.base, ...caseDef.stages.map(s => s.head)], ...result });
+      results.push({ id: caseDef.id, run, question: `${caseDef.decision}\n${caseDef.bar}`, commits: [caseDef.base, ...caseDef.stages.map(s => s.head)], ...result });
       fs.writeFileSync(out, JSON.stringify(results, null, 2) + "\n", { mode: 0o600 });
     }
   }
@@ -260,11 +260,11 @@ async function dryRun({ selected, runs, maxRounds, repo = ownRepo }) {
     const fixed = prepareRound(state).structuredPrompt.length + (PROMPTS[expert] ?? "").length;
     const tokens = sizes.map(s => Math.ceil((s.chars + fixed) / 4));
     const sum = list => ({ calls: list.length, tokens: list.reduce((a, b) => a + b, 0) });
-    const low = sum(tokens.slice(0, 1));
+    const low = sum(tokens.slice(0, maxRounds));
     const high = sum(Array.from({ length: maxRounds }, (_, i) => Math.max(...tokens.slice(0, i + 1))));
     lines.push(`${id}: ${stages.length} stage${stages.length === 1 ? "" : "s"}, base ${base}`,
       ...stages.map(({ head, known }, i) => `  ${i + 1}. ${head}  known: ${known.map(b => b.id).join(", ") || "none"}  files ${kb(sizes[i].files)}, diff ${kb(sizes[i].diff)}, about ${Math.round(tokens[i] / 1000)}k tokens`),
-      `  least ${cost(low)} | every bug caught when shown ${cost(sum(tokens.slice(0, maxRounds)))} | most ${cost(high)}`);
+      `  least ${cost(low)} | most ${cost(high)}`);
     least = add(least, low);
     most = add(most, high);
   }

@@ -137,10 +137,10 @@ test("every reviewer walks the same path, whatever it writes and however the pat
 
 test("a blocker that only points to an earlier one keeps that one's text", async t => {
   const change = c => ({ ...c, stages: [{ ...c.stages[0], known: [c.stages[0].known[0]] }, { ...c.stages[1], known: [c.stages[0].known[0]] }, c.stages[2]] });
-  const s = await run(t, [changes(blocker("The total is off.")), changes(blocker("R1-1: still open.")), approve], { change });
+  const s = await run(t, [changes(blocker("The total is off.")), changes(blocker("Still open: **R1-1**.")), approve], { change });
   await s.start();
   const [again] = s.saved()[0].log[1].blockers;
-  assert.deepEqual([again.description, again.refersTo, again.bugs], ["R1-1: still open.", "The total is off.", ["K1"]]);
+  assert.deepEqual([again.description, again.refersTo, again.bugs], ["Still open: **R1-1**.", "The total is off.", ["K1"]]);
 });
 
 test("the stop rule ends the run, and the blockers of its last round have no ruling", async t => {
@@ -228,8 +228,8 @@ test("the dry run builds every stage and estimates the calls and tokens", async 
   const { repo, caseDef, worktrees, heads } = setup(t);
   const text = await dryRun({ selected: [caseDef], runs: 2, maxRounds: 4, repo });
   heads.forEach((head, i) => assert.match(text, new RegExp(`  ${i + 1}\\. ${head}  known: ${["K1, K2", "K3", "none"][i]}  files 0\\.0 KB, diff 0\\.1 KB, about \\d+k tokens`)));
-  assert.match(text, /least 1 call, about \d+k prompt tokens \| every bug caught when shown 3 calls, .* \| most 4 calls,/);
-  assert.match(text, /Total for 1 case, 2 runs each, at most 4 rounds: least 2 calls, .* \| most 8 calls,/);
+  assert.match(text, /least 3 calls, about \d+k prompt tokens \| most 4 calls,/);
+  assert.match(text, /Total for 1 case, 2 runs each, at most 4 rounds: least 6 calls, .* \| most 8 calls,/);
   assert.equal(worktrees(), 1);
   await assert.rejects(dryRun({ selected: [{ ...caseDef, files: ["app.js", "gone.js"] }], runs: 1, maxRounds: 5, repo }), /^Error: small, stage 1: gone\.js: /);
   assert.equal(worktrees(), 1);

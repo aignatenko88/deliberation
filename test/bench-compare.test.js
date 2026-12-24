@@ -126,6 +126,45 @@ test("missing answers make the comparison incomplete, in each set by itself, unt
   assert.equal(lostCase.verdict, "INCOMPLETE");
 });
 
+test("a true defect that stays in the clean stage does not count as a failed review, a wrong blocker does", () => {
+  const before = suite(4, good), after = suite(4, (c, run) => whole(`w${c}`, run, ["found", "found", "junk", "junk", "junk"]));
+  const key = judged(before, after);
+  assert.equal(compare(before, after, key).verdict, "WORSE");
+  for (const [k, ids] of key) if (!ids.length) key.set(k, ["real"]);
+  const result = compare(before, after, key);
+  assert.equal(row(result, "whole reviews that ended in agreement on the clean code").after, 1);
+  assert.equal(result.verdict, "NO CLEAR DIFFERENCE");
+});
+
+test("losing true defects outside the list is shown and is not better", () => {
+  const before = suite(12, (c, run) => first(`c${c}`, run, 1, 1, 3)), after = suite(12, (c, run) => first(`c${c}`, run, 1, 1));
+  const key = judged(before, after);
+  for (const r of before) for (const { description } of r.criticalIssues) if (/^other [01] /.test(description)) key.set(keyOf(r.id, r.head, description), ["real"]);
+  const result = compare(before, after, key);
+  const lost = row(result, "true defects outside the list, per run");
+  assert.deepEqual([lost.before, lost.after, lost.result, result.verdict], [2, 0, "worse", "WORSE"]);
+  assert.equal(row(compare(after, before, key), "true defects outside the list, per run").result, "higher");
+});
+
+test("a set or a case that one result lacks makes the comparison incomplete", () => {
+  const rounds = found => suite(13, (c, run) => first(`c${c}`, run, 2, found));
+  assert.equal(judge([...rounds(1), ...suite(4, good)], rounds(2)).verdict, "INCOMPLETE");
+  assert.equal(judge([...rounds(1), ...suite(4, good)], [...rounds(2), ...suite(1, good)]).verdict, "INCOMPLETE");
+});
+
+test("failures in joined files of one run each are all counted", () => {
+  const single = list => list.map(r => ({ ...r, run: 1, wallMs: r.run, reviewerMs: r.run }));
+  const failed = suite(5, (c, run) => (run > 1 ? { id: `c${c}`, head: "h", base: "b", run: 1, error: "No answer." } : { ...first(`c${c}`, 1, 1, 1) }));
+  const result = judge(single(suite(5, (c, run) => first(`c${c}`, run, 1, 0))), failed.map(r => ({ criticalIssues: [], ...r })));
+  assert.equal(result.verdict, "INCOMPLETE");
+  assert.ok(result.warnings.some(w => w.startsWith("Runs that still lack a full answer: 0 before, 10 after")));
+});
+
+test("a case that asks another question is left out", () => {
+  const list = suite(3, (c, run) => first(`c${c}`, run, 1, 1, 0, { question: "Is it safe?" }));
+  assert.equal(judge(list, list.map(r => (r.id === "c0" ? { ...r, question: "Is it fast?" } : r))).measures[0].cases, 2);
+});
+
 test("the same run given twice counts once", () => {
   const before = [first("a", 1, 1, 1)], after = [first("a", 1, 1, 0)];
   const result = judge([...before, ...before, ...before], [...after, ...after, ...after]);
@@ -144,7 +183,7 @@ test("a case whose code changed is left out, and other differences between the r
   const { warnings, measures } = judge([...before, first("old", 1, 1, 1)], after);
   assert.equal(measures[0].cases, 2);
   assert.ok(warnings.some(w => w.endsWith("not the same everywhere: c0.")));
-  assert.ok(warnings.some(w => w.endsWith("answered in one result only: old.")));
+  assert.ok(warnings.some(w => w.startsWith("Answered in one result only: old.")));
   assert.ok(warnings.some(w => w.startsWith("The model differs: m before, n after")));
   assert.ok(judge(suite(4, good), suite(4, good).map(r => ({ ...r, maxRounds: 3 }))).warnings.some(w => w.startsWith("The maxRounds differs: 5 before, 3 after")));
   assert.ok(judge(before.slice(0, 2), after.slice(0, 2).map(r => ({ ...r, head: "h", model: "m" }))).warnings.some(w => w.startsWith("Fewer than 3 runs")));
