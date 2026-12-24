@@ -109,6 +109,9 @@
     "maxAgeDays": 30,
     "captureText": false
   },
+  "stats": {
+    "enabled": true
+  },
   "debug": {
     "enabled": false,
     "problems": {

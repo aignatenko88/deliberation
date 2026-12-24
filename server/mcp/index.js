@@ -438,6 +438,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {() => any} deps.getConfig
  * @param {() => (string|null)} [deps.getConfigError]  // last config load error (e.g. JSON parse), or null
  * @param {string} [deps.sessionsDir]  // dir for the opt-in session store; omit to disable persistence
+ * @param {string} [deps.statsFile]  // file for the numbers-only run records; omit to record none
  * @param {string} [deps.configPath]  // config file `doctor` checks; default: the resolved config path
  * @param {(method:string, params:any) => void} [deps.notify]  // server->client JSON-RPC notification sender (Phase 4); no-op if omitted
  * @param {(msg:any) => void} [deps.write]  // raw server->client JSON-RPC writer, for requests the server makes (elicitation); none -> no dialogs
@@ -445,7 +446,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {Record<string, string|undefined>} [deps.env]  // read for DELIBERATION_SURFACE only; default process.env
  * @param {number} [deps.loopTtlMs]  // idle time after which a consensus-step loop lapses; default core/loop-store.js DEFAULT_TTL_MS
  */
-function buildServer({ providers, getConfig, getConfigError, sessionsDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs }) {
+function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs }) {
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
@@ -824,6 +825,20 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
     return !!sessionsDir && sessionsCfg().persist;
   }
 
+  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Set<string>} */
+  const recordedRuns = new Set();
+  /** Every finished consensus-step run comes through here. A failure never reaches the run. @param {any} state @param {string} loopSid @param {any} report */
+  function recordStats(state, loopSid, report) {
+    if (!statsFile || getConfig()?.stats?.enabled !== true || recordedRuns.has(loopSid)) return;
+    recordedRuns.add(loopSid);
+    try {
+      const now = Date.now();
+      const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
+      const { runRecord, appendRecord } = require("../../core/run-record.js");
+      appendRecord(statsFile, runRecord(state, report, spent, { version: require("../../version.json").version, now }));
+    } catch { /* the record is a side note: the run's answer goes out without it */ }
+  }
+
   /** @param {any} obj @returns {{content:{type:string,text:string}[]}} */
   function jsonResult(obj) {
     return { content: [{ type: "text", text: JSON.stringify(obj) }] };
@@ -985,6 +1000,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, config
    * @returns {{id:(string|null), persisted:boolean, errorCode:(string|null)}}  errorCode is null when persistence is off; a content-free kind when a write was attempted and failed.
    */
   function persistConsensusStep(state, loopSid, report) {
+    recordStats(state, loopSid, report);
     if (!persistEnabled()) return { id: null, persisted: false, errorCode: null };
     const ex = state.expert || undefined;
     /** @type {DelegationRequest} */
@@ -3144,7 +3160,8 @@ function startStdio() {
   const notify = (/** @type {string} */ method, /** @type {any} */ params) =>
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
   const write = (/** @type {any} */ m) => process.stdout.write(JSON.stringify(m) + "\n");
-  srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, notify, write, journal });
+  const statsFile = require("../../core/paths.js").resolveStatsPath();
+  srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, notify, write, journal });
 
   if (typeof globalThis.fetch !== "function") {
     console.error("deliberation-mcp requires Node 18+ (global fetch unavailable).");
@@ -3173,6 +3190,8 @@ if (require.main && require.main.filename === __filename) {
       (/** @type {number} */ code) => { if (code !== 0) process.exit(code); },
       (/** @type {any} */ e) => { console.error(String((e && e.stack) || e)); process.exit(1); },
     );
+  } else if (process.argv[2] === "stats") {
+    process.exitCode = require("./stats.js").main(process.argv.slice(3));
   } else if (process.argv[2] === "init") {
     require("./init.js").runInit(process.argv.slice(3), { makeRuntime, buildServer, probeHealth }).then(
       (/** @type {number} */ code) => process.exit(code),

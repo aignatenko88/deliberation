@@ -62,6 +62,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
   [c('/deliberation:ping-models'), 'Sends one short call to every model in ask-all or consensus and prints status, time against timeout, tokens in and out. Billed: one call per model, plus one retry on a transient error.'],
   [c('/deliberation:dashboard'), 'Starts the local read-only dashboard and prints its URL.'],
   [c('/deliberation:analyze'), 'Reads recent runs and suggests model, reasoning effort and fan-out changes. Advisory.'],
+  [c('/deliberation:stats'), 'Shows the numbers-only records of finished runs, with every field of the latest one. Read-only, nothing is sent.'],
   [c('/deliberation:codex-login'), 'Logs GPT in on this machine with a ChatGPT device login: a link and a one-time code.'],
   [c('/deliberation:reload-mcp'), 'Cycles the dashboard process and audits the MCP processes after an update.'],
   [c('/deliberation:grok-files'), 'Lists, prunes or garbage-collects files uploaded to Grok.'],
@@ -180,7 +181,7 @@ ${tbl('Session tools', ['Tool', 'What it does'], [
   [c('session-annotate'), "Appends a note to a run's audit trail."],
 ])}
 ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it controls'], [
-  [c('persist'), d('sessions.persist'), 'Writes one record per run. Off means nothing is written to disk.'],
+  [c('persist'), d('sessions.persist'), 'Writes one record per run, with its question and findings, to this store. Sign-off keeps its own records either way.'],
   [c('captureText'), d('sessions.captureText'), "Also stores each provider's response body, secret-scrubbed. Sign-off records keep the final plan even when this setting is off."],
   [c('maxRecords'), d('sessions.maxRecords'), `Newest records kept. ${c('-1')} keeps all.`],
   [c('maxAgeDays'), d('sessions.maxAgeDays'), `Days a record is kept. ${c('-1')} keeps all.`],
@@ -205,10 +206,11 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
     {
       id: 'privacy',
       title: 'Privacy defaults',
-      brief: 'No telemetry, no update check. History, debug log and dashboard are off until you turn them on.',
+      brief: 'No telemetry, no update check. History, debug log and dashboard are off until you turn them on. A numbers-only run record stays on your disk.',
       html: `
 <p>Deliberation sends nothing to its author. There is no telemetry, analytics, crash reporting or update check. Your prompt, attached files and the orientation bundle go only to the providers you enabled.</p>
 ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Meaning'], [
+  [c('stats.enabled'), onOff('stats.enabled'), 'One line of numbers per finished consensus run on your disk: counts, times, tokens and model names. No text, no paths, never sent.'],
   [c('sessions.persist'), onOff('sessions.persist'), 'No run history on disk.'],
   [c('sessions.captureText'), onOff('sessions.captureText'), 'No response bodies stored, even with history on.'],
   [c('debug.enabled'), 'off', 'No latency and token log.'],

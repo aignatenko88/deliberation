@@ -263,7 +263,7 @@
     },
     "sessions": {
       "type": "object",
-      "description": "Opt-in per-session persistence (decision records + revisit + audit trail). Default OFF; nothing is written to disk unless persist is true.",
+      "description": "Opt-in per-session persistence (decision records + revisit + audit trail). Default OFF; this store is written only when persist is true. Sign-off records, run records and the dashboard journal are separate.",
       "additionalProperties": false,
       "properties": {
         "persist": {
@@ -384,6 +384,18 @@
           ],
           "default": 30,
           "description": "Delete run journals older than this many days. Use -1 for unlimited (never delete by age)."
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "description": "Numbers-only record of each finished consensus run, kept on this machine and never sent. Default ON. Holds counts, times, tokens and model names; never prompts, replies, paths or names. See it with /deliberation:stats.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Append one line per finished consensus run to <cache>/deliberation/stats/runs.jsonl (override via DELIBERATION_STATS). Default ON."
         }
       }
     },

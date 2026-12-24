@@ -68,6 +68,8 @@ function sign({ payloadPath }) {
   execFileSync("ssh-keygen", ["-Y", "sign", "-n", NAMESPACE, "-f", key, payloadPath], { stdio: "ignore" });
   return { principal, signaturePath: payloadPath + ".sig" };
 }
+const statsFile = () => path.join(root, "stats", "runs.jsonl");
+
 async function start(requiredChecks = [engine], init = {}, inspect = async () => {}, consensus = {}, journal = undefined) {
   const provider = { name: "codex", structuredReplies: true, health: async () => ({ ok: true }),
     capabilities: { walksFilesystem: true }, async ask(req) {
@@ -75,8 +77,8 @@ async function start(requiredChecks = [engine], init = {}, inspect = async () =>
       const review = await inspect();
       return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(review ?? approval) };
     } };
-  const srv = buildServer({ providers: [provider], sessionsDir, journal,
-    getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true },
+  const srv = buildServer({ providers: [provider], sessionsDir, journal, statsFile: statsFile(),
+    getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true }, stats: { enabled: true },
       consensus: { quorumFloor: 1, qualifyQuorum: 1, ...consensus } }) });
   let sessionId;
   async function step(action, args) {
@@ -759,6 +761,8 @@ test("R1-6: plan-only revisions invalidate manual and engine evidence", async ()
   const request = await s.step("attest_check", { check: manual, evidence: "Rolled back" });
   const { attestation } = await s.step("attest_check", { check: manual, ...sign(request) });
   await s.converge();
+  const { readRecords } = require("../core/run-record.js");
+  const recorded = readRecords(statsFile()).length;
   const before = await authorized(s.step);
   assert.deepEqual(before.checks.map(c => c.status), ["passed", "attested"]);
   const state = { ...s.initial, reviewRoot: cwd, policyUrlHash: before.policyUrlHash, currentPlan: "Deploy the change", planVersion: 1, loopSessionId: s.initial.sessionId,
@@ -779,6 +783,7 @@ test("R1-6: plan-only revisions invalidate manual and engine evidence", async ()
   assert.deepEqual(end.checks.map(c => c.status), ["stale-plan", "stale-plan"]);
   assert.equal(end.signedOff, false);
   assert.ok(end.missing.includes("checks-evidence"));
+  assert.equal(readRecords(statsFile()).length, recorded, "a sign-off that reopens and ends again keeps its one run record");
   const rerun = await authorized(s.step);
   assert.equal(rerun.results[0].planVersion, 2);
   assert.equal(rerun.results[0].planHash, hash("Deploy to TenantA"));

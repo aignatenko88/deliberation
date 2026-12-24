@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-12-15
+Last updated: 2026-12-24
 
 Deliberation is an open-source MCP server and plugin that runs on your own machine. It
 asks AI providers that you configure for a second opinion. This page lists what it sends,
@@ -72,7 +72,7 @@ they store on your machine; see their own documentation.
 ## No telemetry
 
 Deliberation sends nothing to its author. There is no telemetry, analytics, crash
-reporting or update check. Its only network connections go to the providers listed
+reporting or update check. The [run records](#what-it-stores-on-your-machine) stay on your disk. Its only network connections go to the providers listed
 above, and to the local dashboard on `127.0.0.1` when you start it. If your host starts
 Deliberation with `npx`, npm downloads the package from the npm registry; that is npm's
 connection, not Deliberation's.
@@ -99,6 +99,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | Sign-off attempts | On for sign-off | `<cache>/lineage/<lineageId>/attempts.jsonl` and `<session>.open.json` | Sign-off mode |
 | Sign-off follow-ups | On at the end of a sign-off run | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
+| Run records | On | `<cache>/stats/runs.jsonl` and `runs.jsonl.old`, or `DELIBERATION_STATS` | On by default; `stats.enabled: false` turns it off |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
 | Problems log | Off | `<cache>/problems.jsonl`, `debug.problems.path`, or `DELIBERATION_PROBLEMS_LOG` | `debug.problems.enabled: true` |
@@ -152,6 +153,15 @@ What each one holds:
   data. Both are best effort.
   Records are kept for 30 days and at most 200 records by default (`sessions.maxAgeDays`,
   `sessions.maxRecords`).
+- **Run records**: one line of numbers per finished consensus run: the day, the plugin version, the
+  record format, the mode, the built-in expert, the result, the stop reason, the confidence, rounds and their limit,
+  whether it continued an earlier run, how many files were attached, counts of findings by round,
+  category and ruling, how often a ruling rested on a check, Claude's first verdicts and how
+  often it accepted a finding after approving, the reviewers' time and the rest of the run's time, and per reviewer the provider, the model, calls, errors, time and
+  tokens. A model name is kept only for GPT, Claude, Gemini and Grok voices, and only when every
+  part of it is a short number, a release date or a word that these vendors use in model names; any other name is
+  stored as `other`. A record never holds a prompt, a reply, a finding's text, a file path, a project, a user
+  name or an id. Deliberation sends it nowhere. `/deliberation:stats` prints every field.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
 - **Problems log**: the path and reason of each attachment a voice did not receive, and the
@@ -171,7 +181,7 @@ What each one holds:
   holding a short hash of your API key, the API address, the file name, its size, the
   xAI file id, and the upload and expiry times. It holds no file content.
 
-Deliberation creates the session store, problems log, run journal, config history, dashboard state and
+Deliberation creates the run records, session store, problems log, run journal, config history, dashboard state and
 Grok cache files with mode `0600`.
 
 ## The local dashboard
@@ -208,7 +218,7 @@ delete `~/.config/deliberation` (or `$XDG_CONFIG_HOME/deliberation`; Windows:
 `%APPDATA%\deliberation`).
 
 If you set any of these, delete the files or directories they point to as well:
-`DELIBERATION_CONFIG`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
+`DELIBERATION_CONFIG`, `DELIBERATION_STATS`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
 `DELIBERATION_PROBLEMS_LOG`, `debug.problems.path` and `DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
 `history` directory next to it. If one of them points into a directory you share with
 other tools, delete only the Deliberation files there.

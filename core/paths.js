@@ -16,6 +16,7 @@
  *   - resolveGrokCachePath(opts?) -> DELIBERATION_CACHE override else canonical grok-files.json
  *   - resolveSessionsDir(opts?)   -> DELIBERATION_SESSIONS override else canonical sessions/ dir
  *   - resolveRunsDir(opts?)       -> DELIBERATION_RUNS override else canonical runs/ dir
+ *   - resolveStatsPath(opts?)     -> DELIBERATION_STATS override else canonical stats/runs.jsonl
  *   - resolveDashboardStatePath(opts?) -> canonical dashboard.json (no env override)
  *
  * Both accept an optional `{ home, env, platform }` injection so callers (and
@@ -241,6 +242,18 @@ function resolveRunsDir(opts) {
 }
 
 /**
+ * Resolve the absolute path to the numbers-only record of finished runs (core/run-record.js).
+ * @param {ResolveOptions} [opts]
+ * @returns {string}
+ */
+function resolveStatsPath(opts) {
+  const { home, env, platform } = resolveInjection(opts);
+  const override = env.DELIBERATION_STATS;
+  if (typeof override === "string" && override.length > 0) return override;
+  return path.join(canonicalCacheDir(home, env, platform), "stats", "runs.jsonl");
+}
+
+/**
  * Resolve the absolute path to the running dashboard's state file: its pid,
  * port, token and startedAt, so a second launch can find it. Always the canonical
  * cache-dir location - no env override, unlike the other resolvers here.
@@ -293,5 +306,6 @@ module.exports = {
   resolveDebugLogPath,
   resolveProblemsLogPath,
   resolveRunsDir,
+  resolveStatsPath,
   resolveDashboardStatePath,
 };
