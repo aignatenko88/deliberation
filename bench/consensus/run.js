@@ -41,7 +41,7 @@ function showCode(cwd, { head, base, history = true }, git) {
   const diff = base ? git("diff", base, head) : null;
   if (diff && !diff.length) throw new BenchError("Git returned an empty review diff.");
   for (const name of fs.readdirSync(cwd)) fs.rmSync(path.join(cwd, name), { recursive: true, force: true });
-  const index = path.join(cwd, ".index");
+  const index = cwd + ".index";
   const copy = (...args) => execFileSync("git", args, { cwd: git.repo, env: { ...process.env, GIT_INDEX_FILE: index }, stdio: "ignore" });
   copy("read-tree", head);
   copy("checkout-index", "--all", `--prefix=${cwd}${path.sep}`);

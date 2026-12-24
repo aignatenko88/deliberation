@@ -23,7 +23,7 @@ A **clean** case is a merged change of which no code line needed a repair later.
    node bench/consensus/judge.js before.json before-full.json after.json after-full.json --out sheet.json
    ```
 
-   Fill in each `answer`: the ids of the bugs that the blocker really describes, or `[]`. A person can do it, or a fresh Claude session that is told to follow `how` in the file and nothing about the change.
+   Fill in each `answer`: the ids of the bugs that the blocker really describes, `["real"]` for another true defect that the list does not have, or `[]` for anything else. A `real` one counts neither for nor against the rule. A person can do it, or a fresh Claude session that is told to follow `how` in the file and nothing about the change.
 3. Compare. Join the two sets with a comma.
 
    ```sh
@@ -32,15 +32,24 @@ A **clean** case is a merged change of which no code line needed a repair later.
 
 | First line | Means |
 | --- | --- |
-| **WORSE** | At least one measure fell, and chance alone would do that in fewer than 1 of 40 comparisons |
-| **BETTER** | At least one measure rose that clearly, and none visibly fell |
+| **WORSE** | At least one measure fell so far that chance alone would do that to this measure in fewer than 1 of 40 comparisons |
+| **BETTER** | At least one measure rose that clearly, and none visibly fell. Approving bugs less often is not enough: the reviewer must also find more |
 | **MIXED** | One rose clearly and another looks worse: read the table and decide yourself |
 | **NO CLEAR DIFFERENCE** | Not the same as "equal": see below |
-| **INCOMPLETE** | More than one run in ten has no full answer: repeat those runs |
+| **INCOMPLETE** | In one of the sets more than one run in ten has no full answer. Repeat those cases and join the new file with a comma |
 
 `DRAFT` in front means that blockers were not judged yet. `--fail-if-worse` gives exit code 1 for WORSE, MIXED and INCOMPLETE.
 
-**What it can see.** In a simulation of these cases with three runs, a fall from 70% to 50% of bugs caught in the first round was called worse in 6 of 10 comparisons, with five runs in 7 of 10. No change at all was called worse in 1 or 2 of 100. A reviewer that adds a wrong blocker to 60% of its runs instead of 20% was always called worse. The whole reviews are only five cases, so a fall from 80% to 50% there was called in 3 of 10: read their rows in the table also when the verdict is calm. The result holds for these cases. It is not a promise about other code.
+**What it can see.** These figures come from a simulation of the bundled cases with three runs:
+
+| What really changed | Called worse |
+| --- | --- |
+| Nothing | 5 or 6 of 100. Called better: 2 of 100 |
+| Bugs caught in the first round fall from 70% to 50% | 6 of 10, with five runs 7 of 10 |
+| The same fall in the whole reviews only | 3 or 4 of 10, because there are only four with bugs |
+| Wrong blockers in 60% of the answers instead of 20% | Always |
+
+So repeat a surprising result before you act on it, and read the table also when the verdict is calm. The result holds for these cases. It is not a promise about other code.
 
 ## Round 1
 
@@ -67,9 +76,9 @@ These are public changes from this repository, and a model may have seen a later
 
 `full.js` replays a pull request through all rounds. A stage is the code as it stood in one round, with the bugs that a later commit fixed. A script takes Claude's place, so that a difference comes from the rules or the reviewer:
 
-- After a request for changes, the next round shows the next stage, whatever the reviewer found. So a wording that the patterns miss does not change the path.
-- It accepts a blocker that matches a known bug. It defers every other one as "not settled in this round" and lists it for a person.
-- It approves when no accepted bug is left in the code.
+- Every round shows the next stage, whatever the reviewer said. All reviewers walk the same path, and the word patterns do not steer it.
+- On the way it takes every blocker into the next revision. On the last, clean stage it approves and defers what is still raised.
+- A review ends in agreement when the reviewer approves the clean stage too.
 
 ```sh
 node bench/consensus/full.js --dry-run
@@ -78,7 +87,7 @@ node bench/consensus/full.js --cases plugin-updates --voice codex --runs 3 --out
 
 `--dry-run` calls no model. It checks the commits, builds every stage and estimates calls and tokens. The commits of a pull request are not on the main branch, so the first run may stop and print the `git fetch` command it needs. `--max-rounds` changes the round limit.
 
-Two numbers matter most. **Approved with a known bug**: the reviewer said yes to code that still had one. **Agreed on the clean code**: the review came to a good end once every known bug was fixed. "Missed" is a bug that the reviewer had in front of it and never raised. "Not reviewed" is one whose stage it never reached.
+Two numbers matter most. **Approved with a known bug**: the reviewer said yes to a stage that still had one and named none. **Agreed on the clean code**: the review came to a good end once every known bug was fixed. "Missed" is a bug that the reviewer had in front of it and never raised. "Not reviewed" is one whose stage it never reached, because the run broke off.
 
 ## Check the answers
 

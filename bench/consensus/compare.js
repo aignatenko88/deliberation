@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const { parseArgs } = require("node:util");
 const { answered } = require("./full.js");
-const { answers, keyOf } = require("./judge.js");
+const { REAL, answers, keyOf, textOf } = require("./judge.js");
 const { score } = require("./score.js");
 const known = new Map(require("./cases.json").map(c => [c.id, c]));
 
@@ -21,15 +21,16 @@ const once = list => [...new Set(list)];
 function reading(r, matches) {
   if (r.log) {
     const all = Object.keys(r.bugs);
-    const rounds = r.log.map(round => ({ ...round, found: round.blockers.map(b => matches(r.id, round.head, b.description, b.bugs, round.known.length)) }));
-    const found = once(rounds.flatMap(round => round.found.flat()));
-    const passed = rounds.some(round => round.known.length && round.verdict === "APPROVE" && !round.countsAs && !round.failure && !round.found.flat().length);
-    return { whole: true, bugs: all.length, caught: all.length ? found.length / all.length : null, passed: passed ? 1 : 0, settled: r.settled ? 1 : 0,
+    const rounds = r.log.map(round => ({ ...round, found: round.blockers.map(b => matches(r.id, round.head, textOf(b), b.bugs)) }));
+    const found = once(rounds.flatMap(round => round.found.flat())).filter(id => id !== REAL);
+    const buggy = rounds.filter(round => round.known.length && !round.failure);
+    const passed = buggy.filter(round => round.verdict === "APPROVE" && !round.countsAs && !round.found.flat().some(id => id !== REAL));
+    return { whole: true, bugs: all.length, caught: all.length ? found.length / all.length : null, passed: buggy.length ? passed.length / buggy.length : 0, settled: r.settled ? 1 : 0,
       extra: sum(rounds.map(round => round.found.filter(ids => !ids.length).length)), ms: r.reviewerMs, tokens: r.tokens?.total };
   }
   const ids = [...r.score.caught, ...r.score.missed, ...(r.score.unscored ?? [])];
-  const each = r.criticalIssues.map(({ description }) => matches(r.id, r.head, description, null, ids.length));
-  const found = once(each.flat());
+  const each = r.criticalIssues.map(({ description }) => matches(r.id, r.head, description, null));
+  const found = once(each.flat()).filter(id => id !== REAL);
   const approved = r.verdict === "APPROVE" && !r.countsAs;
   return { whole: false, bugs: ids.length, caught: ids.length ? found.length / ids.length : null, passed: approved && found.length < ids.length ? 1 : 0,
     extra: each.filter(list => !list.length).length, ms: r.wallMs, tokens: r.tokens?.total };
@@ -37,8 +38,7 @@ function reading(r, matches) {
 
 function matcher(judged) {
   const open = new Set();
-  const matches = (id, head, text, guess, bugs) => {
-    if (!bugs) return [];
+  const matches = (id, head, text, guess) => {
     const key = keyOf(id, head, text);
     if (judged.has(key)) return judged.get(key);
     open.add(key);
@@ -47,18 +47,29 @@ function matcher(judged) {
   return { matches, open };
 }
 
-const commitsOf = r => (r.commits ?? [r.base, r.head]).join(" ");
+const bugsOf = r => (r.log ? Object.keys(r.bugs) : [...r.score.caught, ...r.score.missed, ...(r.score.unscored ?? [])]).sort();
+/** The code and the list of known bugs: two results of one case can be compared only when both are the same. */
+const signature = r => JSON.stringify([r.commits ?? [r.base, r.head], bugsOf(r)]);
 
-function group(results, matches) {
+function group(results, matches, planned) {
   const cases = new Map();
-  let unanswered = 0;
-  for (const r of results) {
-    if (r.error || (r.log && !answered(r))) { unanswered++; continue; }
-    const entry = cases.get(r.id) ?? { commits: commitsOf(r), runs: [] };
+  const failed = new Map();
+  const unlike = new Set();
+  const list = once(results.map(r => JSON.stringify(r))).map(text => JSON.parse(text));
+  for (const r of list) {
+    if (r.error || (r.log && !answered(r))) { failed.set(r.id, [...(failed.get(r.id) ?? []), !!r.log]); continue; }
+    const entry = cases.get(r.id) ?? { signature: signature(r), runs: [] };
+    if (entry.signature !== signature(r)) unlike.add(r.id);
     entry.runs.push(reading(r, matches));
     cases.set(r.id, entry);
   }
-  return { cases, unanswered, total: results.length };
+  // A failed run stops mattering once repeats bring its case up to the planned number of runs.
+  const lost = [true, false].map(whole => {
+    const holes = [...failed].filter(([, sets]) => sets.includes(whole)).map(([id, sets]) => Math.min(sets.length, Math.max(0, planned(whole) - (cases.get(id)?.runs.length ?? 0))));
+    const have = [...cases.values()].filter(e => e.runs[0].whole === whole).map(e => e.runs.length);
+    return { missing: sum(holes), wanted: sum(have) + sum(holes) };
+  });
+  return { cases, unlike, lost, repeated: results.length - list.length };
 }
 
 /** Chance of a difference at least this large if the change did nothing: within each case, any run could have been on either side. */
@@ -80,41 +91,44 @@ function chance(pairs) {
   return (hits + 1) / (DRAWS + 1);
 }
 
-function measure({ name, better, key, only, unit = "share" }, pairs) {
+function measure({ name, better, key, only, unit = "share", guard = false }, pairs) {
   const used = pairs.filter(sides => sides.every(runs => runs.every(only))).map(sides => sides.map(runs => runs.map(r => r[key])));
   if (!used.length) return null;
   const [before, after] = [0, 1].map(side => mean(used.map(p => mean(p[side]))));
   const p = chance(used);
   const gain = (after - before) * better;
   const back = unit === "share" ? -gain >= NOTICEABLE - 1e-9 : -gain >= Math.max(0.5, before / 4);
-  return { name, unit, before, after, cases: used.length, p, result: p < SURE ? (gain > 0 ? "better" : "worse") : back ? "looks worse" : "no clear difference" };
+  return { name, unit, before, after, cases: used.length, p, result: p < SURE ? (gain < 0 ? "worse" : guard ? "lower" : "better") : back ? "looks worse" : "no clear difference" };
 }
 
 const MEASURES = [
-  { name: "whole reviews that approved code with a known bug", better: -1, key: "passed", only: r => r.whole && r.bugs },
+  { name: "versions with a known bug that were approved, whole reviews", better: -1, key: "passed", only: r => r.whole && r.bugs, guard: true },
   { name: "whole reviews that ended in agreement on the clean code", better: 1, key: "settled", only: r => r.whole },
   { name: "known bugs caught, whole reviews", better: 1, key: "caught", only: r => r.whole && r.bugs },
   { name: "known bugs caught, first round", better: 1, key: "caught", only: r => !r.whole && r.bugs },
-  { name: "first rounds that approved with a known bug", better: -1, key: "passed", only: r => !r.whole && r.bugs },
+  { name: "first rounds that approved with a known bug", better: -1, key: "passed", only: r => !r.whole && r.bugs, guard: true },
   { name: "clean changes with a blocker", better: -1, key: "noisy", only: r => !r.whole && !r.bugs },
   { name: "other blockers per run", better: -1, key: "extra", only: () => true, unit: "count" },
 ];
 
 function compare(beforeResults, afterResults, judged = new Map()) {
   const { matches, open } = matcher(judged);
-  const [before, after] = [beforeResults, afterResults].map(list => group(list, matches));
+  const planned = whole => Math.max(1, ...[...beforeResults, ...afterResults].filter(r => !!r.log === whole).map(r => r.run));
+  const [before, after] = [beforeResults, afterResults].map(list => group(list, matches, planned));
   const shared = [...before.cases.keys()].filter(id => after.cases.has(id));
-  const changed = shared.filter(id => before.cases.get(id).commits !== after.cases.get(id).commits);
+  const changed = shared.filter(id => before.unlike.has(id) || after.unlike.has(id) || before.cases.get(id).signature !== after.cases.get(id).signature);
   const ids = shared.filter(id => !changed.includes(id));
   const pairs = ids.map(id => [before, after].map(side => side.cases.get(id).runs.map(r => ({ ...r, noisy: r.extra ? 1 : 0 }))));
   const measures = MEASURES.map(m => measure(m, pairs)).filter(Boolean);
   const has = result => measures.some(m => m.result === result);
-  const lost = [before, after].some(side => side.unanswered > side.total * LOST);
+  const missing = [before, after].map(side => sum(side.lost.map(l => l.missing)));
+  const lost = [before, after].some(side => side.lost.some(l => l.missing > l.wanted * LOST));
   const verdict = lost ? "INCOMPLETE" : has("worse") ? "WORSE" : has("better") ? (has("looks worse") ? "MIXED" : "BETTER") : "NO CLEAR DIFFERENCE";
   const warnings = [];
   if (open.size) warnings.push(`${open.size} blockers were matched by word patterns only. Judge them first (judge.js), or a change of wording can look like a change of quality.`);
-  if (before.unanswered || after.unanswered) warnings.push(`Runs without a full answer: ${before.unanswered} of ${before.total} before, ${after.unanswered} of ${after.total} after. Repeat them.`);
-  if (changed.length) warnings.push(`Left out, the case itself changed between the two results: ${changed.join(", ")}.`);
+  if (missing.some(Boolean)) warnings.push(`Runs that still lack a full answer: ${missing[0]} before, ${missing[1]} after. Repeat those cases and join the new file with a comma.`);
+  if (before.repeated || after.repeated) warnings.push(`The same run was given more than once and counts once: ${before.repeated} before, ${after.repeated} after.`);
+  if (changed.length) warnings.push(`Left out, the code or the known bugs of the case are not the same everywhere: ${changed.join(", ")}.`);
   const only = once([...before.cases.keys(), ...after.cases.keys()]).filter(id => !shared.includes(id));
   if (only.length) warnings.push(`Left out, answered in one result only: ${only.join(", ")}.`);
   for (const key of SAME) {

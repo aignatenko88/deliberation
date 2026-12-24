@@ -66,31 +66,27 @@ function checkCommits(cases, repo) {
 const reviewPaths = caseDef => [diffPath, ...caseDef.files];
 const openingPlan = caseDef => `Review “${caseDef.title}” using the attached files ${reviewPaths(caseDef).join(", ")}.`;
 
-function readBlockers(opinion, stage, accepted) {
+function readBlockers(opinion, stage, rounds) {
+  const earlier = new Map(rounds.flatMap(r => r.blockers.map(b => [b.id, b.refersTo ?? b.description])));
   return opinion.criticalIssues.map(issue => {
-    const earlier = accepted.get(/^\s*\(?(R\d+-\d+)/.exec(issue.description)?.[1]) ?? [];
-    const matched = score(stage, [issue]).caught;
-    const bugs = stage.known.map(b => b.id).filter(id => matched.includes(id) || earlier.includes(id));
-    return { id: issue.id, category: issue.category, description: clean(issue.description), ...(issue.condition ? { condition: true } : {}), bugs, ruling: null };
+    const refersTo = earlier.get(/^\s*\(?(R\d+-\d+)/.exec(issue.description)?.[1]);
+    return { id: issue.id, category: issue.category, description: clean(issue.description), ...(refersTo ? { refersTo } : {}), ...(issue.condition ? { condition: true } : {}),
+      bugs: score(stage, [issue, ...(refersTo ? [{ description: refersTo }] : [])]).caught, ruling: null };
   });
 }
 
-function decide(blocker, stage, source) {
+/** The same ruling for every blocker: what the script does must not depend on what the word patterns recognise. */
+function decide(blocker, source, last) {
   const base = { id: blocker.id, source, category: blocker.category, description: blocker.description };
-  const bugs = stage.known.filter(b => blocker.bugs.includes(b.id));
-  if (!bugs.length) {
-    return { ...base, action: "defer", reason: "Not settled in this round. Raise it again if it still blocks.",
-      evidence: "unchecked: no test was run for it in this round" };
-  }
-  return { ...base, action: "accept", reason: `Confirmed: ${bugs.map(b => b.summary).join("; ")}`,
-    evidence: `ran node --test ${once(bugs.map(b => b.proof.test)).join(" ")} -> fails: ${once(bugs.flatMap(b => b.proof.names)).join("; ")}` };
+  return last
+    ? { ...base, action: "defer", reason: "No further change is planned here. Raise it again if it still blocks.", evidence: "unchecked: no test was run for it in this round" }
+    : { ...base, action: "accept", reason: "Taken into the next revision." };
 }
 
 async function replay(server, caseDef, voice, cwd, git) {
   const { stages } = caseDef;
   const rounds = [];
   const caught = new Map();
-  const accepted = new Map();
   const updates = [];
   let at = 0;
   let sessionId, maxRounds, spent, model, reasoningEffort;
@@ -107,8 +103,6 @@ async function replay(server, caseDef, voice, cwd, git) {
     return payload;
   }
 
-  const openIn = stage => [...accepted].filter(([, bugs]) => bugs.some(id => stage.known.some(b => b.id === id))).map(([id]) => id);
-
   async function run() {
     const files = reviewPaths(caseDef).map(path => ({ path }));
     const { decision, bar, expert } = caseDef;
@@ -122,7 +116,7 @@ async function replay(server, caseDef, voice, cwd, git) {
 
       const stage = stages[at];
       const [opinion] = review.opinions;
-      const blockers = opinion.isError ? [] : readBlockers(opinion, stage, accepted);
+      const blockers = opinion.isError ? [] : readBlockers(opinion, stage, rounds);
       const record = {
         round: review.round, stage: at + 1, head: stage.head, known: stage.known.map(b => b.id), closing: review.closing,
         verdict: opinion.verdict ?? null, ...(opinion.countsAs ? { countsAs: opinion.countsAs } : {}),
@@ -137,35 +131,22 @@ async function replay(server, caseDef, voice, cwd, git) {
       for (const id of blockers.flatMap(b => b.bugs)) if (!caught.has(id)) caught.set(id, record.round);
       if (review.status !== "await_adjudication") return review;
 
-      const decisions = blockers.map(b => decide(b, stage, opinion.source));
-      for (const [i, { action }] of decisions.entries()) {
-        blockers[i].ruling = action;
-        if (action === "accept") accepted.set(blockers[i].id, blockers[i].bugs);
-      }
-      const open = openIn(stage);
-      const ruled = await step("submit_adjudication", { verdict: open.length ? "REQUEST_CHANGES" : "APPROVE", decisions });
+      const last = at === stages.length - 1;
+      const decisions = blockers.map(b => decide(b, opinion.source, last));
+      for (const [i, { action }] of decisions.entries()) blockers[i].ruling = action;
+      const ruled = await step("submit_adjudication", { verdict: last ? "APPROVE" : "REQUEST_CHANGES", decisions });
       if (ruled.stalled) record.stalled = true;
       if (ruled.status !== "await_revision") return ruled;
 
-      let left = [];
-      let summary = "The code is the same.";
-      const approved = opinion.verdict === "APPROVE" && !opinion.countsAs && !opinion.isError;
-      const moves = at < stages.length - 1 && !record.failure && (open.length > 0 || !approved);
-      if (moves) {
-        showCode(cwd, { head: stages[++at].head, base: caseDef.base }, git);
-        left = openIn(stages[at]);
-        const fixed = open.filter(id => !left.includes(id));
-        summary = `After round ${record.round}: the files and the diff show the revised code.`
-          + (fixed.length ? ` Fixed: ${fixed.join(", ")}.` : "") + (left.length ? ` Not fixed yet: ${left.join(", ")}.` : "");
-        updates.push(summary);
-      }
+      const moves = !last && !record.failure;
+      if (moves) showCode(cwd, { head: stages[++at].head, base: caseDef.base }, git);
+      const summary = moves ? `After round ${record.round}: the files and the diff show the revised code.` : "The code is the same.";
+      if (moves) updates.push(summary);
       updates.push(...record.needs.map(need => `Round ${record.round} asked for “${need}”. Nothing more can be attached: judge from the files and the diff.`));
       reply = await step("submit_revision", {
         revisedPlan: [openingPlan(caseDef), ...updates].join("\n\n"),
         diffSummary: summary,
-        answers: decisions.filter(d => d.action === "accept").map(({ id }) => ({
-          id, change: left.includes(id) ? "Not fixed in this revision." : "Fixed in the revised code. The test named in the check passes there.",
-        })),
+        answers: decisions.filter(d => d.action === "accept").map(({ id }) => ({ id, change: "See the revised code." })),
         ...(moves ? { files } : {}),
       });
     }
