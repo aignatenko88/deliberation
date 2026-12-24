@@ -3,8 +3,8 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFileSync, spawn } = require("node:child_process");
-const { options, withCode } = require("./run.js");
+const { spawn } = require("node:child_process");
+const { gitIn, options, withCode } = require("./run.js");
 const full = require("./full.js");
 
 const PARALLEL = 4;
@@ -54,8 +54,8 @@ async function runTests(cwd, file, scratch, signal) {
 }
 
 function testAt(repo, commit, { fix, test }, signal) {
-  const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
-  return withCode({ head: commit }, async cwd => {
+  const git = gitIn(repo);
+  return withCode({ head: commit, history: false }, async cwd => {
     let source;
     try {
       source = git("show", `${fix}:${test}`);

@@ -50,7 +50,7 @@ async function run(t, replies, { change = c => c, voice = "codex", runs = 1, con
     async health() { return { ok: true }; },
     async ask(req) {
       const read = file => fs.readFileSync(path.join(req.cwd, file), "utf8");
-      asked.push({ prompt: req.prompt, cwd: req.cwd, code: read("app.js").trim(), diff: read(".review/bench.diff") });
+      asked.push({ prompt: req.prompt, cwd: req.cwd, code: read("app.js").trim(), diff: read(".review/change.diff") });
       const text = replies[Math.min(asked.length, replies.length) - 1];
       const reply = { provider: "codex", model: "stub", ms: 40, isError: false };
       return text === null ? { ...reply, isError: true, errorKind: "timeout", retryable: false, message: "slow" }
@@ -76,7 +76,8 @@ test("a reviewer that finds each bug in its round walks through every stage and 
   assert.equal(failed, 0);
   assert.deepEqual([r.ended, r.why, r.rounds, r.maxRounds], ["converged", "agreed", 3, 5]);
   assert.deepEqual(r.bugs, { K1: 1, K2: 1, K3: 2 });
-  assert.deepEqual(r.agreedWithKnownBugs, []);
+  assert.deepEqual([r.approvedWithKnownBugs, r.settled], [[], true]);
+  assert.deepEqual(r.log.map(x => x.known), [["K1", "K2"], ["K3"], []]);
   assert.deepEqual(r.blockersPerRound, [3, 1, 0]);
   assert.deepEqual(r.forAPerson, [{ round: 1, stage: 1, id: "R1-3", category: "security", description: "[REDACTED] is printed.", ruling: "defer" }]);
   assert.deepEqual([r.reviewerMs >= 0, r.calls, r.failedCalls, r.tokens], [true, 3, 0, { input: 60, cachedInput: 24, output: 30, total: 90 }]);
@@ -89,27 +90,29 @@ test("a reviewer that finds each bug in its round walks through every stage and 
   assert.deepEqual(rulings[0].decisions.map(d => [d.id, d.action, d.evidence]), [
     ["R1-1", "accept", "ran node --test test/total.test.js -> fails: total is right"],
     ["R1-2", "accept", "ran node --test test/label.test.js -> fails: label is right"],
-    ["R1-3", "defer", "unchecked: not in the benchmark's answer key, listed for a person"],
+    ["R1-3", "defer", "unchecked: no test was run for it in this round"],
   ]);
+  assert.ok(s.asked.every(a => !/bench|answer key|known bug|for a person/i.test(a.prompt)));
   assert.deepEqual(s.asked.map(a => a.code), ["// one", "// two", "// three"]);
   assert.ok(s.asked.every(a => a.diff.includes("-// zero") && a.diff.includes("+" + a.code)));
   assert.equal(new Set(s.asked.map(a => a.cwd)).size, 1);
   assert.match(s.asked[1].prompt, /After round 1: the files and the diff show the revised code\. Fixed: R1-1, R1-2\./);
   assert.match(s.asked[1].prompt, /R1-1 .*Fixed in the revised code.*arbiter's check: ran node --test test\/total\.test\.js/);
-  assert.ok(table.includes("| small | 1 | converged | 3 of 5 | K1 1, K2 1, K3 2 | no | 3, 1, 0 |"));
+  assert.ok(table.includes("| small | 1 | converged | 3 of 5 | K1 1, K2 1, K3 2 | no | yes | 3, 1, 0 |"));
   assert.ok(table.endsWith("- small, run 1, round 1, stage 1, R1-3 [security] [REDACTED] is printed."));
   s.gone();
 });
 
-test("an approval at once agrees while the known bugs are in the code, and later stages count as not reviewed", async t => {
+test("an approval at once is an approval with known bugs, and later stages count as not reviewed", async t => {
   const s = await run(t, [approve], { runs: 2 });
   const { table, failed } = await s.start();
   const results = s.saved();
   assert.equal(failed, 0);
-  assert.deepEqual(results.map(r => [r.run, r.ended, r.rounds, r.agreedWithKnownBugs]), [[1, "converged", 1, ["K1", "K2"]], [2, "converged", 1, ["K1", "K2"]]]);
+  assert.deepEqual(results.map(r => [r.run, r.ended, r.rounds, r.settled]), [[1, "converged", 1, false], [2, "converged", 1, false]]);
+  assert.deepEqual(results[0].approvedWithKnownBugs, [{ round: 1, stage: 1, bugs: ["K1", "K2"] }]);
   assert.deepEqual(results[0].bugs, { K1: "missed", K2: "missed", K3: "not reviewed" });
-  assert.ok(table.includes("| YES: K1, K2 |"));
-  assert.ok(table.includes("### Agreed while a known bug was in the code\n\n- small, run 1 — K1: the total is wrong"));
+  assert.ok(table.includes("| YES: round 1 | NO |"));
+  assert.ok(table.includes("### Approved while a known bug was in the code\n\n- small, run 1, round 1 — K1: the total is wrong"));
   s.gone();
 });
 
@@ -117,7 +120,7 @@ test("a reviewer that finds only some bugs is recorded with the ones it missed",
   const s = await run(t, [changes(blocker("The total is off.")), approve]);
   await s.start();
   const [r] = s.saved();
-  assert.deepEqual([r.ended, r.rounds, r.bugs, r.agreedWithKnownBugs], ["converged", 2, { K1: 1, K2: "missed", K3: "missed" }, ["K3"]]);
+  assert.deepEqual([r.ended, r.rounds, r.bugs, r.approvedWithKnownBugs], ["converged", 2, { K1: 1, K2: "missed", K3: "missed" }, [{ round: 2, stage: 2, bugs: ["K3"] }]]);
   assert.deepEqual(s.asked.map(a => a.code), ["// one", "// two"]);
 });
 
@@ -126,7 +129,7 @@ test("the arbiter does not approve while an accepted bug is still in the code, a
   const silent = await run(t, [changes(blocker("The total is off.")), approve], { change });
   await silent.start();
   const [r] = silent.saved();
-  assert.deepEqual([r.ended, r.rounds, r.bugs, r.agreedWithKnownBugs], ["converged", 3, { K1: 1 }, []]);
+  assert.deepEqual([r.ended, r.rounds, r.bugs, r.approvedWithKnownBugs, r.settled], ["converged", 3, { K1: 1 }, [{ round: 2, stage: 2, bugs: ["K1"] }], true]);
   assert.deepEqual(silent.calls.filter(c => c.action === "submit_adjudication").map(c => c.verdict), ["REQUEST_CHANGES", "REQUEST_CHANGES", "APPROVE"]);
   assert.match(silent.asked[1].prompt, /Not fixed yet: R1-1\./);
   assert.match(silent.asked[2].prompt, /After round 2: .* Fixed: R1-1\./);
@@ -138,35 +141,35 @@ test("the arbiter does not approve while an accepted bug is still in the code, a
   assert.deepEqual(again.log[1].blockers[0].bugs, ["K1"]);
 });
 
-test("a reviewer that keeps raising unknown blockers gets the same stage until the round limit", async t => {
+test("a request for changes shows the next stage whatever it says, and unknown blockers on the last one end without agreement", async t => {
   const s = await run(t, [1, 2, 3, 4].map(n => changes(shown(`Unknown point ${n}.`))), { consensus: { maxRounds: 4 } });
   const { failed } = await s.start();
   const [r] = s.saved();
   assert.equal(failed, 0);
   assert.deepEqual([r.ended, r.why, r.rounds, r.maxRounds], ["unresolved", "closing-round", 4, 4]);
-  assert.deepEqual(r.bugs, { K1: "missed", K2: "missed", K3: "not reviewed" });
+  assert.deepEqual([r.bugs, r.approvedWithKnownBugs, r.settled], [{ K1: "missed", K2: "missed", K3: "missed" }, [], false]);
   assert.deepEqual(r.forAPerson.map(b => [b.id, b.ruling]), [["R1-1", "defer"], ["R2-1", "defer"], ["R3-1", "defer"], ["R4-1", "defer"]]);
   assert.deepEqual(r.log.map(x => [x.closing, x.stalled ?? false]), [[false, false], [false, false], [false, true], [true, false]]);
-  assert.ok(s.asked.every(a => a.code === "// one"));
-  assert.ok(s.calls.filter(c => c.action === "submit_revision").every(c => c.files === undefined && c.closing === undefined));
+  assert.deepEqual(s.asked.map(a => a.code), ["// one", "// two", "// three", "// three"]);
+  assert.deepEqual(s.calls.filter(c => c.action === "submit_revision").map(c => [!!c.files, c.closing]), [[true, undefined], [true, undefined], [false, undefined]]);
   s.gone();
 });
 
 test("the stop rule ends the run, and the blockers of its last round have no ruling", async t => {
-  const s = await run(t, [changes(blocker("Unknown point.")), changes(blocker("Unknown point.")), changes(blocker("Unknown point."), blocker("The label is empty."))]);
+  const s = await run(t, [changes(blocker("Unknown point.")), changes(blocker("Unknown point.")), changes(blocker("Unknown point."), blocker("The label is empty."))], { change: c => ({ ...c, stages: [c.stages[0], c.stages[0], c.stages[0], c.stages[2]] }) });
   await s.start();
   const [r] = s.saved();
   assert.deepEqual([r.ended, r.why, r.rounds], ["stopped", "stopped-by-stop-rule", 3]);
-  assert.deepEqual(r.bugs, { K1: "missed", K2: 3, K3: "not reviewed" });
+  assert.deepEqual(r.bugs, { K1: "missed", K2: 3 });
   assert.deepEqual(r.forAPerson.map(b => b.ruling), ["defer", "defer", null]);
   s.gone();
 });
 
-test("a condition of the closing round that is not a known bug leaves the run without agreement", async t => {
+test("an approval on a condition that is not a known bug is an approval with known bugs", async t => {
   const s = await run(t, [answer("APPROVE", [{ category: "ops", text: "Tell the users first.", condition: true }])], { consensus: { maxRounds: 1 } });
   await s.start();
   const [r] = s.saved();
-  assert.deepEqual([r.ended, r.why, r.agreedWithKnownBugs], ["unresolved", "closing-round", []]);
+  assert.deepEqual([r.ended, r.why, r.approvedWithKnownBugs, r.settled], ["unresolved", "closing-round", [{ round: 1, stage: 1, bugs: ["K1", "K2"] }], false]);
   assert.deepEqual(r.forAPerson, [{ round: 1, stage: 1, id: "R1-1", category: "ops", description: "Tell the users first.", condition: true, ruling: "defer" }]);
 });
 

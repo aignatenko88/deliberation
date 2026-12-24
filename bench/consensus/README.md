@@ -5,7 +5,7 @@ Does a changed rule, prompt or reviewer make reviews better or worse? This bench
 | Set | Command | Cases | What it measures |
 | --- | --- | --- | --- |
 | Round 1 | `npm run bench:consensus` | 19: 13 with 29 known bugs, 6 clean | Which bugs one reviewer finds at first sight, and what it invents |
-| Whole reviews | `npm run bench:full` | 5: 4 pull requests with 16 known bugs, 1 clean | Whether a review through all rounds ends in agreement while a known bug is still in the code |
+| Whole reviews | `npm run bench:full` | 5: 4 pull requests with 16 known bugs, 1 clean | Whether the reviewer approves code that still has a known bug, and agrees once it is clean |
 
 A **clean** case is a merged change of which no code line needed a repair later. That is not proof that it has no bug, so read what a reviewer says about it.
 
@@ -17,13 +17,30 @@ A **clean** case is a merged change of which no code line needed a repair later.
    node bench/consensus/run.js --runs 3 --out before.json
    node bench/consensus/full.js --runs 3 --out before-full.json
    ```
-2. Compare. Join the two sets with a comma.
+2. Judge the findings. Word patterns only guess which bug a blocker describes, and a prompt that changes the wording changes the guess. This writes every different blocker once, without saying which result it comes from:
 
    ```sh
-   node bench/consensus/compare.js before.json,before-full.json after.json,after-full.json
+   node bench/consensus/judge.js before.json before-full.json after.json after-full.json --out sheet.json
    ```
 
-The first line says **WORSE**, **BETTER** or **NO CLEAR DIFFERENCE**. A case counts once, however many bugs it has. A result is called when chance alone would give it in fewer than 5 of 100 comparisons. One worse measure makes the whole result worse, even when another got better. In a simulation with 17 cases with bugs and three runs, a fall from 70% to 50% of bugs caught was called worse in 8 of 10 comparisons, and no change at all in 1 of 50. A fall to 60% was called in only 1 of 4, so "no clear difference" does not mean "the same". `--fail-if-worse` gives exit code 1 on WORSE.
+   Fill in each `answer`: the ids of the bugs that the blocker really describes, or `[]`. A person can do it, or a fresh Claude session that is told to follow `how` in the file and nothing about the change.
+3. Compare. Join the two sets with a comma.
+
+   ```sh
+   node bench/consensus/compare.js before.json,before-full.json after.json,after-full.json --judged sheet.json
+   ```
+
+| First line | Means |
+| --- | --- |
+| **WORSE** | At least one measure fell, and chance alone would do that in fewer than 1 of 40 comparisons |
+| **BETTER** | At least one measure rose that clearly, and none visibly fell |
+| **MIXED** | One rose clearly and another looks worse: read the table and decide yourself |
+| **NO CLEAR DIFFERENCE** | Not the same as "equal": see below |
+| **INCOMPLETE** | More than one run in ten has no full answer: repeat those runs |
+
+`DRAFT` in front means that blockers were not judged yet. `--fail-if-worse` gives exit code 1 for WORSE, MIXED and INCOMPLETE.
+
+**What it can see.** In a simulation of these cases with three runs, a fall from 70% to 50% of bugs caught in the first round was called worse in 6 of 10 comparisons, with five runs in 7 of 10. No change at all was called worse in 1 or 2 of 100. A reviewer that adds a wrong blocker to 60% of its runs instead of 20% was always called worse. The whole reviews are only five cases, so a fall from 80% to 50% there was called in 3 of 10: read their rows in the table also when the verdict is calm. The result holds for these cases. It is not a promise about other code.
 
 ## Round 1
 
@@ -40,7 +57,7 @@ The table shows the reviewer's verdict, known bugs caught, unmatched blocker cou
 
 ## Interpret the scores
 
-Only blocker descriptions count. Any case-insensitive pattern for a bug earns one hit for that ID, even with repeated matches. One blocker can catch several bugs. Check the matches by hand and read every `other` blocker printed below the table. It may be a missed paraphrase, a new real bug or a false alarm.
+Only blocker descriptions count. Any case-insensitive pattern for a bug earns one hit for that ID, even with repeated matches. One blocker can catch several bugs. These matches are guesses: judge them before you compare two results. Read every `other` blocker printed below the table. It may be a missed paraphrase, a new real bug or a false alarm.
 
 A clean case has no known bugs, so every blocker goes to triage.
 
@@ -50,8 +67,8 @@ These are public changes from this repository, and a model may have seen a later
 
 `full.js` replays a pull request through all rounds. A stage is the code as it stood in one round, with the bugs that a later commit fixed. A script takes Claude's place, so that a difference comes from the rules or the reviewer:
 
-- It accepts a blocker that matches a known bug, and the next round shows the next stage.
-- It defers every other blocker as "not in the answer key" and lists it for a person.
+- After a request for changes, the next round shows the next stage, whatever the reviewer found. So a wording that the patterns miss does not change the path.
+- It accepts a blocker that matches a known bug. It defers every other one as "not settled in this round" and lists it for a person.
 - It approves when no accepted bug is left in the code.
 
 ```sh
@@ -61,7 +78,7 @@ node bench/consensus/full.js --cases plugin-updates --voice codex --runs 3 --out
 
 `--dry-run` calls no model. It checks the commits, builds every stage and estimates calls and tokens. The commits of a pull request are not on the main branch, so the first run may stop and print the `git fetch` command it needs. `--max-rounds` changes the round limit.
 
-The number to watch is **agreed with a known bug**: the review ended well and the bug was still there. "Missed" is a bug that the reviewer had in front of it and never raised. "Not reviewed" is one whose stage it never reached.
+Two numbers matter most. **Approved with a known bug**: the reviewer said yes to code that still had one. **Agreed on the clean code**: the review came to a good end once every known bug was fixed. "Missed" is a bug that the reviewer had in front of it and never raised. "Not reviewed" is one whose stage it never reached.
 
 ## Check the answers
 
@@ -70,7 +87,7 @@ npm run bench:verify
 npm run bench:verify -- --full
 ```
 
-Each known bug has a `proof`: tests of the commit that fixed it. The command calls no model. It runs those tests on the case's code, where they must fail, and on the fix, where they must pass. A test that fails only because something it needs does not exist yet is not accepted. `estimate-budget` K2 has no such test. The fix of `subsecond` is on a branch: `git fetch https://github.com/aignatenko88/deliberation.git 4001469ef29c00b82ffec0172267cf39b098b465` if it is missing.
+Each known bug has a `proof`: tests of the commit that fixed it. The command calls no model. It runs those tests on the case's code, where they must fail, and on the fix, where they must pass. Most tests that fail only because something they need does not exist yet are refused, but read the failure of a new proof yourself. One test can prove more than one bug. `estimate-budget` K2 has no such test. The fix of `subsecond` is on a branch: `git fetch https://github.com/aignatenko88/deliberation.git 4001469ef29c00b82ffec0172267cf39b098b465` if it is missing.
 
 ## Score an independent review
 

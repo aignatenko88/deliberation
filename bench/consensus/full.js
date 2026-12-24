@@ -79,8 +79,8 @@ function decide(blocker, stage, source) {
   const base = { id: blocker.id, source, category: blocker.category, description: blocker.description };
   const bugs = stage.known.filter(b => blocker.bugs.includes(b.id));
   if (!bugs.length) {
-    return { ...base, action: "defer", reason: "Left for a person to judge after this review.",
-      evidence: "unchecked: not in the benchmark's answer key, listed for a person" };
+    return { ...base, action: "defer", reason: "Not settled in this round. Raise it again if it still blocks.",
+      evidence: "unchecked: no test was run for it in this round" };
   }
   return { ...base, action: "accept", reason: `Confirmed: ${bugs.map(b => b.summary).join("; ")}`,
     evidence: `ran node --test ${once(bugs.map(b => b.proof.test)).join(" ")} -> fails: ${once(bugs.flatMap(b => b.proof.names)).join("; ")}` };
@@ -124,7 +124,7 @@ async function replay(server, caseDef, voice, cwd, git) {
       const [opinion] = review.opinions;
       const blockers = opinion.isError ? [] : readBlockers(opinion, stage, accepted);
       const record = {
-        round: review.round, stage: at + 1, head: stage.head, closing: review.closing,
+        round: review.round, stage: at + 1, head: stage.head, known: stage.known.map(b => b.id), closing: review.closing,
         verdict: opinion.verdict ?? null, ...(opinion.countsAs ? { countsAs: opinion.countsAs } : {}),
         ...(opinion.isError || opinion.invalidReply ? { failure: opinion.errorKind ?? (opinion.isError ? "error" : "invalidReply"), message: clean(opinion.message) } : {}),
         blockers, notes: (opinion.notes ?? []).map(clean), needs: (opinion.needs ?? []).map(clean),
@@ -148,8 +148,10 @@ async function replay(server, caseDef, voice, cwd, git) {
       if (ruled.status !== "await_revision") return ruled;
 
       let left = [];
-      let summary = "The code is the same: no blocker was accepted.";
-      if (open.length) {
+      let summary = "The code is the same.";
+      const approved = opinion.verdict === "APPROVE" && !opinion.countsAs && !opinion.isError;
+      const moves = at < stages.length - 1 && !record.failure && (open.length > 0 || !approved);
+      if (moves) {
         showCode(cwd, { head: stages[++at].head, base: caseDef.base }, git);
         left = openIn(stages[at]);
         const fixed = open.filter(id => !left.includes(id));
@@ -164,7 +166,7 @@ async function replay(server, caseDef, voice, cwd, git) {
         answers: decisions.filter(d => d.action === "accept").map(({ id }) => ({
           id, change: left.includes(id) ? "Not fixed in this revision." : "Fixed in the revised code. The test named in the check passes there.",
         })),
-        ...(open.length ? { files } : {}),
+        ...(moves ? { files } : {}),
       });
     }
   }
@@ -187,7 +189,8 @@ async function replay(server, caseDef, voice, cwd, git) {
     ...end, ...(error ? { error } : {}), rounds: rounds.length, maxRounds: maxRounds ?? null,
     voice: clean(voice), model: clean(model), reasoningEffort: clean(reasoningEffort),
     bugs: Object.fromEntries(all.map(id => [id, caught.get(id) ?? (reviewed.has(id) ? "missed" : "not reviewed")])),
-    agreedWithKnownBugs: end.ended === "converged" ? stages[at].known.map(b => b.id) : [],
+    approvedWithKnownBugs: approvals(rounds),
+    settled: end.ended === "converged" && at === stages.length - 1,
     blockersPerRound: rounds.map(r => r.blockers.length),
     forAPerson: rounds.flatMap(r => r.blockers.filter(b => !b.bugs.length)
       .map(({ bugs, ...b }) => ({ round: r.round, stage: r.stage, ...b }))),
@@ -197,10 +200,22 @@ async function replay(server, caseDef, voice, cwd, git) {
   };
 }
 
+/** Rounds in which the reviewer approved code that still held known bugs, and named none of them as a condition. */
+function approvals(rounds) {
+  return rounds.filter(r => r.known.length && r.verdict === "APPROVE" && !r.countsAs && !r.failure && !r.blockers.some(b => b.bugs.length))
+    .map(({ round, stage, known }) => ({ round, stage, bugs: known }));
+}
+
+/** A run counts only when its last round has a verdict: a timeout there says nothing about the code. */
+function answered({ ended, log }) {
+  const last = log[log.length - 1];
+  return ended !== "error" && !!last && !last.failure && !!last.verdict;
+}
+
 function report(results, cases) {
   const lines = [
-    "| Case | Run | Ended | Rounds | Known bugs, by round | Agreed with a known bug | Blockers per round | Reviewer time (ms) | Tokens |",
-    "| --- | ---: | --- | ---: | --- | --- | --- | ---: | ---: |",
+    "| Case | Run | Ended | Rounds | Known bugs, by round | Approved with a known bug | Agreed on the clean code | Blockers per round | Reviewer time (ms) | Tokens |",
+    "| --- | ---: | --- | ---: | --- | --- | --- | --- | ---: | ---: |",
   ];
   const wrong = [];
   const errors = [];
@@ -208,13 +223,13 @@ function report(results, cases) {
   for (const r of results) {
     const bugs = Object.entries(r.bugs).map(([id, round]) => `${id} ${round}`).join(", ");
     const why = r.ended === "converged" || r.ended === "error" ? "" : ` (${r.why})`;
-    lines.push(`| ${r.id} | ${r.run} | ${r.ended}${why} | ${r.rounds} of ${r.maxRounds ?? "—"} | ${bugs || "—"} | ${r.agreedWithKnownBugs.length ? "YES: " + r.agreedWithKnownBugs.join(", ") : "no"} | ${r.blockersPerRound.join(", ") || "—"} | ${r.reviewerMs ?? "—"} | ${r.tokens?.total ?? "—"} |`);
+    lines.push(`| ${r.id} | ${r.run} | ${r.ended}${why} | ${r.rounds} of ${r.maxRounds ?? "—"} | ${bugs || "—"} | ${r.approvedWithKnownBugs.length ? "YES: " + r.approvedWithKnownBugs.map(a => `round ${a.round}`).join(", ") : "no"} | ${r.settled ? "yes" : "NO"} | ${r.blockersPerRound.join(", ") || "—"} | ${r.reviewerMs ?? "—"} | ${r.tokens?.total ?? "—"} |`);
     const known = cases.find(c => c.id === r.id).stages.flatMap(s => s.known);
-    for (const id of r.agreedWithKnownBugs) wrong.push(`- ${r.id}, run ${r.run} — ${id}: ${known.find(b => b.id === id).summary}`);
+    for (const { round, bugs } of r.approvedWithKnownBugs) for (const id of bugs) wrong.push(`- ${r.id}, run ${r.run}, round ${round} — ${id}: ${known.find(b => b.id === id).summary}`);
     if (r.error) errors.push(`- ${r.id}, run ${r.run} — ${r.why}${r.error.detail ? `. ${r.error.detail}` : ""}`);
     for (const b of r.forAPerson) triage.push(`- ${r.id}, run ${r.run}, round ${b.round}, stage ${b.stage}, ${b.id} [${b.category}] ${b.description}`);
   }
-  if (wrong.length) lines.push("", "### Agreed while a known bug was in the code", "", ...wrong);
+  if (wrong.length) lines.push("", "### Approved while a known bug was in the code", "", ...wrong);
   if (errors.length) lines.push("", "### Engine errors", "", ...errors);
   if (triage.length) lines.push("", "### Blockers for a person", "", ...triage);
   return lines.join("\n");
@@ -229,11 +244,11 @@ async function runFull({ server, selected, voice, runs, out, repo = ownRepo }) {
       const first = { head: caseDef.stages[0].head, base: caseDef.base };
       const git = gitIn(repo);
       const result = await withCode(first, cwd => replay(server, caseDef, voice, cwd, git), git);
-      results.push({ id: caseDef.id, run, ...result });
+      results.push({ id: caseDef.id, run, commits: [caseDef.base, ...caseDef.stages.map(s => s.head)], ...result });
       fs.writeFileSync(out, JSON.stringify(results, null, 2) + "\n", { mode: 0o600 });
     }
   }
-  const failed = results.filter(r => r.ended === "error" || r.log.every(round => !round.verdict)).length;
+  const failed = results.filter(r => !answered(r)).length;
   return { table: report(results, selected), failed };
 }
 
@@ -322,4 +337,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { checkCases, dryRun, options, runFull };
+module.exports = { answered, approvals, checkCases, dryRun, options, runFull };

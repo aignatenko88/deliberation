@@ -10,13 +10,14 @@ const { scrubSecrets } = require("../../core/sessions.js");
 const { score } = require("./score.js");
 const bundledCases = require("./cases.json");
 
-const diffPath = ".review/bench.diff";
+const diffPath = ".review/change.diff";
 const ownRepo = path.resolve(__dirname, "../..");
 class BenchError extends Error {}
 class ReviewerError extends BenchError {}
 
 function gitIn(repo) {
-  return (...args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 2 ** 28 });
+  const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 2 ** 28 });
+  return Object.assign(git, { repo });
 }
 
 function loadCases(file) {
@@ -36,12 +37,16 @@ function loadCases(file) {
 }
 
 /** Fills cwd with one commit's files and a history of just that state, so that a reviewer cannot look up a later fix. */
-function showCode(cwd, { head, base }, git) {
-  const files = git("archive", "--format=tar", head);
+function showCode(cwd, { head, base, history = true }, git) {
   const diff = base ? git("diff", base, head) : null;
   if (diff && !diff.length) throw new BenchError("Git returned an empty review diff.");
   for (const name of fs.readdirSync(cwd)) fs.rmSync(path.join(cwd, name), { recursive: true, force: true });
-  execFileSync("tar", ["-x", "-C", cwd], { input: files });
+  const index = path.join(cwd, ".index");
+  const copy = (...args) => execFileSync("git", args, { cwd: git.repo, env: { ...process.env, GIT_INDEX_FILE: index }, stdio: "ignore" });
+  copy("read-tree", head);
+  copy("checkout-index", "--all", `--prefix=${cwd}${path.sep}`);
+  fs.rmSync(index);
+  if (!history) return;
   const own = (...args) => gitIn(cwd)("-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args);
   own("init", "--quiet");
   own("add", "--all", "--force");
@@ -89,7 +94,7 @@ async function reviewRound(server, caseDef, voice, cwd) {
   await step(server, 2, "record_blind", { sessionId, blindVerdict: "No prior assessment." });
   const { opinions, spent } = await step(server, 3, "dispatch_peers", { sessionId });
   const opinion = opinions?.[0];
-  if (opinions?.length !== 1 || opinion.source !== voice || opinion.isError) {
+  if (opinions?.length !== 1 || opinion.source !== voice || opinion.isError || opinion.invalidReply || !opinion.verdict) {
     throw new ReviewerError(`No successful reviewer response for ${caseDef.id}.`);
   }
   const usage = spent.voices.find(v => v.source === voice);

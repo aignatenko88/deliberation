@@ -360,7 +360,7 @@ test("runner drives one round per checkout, saves raw results and prints all unm
   const server = { handle(msg) { calls.push(msg.params); return real.handle(msg); } };
   const checkout = (c, review) => {
     const cwd = fs.realpathSync(tempDir(t));
-    for (const file of [...c.files, ...(c.base ? [".review/bench.diff"] : [])]) {
+    for (const file of [...c.files, ...(c.base ? [".review/change.diff"] : [])]) {
       fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
       fs.writeFileSync(path.join(cwd, file), "fixture");
     }
@@ -387,7 +387,7 @@ test("runner drives one round per checkout, saves raw results and prints all unm
     assert.equal(init.decision, c.decision);
     assert.equal(init.bar, c.bar);
     assert.ok(init.prompt.includes(c.title));
-    assert.deepEqual(init.files.map(f => f.path), c.base ? [".review/bench.diff", ...c.files] : c.files);
+    assert.deepEqual(init.files.map(f => f.path), c.base ? [".review/change.diff", ...c.files] : c.files);
     assert.ok(init.files.every(f => init.prompt.includes(f.path)));
     assert.equal(steps[1].arguments.blindVerdict, calls[1].arguments.blindVerdict);
   }
@@ -428,7 +428,7 @@ test("a provider error is recorded without a score, the run goes on and the chec
   const seen = [];
   const checkout = (def, review) => withCode(def, cwd => {
     seen.push(cwd);
-    assert.match(fs.readFileSync(path.join(cwd, ".review/bench.diff"), "utf8"), /-echo one\n\+echo two/);
+    assert.match(fs.readFileSync(path.join(cwd, ".review/change.diff"), "utf8"), /-echo one\n\+echo two/);
     return review(cwd);
   }, gitIn(repo));
   const { table, failed } = await runBenchmark({ selected: [privateCase(head, base)], voice: "codex", runs: 2, out, server, checkout });
@@ -490,7 +490,7 @@ test("a case file and --repo run cases from another repository, and bugs without
   fs.writeFileSync(file, JSON.stringify([privateCase(head, base)]));
   const seen = [];
   const server = stubServer(req => {
-    seen.push(fs.readFileSync(path.join(req.cwd, ".review/bench.diff"), "utf8"), fs.readFileSync(path.join(req.cwd, "app.sh"), "utf8"));
+    seen.push(fs.readFileSync(path.join(req.cwd, ".review/change.diff"), "utf8"), fs.readFileSync(path.join(req.cwd, "app.sh"), "utf8"));
     return { text: "VERDICT: REQUEST_CHANGES\n- [correctness] The script prints the wrong word." };
   });
   const out = path.join(tempDir(t), "out.json");
