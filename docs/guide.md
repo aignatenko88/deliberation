@@ -232,7 +232,7 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 
 1. Create a Gemini API key in Google AI Studio and turn on billing for its project.
 2. Put `export GEMINI_API_KEY=...` in your shell profile. Never paste the key into a chat.
-3. Start Claude Code from a new terminal and run `/deliberation:setup gemini`. The ping Gemini line should say OK.
+3. Start Claude Code from a new terminal and run `/deliberation:setup gemini`. The ping Gemini line should say OK. Then restart Claude Code.
 
 This sets up Gemini 4 Carbon. It then reviews when GPT cannot answer, or when you say "get consensus with Gemini". Without the Codex CLI it is the only reviewer. Each review is billed to the project of the key. Do not use the Antigravity CLI (`agy`) for this: its terms forbid access through third-party tools.
 

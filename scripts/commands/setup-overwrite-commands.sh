@@ -34,8 +34,8 @@ for c in "$@"; do
     continue
   fi
   dest="$HOME/.claude/commands/$c.md"
-  if [ "$HOME/.claude/commands" -ef "$(dirname "$(bundled_command "$PLUGIN_ROOT" "$c")")" ] && ! cmp -s "$src" "$dest"; then
-    echo "Error: $dest is the plugin's own file, because ~/.claude/commands is a link to it. Remove the link and try again." >&2
+  if commands_folder_is_plugin && ! cmp -s "$src" "$dest"; then
+    echo "Error: ~/.claude/commands is a link into a copy of the plugin, so $dest is that copy's own file. Remove the link and try again." >&2
     failed=1
     continue
   fi

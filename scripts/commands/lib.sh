@@ -50,6 +50,14 @@ short_command() {
   else bundled_command "$1" "$2"; fi
 }
 
+# True when ~/.claude/commands is a link into a copy of this plugin, the running one or an old clone:
+# the files there are that copy's own commands.
+commands_folder_is_plugin() {
+  local d
+  [ -L "$HOME/.claude/commands" ] && d="$(cd -P "$HOME/.claude/commands" 2>/dev/null && pwd)" || return 1
+  grep -qs '"name": "deliberation"' "${d%/commands}/.claude-plugin/plugin.json" "${d%/extras/commands}/.claude-plugin/plugin.json"
+}
+
 # Copy the .md file $1 into folder $2 under a name that is free, so no earlier copy is lost.
 # noclobber claims the name atomically: another run may be picking one at the same time, and
 # only a file this run created may be removed. It lets devices and pipes through, so the name

@@ -107,12 +107,20 @@ test("overwrite never replaces the plugin's own command through a linked command
     fs.mkdirSync(path.dirname(path.join(plugin, rel)), { recursive: true });
     fs.writeFileSync(path.join(plugin, rel), "bundled " + rel);
   }
+  fs.mkdirSync(path.join(plugin, ".claude-plugin"));
+  fs.copyFileSync(path.join(root, ".claude-plugin/plugin.json"), path.join(plugin, ".claude-plugin/plugin.json"));
+  // The same folder is linked while the installed plugin runs from it, and from another copy, as in the move from a clone.
+  const other = home(t);
+  fs.rmdirSync(other.at("commands"));
+  fs.symlinkSync(path.join(plugin, "commands"), other.at("commands"));
+  assert.equal(other.run("setup-overwrite-commands.sh", "consensus").status, 1);
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
   const { at, run } = home(t, "consensus", { CLAUDE_PLUGIN_ROOT: plugin });
   fs.rmdirSync(at("commands"));
   fs.symlinkSync(path.join(plugin, "commands"), at("commands"));
   const r = run("setup-overwrite-commands.sh", "consensus");
   assert.equal(r.status, 1);
-  assert.match(r.out, /is the plugin's own file/);
+  assert.match(r.out, /is a link into a copy of the plugin/);
   assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
   fs.rmSync(at("commands"));
   fs.mkdirSync(at("commands"));

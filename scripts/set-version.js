@@ -17,7 +17,8 @@ function parts(v) {
 /** @param {string} root @param {string|undefined} version */
 async function setVersion(root, version) {
   const file = path.join(root, "version.json");
-  const current = JSON.parse(fs.readFileSync(file, "utf8")).version;
+  // The committed number, so that a run that stopped half way can be repeated.
+  const current = JSON.parse(execFileSync("git", ["show", "HEAD:version.json"], { cwd: root, encoding: "utf8" })).version;
   const next = parts(version);
   const now = parts(current);
   if (!next || !now) throw new Error("usage: npm run release:version -- X.Y.Z");

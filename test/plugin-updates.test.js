@@ -84,6 +84,7 @@ test("PU6: release:version moves every version field together and refuses a numb
     const [major, minor, patch] = now.split(".").map(Number);
     git("init", "-q");
     git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base");
     const before = git("diff", "--name-only");
     for (const bad of [undefined, "", "next", now, `${major}.${minor}`, `v${major + 1}.0.0`, `${major + 1}.0.0-rc.1`, "0.99.99", `${major - 1}.${minor + 1}.${patch + 1}`]) {
       await assert.rejects(setVersion(dir, bad), /usage|is not newer/, String(bad));
@@ -96,6 +97,13 @@ test("PU6: release:version moves every version field together and refuses a numb
       assert.ok(text.includes(`"${next}"`) && !text.includes(`version": "${now}"`), rel);
     }
     assert.equal(git("diff", "--name-only"), "", "a changed file is not staged");
+    // A release that stopped half way: some fields at the new number, one file gone, nothing committed.
+    fs.renameSync(path.join(dir, "server.json"), path.join(dir, "away"));
+    await assert.rejects(setVersion(dir, next), /server\.json not found/);
+    fs.renameSync(path.join(dir, "away"), path.join(dir, "server.json"));
+    git("reset", "-q");
+    assert.equal(await setVersion(dir, next), `${now} -> ${next}`, "the same command finishes the release");
+    assert.deepEqual(git("diff", "--cached", "--name-only").trim().split("\n").sort(), [...files].sort());
   } finally {
     if (GITHUB_WORKSPACE === undefined) delete process.env.GITHUB_WORKSPACE; else process.env.GITHUB_WORKSPACE = GITHUB_WORKSPACE;
     fs.rmSync(dir, { recursive: true, force: true });
