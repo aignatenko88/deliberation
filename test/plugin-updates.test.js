@@ -84,7 +84,7 @@ test("PU6: release:version moves every version field together and refuses a numb
     const [major, minor, patch] = now.split(".").map(Number);
     git("init", "-q");
     git("add", ".");
-    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
     const before = git("diff", "--name-only");
     for (const bad of [undefined, "", "next", now, `${major}.${minor}`, `v${major + 1}.0.0`, `${major + 1}.0.0-rc.1`, "0.99.99", `${major - 1}.${minor + 1}.${patch + 1}`]) {
       await assert.rejects(setVersion(dir, bad), /usage|is not newer/, String(bad));
