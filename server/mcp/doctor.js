@@ -325,6 +325,9 @@ function checkSessions(sessionsDir, shellSessionsDir, out) {
   }
 }
 
+// Also listed in scripts/commands/lib.sh. Any other deliberation-* server is the user's own.
+const PLUGIN_SERVERS = ["deliberation", "deliberation-codex", "deliberation-gemini", "deliberation-grok", "deliberation-openrouter"];
+
 /**
  * Plugin installs only: user-scope MCP entries in ~/.claude.json shadow the plugin manifest.
  * A standalone (npx) server registered there is the intended setup, so it is not checked.
@@ -335,7 +338,7 @@ function checkShadowing(home, out) {
   /** @type {string[]} */ let names = [];
   try {
     const j = JSON.parse(fs.readFileSync(path.join(home, ".claude.json"), "utf8"));
-    names = Object.keys(j.mcpServers || {}).filter((k) => k === "deliberation" || k.startsWith("deliberation-"));
+    names = Object.keys(j.mcpServers || {}).filter((k) => PLUGIN_SERVERS.includes(k));
   } catch { /* no file, no entries */ }
   out.push(names.length
     ? { check: "registrations", status: "warn", message: `user-scope MCP entries shadow the plugin manifest: ${names.join(" ")}`, fix: "/deliberation:uninstall (then they load from the plugin)" }

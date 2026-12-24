@@ -270,6 +270,17 @@ function newSessionId() {
   return crypto.randomUUID();
 }
 
+const SECRET_PARAM = /key|token|secret|sig|pass|pwd|auth|cred|code|session|jwt/i;
+
+/**
+ * A link can carry its secret as a parameter with any name, so a long opaque value goes as well.
+ * @param {string} link @returns {string}
+ */
+function scrubLink(link) {
+  return scrubSecrets(link).replace(/([?&#;])([^=&#;?]*)=([^&#;]*)/g, (all, mark, name, value) =>
+    value && (SECRET_PARAM.test(name) || /^[\w%.~+/=-]{20,}$/.test(value)) ? `${mark}${name}=[REDACTED]` : all);
+}
+
 /**
  * Scrub secrets + cap large text on a record before it is written. Returns a NEW
  * record; never mutates the input. Applies to question, each opinion text,
@@ -344,7 +355,7 @@ function sanitizeRecord(record) {
       if (f && typeof f.path === "string") ref.path = scrubSecrets(f.path);
       if (f && typeof f.dir === "string") ref.dir = scrubSecrets(f.dir);
       if (f && typeof f.file_id === "string") ref.file_id = f.file_id;
-      if (f && typeof f.file_url === "string") ref.file_url = scrubSecrets(f.file_url);
+      if (f && typeof f.file_url === "string") ref.file_url = scrubLink(f.file_url);
       if (f && typeof f.mode === "string") ref.mode = f.mode;
       return ref;
     });
@@ -405,6 +416,12 @@ function writeSession(record, opts) {
   const dest = path.join(dir, `${id}.json`);
   const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, json, { mode: 0o600 });
+  // Pruning goes by file time. After the clock went back, older records would look newer than this one.
+  const newest = Math.max(0, ...listSessions({ dir }).filter((e) => e.id !== id).map((e) => e.mtimeMs));
+  if (newest >= fs.statSync(tmp).mtimeMs) {
+    const next = (Math.ceil(newest) + 1) / 1000;
+    fs.utimesSync(tmp, next, next);
+  }
   try {
     fs.renameSync(tmp, dest);
   } catch (e) {
@@ -414,7 +431,7 @@ function writeSession(record, opts) {
     removeFile(tmp);
     throw e;
   }
-  pruneSessions({ dir, maxRecords: opts.maxRecords, maxAgeDays: opts.maxAgeDays, keep: id });
+  pruneSessions({ dir, maxRecords: opts.maxRecords, maxAgeDays: opts.maxAgeDays });
   return id;
 }
 
@@ -505,9 +522,8 @@ function removeFile(file) {
  *
  * `-1` means UNLIMITED for either limit (skip that retention rule): maxAgeDays:-1
  * never deletes by age, maxRecords:-1 never trims by count. Any other non-positive
- * or non-integer value falls back to the default. `keep` is the record that was just written: when
- * the clock went back it is not the newest by time, and it must not go.
- * @param {{dir:string, maxRecords?:number, maxAgeDays?:number, keep?:string}} opts
+ * or non-integer value falls back to the default.
+ * @param {{dir:string, maxRecords?:number, maxAgeDays?:number}} opts
  * @returns {{removed:number}}
  */
 function pruneSessions(opts) {
@@ -530,8 +546,7 @@ function pruneSessions(opts) {
     }
   } catch { /* missing dir: nothing to sweep */ }
 
-  const listed = listSessions({ dir: opts.dir });
-  const entries = listed.filter((e) => e.id === opts.keep).concat(listed.filter((e) => e.id !== opts.keep));
+  const entries = listSessions({ dir: opts.dir });
   // maxAgeDays === -1 -> unlimited age: never delete by age (cutoff stays null).
   const cutoff = maxAgeDays === -1 ? null : Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   let removed = 0;
@@ -544,7 +559,7 @@ function pruneSessions(opts) {
       survivors.push(e);
     }
   }
-  // survivors stays newest-first after `keep`; trim the tail beyond maxRecords. maxRecords === -1
+  // survivors stays newest-first; trim the tail beyond maxRecords. maxRecords === -1
   // -> unlimited count: never trim.
   if (maxRecords !== -1 && survivors.length > maxRecords) {
     for (const e of survivors.slice(maxRecords)) {

@@ -27,10 +27,11 @@ If cancelled, stop here.
 >
 > **Run it with the Bash sandbox DISABLED.** It writes `~/.claude.json` (MCP removal) and deletes
 > under `~/.claude/`; a sandbox blocks those and the servers stay registered. The block verifies
-> the removal at the end. If a `deliberation*` entry or a file survives, it prints a `CRITICAL`
+> the removal at the end. If an entry of the plugin or a file survives, it prints a `CRITICAL`
 > line and exits 1.
 
-It removes the namespaced `deliberation-*` servers, the unified `deliberation` server, the rule
+It removes the servers that the plugin registered (`deliberation` and its `-codex`, `-gemini`, `-grok`
+and `-openrouter` bridges; any other `deliberation-…` server is yours and stays), the rule
 files that setup installs, the Grok file cache (`grok-files.json`), and only the aliases that are
 byte-identical to the bundled commands (a user-authored same-named command is left untouched).
 A rule file that differs from the bundled one is first copied to `~/.claude/deliberation-off/rules`.

@@ -113,7 +113,7 @@ echo "Aliases removed:${removed:- none}"
 echo
 # --- verify the removals landed (catches silent sandbox write failures on ~/.claude.json) ---
 LEFT="$(userscope_servers plugin)"
-own="$(userscope_servers own)"
+own="$(userscope_servers own 2>/dev/null)"
 if [ -n "$own" ]; then echo "MCP entries that are not from this plugin, left in place: $own"; fi
 if [ -n "$LEFT" ]; then
   echo "CRITICAL: these MCP entries still remain: $LEFT"

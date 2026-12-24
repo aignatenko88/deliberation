@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
 
 const {
   writeSession, readSession, listSessions, pruneSessions, annotateSession,
@@ -545,29 +546,40 @@ test("S20b: non-path file refs (dir/file_id/file_url/mode) survive a round-trip"
   assert.deepEqual(back.files, files); // preserved so session-revisit keeps context
 });
 
-test("S20c: a key inside a file link is not saved, and the rest of the link is", () => {
+test("S20c: secrets inside a file link are not saved, and the rest of the link is", () => {
   const dir = tmpDir();
-  const key = "AIza" + "B".repeat(35);
-  const id = writeSession(rec({ files: [{ file_url: `https://example.com/x.pdf?page=2&key=${key}` }, { file_url: "https://user:hunter2hunter2@example.com/y.pdf" }] }), { dir });
-  const text = fs.readFileSync(path.join(dir, `${id}.json`), "utf8");
-  assert.ok(!text.includes(key) && !text.includes("hunter2hunter2"), text);
-  assert.match(text, /https:\/\/example\.com\/x\.pdf\?page=2&key=/);
+  const secret = "hunter2hunter2";
+  const long = "Zm9vYmFyYmF6cXV4Zm9vYmFy";
+  const links = [
+    [`https://example.com/x.pdf?page=2&key=${"AIza" + "B".repeat(35)}`, "https://example.com/x.pdf?page=2&key=[REDACTED]"],
+    [`https://example.com/x.pdf?access_token=${secret}&lang=en#top`, "https://example.com/x.pdf?access_token=[REDACTED]&lang=en#top"],
+    [`https://example.com/x.pdf?password=${secret}`, "https://example.com/x.pdf?password=[REDACTED]"],
+    [`https://example.com/x.pdf?sv=2024&sig=${secret}`, "https://example.com/x.pdf?sv=2024&sig=[REDACTED]"],
+    [`https://example.com/x.pdf?X-Amz-Date=20261224&X-Amz-Signature=${secret}`, "https://example.com/x.pdf?X-Amz-Date=20261224&X-Amz-Signature=[REDACTED]"],
+    [`https://example.com/x.pdf?t=${long}`, "https://example.com/x.pdf?t=[REDACTED]"],
+    [`https://example.com/cb#id_token=${secret}`, "https://example.com/cb#id_token=[REDACTED]"],
+    ["https://example.com/sk-learn/guide.pdf?page=12&lang=en", "https://example.com/sk-learn/guide.pdf?page=12&lang=en"],
+  ];
+  const id = writeSession(rec({ files: links.map(([file_url]) => ({ file_url })) }), { dir });
+  assert.deepEqual(readSession(id, { dir })?.files?.map((f) => f.file_url), links.map(([, saved]) => saved));
+  const user = writeSession(rec({ files: [{ file_url: `https://user:${secret}@example.com/y.pdf` }] }), { dir });
+  assert.ok(!fs.readFileSync(path.join(dir, `${user}.json`), "utf8").includes(secret));
 });
 
-test("S20d: a new record stays when older ones carry a later time, and the limit still holds", () => {
+test("S20d: a new record is always the newest, also when the clock went back or two processes write", () => {
   const dir = tmpDir();
+  const limits = { dir, maxRecords: 5, maxAgeDays: 30 };
   const later = new Date(Date.now() + 3600_000);
-  const old = Array.from({ length: 5 }, () => {
-    const id = writeSession(rec({}), { dir });
-    fs.utimesSync(path.join(dir, `${id}.json`), later, later);
-    return id;
-  });
-  const id = writeSession(rec({}), { dir, maxRecords: 5, maxAgeDays: 30 });
-  assert.ok(readSession(id, { dir }), "the record that was just written");
+  for (let i = 0; i < 5; i++) fs.utimesSync(path.join(dir, `${writeSession(rec({}), limits)}.json`), later, later);
+  const fresh = Array.from({ length: 3 }, () => writeSession(rec({}), limits));
+  assert.deepEqual(fresh.map((id) => !!readSession(id, { dir })), [true, true, true]);
   assert.equal(fs.readdirSync(dir).length, 5);
-  assert.equal(old.filter((o) => readSession(o, { dir })).length, 4);
-  const only = writeSession(rec({}), { dir, maxRecords: 1, maxAgeDays: 30 });
-  assert.deepEqual(fs.readdirSync(dir), [`${only}.json`]);
+  assert.deepEqual(listSessions({ dir }).slice(0, 3).map((e) => e.id), [...fresh].reverse());
+
+  const one = tmpDir();
+  const file = path.join(__dirname, "../core/sessions.js");
+  const code = `const s=require(${JSON.stringify(file)});for(let i=0;i<150;i++){const id=s.newSessionId();s.writeSession({id,createdAt:"2026-12-24T00:00:00Z",tool:"t",question:"q"},{dir:${JSON.stringify(one)},maxRecords:1,maxAgeDays:30});if(!require("node:fs").readdirSync(${JSON.stringify(one)}).some((f)=>f.endsWith(".json")))process.exit(3)}`;
+  return Promise.all([1, 2].map(() => new Promise((resolve) => { spawn(process.execPath, ["-e", code], { stdio: "ignore" }).on("close", resolve); }))).then((codes) => assert.deepEqual(codes, [0, 0]));
 });
 
 // --- consensus-loop record fields (verdict / criticalIssues / loop summary) ---

@@ -369,7 +369,7 @@ function clipCarry(v) {
   const marker = "(settled entries are not shown)";
   const entries = carryEntries(text);
   const texts = new Map(entries.map((e) => [e.id, e.text]));
-  const stay = new Set(entries.filter((e) => e.open || KEPT_RE.test(e.outcome)).map((e) => e.id));
+  const stay = new Set(entries.filter((e) => e.open || isKept(e.outcome)).map((e) => e.id));
   for (const id of stay) for (const next of idsIn(texts.get(id) || "")) stay.add(next);
   const kept = text.split("\n").filter((line) => { const e = readCarryLine(line); return !e || stay.has(e.id); });
   return kept.length < text.split("\n").length ? [marker].concat(kept.filter((line) => line !== marker)).join("\n") : text;
@@ -662,8 +662,10 @@ const KEPT_OUTCOME = "kept as a condition of approval";
 const OUTCOME_RE = new RegExp(`^(?:${OPEN_OUTCOME}|${KEPT_OUTCOME}|accepted|dismissed:|deferred:|no decision recorded|not raised again)`);
 // The outcomes that can stand before a kept condition. Free text comes only after an outcome, so a mention in it does not match.
 const KEPT_RE = new RegExp(`^(?:(?:${OPEN_OUTCOME}|not raised again in a later run); (?:arbiter: |a later finding names it; earlier: ))*${KEPT_OUTCOME}`);
-/** Reasons and checks are free text: quoted, the phrase in them cannot be read as this line's own outcome. @param {string} outcome */
-const quoteOutcome = (outcome) => outcome.replaceAll(` -> ${OPEN_OUTCOME}`, ` -> "${OPEN_OUTCOME}"`);
+/** A kept condition. After an arrow it is one that an older version wrote behind a text with arrows. @param {string} outcome */
+const isKept = (outcome) => KEPT_RE.test(outcome) || outcome.includes(` -> ${KEPT_OUTCOME}`);
+/** Reasons and checks are free text: quoted, a phrase in them cannot be read as this line's own outcome. @param {string} outcome */
+const quoteOutcome = (outcome) => [OPEN_OUTCOME, KEPT_OUTCOME].reduce((text, phrase) => text.replaceAll(` -> ${phrase}`, ` -> "${phrase}"`), outcome);
 /** @param {string} text */
 const carryText = (text) => /^"|->/.test(text) ? JSON.stringify(text) : text;
 

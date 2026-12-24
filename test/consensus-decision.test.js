@@ -376,6 +376,7 @@ test("FU4b: free text in an outcome is never read as an outcome, in a chain of t
     reason: { action: "dismiss", reason: phrase, evidence: "checked a.js:1" },
     check: { action: "dismiss", reason: "covered", evidence: "ran node x.js -> open when the run ended" },
     deferral: { action: "defer", reason: phrase },
+    condition: { action: "dismiss", reason: "covered -> kept as a condition of approval" },
   };
   for (const [name, over] of Object.entries(ways)) {
     const ruled = loop.submitAdjudication(reviewed(start({ maxRounds: 3 }), [review("codex", "REQUEST_CHANGES", [["ops", "no rollback"]])]), { verdict: "REQUEST_CHANGES", decisions: [rule(over)] });
@@ -385,7 +386,7 @@ test("FU4b: free text in an outcome is never read as an outcome, in a chain of t
     for (let run = 0; run < 2; run++) {
       const next = loop.finalize({ ...start({ carry }), status: "unresolved" });
       assert.deepEqual(next.openBlockers.map((/** @type {any} */ e) => [e.id, e.description]), [["R2-1", "too wide"]], `${name}, run ${run}`);
-      assert.match(next.carry, /open when the run ended/);
+      assert.doesNotMatch(next.carry.split("\n")[0], / -> (?:open when the run ended|kept as a condition)/);
       carry = next.carry;
     }
   }
@@ -396,6 +397,8 @@ test("FU4c: a settled line that only mentions a kept condition goes, a kept one 
   const mention = "- R1-201 [ops] a dismissed point -> dismissed: covered, kept as a condition of approval by the team";
   const kept = ["kept as a condition of approval; arbiter's check: checked a.js:1", "not raised again in a later run; arbiter: kept as a condition of approval",
     "not raised again in a later run; a later finding names it; earlier: not raised again in a later run; a later finding names it; earlier: kept as a condition of approval"].map((o, i) => `- R2-${i + 1} [ops] back up first ${i} -> ${o}`);
+  // Older versions wrote a text with arrows as it was.
+  kept.push("- R3-1 [ops] state pending -> accepted needs a backup first -> kept as a condition of approval", "- R3-2 [ops] a -> deferred: b -> kept as a condition of approval");
   const { carry } = start({ carry: [...settled, mention, ...kept].join("\n") });
   assert.deepEqual(carry.split("\n"), ["(settled entries are not shown)", ...kept]);
 });
