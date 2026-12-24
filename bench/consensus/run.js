@@ -170,4 +170,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { options, runBenchmark, withWorktree };
+module.exports = { BenchError, diffPath, gitIn, options, ownRepo, runBenchmark, withWorktree };
