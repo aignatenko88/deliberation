@@ -206,6 +206,8 @@ Run `/deliberation:doctor` first. Each warning includes a fix.
 
 With auto-update on, you do nothing. Claude Code looks for a new version in the background, within about ten minutes of your first message in a session. The new version loads the next time you start Claude Code, or at once with `/reload-plugins`.
 
+If your version was older than 4.11.0, run `/deliberation:setup` once after the update and let it replace the short command. Later updates need no setup.
+
 To update by hand, run this and restart Claude Code:
 
 ```bash

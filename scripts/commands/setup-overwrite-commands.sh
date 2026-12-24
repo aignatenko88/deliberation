@@ -34,6 +34,11 @@ for c in "$@"; do
     continue
   fi
   dest="$HOME/.claude/commands/$c.md"
+  if [ ! -L "$dest" ] && [ "$(bundled_command "$PLUGIN_ROOT" "$c")" -ef "$dest" ]; then
+    echo "Error: $dest is the plugin's own file, because ~/.claude/commands is a link to it. Remove the link and try again." >&2
+    failed=1
+    continue
+  fi
   kept=""
   if [ -e "$dest" ] && ! cmp -s "$src" "$dest"; then kept=" (the previous file is in $BACKUP)"; fi
   if install_file "$src" "$dest" "$BACKUP"; then

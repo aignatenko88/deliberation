@@ -1,6 +1,6 @@
 ---
 name: consensus
-description: Reach agreement on one decision. Claude gives a blind verdict, then adjudicates and revises with one external reviewer (GPT first, then Gemini) or the full panel on request.
+description: Reach agreement on one decision. Claude gives a blind verdict, then adjudicates and revises with one external reviewer (GPT first, then Gemini) or the full panel on request. Only when the user asks for it in this session.
 allowed-tools: mcp__deliberation__consensus-step, mcp__deliberation__panel, mcp__deliberation__codex-login, AskUserQuestion, Agent
 timeout: 900000
 ---

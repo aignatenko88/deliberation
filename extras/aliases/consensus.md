@@ -1,6 +1,6 @@
 ---
 name: consensus
-description: Short name for /deliberation:consensus. Reach agreement on one decision with an external reviewer.
+description: Short name for /deliberation:consensus. Reach agreement on one decision with an external reviewer. Only when the user asks for it in this session.
 argument-hint: [plan, change or question]
 ---
 

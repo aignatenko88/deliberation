@@ -30,6 +30,10 @@ test("RO3: the tool guide other hosts are built from says the same", () => {
 test("RO4: rules/ holds the consensus rule alone, and it runs only on request", () => {
   assert.deepEqual(fs.readdirSync(path.join(repo, "rules")).sort(), ["consensus.md"]);
   const rule = read("rules/consensus.md");
+  // The rule reaches the main session only. A subagent, or a session with hooks off, sees this line.
+  for (const rel of ["commands/consensus.md", "extras/aliases/consensus.md"]) {
+    assert.match(read(rel), /^description: .*Only when the user asks for it in this session\.$/m, rel);
+  }
   assert.match(rule, /Start a consensus run only when the user asks for it in the current session/);
   assert.doesNotMatch(rule, /PROACTIVE|every message|automatically/i);
 });

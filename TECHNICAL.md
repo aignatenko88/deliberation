@@ -2116,9 +2116,10 @@ list when a server starts, so restart the servers after a change.
 
 The Claude Code files follow the surface. `rules/` (one short file) and `commands/` serve
 `consensus`; `extras/rules/` and `extras/commands/` hold the delegation rules and the
-`/ask-*` and `/grok-files` commands for `all`. `scripts/commands/setup.sh` installs the
-rule set for the surface in use and removes the other one, and under `consensus` it also
-clears the short names of the commands that are turned off (see `extras/README.md`).
+`/ask-*` and `/grok-files` commands for `all`. Under `consensus` the manifest's `SessionStart` hook
+prints `rules/consensus.md`, and `scripts/commands/setup.sh` removes installed rule files and the
+short names of the commands that are turned off. Under `all` the hook prints nothing and setup
+installs `extras/rules/`, so run setup again after an update (see `extras/README.md`).
 
 ### Built-in panel (key only)
 

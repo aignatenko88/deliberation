@@ -13,8 +13,8 @@ const bundled = read(path.join(root, "extras/aliases/consensus.md"));
 const posix = { skip: process.platform === "win32" && "POSIX shell scripts" };
 const locked = { skip: posix.skip || (process.getuid?.() === 0 && "root ignores file modes") };
 
-/** @param {import("node:test").TestContext} t @param {"consensus"|"all"} [surface] */
-function home(t, surface = "consensus") {
+/** @param {import("node:test").TestContext} t @param {"consensus"|"all"} [surface] @param {Record<string, string>} [more] */
+function home(t, surface = "consensus", more = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-setup-"));
   const at = (/** @type {string[]} */ ...parts) => path.join(dir, ".claude", ...parts);
   t.after(() => {
@@ -31,7 +31,7 @@ function home(t, surface = "consensus") {
   fs.mkdirSync(at("rules/deliberation"), { recursive: true });
   const config = path.join(dir, "config.json");
   fs.writeFileSync(config, JSON.stringify({ surface }));
-  const env = { HOME: dir, PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, DELIBERATION_CONFIG: config };
+  const env = { HOME: dir, PATH: path.join(dir, "bin") + path.delimiter + process.env.PATH, CLAUDE_PLUGIN_ROOT: root, DELIBERATION_CONFIG: config, ...more };
   const run = (/** @type {string} */ script, /** @type {string[]} */ ...args) => {
     const r = spawnSync("bash", [path.join(root, "scripts/commands", script), ...args], { env, cwd: dir, encoding: "utf8", timeout: 60000 });
     return { status: r.status, out: r.stdout + r.stderr };
@@ -98,6 +98,22 @@ test("overwrite refuses a name that is not a bundled command and still does the 
   assert.match(r.out, /no bundled command named nope/);
   assert.equal(fs.existsSync(path.join(dir, ".claude/README.md")), false);
   assert.equal(read(at("commands/consensus.md")), bundled);
+});
+
+test("overwrite never replaces the plugin's own command through a linked commands folder", posix, (t) => {
+  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), "dlb-plugin-"));
+  t.after(() => fs.rmSync(plugin, { recursive: true }));
+  for (const rel of ["server/mcp/index.js", "commands/consensus.md", "extras/aliases/consensus.md"]) {
+    fs.mkdirSync(path.dirname(path.join(plugin, rel)), { recursive: true });
+    fs.writeFileSync(path.join(plugin, rel), "bundled " + rel);
+  }
+  const { at, run } = home(t, "consensus", { CLAUDE_PLUGIN_ROOT: plugin });
+  fs.rmdirSync(at("commands"));
+  fs.symlinkSync(path.join(plugin, "commands"), at("commands"));
+  const r = run("setup-overwrite-commands.sh", "consensus");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /is the plugin's own file/);
+  assert.equal(read(path.join(plugin, "commands/consensus.md")), "bundled commands/consensus.md");
 });
 
 test("install reports an existing file or broken link, installs a missing one, and exits 0", posix, (t) => {

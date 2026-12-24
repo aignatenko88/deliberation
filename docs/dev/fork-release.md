@@ -4,20 +4,21 @@ The release workflows are switched off here, so a merge to `master` releases not
 
 ## Release
 
-1. On a branch from `master`, pick the next number: a new feature raises the middle part, a fix the last one.
+1. On a branch from `master`, list what changed since the last release, for the pull request:
+
+   ```bash
+   git log --format='- %s' "$(git log -1 --format=%H -- version.json)"..HEAD
+   ```
+2. Pick the next number: a new feature raises the middle part, a fix the last one.
 
    ```bash
    npm run release:version -- 4.11.0
    ```
 
    This writes `version.json` and every file that mirrors it, and stages them. It refuses a number that is not newer.
-2. Run `npm run check` and `npm run sync:check`.
-3. Commit as `chore(release): v4.11.0` and open a pull request. List what changed for users, from:
-
-   ```bash
-   git log --format='- %s' "$(git log -1 --format=%H -- version.json)"..HEAD
-   ```
-4. After the merge, users with auto-update get it by the next start of Claude Code.
+3. Run `npm run check` and `npm run sync:check`.
+4. Commit as `chore(release): v4.11.0` and open a pull request with the list, in words that users understand.
+5. After the merge, users with auto-update get it by the next start of Claude Code.
 
 `CHANGELOG.md` and the npm package belong to the upstream release and stay as they are.
 
