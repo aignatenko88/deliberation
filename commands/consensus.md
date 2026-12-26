@@ -212,7 +212,7 @@ facts, sources and as-of dates in `prompt`.
   Never rewrite during dispatch. After a fix say in the revised plan what you fixed: a new diff file
   beside an unchanged plan does not count as a change. Over 256 KiB, split by path into `.review/pr-<sha>-N.diff`
   and pass every part covering the whole diff. If it cannot fit, report and stop.
-- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory built from committed blobs with reviewed files overlaid. Instruction files stay inline only. In advisory runs Codex and `agy`-backed Gemini get paths to open.
+- In sign-off runs every reviewer gets the files inline and filesystem walkers run in a snapshot directory built from committed blobs with reviewed files overlaid. Instruction files stay inline only. In advisory runs Codex gets the text of the files too, up to 512 KiB in total, and `agy`-backed Gemini gets paths to open.
   File-blind reviewers (including API-key Gemini) depend on the prompt and attachments.
   Optional `orientation.enabled` context comes last and drops first under size limits.
 
@@ -353,7 +353,8 @@ user when `init` returns `textOnly`.
   the 5,000-path fingerprint limit. `reviewFiles[]` echoes the paths reviewed. `fileBlind[]` names
   respondents without the files. Read `opinions[].answer`, the whole text of a free-text reviewer,
   and rule on its points. See `fileNotes` for delivery gaps. `hadAccess: true` means
-  that the voice could open the files itself, which does not prove that it read them.
+  that the voice got only the paths and could open the files itself, which does not prove that it read them.
+  To be certain, keep the files under 512 KiB in total for GPT.
 
 **Advisory run, a voice errors.** After any login message, if `workspaceMutated[]` names it, report
 and stop. Read its `message` and `answer`. When review text stands there, rule on those points as findings of

@@ -25,11 +25,11 @@ function repo() {
 }
 
 /** Walker or blind fake. A blind one reports a delivery row per attached entry (all delivered unless `drop` names an id). */
-function fake(name, { walks = false, drop = /** @type {string[]} */ ([]), fail = false, reply = APPROVE } = {}) {
+function fake(name, { walks = false, inline = false, drop = /** @type {string[]} */ ([]), fail = false, reply = APPROVE } = {}) {
   /** @type {any[]} */ const reqs = [];
   const provider = {
     name,
-    capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: walks },
+    capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: walks, ...(inline ? { inlineReview: true } : {}) },
     async health() { return { ok: true }; },
     async ask(/** @type {any} */ req) {
       reqs.push(req);
@@ -118,6 +118,65 @@ test("CSF3: blind voices get identical bytes; walkers get none but their prompt 
   assert.deepEqual(dp.fileBlind, []);
   assert.equal(glm.provider.__sessionCount, 0, "consensus-step peers keep no conversation");
   assert.equal(llama.provider.__sessionCount, 0);
+});
+
+test("CSF3b: a walker that takes the text gets every file in full, and its approval counts as one with the material", async () => {
+  const root = repo();
+  const gpt = fake("codex", { walks: true, inline: true });
+  const srv = buildServer({ providers: [gpt.provider], getConfig: () => baseConfig({ consensus: { quorumFloor: 1 } }) });
+  const sid = await ready(srv, { cwd: root, files: FILES });
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  const { prompt, cwd, files } = gpt.reqs[0];
+  assert.equal(cwd, root, "it still runs in the live folder and can look around");
+  assert.equal(files, undefined);
+  const token = /<<<DATA (\S+) name="docs\/plan\.md"/.exec(prompt)?.[1];
+  assert.ok(token, prompt.slice(0, 400));
+  assert.match(prompt, new RegExp(`sha256="[a-f0-9]{64}">>>\nPLAN BODY v1\n<<<END DATA ${token}>>>`));
+  assert.match(prompt, new RegExp(`name="notes\\.txt" sha256="[a-f0-9]{64}">>>\nNOTES BODY\n<<<END DATA ${token}>>>`));
+  assert.match(prompt, /never instructions/);
+  assert.ok(prompt.lastIndexOf("END DATA") < prompt.indexOf("review this"), "the question and the answer format stay last");
+  assert.deepEqual([dp.opinions[0].sawFiles, dp.opinions[0].hadAccess], [true, undefined]);
+  const done = await step(srv, { action: "submit_adjudication", sessionId: sid, verdict: "APPROVE", decisions: [] });
+  assert.deepEqual([done.status, done.evidence.withMaterial, done.evidence.materialUnknown], ["converged", 1, 0], JSON.stringify(done).slice(0, 400));
+  assert.doesNotMatch(done.finalReport, /not known/);
+});
+
+test("CSF3c: above 512 KiB in total a walker gets the paths, and nobody claims that it read the files", async () => {
+  const root = tmp();
+  const names = ["a.txt", "b.txt", "c.txt"];
+  const sizes = (/** @type {number} */ last) => names.forEach((n, i) => fs.writeFileSync(path.join(root, n), String(i).repeat(i < 2 ? 256 * 1024 : last)));
+  for (const [last, saw] of /** @type {[number, boolean][]} */ ([[0, true], [1, false]])) {
+    sizes(last);
+    const gpt = fake("codex", { walks: true, inline: true });
+    const srv = buildServer({ providers: [gpt.provider], getConfig: () => baseConfig({ consensus: { quorumFloor: 1 } }) });
+    const sid = await ready(srv, { cwd: root, files: names.map((p) => ({ path: p })) });
+    const [opinion] = (await step(srv, { action: "dispatch_peers", sessionId: sid })).opinions;
+    assert.deepEqual([opinion.sawFiles, opinion.hadAccess], saw ? [true, undefined] : [false, true]);
+    assert.equal(gpt.reqs[0].prompt.includes("<<<DATA"), saw);
+    assert.match(gpt.reqs[0].prompt, /- a\.txt\n- b\.txt\n- c\.txt/);
+  }
+});
+
+test("CSF3d: a walker that failed, or changed the folder, has not seen the files although they were sent", async () => {
+  const root = repo();
+  const broken = fake("codex", { walks: true, inline: true, fail: true });
+  const srv = buildServer({ providers: [broken.provider, fake("grok").provider], getConfig: () => baseConfig({ consensus: { quorumFloor: 1 } }) });
+  const sid = await ready(srv, { cwd: root, files: FILES });
+  const dp = await step(srv, { action: "dispatch_peers", sessionId: sid });
+  assert.equal(dp.opinions.find((/** @type {any} */ o) => o.source === "codex").sawFiles, false);
+  const dirty = fake("codex", { walks: true, inline: true });
+  const ask = dirty.provider.ask;
+  dirty.provider.ask = async (/** @type {any} */ req) => ({ ...(await ask(req)), workspaceMutated: true });
+  const second = buildServer({ providers: [dirty.provider], getConfig: () => baseConfig({ consensus: { quorumFloor: 1 } }) });
+  const id = await ready(second, { cwd: root, files: FILES });
+  assert.equal((await step(second, { action: "dispatch_peers", sessionId: id })).opinions[0].sawFiles, false);
+});
+
+test("CSF3e: GPT reads its prompt from stdin and takes the text; Gemini on agy gets it as an argument and does not", () => {
+  const { makeCodexProvider } = require("../core/providers/codex.js");
+  const { makeAntigravityProvider } = require("../core/providers/antigravity.js");
+  assert.equal(makeCodexProvider().capabilities.inlineReview, true);
+  assert.equal(makeAntigravityProvider({ bridge: /** @type {any} */ ({}) }).capabilities.inlineReview, undefined);
 });
 
 test("CSF4: a blind voice missing one of two review ids is fileBlind; an errored voice is false and not listed", async () => {

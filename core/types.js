@@ -145,6 +145,8 @@
  * @property {boolean} multiTurn
  * @property {boolean} [fixedModelEffort]  model and effort are fixed at construction;
  *   request overrides must not replace their effective settings in pinned fan-outs.
+ * @property {boolean} [inlineReview]  true when a walker can also take the text of the review files in its
+ *   prompt. Only for one that reads the prompt from stdin: an argument holds 128 KiB on Linux.
  * @property {boolean} [walksFilesystem]  true when the provider runs locally and can
  *   read any file under cwd itself (Codex/Gemini, read-only sandbox). false/absent for
  *   HTTP advisory providers (Grok/OpenRouter) that only see explicitly-attached files.
