@@ -790,7 +790,7 @@ function makeCodexProvider(opts = {}) {
     },
     // canImplement reflects the construction lock so discovery (panel) is honest about THIS
     // process. Option A: no threadId continuity (multiTurn:false).
-    capabilities: { canImplement: allowImplement, fileUpload: false, multiTurn: false, walksFilesystem: true },
+    capabilities: { canImplement: allowImplement, fileUpload: false, multiTurn: false, walksFilesystem: true, inlineReview: true },
     async health() {
       const h = codexHealth({ env });
       // No credential is the one gap ask() can close itself, so it must not keep GPT off the panel.

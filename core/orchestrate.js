@@ -13,7 +13,7 @@ const { fitToHostBudget, remainingHostBudgetMs, hostBudgetMs, HOST_BUDGET_MIN_MS
 const fs = require("node:fs");
 const { REVIEW_BLOCK } = require("./review-files.js");
 const { walkerSnapshot } = require("./walker-snapshot.js");
-const { boundary, dataBlock } = require("./review-data.js");
+const { boundary, dataBlock, DATA_RULE } = require("./review-data.js");
 const path = require("node:path");
 
 /** @typedef {import("./debug-log.js").Logger} Logger */
@@ -312,6 +312,22 @@ function withOrientation(provider, req, orientationFiles, blindFiles) {
   return files.length ? { ...req, files } : req;
 }
 
+// Above this the text would crowd out the review itself, so the reviewer opens the files instead.
+const ADVISORY_INLINE_CAP = 512 * 1024;
+
+/**
+ * Whether a walker gets the text of the review files in an advisory run, and not only their paths.
+ * A path proves nothing: the reviewer may skip a file or read a part of it.
+ * @param {Provider} provider
+ * @param {DelegationRequest} req
+ * @param {(import("./review-files.js").ReviewBlock[]|undefined)} blindFiles
+ */
+function inlinesForWalker(provider, req, blindFiles) {
+  return req.reviewMode !== "signoff" && provider.capabilities?.walksFilesystem === true && provider.capabilities.inlineReview === true
+    && Array.isArray(blindFiles) && blindFiles.length > 0 && !(Array.isArray(req.files) && req.files.length)
+    && blindFiles.reduce((n, f) => n + Buffer.byteLength(f.text), 0) <= ADVISORY_INLINE_CAP;
+}
+
 // More attachments than this are not stat'ed one by one: fileBytes is reported unknown.
 const MAX_SIZED_FILES = 50;
 
@@ -386,6 +402,7 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
   if(req.deadlineAt===undefined&&typeof req.timeoutMs==='number'){req.deadlineAt=Date.now()+req.timeoutMs;deadlineOrigin="own";}
   // Auto-attach orientation to file-blind providers BEFORE the cache key is computed,
   // so the now-file-bearing request bypasses cache reuse of stale grounding bytes.
+  const inlined = inlinesForWalker(provider, req, blindFiles) ? /** @type {import("./review-files.js").ReviewBlock[]} */ (blindFiles) : [];
   req = withOrientation(provider, req, orientationFiles, blindFiles);
   const size = trace && trace.journal ? requestSize(req) : {};
   // File-bearing requests skip the cache: file CONTENT can change under the same
@@ -435,6 +452,14 @@ async function callProvider(provider, req, logger, tool, cache, orientationFiles
         res = await boundedAsk(provider, { ...attemptReq, prompt, cwd: snapshot.root });
         if (!res.isError) res = { ...res, fileDelivery: files.map(({ id, path }, i) =>
           ({ id, path, channel: "review", sha256: inline[i].sha256, delivered: true })) };
+      } else if (inlined.length) {
+        // Added here and not in withOrientation, so that the journal keeps the prompt without the files.
+        const token = boundary([attemptReq.prompt, ...inlined.flatMap(f => [f.path, f.text])]);
+        const blocks = inlined.map(f => dataBlock(token, f.path, f.text));
+        const prompt = [`The full current content of each file under review:\n${DATA_RULE}`, ...blocks.map(b => b.block), attemptReq.prompt].join("\n\n");
+        res = await boundedAsk(provider, { ...attemptReq, prompt });
+        if (!res.isError) res = { ...res, fileDelivery: inlined.map(({ id, path }, i) =>
+          ({ id, path, channel: "review", sha256: blocks[i].sha256, delivered: true })) };
       } else res = await boundedAsk(provider, attemptReq);
     } catch (e) {
       // A provider that REJECTS (rather than returning an error envelope) must not

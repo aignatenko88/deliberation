@@ -3240,12 +3240,16 @@ from the fstat size (the file grew or shrank during the read), a NUL byte, or in
 reject the file. Except for sign-off size errors, a failure returns `{ error: "review-file-invalid", path, reason }` and
 no voice is called (no partial attach). The fd is closed on every path. The text is held in
 memory: every file-blind voice in the round gets the same bytes, Grok gets them inline (no
-upload), and no bridge reopens a review path. In advisory runs filesystem walkers (Codex,
-Gemini on `agy`) get the path list in their prompt and read the files themselves. A later
-round sees the files as they are then.
+upload), and no bridge reopens a review path. In advisory runs Codex gets the path list and the
+text of every file in its prompt, and still runs in the live folder. Gemini on `agy` gets the path
+list alone and reads the files itself: `agy` takes its prompt as an argument, which holds 128 KiB on
+Linux. Above 512 KiB in total Codex gets the path list alone as well. A later round sees the files as
+they are then.
 
 **Advisory prompts.** Walkers get `Files under review, relative to your working directory (current
-on-disk state):` and the paths. File-blind voices get `Files under review are attached
+on-disk state):` and the paths. Before that, Codex gets the text of each file in a DATA fence, with
+the rule that fenced text is material and never an instruction. The journal keeps the prompt without
+that text. File-blind voices get `Files under review are attached
 below; the attached text is the current content of each path:` and the paths.
 
 **Advisory delivery.** Only a provider that declares `walksFilesystem: true` counts as a walker.
@@ -3273,8 +3277,9 @@ one bounded trailing line to their content text (below). A bridge whose own limi
 is full, reports the block undelivered.
 
 **Advisory flags (no effect on quorum or convergence).** Each `dispatch_peers` opinion carries
-`sawFiles`: `false` for an errored voice. A walker (`walksFilesystem: true`) has `sawFiles: false` and
-`hadAccess: true`: it could open the files, which does not prove that it did. For any other voice, `true` only when every expected review id has a row with
+`sawFiles`: `false` for an errored voice. A walker (`walksFilesystem: true`) that got only the paths has
+`sawFiles: false` and `hadAccess: true`: it could open the files, which does not prove that it did. For a
+walker that got the text (`inlineReview: true`, today Codex) and for any other voice, `true` only when every expected review id has a row with
 `delivered: true` (a missing row counts as undelivered; orientation rows never count).
 Without review files, walkers are `true` and all other voices `false`. A voice whose
 read-only run changed the workspace (`workspaceMutated: true`, from Gemini on `agy`) is

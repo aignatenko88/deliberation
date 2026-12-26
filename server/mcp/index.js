@@ -1831,9 +1831,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   }
 
   /**
-   * Per voice: were the files under review delivered to it? Errored -> false. A voice that reads the
-   * repo itself (walksFilesystem === true) -> `hadAccess`: it could open them, which does not prove
-   * that it did. Any other voice (file-blind or unknown) -> true iff its bridge reported every review id delivered (a missing row is undelivered;
+   * Per voice: were the files under review delivered to it? Errored -> false. A voice that got only
+   * their paths (walksFilesystem === true, no delivery rows) -> `hadAccess`: it could open them, which
+   * does not prove that it did. Any other voice (file-blind or unknown) -> true iff its bridge reported every review id delivered (a missing row is undelivered;
    * orientation rows never count). With no review files, walkers true and blind voices false.
    * @param {Provider[]} selected
    * @param {import("../../core/types.js").DelegationResult[]} res  same order as selected
@@ -1849,9 +1849,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       if (/** @type {any} */ (r).workspaceMutated) return { sawFiles: false, fileNotes: [] };
       // Fail closed: only an explicit walker counts as having read the files itself.
       const walker = !!(selected[i].capabilities && selected[i].capabilities.walksFilesystem === true);
-      if (walker) return expected.length ? { sawFiles: false, hadAccess: true, fileNotes: [] } : { sawFiles: true, fileNotes: [] };
-      if (!expected.length) return { sawFiles: false, fileNotes: [] };
+      if (!expected.length) return { sawFiles: walker, fileNotes: [] };
       const rows = Array.isArray(r.fileDelivery) ? r.fileDelivery.filter((d) => d && d.channel === "review") : [];
+      if (walker && !rows.length) return { sawFiles: false, hadAccess: true, fileNotes: [] };
       const fileNotes = expected.flatMap((b) => {
         const hit = rows.find((d) => d.id === b.id);
         if (hit && hit.delivered) return [];
