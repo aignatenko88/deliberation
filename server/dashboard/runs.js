@@ -417,8 +417,10 @@ function foldRun(events) {
         break;
       }
       case "call_end":
-        if (peerCalls.has(callId) && !ev.isError) answered.add(ev.provider);
-        if (peerCalls.has(callId) && typeof ev.model === "string" && ev.model) answeredModels.set(ev.provider, ev.model);
+        if (peerCalls.has(callId) && !ev.isError) {
+          answered.add(ev.provider);
+          if (typeof ev.model === "string" && ev.model) answeredModels.set(ev.provider, ev.model);
+        }
         if (typeof ev.round === "number") maxRound = Math.max(maxRound, ev.round);
         if (typeof ev.provider === "string") callEndProviders.add(ev.provider);
         if (ev.isError) {
@@ -437,8 +439,10 @@ function foldRun(events) {
   /** @type {Map<string, {model:(string|null), accepted:number}>} */
   const voices = new Map();
   if (workflow === "consensus-step") {
+    const ruled = findings ?? [...rulings.values()].flat();
+    for (const d of ruled) if (d) answered.add(d.source);
     for (const [provider, model] of peerModels) if (answered.has(provider)) voices.set(provider, { model: answeredModels.get(provider) ?? model, accepted: 0 });
-    for (const d of findings ?? [...rulings.values()].flat()) {
+    for (const d of ruled) {
       const voice = d && voices.get(d.source);
       if (voice && (d.action === "accept" || d.action === "condition")) voice.accepted++;
     }

@@ -965,7 +965,7 @@ function makeConfigReader(filePath, env = process.env) {
     get() {
       let mtimeMs = null;
       try { mtimeMs = fs.statSync(filePath).mtimeMs; } catch (_) { mtimeMs = null; }
-      if (cachedResult === null || mtimeMs !== cachedMtimeMs) {
+      if (cachedResult === null || !cachedResult.ok || mtimeMs !== cachedMtimeMs) {
         cachedResult = read();
         cachedMtimeMs = mtimeMs;
       }

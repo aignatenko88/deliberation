@@ -385,8 +385,6 @@ test("RUNS-VOICES: a /consensus run counts each reviewer's accepted blockers and
     { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex", "gemini"] },
     { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", role: "peer", round: 1 },
     { ...base, kind: "call_start", at: 2, seq: 2, callId: "g1", provider: "gemini", model: "g", role: "peer", round: 1 },
-    { ...base, kind: "call_end", at: 2, seq: 2, callId: "c1", provider: "codex", model: "m", isError: false },
-    { ...base, kind: "call_end", at: 2, seq: 2, callId: "g1", provider: "gemini", model: "g", isError: false },
     { ...base, kind: "arbiter", at: 3, seq: 3, action: "submit_adjudication", round: 1, decisions: [{ source: "codex", action: "dismiss" }] },
     { ...base, kind: "arbiter", at: 4, seq: 4, action: "submit_adjudication", round: 1, decisions: [
       { source: "codex", action: "accept" }, { source: "codex", action: "defer" }, { source: "host", action: "accept" }, { source: "gemini", action: "dismiss" }] },
@@ -427,6 +425,9 @@ test("RUNS-VOICES-4: a reviewer that never answered is not counted; one that fai
   const summary = (list) => /** @type {any} */ (summarize(list, () => false, 10)).voices;
   assert.deepEqual(summary(events), { gemini: { model: "m-gemini", accepted: 0 } });
   assert.equal(summary(events.slice(0, 7)), undefined);
+  const lost = { ...base, kind: "call_end", at: 9, seq: 9, callId: "g3", provider: "gemini", model: "unknown", isError: true, round: 3 };
+  const third = { ...base, kind: "call_start", at: 8, seq: 8, callId: "g3", provider: "gemini", model: null, role: "peer", round: 3 };
+  assert.deepEqual(summary([...events, third, lost]), { gemini: { model: "m-gemini", accepted: 0 } });
 });
 
 test("RUNS-VOICES-3: a progress ledger cut at the journal's limit falls back to the rulings", () => {
@@ -435,7 +436,6 @@ test("RUNS-VOICES-3: a progress ledger cut at the journal's limit falls back to 
   const events = [
     { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex"] },
     { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", role: "peer", round: 1 },
-    { ...base, kind: "call_end", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", isError: false },
     { ...base, kind: "arbiter", at: 3, seq: 2, action: "submit_adjudication", round: 1, decisions: Array.from({ length: 3 }, () => ({ source: "codex", action: "accept" })) },
     { ...base, kind: "progress", at: 4, seq: 3, findings: Array.from({ length: MAX_FINDINGS }, (_, i) => ({ id: "R1-" + i, source: "host", action: "accept" })) },
   ];

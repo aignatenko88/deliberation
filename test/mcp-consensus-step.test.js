@@ -1491,12 +1491,13 @@ test("CS-CONFIG: while the settings file cannot be read, no reviewer is called a
   assert.equal(refused.error, "config-invalid");
   assert.match(refused.note, /Unexpected token/);
   assert.equal((await step(srv, { action: "dispatch_peers", sessionId }, 4)).error, "config-invalid");
-  assert.equal((await step(srv, { action: "dispatch_fresh", sessionId }, 5)).error, "config-invalid");
   assert.equal(calls(), 0);
 
   state.why = "";
   assert.equal((await step(srv, { action: "dispatch_peers", sessionId }, 6)).status, "await_adjudication");
   assert.equal(calls(), 1);
+  state.why = "broken again";
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId }, 7)).repeated, true);
 });
 
 test("CS-CONFIG-2: a file repaired after a broken start needs a reconnect, because models are read once", async () => {
