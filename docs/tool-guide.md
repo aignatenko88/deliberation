@@ -172,6 +172,7 @@ Fan-out and single-provider:
   An advisory run agrees only when the last answer of every reviewer in it approves in
   valid JSON. A failed, refused, cut or free-text reply never clears an objection.
   `init` names free-text reviewers in `textOnly`: they report findings and cannot approve.
+  While `config.json` is broken, `init` and every dispatch return `config-invalid` and call no reviewer.
   Rule on your own blind blockers too (`hostFindings`). After an accepted blocker the plan
   or a reviewed file must change (`revision-unchanged`). You may send `submit_adjudication`
   again before revising to change a ruling, or end a review-only run with

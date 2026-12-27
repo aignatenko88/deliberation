@@ -248,7 +248,7 @@ fence, box or comment of your own inside it. Without a `card`, as in a sign-off,
 of `progressLines` word for word, one per line. Never rebuild the card or either set of lines.
 
 These errors leave a started run alive, so follow their note and go on: `argument-invalid`, `blind-outdated`,
-`revision-unchanged`, `review-file-invalid`, and `step-failed` about a missing ruling, id or
+`revision-unchanged`, `review-file-invalid`, `config-invalid`, and `step-failed` about a missing ruling, id or
 reason. Report any other `consensus-step` `error` and stop the run. Recovery after `session-expired`
 requires a new `init` in the same mode with the latest plan and the latest `files` and `diff` that
 run used. An advisory run left idle for 2 hours ends unresolved on its next call and returns `carry`:

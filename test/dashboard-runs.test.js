@@ -385,6 +385,8 @@ test("RUNS-VOICES: a /consensus run counts each reviewer's accepted blockers and
     { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex", "gemini"] },
     { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", role: "peer", round: 1 },
     { ...base, kind: "call_start", at: 2, seq: 2, callId: "g1", provider: "gemini", model: "g", role: "peer", round: 1 },
+    { ...base, kind: "call_end", at: 2, seq: 2, callId: "c1", provider: "codex", model: "m", isError: false },
+    { ...base, kind: "call_end", at: 2, seq: 2, callId: "g1", provider: "gemini", model: "g", isError: false },
     { ...base, kind: "arbiter", at: 3, seq: 3, action: "submit_adjudication", round: 1, decisions: [{ source: "codex", action: "dismiss" }] },
     { ...base, kind: "arbiter", at: 4, seq: 4, action: "submit_adjudication", round: 1, decisions: [
       { source: "codex", action: "accept" }, { source: "codex", action: "defer" }, { source: "host", action: "accept" }, { source: "gemini", action: "dismiss" }] },
@@ -412,12 +414,28 @@ test("RUNS-VOICES-2: the last progress ledger wins over partial re-rulings, and 
   assert.deepEqual(/** @type {any} */ (summarize(events, () => false, 10)).voices, { codex: { model: "answered-model", accepted: 2 } });
 });
 
+test("RUNS-VOICES-4: a reviewer that never answered is not counted; one that failed and then answered is", () => {
+  const base = { v: 1, runId: "r4" };
+  const call = (callId, provider, isError, round) => [
+    { ...base, kind: "call_start", at: 2, seq: 1, callId, provider, model: "m-" + provider, role: "peer", round },
+    { ...base, kind: "call_end", at: 3, seq: 2, callId, provider, model: "m-" + provider, isError, round },
+  ];
+  const events = [
+    { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex", "gemini"] },
+    ...call("c1", "codex", true, 1), ...call("g1", "gemini", true, 1), ...call("c2", "codex", true, 2), ...call("g2", "gemini", false, 2),
+  ];
+  const summary = (list) => /** @type {any} */ (summarize(list, () => false, 10)).voices;
+  assert.deepEqual(summary(events), { gemini: { model: "m-gemini", accepted: 0 } });
+  assert.equal(summary(events.slice(0, 7)), undefined);
+});
+
 test("RUNS-VOICES-3: a progress ledger cut at the journal's limit falls back to the rulings", () => {
   const { MAX_FINDINGS } = require("../core/journal.js");
   const base = { v: 1, runId: "r3" };
   const events = [
     { ...base, kind: "run_start", at: 1, seq: 0, tool: "consensus-step", workflow: "consensus-step", providers: ["codex"] },
     { ...base, kind: "call_start", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", role: "peer", round: 1 },
+    { ...base, kind: "call_end", at: 2, seq: 1, callId: "c1", provider: "codex", model: "m", isError: false },
     { ...base, kind: "arbiter", at: 3, seq: 2, action: "submit_adjudication", round: 1, decisions: Array.from({ length: 3 }, () => ({ source: "codex", action: "accept" })) },
     { ...base, kind: "progress", at: 4, seq: 3, findings: Array.from({ length: MAX_FINDINGS }, (_, i) => ({ id: "R1-" + i, source: "host", action: "accept" })) },
   ];

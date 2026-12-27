@@ -450,6 +450,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
+  const startupError = getConfigError ? getConfigError() : null;
   const {resolveSettings,effectiveConfig,CLI_MODEL} = require('../../core/settings.js');
   const activeConfig = () => effectiveConfig(getConfig() || {}, startupConfig);
   for (const p of providers) if (!p.resolveSettings) p.resolveSettings = req => resolveSettings(p.name,activeConfig(),req);
@@ -1881,6 +1882,12 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       if (action !== "init" && action !== "submit_revision" && filesGiven) return { error: "files-init-only", note: "files are given at init and may be replaced on submit_revision" };
       if (action !== "init" && args.voices !== undefined) return { error: "voices-init-only", note: "the panel is fixed at init; voices cannot change mid-loop" };
       if (action !== "init" && (args.mode !== undefined || args.diff !== undefined || args.continue !== undefined || args.userRequest !== undefined)) return { error: "init-only" };
+      if (getConfigError && ["init", "dispatch_peers", "dispatch_fresh"].includes(action)) {
+        const now = getConfigError();
+        if (now) return { error: "config-invalid", note: `config.json cannot be used, so nothing was sent: ${now}. Tell the user, and repeat this call once the file is repaired${startupError ? " and the server is reconnected" : ""}` };
+        // Models, effort and timeouts are read once, at start.
+        if (startupError) return { error: "config-invalid", note: "config.json was broken when this server started, so it runs on default models and limits. Nothing was sent. Ask the user to reconnect the server, then start again with init" };
+      }
       if (action === "init") {
         const mode = args.mode === undefined ? "advisory" : args.mode;
         if (!["advisory", "signoff"].includes(mode)) return { error: "mode-invalid" };
