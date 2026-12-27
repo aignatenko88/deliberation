@@ -245,7 +245,7 @@ Claude then picks GPT first. Say "get consensus with Gemini" to choose Gemini, o
 
 ### Settings
 
-Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on the Deliberation server.
+Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on the Deliberation server. If the file has a mistake, such as an extra comma, the review does not start and Claude tells you what is wrong.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

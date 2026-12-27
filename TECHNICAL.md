@@ -839,6 +839,10 @@ can change it.
   such as the string `"true"`, returns `argument-invalid` with the `field` and changes nothing. A ruling that names an id outside the round,
   or a `condition` on a point that is no `CONDITION:` line, fails with `step-failed`, and its detail
   lists the ids that would fit.
+- **A broken settings file stops the review.** While `config.json` cannot be read or fails validation,
+  `init`, `dispatch_peers` and `dispatch_fresh` return `config-invalid` and call no reviewer: the defaults
+  could include a reviewer that the file turns off. A started run continues once the file is repaired. When
+  the file was already broken at server start, reconnect the server, which reads the models once.
 - **The same files for everyone.** Advisory runs hash the review files when the blind prompt goes out. A
   change before the dispatch returns `blind-outdated` and asks for a new blind verdict. A change
   between the dispatch and an agreement ends the run with `material-changed`. The report lists

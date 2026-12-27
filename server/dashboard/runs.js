@@ -54,7 +54,7 @@ const { DEFAULT_TTL_MS: STEP_TTL_MS } = require("../../core/loop-store.js");
  * @property {number} [progressAt]  consensus-step: time of the last `progress` event, which can follow run_end
  * @property {boolean} [live]  consensus-step: the server may still hold the loop, so it can take a signature
  * @property {(import("../../core/project.js").ProjectRef|null)} [project]  where the run was called from (run_start), null when unknown
- * @property {Record<string, {model:(string|null), accepted:number}>} [voices]  consensus-step: each reviewer's blockers the host accepted or kept as a condition
+ * @property {Record<string, {model:(string|null), accepted:number}>} [voices]  consensus-step: for each reviewer that answered, its blockers the host accepted or kept as a condition
  */
 
 /** @typedef {(pid: number, procStartedAt: number) => boolean} IsAliveFn */
@@ -362,6 +362,8 @@ function foldRun(events) {
   /** @type {Map<string, string>} the model that answered, as the timing lens counts it */
   const answeredModels = new Map();
   /** @type {Set<string>} */
+  const answered = new Set();
+  /** @type {Set<string>} */
   const peerCalls = new Set();
   /** @type {Map<number, any[]>} journals without `progress` findings: the last ruling of each round */
   const rulings = new Map();
@@ -415,7 +417,10 @@ function foldRun(events) {
         break;
       }
       case "call_end":
-        if (peerCalls.has(callId) && typeof ev.model === "string" && ev.model) answeredModels.set(ev.provider, ev.model);
+        if (peerCalls.has(callId) && !ev.isError) {
+          answered.add(ev.provider);
+          if (typeof ev.model === "string" && ev.model) answeredModels.set(ev.provider, ev.model);
+        }
         if (typeof ev.round === "number") maxRound = Math.max(maxRound, ev.round);
         if (typeof ev.provider === "string") callEndProviders.add(ev.provider);
         if (ev.isError) {
@@ -434,8 +439,10 @@ function foldRun(events) {
   /** @type {Map<string, {model:(string|null), accepted:number}>} */
   const voices = new Map();
   if (workflow === "consensus-step") {
-    for (const [provider, model] of peerModels) voices.set(provider, { model: answeredModels.get(provider) ?? model, accepted: 0 });
-    for (const d of findings ?? [...rulings.values()].flat()) {
+    const ruled = findings ?? [...rulings.values()].flat();
+    for (const d of ruled) if (d) answered.add(d.source);
+    for (const [provider, model] of peerModels) if (answered.has(provider)) voices.set(provider, { model: answeredModels.get(provider) ?? model, accepted: 0 });
+    for (const d of ruled) {
       const voice = d && voices.get(d.source);
       if (voice && (d.action === "accept" || d.action === "condition")) voice.accepted++;
     }

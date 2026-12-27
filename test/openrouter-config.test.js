@@ -299,6 +299,18 @@ function tmpConfig(obj) {
   return file;
 }
 
+test("C9b: a failed read is tried again, also when the file keeps its time", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "delib-cfg-"));
+  const file = path.join(dir, "config.json");
+  const write = (/** @type {string} */ text) => { fs.writeFileSync(file, text); fs.utimesSync(file, 1000, 1000); };
+  write("{");
+  const reader = makeConfigReader(file);
+  assert.equal(reader.get().ok, false);
+  write("{}");
+  assert.equal(reader.get().ok, true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("C9: reader returns resolved config and re-reads on mtime change", () => {
   const file = tmpConfig(base());
   const reader = makeConfigReader(file);

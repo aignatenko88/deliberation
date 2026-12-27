@@ -1471,3 +1471,42 @@ test("terminal dispatch and closing adjudication print the actual stop reason an
   assert.equal(end.progressLines[0], "Round 1 of 1 (last round) ■  Done without agreement after 1 round: 1 problem still open.");
   assert.ok(end.card.includes(`○ Open        ${end.openBlockers[0].id}: `), end.card);
 });
+
+/** @param {{why:string}} state */
+function configServer(state) {
+  let calls = 0;
+  const codex = peer("codex", () => { calls++; return "**Verdict**: APPROVE"; });
+  const srv = buildServer({ providers: [codex], getConfig: () => (state.why ? { providers: {} } : config), getConfigError: () => state.why || null });
+  return { srv, calls: () => calls };
+}
+
+test("CS-CONFIG: while the settings file cannot be read, no reviewer is called and a started run survives", async () => {
+  const state = { why: "" };
+  const { srv, calls } = configServer(state);
+  const { sessionId } = await step(srv, { action: "init", prompt: "ship it" }, 1);
+  await step(srv, { action: "record_blind", sessionId, blindVerdict: "APPROVE" }, 2);
+
+  state.why = "JSON parse failed: Unexpected token }";
+  const refused = await step(srv, { action: "init", prompt: "ship it" }, 3);
+  assert.equal(refused.error, "config-invalid");
+  assert.match(refused.note, /Unexpected token/);
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId }, 4)).error, "config-invalid");
+  assert.equal(calls(), 0);
+
+  state.why = "";
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId }, 6)).status, "await_adjudication");
+  assert.equal(calls(), 1);
+  state.why = "broken again";
+  assert.equal((await step(srv, { action: "dispatch_peers", sessionId }, 7)).repeated, true);
+});
+
+test("CS-CONFIG-2: a file repaired after a broken start needs a reconnect, because models are read once", async () => {
+  const state = { why: "JSON parse failed: Unexpected token }" };
+  const { srv, calls } = configServer(state);
+  assert.match((await step(srv, { action: "init", prompt: "ship it" }, 1)).note, /Unexpected token.*reconnected/);
+  state.why = "";
+  const repaired = await step(srv, { action: "init", prompt: "ship it" }, 2);
+  assert.equal(repaired.error, "config-invalid");
+  assert.match(repaired.note, /reconnect the server/);
+  assert.equal(calls(), 0);
+});
