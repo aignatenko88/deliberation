@@ -191,6 +191,9 @@ Fan-out and single-provider:
   When the user does not want GPT, pass `exclude: ["codex"]`, which covers every
   voice with a GPT model. `opinions[].answer` holds the whole text of a free-text
   reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
+  When a terminal reply has `askRating`, ask the user once how useful the review was and send their choice with
+  `action: "rate"`, that reply's `loopSessionId` as `sessionId`, `rating` (`good`, `fine`, `bad`) and, after
+  `fine` or `bad`, a `reason`. Never choose for them. It stays on their machine.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the

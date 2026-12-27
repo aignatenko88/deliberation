@@ -389,13 +389,18 @@
     },
     "stats": {
       "type": "object",
-      "description": "Numbers-only record of each finished consensus run, kept on this machine and never sent. Default ON. Holds counts, times, tokens and model names; never prompts, replies, paths or names. See it with /deliberation:stats.",
+      "description": "Numbers-only record of each finished consensus run, kept on this machine and never sent. Default ON. Holds counts, times, tokens, model names and your rating; never prompts, replies, paths or names. See it with /deliberation:stats.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
           "type": "boolean",
           "default": true,
           "description": "Append one line per finished consensus run to <cache>/deliberation/stats/runs.jsonl (override via DELIBERATION_STATS). Default ON."
+        },
+        "askRating": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask once after a finished run how useful it was. The choice (good, fine or bad, and a fixed reason) goes to ratings.jsonl next to the run records and is never sent. Default ON."
         }
       }
     },

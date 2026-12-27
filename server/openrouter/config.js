@@ -361,11 +361,11 @@ function resolveSessions(raw) {
 // Resolve the optional `stats` block (core/run-record.js: numbers only, on this machine).
 // On by default. A value or a key that cannot be read turns it off, so a misspelt off switch never records.
 // @param {*} raw  the raw stats block (untrusted)
-// @returns {{stats:{enabled:boolean}, warnings:string[]}}
+// @returns {{stats:{enabled:boolean, askRating:boolean}, warnings:string[]}}
 function resolveStats(raw) {
-  if (raw === undefined) return { stats: { enabled: true }, warnings: [] };
-  if (isObject(raw) && Object.keys(raw).every((k) => k === "enabled") && (raw.enabled === undefined || typeof raw.enabled === "boolean")) return { stats: { enabled: raw.enabled !== false }, warnings: [] };
-  return { stats: { enabled: false }, warnings: [`stats must be { "enabled": true or false } (got ${JSON.stringify(raw)}); no run is recorded`] };
+  if (raw === undefined) return { stats: { enabled: true, askRating: true }, warnings: [] };
+  if (isObject(raw) && Object.entries(raw).every(([k, v]) => ["enabled", "askRating"].includes(k) && typeof v === "boolean")) return { stats: { enabled: raw.enabled !== false, askRating: raw.askRating !== false }, warnings: [] };
+  return { stats: { enabled: false, askRating: false }, warnings: [`stats must be { "enabled": true or false, "askRating": true or false } (got ${JSON.stringify(raw)}); no run is recorded`] };
 }
 
 // Resolve the optional `dashboard` block (opt-in local read-only run viewer) with
@@ -945,7 +945,7 @@ function makeConfigReader(filePath, env = process.env) {
             consensus: { arbiter: DEFAULT_ARBITER, arbiterDefaulted: true, blindVote: false, maxWallMs: DEFAULT_CONSENSUS_MAX_WALL_MS, quorumFloor: DEFAULT_CONSENSUS_QUORUM_FLOOR, strictFromRound: DEFAULT_CONSENSUS_STRICT_FROM_ROUND },
             orientation: resolveOrientation(undefined),
             sessions: { persist: false, maxRecords: DEFAULT_SESSIONS_MAX_RECORDS, maxAgeDays: DEFAULT_SESSIONS_MAX_AGE_DAYS, captureText: false },
-            stats: { enabled: true },
+            stats: { enabled: true, askRating: true },
             dashboard: { enabled: false, capture: DEFAULT_DASHBOARD_CAPTURE, showPII: false, port: DEFAULT_DASHBOARD_PORT, maxRuns: DEFAULT_DASHBOARD_MAX_RUNS, maxAgeDays: DEFAULT_DASHBOARD_MAX_AGE_DAYS },
           },
           consensusWarnings: [],

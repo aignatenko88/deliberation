@@ -78,7 +78,7 @@ async function start(requiredChecks = [engine], init = {}, inspect = async () =>
       return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(review ?? approval) };
     } };
   const srv = buildServer({ providers: [provider], sessionsDir, journal, statsFile: statsFile(),
-    getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true }, stats: { enabled: true },
+    getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true }, stats: { enabled: true, askRating: true },
       consensus: { quorumFloor: 1, qualifyQuorum: 1, ...consensus } }) });
   let sessionId;
   async function step(action, args) {
@@ -316,6 +316,7 @@ test("R1-17: a converged review signs off only with current checks and a failed 
   assert.match(summary(), /Deploy\?[\s\S]*CONVERGED[\s\S]*Not signed off because[\s\S]*Next: .*\n  - check:test: not run/);
   assert.ok(summary().split("\n").length < 60);
   const partial = await authorized(s.step);
+  assert.deepEqual([end.askRating, partial.askRating], [true, undefined], "the user is asked once, also when the run goes on");
   assert.equal(partial.signedOff, false);
   assert.match(partial.finalReport, /passed \(run by the engine, \d+ ms, owner\/project@origin\/main /);
   assert.ok(partial.finalReport.endsWith("Still required before the step: " + manual));

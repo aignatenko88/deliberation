@@ -228,7 +228,9 @@ function consensusStepInputSchema() {
     type: "object",
     required: ["action"],
     properties: {
-      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
+      action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check", "rate"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
+      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with that reply's loopSessionId as sessionId: the user's own choice, never yours. It stays on this machine." },
+      reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Their own words are not kept; use other for them." },
       check: { type: "string", minLength: 1, description: "attest_check only. Exact manual requiredChecks entry, on both calls." },
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope, accept_unverified, run_checks or attest_check." },
@@ -835,18 +837,32 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     return !!sessionsDir && sessionsCfg().persist;
   }
 
-  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Set<string>} */
-  const recordedRuns = new Set();
+  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean}>} */
+  const recordedRuns = new Map();
   /** Every finished consensus-step run comes through here. A failure never reaches the run. @param {any} state @param {string} loopSid @param {any} report */
   function recordStats(state, loopSid, report) {
     if (!statsFile || getConfig()?.stats?.enabled !== true || recordedRuns.has(loopSid)) return;
-    recordedRuns.add(loopSid);
+    const entry = { run: require("node:crypto").randomUUID(), answered: false, asked: false };
+    recordedRuns.set(loopSid, entry);
     try {
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
       const { runRecord, appendRecord } = require("../../core/run-record.js");
-      appendRecord(statsFile, runRecord(state, report, spent, { version: require("../../version.json").version, now }));
+      const record = runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run });
+      appendRecord(statsFile, record);
+      entry.answered = record.reviewers.some((/** @type {any} */ v) => v.calls > v.errors);
     } catch { /* the record is a side note: the run's answer goes out without it */ }
+  }
+
+  /** The user's rating of a finished run. @param {any} args */
+  function rateRun(args) {
+    const entry = recordedRuns.get(String(args.sessionId));
+    const { RATINGS, REASONS, ratingRecord, appendRecord } = require("../../core/run-record.js");
+    if (!statsFile || !entry?.answered || getConfig()?.stats?.enabled !== true) return { error: "rating-not-expected", note: "this server has no finished run with that id to rate; nothing was saved" };
+    if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
+    if (args.reason !== undefined && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
+    appendRecord(path.join(path.dirname(statsFile), "ratings.jsonl"), ratingRecord(entry.run, args.rating, args.reason));
+    return { status: "rated" };
   }
 
   /** @param {any} obj @returns {{content:{type:string,text:string}[]}} */
@@ -1887,6 +1903,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   async function runConsensusStep(args, expert, toolStartedAt = Date.now()) {
     const action = String(args.action || "");
     try {
+      if (action === "rate") return rateRun(args);
       const filesGiven = args.files !== undefined && !(Array.isArray(args.files) && args.files.length === 0);
       if (action !== "init" && action !== "submit_revision" && filesGiven) return { error: "files-init-only", note: "files are given at init and may be replaced on submit_revision" };
       if (action !== "init" && args.voices !== undefined) return { error: "voices-init-only", note: "the panel is fixed at init; voices cannot change mid-loop" };
@@ -2789,15 +2806,20 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       // store by sessionId; the host model drives one action per call.
       const reply = await runConsensusStep(args, expert, toolStartedAt);
       const sid = args.action === "init" ? reply.loopSessionId ?? reply.sessionId : args.sessionId;
+      const recorded = reply.finalReport && recordedRuns.get(sid);
+      const askRating = !!recorded?.answered && !recorded.asked && getConfig()?.stats?.askRating === true;
+      if (askRating) recorded.asked = true;
+      // A copy: a sign-off keeps its reply and sends it again.
+      const answer = (/** @type {any} */ r) => (askRating ? { ...r, askRating } : r);
       const state = sid && loopStore.get(sid);
       if (state) publishProgress(state, reply, undefined, undefined, args);
       if (state?.mode === "signoff" && reply.finalReport) {
         try { reply.summaryPath = require("../../core/signoff-summary.js").writeSummary(state, reply, sessionsDir); }
         catch { delete reply.summaryPath; }
       }
-      if (state?.mode !== "signoff") return jsonResult(reply);
+      if (state?.mode !== "signoff") return jsonResult(answer(reply));
       const dir = path.join(resolveSignoffDir(), state.loopSessionId);
-      return jsonResult(require("../../core/signoff-summary.js").fileLargeFields(reply, dir, `${String(args.action)}-r${state.round}`));
+      return jsonResult(require("../../core/signoff-summary.js").fileLargeFields(answer(reply), dir, `${String(args.action)}-r${state.round}`));
     }
     if (name === "session-get") {
       if (!persistEnabled()) return disabledMsg();

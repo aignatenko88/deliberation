@@ -25,6 +25,8 @@ const STOP_REASONS = ["stopped-by-stop-rule", "text-only-review", "ended-by-host
   "fresh-invalid", "fresh-reopened-twice"];
 const CATEGORIES = REVIEW_SCHEMA.properties.blockers.items.properties.category.enum;
 const RULINGS = ["accept", "dismiss", "defer", "condition"];
+const RATINGS = ["good", "fine", "bad"];
+const REASONS = ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"];
 const PROVIDERS = ["codex", "claude", "gemini", "grok", "openrouter", "bedrock", "ollama", "lmstudio"];
 // Elsewhere the user picks the name, so it is left out. Here a config can still name a custom
 // deployment, so every part of the id must be a short number or one of the vendors' own words.
@@ -61,7 +63,7 @@ function reviewer(v) {
  * @param {any} state  the finished loop state
  * @param {any} report  what loop.finalize returned for it
  * @param {any} spent  what run-cost.summarizeSpent returned for it
- * @param {{version:string, now:number}} at
+ * @param {{version:string, now:number, run:string}} at  `run` is a random number made for this record
  */
 function runRecord(state, report, spent, at) {
   const ledger = (state.ledger || []).filter((/** @type {any} */ e) => e && e.fromPeer);
@@ -75,6 +77,7 @@ function runRecord(state, report, spent, at) {
   const verdicts = (/** @type {string} */ v) => tally(blind, (b) => b?.verdict === v);
   return {
     schema: SCHEMA,
+    run: /^[0-9a-f-]{36}$/.test(at.run) ? at.run : null,
     plugin: /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(at.version) ? at.version : "other",
     day: new Date(at.now).toISOString().slice(0, 10),
     mode: word(MODES, state.mode || "advisory"),
@@ -117,4 +120,9 @@ function readRecords(file) {
   });
 }
 
-module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, runRecord, appendRecord, readRecords };
+/** The user's rating of a run, in words of the lists above. @param {string} run @param {unknown} rating @param {unknown} reason */
+function ratingRecord(run, rating, reason) {
+  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason) };
+}
+
+module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, ratingRecord, runRecord, appendRecord, readRecords };

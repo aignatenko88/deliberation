@@ -110,7 +110,8 @@
     "captureText": false
   },
   "stats": {
-    "enabled": true
+    "enabled": true,
+    "askRating": true
   },
   "debug": {
     "enabled": false,

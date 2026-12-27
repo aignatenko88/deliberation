@@ -62,7 +62,7 @@ ${tbl('Setup and upkeep commands', ['Command', 'What it does'], [
   [c('/deliberation:ping-models'), 'Sends one short call to every model in ask-all or consensus and prints status, time against timeout, tokens in and out. Billed: one call per model, plus one retry on a transient error.'],
   [c('/deliberation:dashboard'), 'Starts the local read-only dashboard and prints its URL.'],
   [c('/deliberation:analyze'), 'Reads recent runs and suggests model, reasoning effort and fan-out changes. Advisory.'],
-  [c('/deliberation:stats'), 'Shows the numbers-only records of finished runs, with every field of the latest one. Read-only, nothing is sent.'],
+  [c('/deliberation:stats'), 'Shows the numbers-only records and your ratings of finished runs, with every field of the latest one. Read-only, nothing is sent.'],
   [c('/deliberation:codex-login'), 'Logs GPT in on this machine with a ChatGPT device login: a link and a one-time code.'],
   [c('/deliberation:reload-mcp'), 'Cycles the dashboard process and audits the MCP processes after an update.'],
   [c('/deliberation:grok-files'), 'Lists, prunes or garbage-collects files uploaded to Grok.'],
@@ -211,6 +211,7 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
 <p>Deliberation sends nothing to its author. There is no telemetry, analytics, crash reporting or update check. Your prompt, attached files and the orientation bundle go only to the providers you enabled.</p>
 ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Meaning'], [
   [c('stats.enabled'), onOff('stats.enabled'), 'One line of numbers per finished consensus run on your disk: counts, times, tokens and model names. No text, no paths, never sent.'],
+  [c('stats.askRating'), onOff('stats.askRating'), 'One question after a review: good, fine or bad, with a fixed reason. Kept next to the run record, never sent.'],
   [c('sessions.persist'), onOff('sessions.persist'), 'No run history on disk.'],
   [c('sessions.captureText'), onOff('sessions.captureText'), 'No response bodies stored, even with history on.'],
   [c('debug.enabled'), 'off', 'No latency and token log.'],
