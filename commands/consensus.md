@@ -605,7 +605,7 @@ errors, say failed calls' costs are excluded. For each `evidence.blind[]` round 
 ## Rating
 
 When a terminal reply had `askRating`, ask the user once, after the final output and any choice they still
-have to make. Use one `AskUserQuestion`: "How useful was this review?" with "Good", "Fine", "Bad" and "Not now".
+have to make. When you started the run again, ask only after the last one and rate that one. Use one `AskUserQuestion`: "How useful was this review?" with "Good", "Fine", "Bad" and "Not now".
 Skip it without that tool. On "Not now" do nothing. After "Fine" or "Bad" ask "What was wrong?" with "Wrong
 findings", "Missed something", "Too slow" and "Hard to follow". Then call `consensus-step` with
 `action: "rate"`, the reply's `loopSessionId` as `sessionId`, `rating` (`good`, `fine`, `bad`) and `reason`

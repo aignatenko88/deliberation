@@ -178,9 +178,10 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   }
   assert.equal(fs.existsSync(ratings), false);
   assert.deepEqual(await step({ action: "rate", sessionId, rating: "bad", reason: "too-slow", comment: SECRET }), { status: "rated" });
+  await step({ action: "rate", sessionId, rating: "fine", reason: "" });
   await step({ action: "rate", sessionId, rating: "good", reason: "too-slow" });
   const { run } = readRecords(file)[0];
-  assert.deepEqual(readRecords(ratings), [{ schema: 1, run, rating: "bad", reason: "too-slow" }, { schema: 1, run, rating: "good", reason: null }]);
+  assert.deepEqual(readRecords(ratings), [{ schema: 1, run, rating: "bad", reason: "too-slow" }, { schema: 1, run, rating: "fine", reason: null }, { schema: 1, run, rating: "good", reason: null }]);
   assert.doesNotMatch(fs.readFileSync(ratings, "utf8"), /SECRET|acme/);
   if (process.platform !== "win32") assert.equal(fs.statSync(ratings).mode & 0o777, 0o600);
   cfg.stats = { enabled: false, askRating: true };
@@ -199,7 +200,8 @@ test("RR10: stats counts the last rating of each run with its reason", (t) => {
   const { state, report, spent } = poisoned();
   const id = (/** @type {number} */ n) => `1111111${n}-2222-4333-8444-555555555555`;
   for (const n of [1, 2, 3]) appendRecord(file, runRecord(state, report, spent, { ...AT, run: id(n) }));
-  for (const [n, rating, reason] of /** @type {[number, string, string][]} */ ([[1, "bad", "too-slow"], [1, "good", ""], [2, "bad", "wrong-findings"], [9, "bad", "too-slow"]])) appendRecord(path.join(path.dirname(file), "ratings.jsonl"), ratingRecord(id(n), rating, reason));
+  for (const [n, rating, reason] of /** @type {[number, string, string][]} */ ([[1, "bad", "too-slow"], [1, "good", ""], [2, "bad", "wrong-findings"], [9, "bad", "too-slow"], [0, "bad", "too-slow"]])) appendRecord(path.join(path.dirname(file), "ratings.jsonl"), ratingRecord(n ? id(n) : "", rating, reason));
+  appendRecord(file, { schema: 1 });
   const lines = /** @type {string[]} */ ([]);
   stats.main([], { file, out: (/** @type {string} */ l) => lines.push(l) });
   assert.match(lines.join("\n"), /Your ratings: +1 good, 1 bad \(1 wrong-findings\)\n/);

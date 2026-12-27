@@ -100,7 +100,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | Sign-off follow-ups | On at the end of a sign-off run | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Run records | On | `<cache>/stats/runs.jsonl` and `runs.jsonl.old`, or `DELIBERATION_STATS` | On by default; `stats.enabled: false` turns it off |
-| Ratings | Only when you rate a run | `<cache>/stats/ratings.jsonl` and `ratings.jsonl.old` | `stats.askRating: false` stops the question |
+| Ratings | Only when you rate a run | `ratings.jsonl` and `ratings.jsonl.old` in the folder of the run records | `stats.askRating: false` stops the question |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
 | Problems log | Off | `<cache>/problems.jsonl`, `debug.problems.path`, or `DELIBERATION_PROBLEMS_LOG` | `debug.problems.enabled: true` |
@@ -223,7 +223,7 @@ delete `~/.config/deliberation` (or `$XDG_CONFIG_HOME/deliberation`; Windows:
 If you set any of these, delete the files or directories they point to as well:
 `DELIBERATION_CONFIG`, `DELIBERATION_STATS`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
 `DELIBERATION_PROBLEMS_LOG`, `debug.problems.path` and `DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
-`history` directory next to it. If one of them points into a directory you share with
+`history` directory next to it. The `ratings.jsonl` files lie next to the file of `DELIBERATION_STATS`. If one of them points into a directory you share with
 other tools, delete only the Deliberation files there.
 
 ## This website

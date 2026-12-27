@@ -848,9 +848,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
       const { runRecord, appendRecord } = require("../../core/run-record.js");
-      const record = runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run });
-      appendRecord(statsFile, record);
-      entry.answered = record.reviewers.some((/** @type {any} */ v) => v.calls > v.errors);
+      appendRecord(statsFile, runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run }));
+      const rounds = [...(state.history || []), state];
+      entry.answered = rounds.some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
     } catch { /* the record is a side note: the run's answer goes out without it */ }
   }
 
@@ -860,8 +860,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const { RATINGS, REASONS, ratingRecord, appendRecord } = require("../../core/run-record.js");
     if (!statsFile || !entry?.answered || getConfig()?.stats?.enabled !== true) return { error: "rating-not-expected", note: "this server has no finished run with that id to rate; nothing was saved" };
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
-    if (args.reason !== undefined && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
-    appendRecord(path.join(path.dirname(statsFile), "ratings.jsonl"), ratingRecord(entry.run, args.rating, args.reason));
+    if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
+    appendRecord(path.join(path.dirname(statsFile), "ratings.jsonl"), ratingRecord(entry.run, args.rating, args.reason || undefined));
     return { status: "rated" };
   }
 

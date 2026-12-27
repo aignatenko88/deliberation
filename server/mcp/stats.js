@@ -28,7 +28,7 @@ function summary(records) {
 
 /** The last rating of each of these runs, counted. @param {any[]} records @param {string} dir */
 function ratings(records, dir) {
-  const last = new Map(readRecords(path.join(dir, "ratings.jsonl")).map((r) => [r.run, r]));
+  const last = new Map(readRecords(path.join(dir, "ratings.jsonl")).filter((r) => r.run).map((r) => [r.run, r]));
   const given = records.flatMap((r) => last.get(r.run) ?? []);
   const count = (/** @type {string[]} */ list, /** @type {string} */ field) => list.map((w) => [w, given.filter((g) => g[field] === w).length]).filter(([, n]) => n).map(([w, n]) => `${n} ${w}`).join(", ");
   const why = count(REASONS, "reason");
