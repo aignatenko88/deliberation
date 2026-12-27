@@ -439,6 +439,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {() => (string|null)} [deps.getConfigError]  // last config load error (e.g. JSON parse), or null
  * @param {string} [deps.sessionsDir]  // dir for the opt-in session store; omit to disable persistence
  * @param {string} [deps.statsFile]  // file for the numbers-only run records; omit to record none
+ * @param {string} [deps.historyDir]  // dir for the settings history; omit to read and write none
  * @param {string} [deps.configPath]  // config file `doctor` checks; default: the resolved config path
  * @param {(method:string, params:any) => void} [deps.notify]  // server->client JSON-RPC notification sender (Phase 4); no-op if omitted
  * @param {(msg:any) => void} [deps.write]  // raw server->client JSON-RPC writer, for requests the server makes (elicitation); none -> no dialogs
@@ -446,7 +447,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {Record<string, string|undefined>} [deps.env]  // read for DELIBERATION_SURFACE only; default process.env
  * @param {number} [deps.loopTtlMs]  // idle time after which a consensus-step loop lapses; default core/loop-store.js DEFAULT_TTL_MS
  */
-function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs }) {
+function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs }) {
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
@@ -465,7 +466,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   const history = require('../../core/config-history.js').makeConfigHistory({
     getConfig, getError:getConfigError || (()=>null),
     getActive: (/** @type {boolean} */ pending) => Object.fromEntries(providers.map(p=>[p.name,pending?resolveSettings(p.name,getConfig()):(p.resolveSettings?.({prompt:""})||resolveSettings(p.name,activeConfig()))])),
-    dir:require('node:path').join(require('../../core/paths.js').resolveRunsDir(),'..','history'),
+    dir:historyDir,
     enabled:()=>!!(getConfig()?.dashboard?.enabled||getConfig()?.debug?.enabled||getConfig()?.sessions?.persist),
     dashboardEnabled:()=>!!getConfig()?.dashboard?.enabled,
   });
@@ -2613,7 +2614,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       nowMs,
       since: typeof args.since === "string" ? args.since : null,
       configuredOnly: args.configuredOnly !== false, configId:args.configId,activationId:args.activationId,groupBy:args.groupBy,
-      history:require("../../core/config-history.js").readHistory(require("node:path").join(require("../../core/paths.js").resolveRunsDir(),"..","history")),
+      history: historyDir ? require("../../core/config-history.js").readHistory(historyDir) : [],
       configError: typeof getConfigError === "function" ? getConfigError() : null,
       truncated: { log: logTruncated, sessions: sessionsTruncated, runs:journals.truncated()||allRuns.length>1000 },
     });
@@ -3007,7 +3008,7 @@ function bedrockApiBase(block, env) {
  * The composition root: config reader, the four providers wired to their bridges, and the
  * session store dir. Shared by the stdio server and the dashboard's health endpoint.
  * @param {{getServer?: () => any}} [opts]  getServer returns the built MCP server (for codex login dialogs), or null
- * @returns {{providers: Provider[], getConfig: () => any, getConfigError: () => (string|null), sessionsDir: string}}
+ * @returns {{providers: Provider[], getConfig: () => any, getConfigError: () => (string|null), sessionsDir: string, historyDir: string}}
  */
 function makeRuntime({ getServer = () => null } = {}) {
   const { makeOpenAICompatibleProvider } = require("../../core/providers/openai-compatible.js");
@@ -3159,13 +3160,14 @@ function makeRuntime({ getServer = () => null } = {}) {
   const frozen=structuredClone(getConfig());
   const frozenEnv={...process.env};
   for(const p of providers)if(!p.resolveSettings)p.resolveSettings=req=>require('../../core/settings.js').resolveSettings(p.name,require('../../core/settings.js').effectiveConfig(getConfig(),frozen),req,frozenEnv);
-  const sessionsDir = require("../../core/paths.js").resolveSessionsDir();
-  return { providers, getConfig, getConfigError, sessionsDir };
+  const { resolveSessionsDir, resolveRunsDir } = require("../../core/paths.js");
+  const historyDir = require("node:path").join(resolveRunsDir(), "..", "history");
+  return { providers, getConfig, getConfigError, sessionsDir: resolveSessionsDir(), historyDir };
 }
 
 function startStdio() {
   /** @type {any} */ let srv = null;
-  const { providers, getConfig, getConfigError, sessionsDir } = makeRuntime({ getServer: () => srv });
+  const { providers, getConfig, getConfigError, sessionsDir, historyDir } = makeRuntime({ getServer: () => srv });
   const journal = createJournal({ dir: require("../../core/paths.js").resolveRunsDir(), getSettings: () => getConfig().dashboard || { enabled: false } });
   journal.prune();
   // Server->client notification writer (Phase 4): an unsolicited JSON-RPC message
@@ -3174,7 +3176,7 @@ function startStdio() {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
   const write = (/** @type {any} */ m) => process.stdout.write(JSON.stringify(m) + "\n");
   const statsFile = require("../../core/paths.js").resolveStatsPath();
-  srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, notify, write, journal });
+  srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, notify, write, journal });
 
   if (typeof globalThis.fetch !== "function") {
     console.error("deliberation-mcp requires Node 18+ (global fetch unavailable).");

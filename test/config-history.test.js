@@ -9,7 +9,7 @@ const {askAll,askOne}=require('../core/orchestrate.js');
 const {makeResultCache}=require('../core/result-cache.js');
 const {analyzeConfigs,validateFilters}=require('../core/config-analysis.js');
 const {providerLabel,formatDuration}=require('../core/display.js');
-const {buildServer}=require('../server/mcp/index.js');
+const {buildServer,makeRuntime}=require('../server/mcp/index.js');
 const {createJournal}=require('../core/journal.js');
 const {createRunIndex}=require('../server/dashboard/runs.js');
 const {sanitizeEvent}=require('../core/debug-log.js');
@@ -30,6 +30,18 @@ test('identity canonicalizes keys, preserves ordered routing, excludes credentia
  const safe=snapshot(a,{codex:{model:'one',apiKey:'secret',source:{apiKey:'secret'}}});
  assert.ok(!JSON.stringify(safe).includes('secret'));assert.ok(validSnapshot(safe));
  assert.equal(validSnapshot({...safe,privateKey:'secret'}),false);
+});
+
+test('only a server that is given a history folder reads or writes one, and the real program is given one',async t=>{
+ const dir=temp(t),before=process.env.DELIBERATION_RUNS;
+ t.after(()=>{if(before===undefined)delete process.env.DELIBERATION_RUNS;else process.env.DELIBERATION_RUNS=before;});
+ process.env.DELIBERATION_RUNS=path.join(dir,'runs');
+ const cfg={...config('a'),dashboard:{enabled:true}},getConfig=()=>cfg,{historyDir}=makeRuntime();
+ assert.equal(historyDir,path.join(dir,'history'));
+ buildServer({providers:[fake('codex',50)],getConfig});
+ assert.equal(fs.existsSync(historyDir),false);
+ buildServer({providers:[fake('codex',50)],getConfig,historyDir});
+ assert.equal(readHistory(historyDir).length,1);
 });
 
 test('A -> B -> A keeps identity and first-use, creates new activations; restart and concurrent runtimes',t=>{
