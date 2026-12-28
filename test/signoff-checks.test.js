@@ -78,7 +78,7 @@ async function start(requiredChecks = [engine], init = {}, inspect = async () =>
       return { provider: "codex", ms: 1, identity: "known", isError: false, text: JSON.stringify(review ?? approval) };
     } };
   const srv = buildServer({ providers: [provider], sessionsDir, journal, statsFile: statsFile(),
-    getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true }, stats: { enabled: true },
+    getConfig: () => ({ providers: {}, orientation: { enabled: false }, sessions: { persist: true }, stats: { enabled: true, askRating: true },
       consensus: { quorumFloor: 1, qualifyQuorum: 1, ...consensus } }) });
   let sessionId;
   async function step(action, args) {
@@ -295,6 +295,17 @@ test("check actions refuse advisory mode and in-flight dispatch", async () => {
   } finally { release(); await dispatch; }
 });
 
+test("a sign-off whose reviewer framed the question but never reviewed is not rated", async () => {
+  enroll();
+  publish();
+  const s = await start([manual], {}, async () => { throw new Error("no answer"); }, { maxRounds: 1 });
+  await s.step("record_blind", { blindVerdict: "VERDICT: APPROVE" });
+  let end = await s.step("dispatch_peers");
+  if (!end.finalReport) end = await s.step("submit_adjudication", { verdict: "APPROVE", decisions: [] });
+  assert.ok(end.finalReport, JSON.stringify(end).slice(0, 300));
+  assert.equal(end.askRating, undefined);
+});
+
 test("R1-17: a converged review signs off only with current checks and a failed rerun revokes it", async () => {
   enroll();
   const target = publish(config(command(`print(require('fs').existsSync(${JSON.stringify(path.join(cwd, "fail"))}) ? 'FAIL' : 'DONE')`)));
@@ -316,6 +327,7 @@ test("R1-17: a converged review signs off only with current checks and a failed 
   assert.match(summary(), /Deploy\?[\s\S]*CONVERGED[\s\S]*Not signed off because[\s\S]*Next: .*\n  - check:test: not run/);
   assert.ok(summary().split("\n").length < 60);
   const partial = await authorized(s.step);
+  assert.deepEqual([end.askRating, partial.askRating], [true, undefined], "the user is asked once, also when the run goes on");
   assert.equal(partial.signedOff, false);
   assert.match(partial.finalReport, /passed \(run by the engine, \d+ ms, owner\/project@origin\/main /);
   assert.ok(partial.finalReport.endsWith("Still required before the step: " + manual));

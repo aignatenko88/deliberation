@@ -601,3 +601,14 @@ including earlier rulings that still need acknowledgement and reopened risks.
 Use only `spent` figures as given. Exclude host tokens and say so. If any voice has
 errors, say failed calls' costs are excluded. For each `evidence.blind[]` round with
 `verdict: "APPROVE"` and `accepted > 0`, say in one line what your blind reading missed.
+
+## Rating
+
+When a terminal reply had `askRating`, ask the user once, after the final output and any choice they still
+have to make. When you started the run again, ask only after the last one and rate that one. Use one `AskUserQuestion`: "How useful was this review?" with "Good", "Fine", "Bad" and "Not now".
+Skip it without that tool. On "Not now" do nothing. After "Fine" or "Bad" ask "What was wrong?" with "Wrong
+findings", "Missed something", "Too slow" and "Hard to follow". Then call `consensus-step` with
+`action: "rate"`, the reply's `loopSessionId` as `sessionId`, `rating` (`good`, `fine`, `bad`) and `reason`
+(`wrong-findings`, `missed-something`, `too-slow`, `hard-to-follow`, or `other` when they write something else: their
+words are not kept). Never choose a rating for the user and never ask twice. A failed `rate`
+call needs no more than one line.

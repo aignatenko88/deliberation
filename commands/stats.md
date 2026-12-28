@@ -1,6 +1,6 @@
 ---
 name: stats
-description: Show the numbers-only records of your finished consensus runs, with every field of the latest one. Read-only, nothing is sent.
+description: Show the numbers-only records and your ratings of your finished consensus runs, with every field of the latest one. Read-only, nothing is sent.
 allowed-tools: Bash
 timeout: 30000
 ---
@@ -19,6 +19,7 @@ node "${CLAUDE_PLUGIN_ROOT}/server/mcp/index.js" stats
 ```
 
 Print the output as it is. If there is no record yet, say that the next finished run adds the first.
+It also shows how the user rated the runs. `"stats": { "askRating": false }` stops the question.
 To stop recording, the user sets `"stats": { "enabled": false }` in the Deliberation config. To
 delete the records, they delete the file that the output names, and the one with `.old` after its
-name. Do neither for them unless they ask.
+name, and the two `ratings.jsonl` files next to them. Do neither for them unless they ask.

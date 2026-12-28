@@ -1668,6 +1668,12 @@ shipped model, an expert or a reason in `STOP_TEXT` is missing from the lists.
 full. `--json` prints the raw records, `--last N` limits them. A `stats` value or key that cannot be read
 turns the record off and adds a config warning. A failed write never reaches the run.
 
+**Rating (`stats.askRating`, ON by default).** The first terminal reply of a run in which a reviewer answered carries
+`askRating: true`. The host asks the user once and sends `consensus-step` `{action: "rate", sessionId, rating, reason?}`
+with `good`, `fine` or `bad`, and after `fine` or `bad` one word of `REASONS`. It goes to `stats/ratings.jsonl` as
+`{schema, run, rating, reason}`; the last line of a run counts. `run` is a random number in the run record, used nowhere
+else. Free words are refused, so the file holds none. Only the server that finished the run can rate it.
+
 ### In-session result cache
 
 `core/result-cache.js` is an in-memory (process-lifetime) dedup cache wired to the advisory

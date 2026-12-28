@@ -114,7 +114,7 @@ Time: 9m 40s in all (GPT 3m 10s, Claude 6m 30s).
 | Check the setup and get a fix for each problem | `/deliberation:doctor` |
 | Send one tiny paid call to each model, to see that it answers | `/deliberation:ping-models` |
 | See which models are slow or add little | `/deliberation:analyze` |
-| See the numbers kept about your runs, with every field | `/deliberation:stats` |
+| See the numbers and ratings kept about your runs, with every field | `/deliberation:stats` |
 
 ## How a run works
 
@@ -250,6 +250,7 @@ Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on
 | `pricing` | empty | Prices per model, so a run reports its cost |
 | `sessions.persist` | false | Keeps a record of each run |
 | `stats.enabled` | true | Keeps counts, times and model names of each run on your machine, never text or paths. Nothing is sent |
+| `stats.askRating` | true | Asks once after a review how useful it was. Your choice stays on your machine |
 | `dashboard.enabled` | false | Records runs for the dashboard |
 | `consensus.signingKey` | `~/.deliberation-signing/deliberation_sk` | Your key for sign-offs |
 

@@ -7,14 +7,14 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { jsonServer: buildServer } = require("./_helpers.js");
-const { STOP_REASONS, EXPERTS, FILE_MAX, runRecord, appendRecord, readRecords } = require("../core/run-record.js");
+const { STOP_REASONS, EXPERTS, FILE_MAX, runRecord, ratingRecord, appendRecord, readRecords } = require("../core/run-record.js");
 const { resolveStatsPath } = require("../core/paths.js");
 const { validateConfig } = require("../server/openrouter/config.js");
 const stats = require("../server/mcp/stats.js");
 
 const root = path.join(__dirname, "..");
 const SECRET = "SECRET-acme-prod";
-const AT = { version: "4.11.0", now: Date.UTC(2026, 11, 24, 23, 59) };
+const AT = { version: "4.11.0", now: Date.UTC(2026, 11, 24, 23, 59), run: "11111111-2222-4333-8444-555555555555" };
 
 /** @param {import("node:test").TestContext} t */
 function tmp(t) {
@@ -42,7 +42,7 @@ test("RR1: nothing that a user, a reviewer or a config wrote gets into a record"
   const r = runRecord(state, report, spent, AT);
   assert.doesNotMatch(JSON.stringify(r), /SECRET|acme|home|repo|arn:|123456789012/i);
   assert.deepEqual(r, {
-    schema: 1, plugin: "4.11.0", day: "2026-12-24", mode: "advisory", expert: "other", result: "unresolved", stopReason: "other", confidence: "other", rounds: 2, maxRounds: 5, followUp: true, files: 2,
+    schema: 1, run: AT.run, plugin: "4.11.0", day: "2026-12-24", mode: "advisory", expert: "other", result: "unresolved", stopReason: "other", confidence: "other", rounds: 2, maxRounds: 5, followUp: true, files: 2,
     findings: { perRound: [2, 0, 0, 1], byCategory: Object.fromEntries(["security", "correctness", "scope", "ambiguity", "performance", "ops"].map((c) => [c, { accept: c === "ops" ? 1 : 0, dismiss: 0, defer: c === "security" ? 1 : 0, condition: 0, open: 0 }])) },
     checks: { ran: 1, read: 0, unchecked: 0, none: 0 }, blind: { approve: 1, requestChanges: 0, reject: 0, unread: 1, approvedThenAccepted: 1 },
     reviewers: [["codex", "gpt-6.3-astra"], ["codex", "other"], ["bedrock", null], ["openrouter", null], ["other", null], ["codex", "other"]].map(([provider, model]) => ({ provider, model, calls: 1, errors: 0, seconds: 2, tokens: 10 })),
@@ -91,6 +91,17 @@ async function run(/** @type {any} */ config, /** @type {string|undefined} */ st
   await step({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
   await step({ action: "dispatch_peers", sessionId });
   return step({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] });
+}
+/** A run of one round, its last reply, and the way to go on with it. */
+async function rated(/** @type {any} */ cfg, /** @type {string} */ statsFile, fails = false) {
+  const codex = fails ? { ...peer(() => ""), async ask() { return { provider: "codex", model: "gpt-6.3-astra", isError: true, errorKind: "timeout", message: "x", ms: 1 }; } } : peer(() => "**Verdict**: APPROVE");
+  const srv = buildServer({ providers: [codex], getConfig: () => cfg, statsFile });
+  const step = async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
+  cfg.consensus = { maxRounds: 1 };
+  const { sessionId } = await step({ action: "init", prompt: "plan" });
+  await step({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
+  const sent = await step({ action: "dispatch_peers", sessionId });
+  return { step, end: sent.finalReport ? sent : await step({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] }) };
 }
 const config = (/** @type {any} */ stats) => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, stats });
 
@@ -153,4 +164,46 @@ test("RR7: stats prints the whole latest record, raw records on request, and ref
 
 test("RR8: the record code opens no network connection", () => {
   for (const rel of ["core/run-record.js", "server/mcp/stats.js"]) assert.doesNotMatch(fs.readFileSync(path.join(root, rel), "utf8"), /fetch|node:https?|node:net|child_process|https?:\/\//, rel);
+});
+
+test("RR9: a run is rated once asked, only in fixed words, and only when a reviewer answered", async (t) => {
+  const file = tmp(t);
+  const ratings = path.join(path.dirname(file), "ratings.jsonl");
+  const cfg = config({ enabled: true, askRating: true });
+  const { step, end } = await rated(cfg, file);
+  assert.equal(end.askRating, true);
+  const sessionId = end.loopSessionId;
+  for (const [bad, error] of /** @type {[any, string][]} */ ([[{ rating: "great" }, "argument-invalid"], [{ rating: "bad", reason: SECRET }, "argument-invalid"], [{ rating: "good", sessionId: "11111111-2222-4333-8444-555555555555" }, "rating-not-expected"]])) {
+    assert.equal((await step({ action: "rate", sessionId, ...bad })).error, error);
+  }
+  assert.equal(fs.existsSync(ratings), false);
+  assert.deepEqual(await step({ action: "rate", sessionId, rating: "bad", reason: "too-slow", comment: SECRET }), { status: "rated" });
+  await step({ action: "rate", sessionId, rating: "fine", reason: "" });
+  await step({ action: "rate", sessionId, rating: "good", reason: "too-slow" });
+  const { run } = readRecords(file)[0];
+  assert.deepEqual(readRecords(ratings), [{ schema: 1, run, rating: "bad", reason: "too-slow" }, { schema: 1, run, rating: "fine", reason: null }, { schema: 1, run, rating: "good", reason: null }]);
+  assert.doesNotMatch(fs.readFileSync(ratings, "utf8"), /SECRET|acme/);
+  if (process.platform !== "win32") assert.equal(fs.statSync(ratings).mode & 0o777, 0o600);
+  cfg.stats = { enabled: false, askRating: true };
+  assert.equal((await step({ action: "rate", sessionId, rating: "bad" })).error, "rating-not-expected");
+
+  assert.equal((await rated(config({ enabled: true, askRating: false }), tmp(t))).end.askRating, undefined);
+  assert.equal((await rated(config({ enabled: false, askRating: true }), tmp(t))).end.askRating, undefined);
+  const silent = await rated(config({ enabled: true, askRating: true }), tmp(t), true);
+  assert.ok(silent.end.finalReport);
+  assert.equal(silent.end.askRating, undefined);
+  assert.equal((await silent.step({ action: "rate", sessionId: silent.end.loopSessionId, rating: "bad" })).error, "rating-not-expected");
+});
+
+test("RR10: stats counts the last rating of each run with its reason", (t) => {
+  const file = tmp(t);
+  const { state, report, spent } = poisoned();
+  const id = (/** @type {number} */ n) => `1111111${n}-2222-4333-8444-555555555555`;
+  for (const n of [1, 2, 3]) appendRecord(file, runRecord(state, report, spent, { ...AT, run: id(n) }));
+  for (const [n, rating, reason] of /** @type {[number, string, string][]} */ ([[1, "bad", "too-slow"], [1, "good", ""], [2, "bad", "wrong-findings"], [9, "bad", "too-slow"], [0, "bad", "too-slow"]])) appendRecord(path.join(path.dirname(file), "ratings.jsonl"), ratingRecord(n ? id(n) : "", rating, reason));
+  appendRecord(file, { schema: 1 });
+  const lines = /** @type {string[]} */ ([]);
+  stats.main([], { file, out: (/** @type {string} */ l) => lines.push(l) });
+  assert.match(lines.join("\n"), /Your ratings: +1 good, 1 bad \(1 wrong-findings\)\n/);
+  assert.deepEqual(ratingRecord(id(1), SECRET, SECRET), { schema: 1, run: id(1), rating: "other", reason: "other" });
 });

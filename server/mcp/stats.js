@@ -1,8 +1,9 @@
 "use strict";
-// `deliberation-mcp stats [--json] [--last N]`: shows the numbers-only run records. Reads only.
+// `deliberation-mcp stats [--json] [--last N]`: shows the numbers-only run records and the ratings. Reads only.
 
+const path = require("node:path");
 const paths = require("../../core/paths.js");
-const { readRecords } = require("../../core/run-record.js");
+const { RATINGS, REASONS, readRecords } = require("../../core/run-record.js");
 
 const USAGE = "usage: deliberation-mcp stats [--json] [--last N]";
 const share = (/** @type {number} */ n, /** @type {number} */ of) => (of ? `${n} of ${of} (${Math.round((100 * n) / of)}%)` : "none");
@@ -25,6 +26,15 @@ function summary(records) {
   ];
 }
 
+/** The last rating of each of these runs, counted. @param {any[]} records @param {string} dir */
+function ratings(records, dir) {
+  const last = new Map(readRecords(path.join(dir, "ratings.jsonl")).filter((r) => r.run).map((r) => [r.run, r]));
+  const given = records.flatMap((r) => last.get(r.run) ?? []);
+  const count = (/** @type {string[]} */ list, /** @type {string} */ field) => list.map((w) => [w, given.filter((g) => g[field] === w).length]).filter(([, n]) => n).map(([w, n]) => `${n} ${w}`).join(", ");
+  const why = count(REASONS, "reason");
+  return (count(RATINGS, "rating") || "none") + (why ? ` (${why})` : "");
+}
+
 /** @param {string[]} argv @param {{file?:string, out?:(line:string) => void}} [deps] @returns {number} exit code */
 function main(argv, deps = {}) {
   const out = deps.out || ((line) => console.log(line));
@@ -45,6 +55,7 @@ function main(argv, deps = {}) {
   if (!records.length) return 0;
   out("");
   for (const line of summary(records)) out(line);
+  out(`Your ratings:            ${ratings(records, path.dirname(file))}`);
   out("");
   out("The latest record, complete, with every field there is:");
   out(JSON.stringify(records.at(-1), null, 2));

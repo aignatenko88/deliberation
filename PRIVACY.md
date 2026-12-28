@@ -100,6 +100,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | Sign-off follow-ups | On at the end of a sign-off run | `<cache>/carry/<id>.json` and `$XDG_CONFIG_HOME/deliberation/carry.key` | Sign-off mode |
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Run records | On | `<cache>/stats/runs.jsonl` and `runs.jsonl.old`, or `DELIBERATION_STATS` | On by default; `stats.enabled: false` turns it off |
+| Ratings | Only when you rate a run | `ratings.jsonl` and `ratings.jsonl.old` in the folder of the run records | `stats.askRating: false` stops the question |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
 | Problems log | Off | `<cache>/problems.jsonl`, `debug.problems.path`, or `DELIBERATION_PROBLEMS_LOG` | `debug.problems.enabled: true` |
@@ -161,7 +162,9 @@ What each one holds:
   tokens. A model name is kept only for GPT, Claude, Gemini and Grok voices, and only when every
   part of it is a short number, a release date or a word that these vendors use in model names; any other name is
   stored as `other`. A record never holds a prompt, a reply, a finding's text, a file path, a project, a user
-  name or an id. Deliberation sends it nowhere. `/deliberation:stats` prints every field.
+  name or an id of a session; a random number joins it with its rating. Deliberation sends it nowhere. `/deliberation:stats` prints every field.
+- **Ratings**: that random number, `good`, `fine` or `bad`, and one of five fixed reasons, when you answer the
+  question after a run. Your own words are not kept. Deliberation sends it nowhere.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
 - **Problems log**: the path and reason of each attachment a voice did not receive, and the
@@ -181,7 +184,7 @@ What each one holds:
   holding a short hash of your API key, the API address, the file name, its size, the
   xAI file id, and the upload and expiry times. It holds no file content.
 
-Deliberation creates the run records, session store, problems log, run journal, config history, dashboard state and
+Deliberation creates the run records, ratings, session store, problems log, run journal, config history, dashboard state and
 Grok cache files with mode `0600`.
 
 ## The local dashboard
@@ -220,7 +223,7 @@ delete `~/.config/deliberation` (or `$XDG_CONFIG_HOME/deliberation`; Windows:
 If you set any of these, delete the files or directories they point to as well:
 `DELIBERATION_CONFIG`, `DELIBERATION_STATS`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
 `DELIBERATION_PROBLEMS_LOG`, `debug.problems.path` and `DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
-`history` directory next to it. If one of them points into a directory you share with
+`history` directory next to it. The `ratings.jsonl` files lie next to the file of `DELIBERATION_STATS`. If one of them points into a directory you share with
 other tools, delete only the Deliberation files there.
 
 ## This website
