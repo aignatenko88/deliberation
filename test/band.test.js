@@ -135,6 +135,12 @@ test("BAND7: several reviewers have a readable name, and conditions are called c
   assert.deepEqual(text(rowsOf(start, 2)).slice(1), ["│ | Before seeing the 3 reviewers' verdicts", "notStarted | Next · 3 reviewers review the plan"]);
   const checking = (/** @type {any[]} */ opinions, /** @type {number} */ raised) => text(rowsOf(finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", round: 1, progress: { panel: opinions.map((o) => o.name), voices: opinions, rulings: { raised } } }, 3), 4)).slice(1);
   assert.deepEqual(checking([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], 1), ["│ | 1 problem to check", "done | GPT answered, Gemini did not"]);
+  const after = (/** @type {any[]} */ voices, /** @type {any} */ rulings) => {
+    const ruled = finish(start, { action: "submit_adjudication" }, { status: "await_revision", round: 1, progress: { round: 1, voices, rulings } }, 3);
+    return text(rowsOf(finish(ruled, { action: "submit_revision" }, { status: "await_blind", round: 2 }, 4), 5)).at(-1);
+  };
+  assert.equal(after([opinion("GPT", "agrees"), opinion("Gemini", "silent")], {}), "failed | Round 1 · No answer from Gemini");
+  assert.equal(after([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], { raised: 1, accepted: 1 }), "done | Round 1 · 1 found, 1 fixed, Gemini silent");
   assert.deepEqual(checking([opinion("GPT", "agrees", 2)], 2), ["│ | 2 conditions to check", "done | GPT answered"]);
 });
 

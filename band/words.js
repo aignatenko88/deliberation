@@ -31,9 +31,9 @@ function usual({ usual: range }, isNarrow) {
 /** What came of the last round. Nothing is said about a zero. */
 function lastRound({ last }, isNarrow) {
   const name = `${isNarrow ? 'R' : 'Round '}${last.round} · `
-  if (!last.spoke && last.silent) return { sign: 'failed', parts: [quiet(`${name}No answer from ${last.silent}`)] }
+  if (last.silent && !(last.spoke && last.found)) return { sign: 'failed', parts: [quiet(`${name}No answer from ${last.silent}`)] }
   const counts = ['found', 'fixed', 'rejected', 'postponed'].filter((word) => last[word]).map((word) => `${last[word]} ${word}`)
-  return { sign: 'done', parts: [quiet(name + (counts.join(', ') || 'Nothing found'))] }
+  return { sign: 'done', parts: [quiet(name + (counts.join(', ') || 'Nothing found') + (last.silent ? `, ${last.silent} silent` : ''))] }
 }
 
 /** Who answered. A silent reviewer is never shown as one that did. */
