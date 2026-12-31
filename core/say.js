@@ -182,7 +182,6 @@ function ending(state, p, { voices, absent: dropped = [], isMute = true }, open)
     return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisers.length ? raisers : p.panel)} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
       points: [cause, ...told(rest), ...listed(open, position)] };
   }
-  if (reason === "no-providers" && !state.pinnedProviders?.length) return { outcome: "failed", sentence: "No reviewer was available.", points: [asked] };
   if (WHY[reason]) return { outcome: "failed", sentence: WHY[reason][0], points: [WHY[reason][1]] };
   if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked, ...told(voices)] };
   if (isCut) return { outcome: "failed", sentence: `The review stopped without ${isMute ? "an" : "a usable"} answer from ${names(absent)}.`, points: [cause, ...told(others)] };

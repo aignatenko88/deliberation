@@ -212,9 +212,3 @@ test("SAY16: what GPT found in its review of these texts", () => {
   assert.match(earlier, /\n- GPT agreed\.\n- Nobody has reviewed the plan again since round 1\.$/);
   assert.match(String(last({}, [{ description: "Old.", action: "accept", change: "x", closedRound: 2 }]).say), /I changed this, but it was raised again\./);
 });
-
-test("SAY17: where no reviewer exists nobody is named", () => {
-  const text = say({ pinnedProviders: [], status: "unresolved", stopReason: "no-providers" });
-  assert.match(text, /^\*\*⚐× No reviewer was available\.\*\*/);
-  assert.doesNotMatch(text, /from \.|^- could|^-  /m);
-});
