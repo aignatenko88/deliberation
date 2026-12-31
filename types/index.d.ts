@@ -24,9 +24,8 @@ export type Review = {
   earlier: { from: number; to: number; ms: number; found: number; fixed: number; rejected: number; postponed: number; silent: string; silences: number; /** Nobody has answered in any of them. */ isMute: boolean } | null
   /** The start of a wait that was broken off. */
   askedAt?: number
-  last: { round: number; found: number; fixed: number; rejected: number; postponed: number; spoke: string; silent: string } | null
+  last: { round: number; found: number; fixed: number; /** Of the reviewers' points and of Claude's own. */ totalFixes: number; rejected: number; postponed: number; spoke: string; silent: string } | null
   voices: Voices | null
-  fixes: number
   /** Who failed so often that the run ends. */
   absent?: string
   /** They said nothing at all. */

@@ -36,10 +36,10 @@ export function replyOf(result) {
 
 /** Who answered in this round and who did not. */
 function voicesOf(progress) {
-  const voices = list(progress.voices), spoke = voices.filter((v) => v?.said !== 'silent')
+  const voices = list(progress.voices).filter(Boolean), spoke = voices.filter((v) => v.said !== 'silent')
   const finders = spoke.filter((v) => count(v.count))
   return {
-    spoke: named(spoke.map((v) => v.name)), silent: named(voices.filter((v) => v?.said === 'silent').map((v) => v.name)), finders: named(finders.map((v) => v.name)),
+    spoke: named(spoke.map((v) => v.name)), silent: named(voices.filter((v) => v.said === 'silent').map((v) => v.name)), finders: named(finders.map((v) => v.name)),
     found: finders.reduce((sum, v) => sum + v.count, 0), isConditional: finders.every((v) => v.said === 'agrees'),
     isYes: spoke.length > 0 && spoke.every((v) => v.said === 'agrees'), isOne: spoke.length === 1, isOneFinder: finders.length === 1,
   }
@@ -47,8 +47,8 @@ function voicesOf(progress) {
 
 /** The numbers of the round that Claude has just ruled on. */
 function ruled(progress) {
-  const { found, fixed, rejected, postponed } = progress.ruled ?? {}, { spoke, silent } = voicesOf(progress)
-  return { round: progress.round, found: count(found), fixed: count(fixed), rejected: count(rejected), postponed: count(postponed), spoke, silent }
+  const { found, fixed, rejected, postponed, own } = progress.ruled ?? {}, { spoke, silent } = voicesOf(progress)
+  return { round: progress.round, found: count(found), fixed: count(fixed), totalFixes: count(fixed) + count(own), rejected: count(rejected), postponed: count(postponed), spoke, silent }
 }
 
 /** What comes after a step that has ended well. */
@@ -92,6 +92,32 @@ export function begin(review, call, now) {
   return { ...rest, step: 'reading', since: askedAt ?? now }
 }
 
+/** A new run, as its first reply tells it. */
+const started = (reply, now) => ({
+  id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)), usual: usualOf(reply.estimate?.roundMs),
+  since: now, startedAt: now, roundAt: now, done: [], earlier: null, last: null, voices: null,
+})
+
+/** A round begins with an empty list, and the rounds before it become one. */
+function newRound(review, now) {
+  // Without the rulings of a round nothing is said about it, nor about those before it.
+  const last = review.last?.round === review.round ? review.last : null
+  return { since: now, roundAt: now, done: [], last, earlier: last && joined(review.earlier, last, now - review.roundAt) }
+}
+
+/** The next step of a run that goes on. */
+function moved(review, known, reply, now) {
+  const progress = reply.progress ?? {}, step = STEPS[reply.status], { end, askedAt, ...rest } = known
+  const voices = step === 'checking' ? voicesOf(progress) : review.voices
+  return {
+    ...rest, step, voices,
+    ...(known.round > review.round ? newRound(review, now) : { since: step === review.step ? review.since : now, done: doneOf({ ...review, voices }, step, now, reply) }),
+    ...(step === 'fixing' ? { last: ruled(progress) } : {}),
+    absent: step === 'checking' ? '' : named(list(progress.absent)) || review.absent,
+    isMute: typeof progress.isMute === 'boolean' ? progress.isMute : review.isMute ?? true,
+  }
+}
+
 /** When a call has ended: the reply says where the review stands. What cannot be known is not shown until the next reply. */
 export function finish(review, call, reply, now) {
   if (call.action === 'init') {
@@ -100,7 +126,7 @@ export function finish(review, call, reply, now) {
     if (reply.status !== 'await_blind') return review
     // A sign-off shows its steps, signatures and checks in the chat.
     if (reply.mode === 'signoff') return null
-    return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)), usual: usualOf(reply.estimate?.roundMs), since: now, startedAt: now, roundAt: now, done: [], earlier: null, last: null, voices: null, fixes: 0 }
+    return started(reply, now)
   }
   if (isOther(review, call) || call.action === 'rate') return review
   const progress = reply?.progress ?? {}
@@ -109,20 +135,8 @@ export function finish(review, call, reply, now) {
   if (review.end && review.end !== 'brokenOff') return review
   if (reply?.error === 'session-expired') return null
   if (reply?.error) return review.step === 'reading' && reply.error !== 'dispatch-in-flight' ? { ...review, step: 'unknown' } : review
-  const step = STEPS[reply?.status]
-  if (!step) return { ...review, step: 'unknown' }
-  const { end, askedAt, ...rest } = known
-  const voices = step === 'checking' ? voicesOf(progress) : known.voices, isNew = known.round > review.round
-  // Without the rulings of a round nothing is said about it, nor about those before it.
-  const isFollowed = review.last?.round === review.round
-  return {
-    ...rest, step, since: step === review.step && !isNew ? review.since : now, voices,
-    ...(isNew ? { done: [], roundAt: now, earlier: isFollowed ? joined(review.earlier, review.last, now - review.roundAt) : null } : { done: doneOf({ ...review, voices }, step, now, reply) }),
-    fixes: step === 'fixing' ? count(progress.ruled?.fixed) + count(progress.ruled?.own) : known.fixes,
-    absent: step === 'checking' ? '' : named(list(progress.absent)) || known.absent,
-    isMute: typeof progress.isMute === 'boolean' ? progress.isMute : known.isMute ?? true,
-    last: step === 'fixing' ? ruled(progress) : isNew && !isFollowed ? null : known.last,
-  }
+  if (!Object.hasOwn(STEPS, reply?.status)) return { ...review, step: 'unknown' }
+  return moved(review, known, reply, now)
 }
 
 /** The person wrote or chose something, so it is no longer their turn. */

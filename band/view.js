@@ -16,6 +16,7 @@ const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Needs your input', 
 export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen }, { isMinimal = false, onFold } = {}) {
   const isTerminal = surface === 'terminal', isPlain = isMinimal || (!isTerminal && !Svg)
   const gap = isTerminal ? 1 : 'sm'
+  const horizontal = { gap, flexWrap: 'nowrap', alignItems: isTerminal ? 'flex-start' : 'center' }
   const signOf = ({ sign, isDim }, size) => {
     if (!isTerminal && !isPlain) return h(Svg, { source: sign ? banner(sign) : NO_BANNER, alt: sign ? MEANS[sign] : ' ', width: size, height: size })
     if (!sign) return h(Text, null, ' ')
@@ -26,7 +27,7 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
   const quiet = (text) => h(Box, { flexShrink: 0 }, h(Text, { dimColor: true }, text))
   // The sign keeps its place at the left. In a very narrow panel the words go on below themselves; in a terminal they are cut.
   // The width counts letters, so plain signs of different widths still stand above each other.
-  const row = (item, { size = 18, ...props } = {}, ...last) => h(Box, { gap, flexWrap: 'nowrap', alignItems: isTerminal ? 'flex-start' : 'center', ...props },
+  const row = (item, { size = 18, ...props } = {}, ...last) => h(Box, { ...horizontal, ...props },
     h(Box, { flexShrink: 0, ...(isPlain && !isTerminal ? { width: 2 } : {}) }, signOf(item, size)),
     h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, cut, h(Text, styleOf(item), item.text), ...(item.more ? [h(Text, null, ` · ${item.more}`)] : []))),
     ...(item.time ? [quiet(item.time)] : []), ...last)
@@ -38,7 +39,7 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
     ...(item.helpers ?? []).map((helper) => row({ ...helper, isDim: item.isDim }, { size: 12, paddingLeft: isTerminal ? 2 : 'lg' })),
   ]
   return h(Box, { flexDirection: 'column' },
-    h(Box, { gap, flexWrap: 'nowrap', alignItems: isTerminal ? 'flex-start' : 'center' }, h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { bold: true, ...cut }, box.title)), quiet(box.right), ...fold('⌄')),
-    h(Box, { flexDirection: 'column', borderStyle: 'round', borderColor: 'promptBorder', paddingX: isTerminal ? 1 : 'sm', ...(isTerminal ? {} : { paddingY: 0.2 }) }, ...box.steps.flatMap(step)),
+    h(Box, horizontal, h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { bold: true, ...cut }, box.title)), quiet(box.right), ...fold('⌄')),
+    h(Box, { flexDirection: 'column', borderStyle: 'round', borderColor: 'promptBorder', paddingX: gap, ...airy }, ...box.steps.flatMap(step)),
     ...(box.note ? [h(Text, { dimColor: true, ...cut }, box.note)] : []))
 }

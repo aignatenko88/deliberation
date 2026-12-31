@@ -12,7 +12,7 @@ const words = (/** @type {any} */ x) => [x.isNow ? `[${x.sign}]` : x.sign ?? "�
 const text = (/** @type {any} */ band) => !band ? [] : band.line ? [words(band.line)] : [`${band.box.title} | ${band.box.right}`, ...band.box.steps.flatMap((/** @type {any} */ s) => [words(s), ...(s.helpers ?? []).map((/** @type {any} */ x) => `  ${words(x)}`)]), ...(band.box.note ? [band.box.note] : [])];
 
 /** A review through the real server, with the band listening as the mod does. */
-async function run(/** @type {import("node:test").TestContext} */ t, /** @type {any[]} */ answers, { maxRounds = 3 } = {}) {
+async function run(/** @type {import("node:test").TestContext} */ t, /** @type {any[]} */ answers, config = {}) {
   const { begin, finish, replyOf, bandOf } = await load();
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "band-")));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
@@ -20,7 +20,8 @@ async function run(/** @type {import("node:test").TestContext} */ t, /** @type {
   let review = /** @type {any} */ (null), now = 1_000_000, n = 0, sessionId = "";
   const codex = { name: "codex", structuredReplies: true, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; },
     async ask() { const a = answers[Math.min(n++, answers.length - 1)]; now += 84_000; seen.push(text(bandOf(review, now))); return a === null ? { provider: "codex", model: "m", isError: true, errorKind: "timeout", message: "no answer", ms: 1 } : { provider: "codex", model: "m", isError: false, ms: 1, text: JSON.stringify(a) }; } };
-  const srv = buildServer({ providers: [codex], getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxRounds } }) });
+  const lookPath = path.join(cwd, "look.json");
+  const srv = buildServer({ providers: [codex], lookPath, getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, consensus: { maxRounds: 3 }, ...config }) });
   const step = async (/** @type {any} */ args) => {
     const call = { ...args, ...(sessionId ? { sessionId } : {}) };
     review = begin(review, call, now);
@@ -31,7 +32,7 @@ async function run(/** @type {import("node:test").TestContext} */ t, /** @type {
     seen.push(text(bandOf(review, now)));
     return reply;
   };
-  return { step, seen, cwd, get review() { return review; }, rows: (/** @type {number} */ later, /** @type {boolean} */ narrow = false) => text(bandOf(review, now + later, narrow ? { width: 41 } : {})) };
+  return { step, seen, cwd, lookPath, get review() { return review; }, rows: (/** @type {number} */ later) => text(bandOf(review, now + later)) };
 }
 const no = { verdict: "REQUEST_CHANGES", blockers: ["one", "two", "three"].map((x) => ({ category: "ops", text: `${x} is missing. Input: a. Result: b. Expected: c.`, condition: false })), notes: [], needs: [] };
 const yes = { verdict: "APPROVE", blockers: [], notes: [], needs: [] };
@@ -59,7 +60,7 @@ test("BAND1: the band follows a real review from the first verdict to the agreem
 
 test("BAND2: open points are the person's turn, and the band folds when they have chosen", async (t) => {
   const { answered, bandOf } = await load();
-  const r = await run(t, [no], { maxRounds: 1 });
+  const r = await run(t, [no], { consensus: { maxRounds: 1 } });
   await r.step({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd: r.cwd });
   await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" });
   const reply = await r.step({ action: "dispatch_peers", cwd: r.cwd });
@@ -91,14 +92,19 @@ test("BAND3: errors, strange replies and calls that were broken off change nothi
   assert.deepEqual(text(bandOf(agreed, 10)), ["done | Agreed · 1 condition | Round 1 · 0:00"]);
 });
 
-test("BAND4: no line is too long, also at 40 columns, and a name from outside is shortened and harmless", async () => {
+/** Six cells are for the frame, the sign and the space around them. */
+function checkSteps(/** @type {any} */ box, /** @type {number} */ width) {
+  for (const row of box.steps) assert.ok(row.text.length + (row.time ? row.time.length + 1 : 0) <= width - 6, `${width}: ${row.text} ${row.time}`);
+}
+
+test("BAND4: no line is too long, also at 41 columns, and a name from outside is shortened and harmless", async () => {
   const { begin, finish, bandOf } = await load();
   let review = finish(null, { action: "init" }, { status: "await_blind" }, 1);
   review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, panel: ["GPT", "Gemini"], roundMs: { low: 60_000, high: 600_000 }, rulings: { raised: 14, accepted: 11, dismissed: 3 }, ruled: { found: 14, fixed: 11, rejected: 3, postponed: 0, own: 0 } } }, 1);
   review = finish(review, { action: "submit_revision" }, { status: "await_blind", round: 5, progress: {} }, 1);
   for (const step of [review, begin(review, { action: "dispatch_peers" }, 1)]) for (const width of [75, 41]) {
-    const max = width - 6, { box } = /** @type {any} */ (bandOf(step, 700_000, { width }));
-    for (const row of box.steps) assert.ok(row.text.length + (row.time ? row.time.length + 1 : 0) <= max, `${width} ${row.text}`);
+    const { box } = /** @type {any} */ (bandOf(step, 700_000, { width }));
+    checkSteps(box, width);
     assert.ok(box.title.length + box.right.length + 4 <= width && box.note.length <= width, `${box.title} ${box.note}`);
   }
   const odd = finish(review, { action: "record_blind" }, { status: "await_peers", progress: { panel: ["<b>`x`\n" + "y".repeat(90)] } }, 1);
@@ -185,19 +191,13 @@ test("BAND10: a new run that cannot be read takes the old result away, and the c
 });
 
 test("BAND11: the minimal look is one setting for the texts and the band", async (t) => {
-  const { finish, replyOf } = await load();
-  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "band-look-")));
-  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const codex = { name: "codex", structuredReplies: true, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: JSON.stringify(yes) }; } };
   for (const look of ["full", "minimal"]) {
-    let chosen = look; // changed after the start: the run keeps its look
-    const srv = buildServer({ providers: [codex], getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, look: chosen }) });
-    const call = async (/** @type {any} */ args) => replyOf(/** @type {any} */ (await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result);
-    const init = await call({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd });
-    assert.equal(finish(null, { action: "init" }, init, 1).isMinimal, look === "minimal");
+    const config = { look }, r = await run(t, [yes], config);
+    const init = await r.step({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd: r.cwd });
+    assert.equal(r.review.isMinimal, look === "minimal");
     assert.deepEqual(init.reviewers, ["GPT"], "the names come from the server");
-    chosen = look === "minimal" ? "full" : "minimal";
-    const next = await call({ action: "record_blind", sessionId: init.sessionId, blindVerdict: "VERDICT: APPROVE" });
+    config.look = look === "minimal" ? "full" : "minimal";
+    const next = await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" });
     assert.match(next.say, look === "minimal" ? /^\*\*→ GPT is reviewing/ : /^\*\*⚑→ GPT is reviewing/);
   }
 });
@@ -222,21 +222,16 @@ test("BAND13: the band names who failed, and a repeated call starts no new wait"
 });
 
 test("BAND14: one shared choice changes the texts at once, also in a run that goes on", async (t) => {
-  const { replyOf } = await load();
-  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "band-shared-"))), lookPath = path.join(cwd, "look.json");
-  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  const codex = { name: "codex", structuredReplies: true, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: JSON.stringify(yes) }; } };
-  const srv = buildServer({ providers: [codex], lookPath, getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, look: "minimal" }) });
-  const call = async (/** @type {any} */ args) => replyOf(/** @type {any} */ (await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result);
-  const { sessionId } = await call({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd });
-  assert.match((await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" })).say, /^\*\*→ /, "nobody chose: our own config counts");
-  fs.writeFileSync(lookPath, '{"look":"full","mode":"light"}');
-  assert.match((await call({ action: "dispatch_peers", sessionId, cwd })).say, /^\*\*⚑→ /, "the shared choice wins");
+  const r = await run(t, [yes], { look: "minimal" });
+  await r.step({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd: r.cwd });
+  assert.match((await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" })).say, /^\*\*→ /, "nobody chose: our own config counts");
+  fs.writeFileSync(r.lookPath, '{"look":"full","mode":"light"}');
+  assert.match((await r.step({ action: "dispatch_peers", cwd: r.cwd })).say, /^\*\*⚑→ /, "the shared choice wins");
 });
 
 test("BAND15: the setting keeps what it does not know, and a sample is a state like any other", async () => {
   const { changed, fieldsOf, settingOf, lineOf, allOf, isWord, SAMPLES, sampleOf } = await import("../band/look.js"), { bandOf } = await load();
-  for (const text of ["", "{oops", "[1]", "null", '{"look":"tiny","mode":7}']) assert.deepEqual(settingOf(text), { look: null, mode: null, isKnown: false }, text);
+  for (const text of ["", "{oops", "[1]", "null", '{"look":"tiny","mode":7}']) assert.deepEqual(settingOf(fieldsOf(text)), { look: null, isKnown: false }, text);
   assert.deepEqual(changed(fieldsOf('{"look":"minimal","mode":"auto","theirs":1}'), "light"), { look: "full", mode: "light", theirs: 1, isKnown: true });
   assert.deepEqual(changed({ mode: "dark" }, "minimal"), { mode: "dark", look: "minimal", isKnown: true });
   assert.deepEqual(changed({}, ""), { isKnown: true });
@@ -278,7 +273,7 @@ test("BAND17: a result is one line, the button opens its steps, and a low window
   const at = (/** @type {string} */ name, /** @type {any} */ screen) => text(bandOf(sampleOf(name, 1e6), 1e6, screen));
   assert.deepEqual(at("agreed", {}), ["done | Agreed · 1 condition | Round 2 · 9:31"]);
   assert.deepEqual(at("agreed", { isOpen: true }).slice(-2), ["done | Claude wrote its own verdict | 0:42", "[done] | Agreed · 1 condition"]);
-  assert.deepEqual(at("reading", { isOpen: false }), ["[running] | GPT reads the plan | Round 1 · 1:24"].map((line) => line.replace(/[[\]]/g, "")));
+  assert.deepEqual(at("reading", { isOpen: false }), ["running | GPT reads the plan | Round 1 · 1:24"]);
   assert.deepEqual(at("fixing", { maxRows: 6 }), ["Review with GPT | Round 1", "done | 3 done", "[running] | Claude makes 3 fixes | 1:24", "Next: round 2 with GPT"]);
   assert.deepEqual(at("again", { maxRows: 5 }), ["Review with GPT | Round 2", "done | 2 done", "[running] | GPT reads the fixes | 1:24"]);
   assert.equal(at("again", { maxRows: 4 }).length, 1, "no room for a list: one line");
@@ -294,13 +289,13 @@ test("BAND18: more than three reviewers are counted, and nobody is said to agree
   assert.deepEqual(said([{ name: "A", said: "agrees", count: 0 }, { name: "B", said: "objects", count: 2 }]), ["done | B found 2 problems | 0:00", "[running] | Claude checks 2 problems | 0:00"]);
 });
 
-test("BAND19: nothing is cut off in a terminal of 46 columns, whatever the reviewers did", async () => {
+test("BAND19: nothing is cut off in a band of 41 columns, whatever the reviewers did", async () => {
   const { begin, finish, answered, bandOf } = await load(), S = { sessionId: "s" };
   const said = [["objects", 4], ["agrees", 12], ["agrees", 0], ["silent", 0], ["text", 0], ["invalid", 0]];
   const check = (/** @type {any} */ review) => {
     const { line, box } = /** @type {any} */ (bandOf(review, review.since + 754_000, { width: 41 }));
     if (line) return assert.ok(line.text.length + (line.more ? line.more.length + 3 : 0) + line.right.length <= 37, `${line.text} ${line.more} ${line.right}`);
-    for (const row of box.steps) assert.ok(row.text.length + (row.time ? row.time.length + 1 : 0) <= 35, row.text);
+    checkSteps(box, 41);
     assert.ok(box.title.length + box.right.length <= 37 && box.note.length <= 41, `${box.title} ${box.note}`);
   };
   for (const a of said) for (const b of said) {
@@ -363,16 +358,33 @@ test("BAND22: a row that does not fit takes its short form, at every width", asy
   let review = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT", "qwen3-max"], estimate: { roundMs: { low: 60_000, high: 600_000 } } }, 0), now = 0;
   const all = [review];
   for (const round of [1, 2]) for (const [action, reply] of /** @type {[string, any][]} */ ([["record_blind", { status: "await_peers", progress: {} }], ["dispatch_peers", { status: "await_adjudication", progress: { voices } }], ["submit_adjudication", { status: "await_revision", progress: { round, voices, ruled } }], ["submit_revision", { status: "await_blind", progress: {}, next: 1 }]])) {
-    if (action === "dispatch_peers") all.push(begin(review, { action, ...S }, now));
+    if (action === "dispatch_peers") { review = begin(review, { action, ...S }, now); all.push(review); }
     review = finish(review, { action, ...S }, { ...reply, round: round + (reply.next ?? 0) }, (now += 400_000)); all.push(review);
   }
   for (const state of all) for (let width = 44; width <= 110; width++) {
     const { box } = /** @type {any} */ (bandOf(state, state.since + 9000, { width }));
-    for (const row of box.steps) assert.ok(row.text.length + (row.time ? row.time.length + 1 : 0) <= width - 6, `${width}: ${row.text} ${row.time}`);
+    checkSteps(box, width);
   }
   for (const outcome of ["agreed", "yourTurn", "unclear", "failed"]) for (const absent of [[], ["GPT"], ["GPT", "Gemini"]]) for (let width = 44; width <= 110; width++) {
     const end = finish(review, { action: "submit_adjudication", ...S }, { status: "unresolved", progress: { outcome, voices: [], absent, isMute: false, openProblems: 12, rulings: { conditions: 12 } } }, now);
     const { line } = /** @type {any} */ (bandOf(end, now, { width }));
     assert.ok([line.text, line.more].filter(Boolean).join(" · ").length + line.right.length <= width - 6, `${width}: ${line.text} ${line.more} ${line.right}`);
   }
+});
+
+test("BAND23: the band and the chat agree about the fixes, also when they are Claude's own", async () => {
+  const { finish, bandOf } = await load(), S = { sessionId: "s" };
+  let review = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT"] }, 0);
+  review = finish(review, { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1, voices: [{ name: "GPT", said: "agrees", count: 0 }], ruled: { found: 0, fixed: 0, own: 1 } } }, 1);
+  assert.equal(text(bandOf(review, 1)).at(-2), "[running] | Claude makes 1 fix | 0:00");
+  review = finish(review, { action: "submit_revision", ...S }, { status: "await_blind", round: 2, progress: {} }, 2);
+  assert.equal(text(bandOf(review, 2))[3], "notStarted | GPT reads the fixes");
+});
+
+test("BAND24: a malformed reply never throws and never makes a reviewer up", async () => {
+  const { begin, finish, bandOf } = await load(), call = { action: "dispatch_peers", sessionId: "s" };
+  const reading = begin(finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT"] }, 0), call, 1);
+  assert.equal(bandOf(finish(reading, call, { status: "constructor" }, 2), 3), null);
+  const checking = finish(reading, call, { status: "await_adjudication", round: 1, progress: { voices: [null, { name: "GPT", said: "objects", count: 2 }] } }, 2);
+  assert.equal(text(bandOf(checking, 3))[1], "done | GPT found 2 problems | 0:00");
 });

@@ -37,7 +37,7 @@ function earlierRounds({ earlier }, isNarrow) {
 /** The step in which the reviewers read. Two names are long, so a narrow band says both. */
 function readingName({ reviewer, size, round, last }, isNarrow) {
   const who = isNarrow && size === 2 ? 'Both' : reviewer
-  return `${who} ${size > 1 ? 'read' : 'reads'} the ${round === 1 ? 'plan' : last?.fixed ? 'fixes' : 'plan again'}`
+  return `${who} ${size > 1 ? 'read' : 'reads'} the ${round === 1 ? 'plan' : last?.totalFixes ? 'fixes' : 'plan again'}`
 }
 const nextReading = (review, isNarrow) => ({ sign: 'notStarted', text: readingName(review, isNarrow) })
 const nextChecking = (review) => ({ sign: 'notStarted', text: `Claude checks the answer${isMany(review) ? 's' : ''}` })
@@ -69,8 +69,8 @@ const NOW = {
   reading: (review, isNarrow) => ({ text: readingName(review, isNarrow), next: [nextChecking(review)], note: usual(review), helpers: helpersOf(review) }),
   checking: (review) => ({ text: checkingName(review), next: [], note: '' }),
   fixing: (review, isNarrow) => ({
-    text: review.fixes ? `Claude makes ${review.fixes} fix${review.fixes === 1 ? '' : 'es'}` : `Claude prepares round ${review.round + 1}`, next: [],
-    note: review.fixes ? `Next: round ${review.round + 1} with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}` : '',
+    text: review.last.totalFixes ? `Claude makes ${review.last.totalFixes} fix${review.last.totalFixes === 1 ? '' : 'es'}` : `Claude prepares round ${review.round + 1}`, next: [],
+    note: review.last.totalFixes ? `Next: round ${review.round + 1} with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}` : '',
   }),
 }
 
@@ -100,22 +100,43 @@ const ENDED = {
   brokenOff: () => ['failed', 'The review was broken off'],
 }
 
+const roundOf = ({ round }, isShort) => `${isShort ? 'R' : 'Round '}${round}`
+
 /** The result, or the step in work, as one line. */
-function lineOf(review, now, isNarrow) {
-  const [sign, text, ...more] = review.end ? ENDED[review.end](review, isNarrow) : ['running', nowOf(review, isNarrow).text]
-  const time = clock(now - (review.end ? review.startedAt : review.since))
-  return { sign, text, more: more.filter(Boolean).join(' · '), right: `${isNarrow ? 'R' : 'Round '}${review.round}${isNarrow ? ' ' : ' · '}${time}` }
+function lineOf(review, now, isShort) {
+  const [sign, text, ...more] = review.end ? ENDED[review.end](review, isShort) : ['running', nowOf(review, isShort).text]
+  const time = clock(review.end ? review.since - review.startedAt : now - review.since)
+  return { sign, text, more: more.filter(Boolean).join(' · '), right: `${roundOf(review, isShort)}${isShort ? ' ' : ' · '}${time}` }
 }
 
-const lengthOf = ({ text, more, right }) => text.length + (more ? more.length + 3 : 0) + right.length
+/** The steps that are over: the earlier rounds as one, then this round. */
+function rowsOver(review, fit) {
+  const done = review.done.map((step) => fit((isShort) => {
+    const row = OVER[step.what](review, step, isShort)
+    return row && step.ms !== null ? { ...row, time: clock(step.ms) } : row
+  }))
+  return [review.earlier && fit((isShort) => earlierRounds(review, isShort)), ...done].filter(Boolean)
+}
+
+/** The step in work, and what surely comes after it. */
+function rowsAhead(review, now, fit) {
+  const elapsed = now - review.since, { next, helpers } = nowOf(review, false)
+  const inWork = fit((isShort) => ({ sign: 'running', text: nowOf(review, isShort).text, time: clock(elapsed) }))
+  return [{ ...inWork, isNow: true, isDim: Math.floor(elapsed / 1000) % 2 === 1, helpers }, ...next.map((_, i) => fit((isShort) => nowOf(review, isShort).next[i]))]
+}
+
+const lengthOf = ({ text, more, right = '', time }) => text.length + (more ? more.length + 3 : 0) + right.length + (time ? time.length + 1 : 0)
 
 /** The long form of a row where it fits, otherwise the short one. */
 function fitting(make, width) {
-  const row = width < NARROW ? null : make(false)
-  return row && row.text.length + (row.time ? row.time.length + 1 : 0) <= width - FRAME ? row : make(true)
+  if (width < NARROW) return make(true)
+  const row = make(false)
+  return !row || lengthOf(row) <= width - FRAME ? row : make(true)
 }
 
 const isOld = (review, now) => now - review.since > (review.end ? KEEP_MS : RUN_MS)
+/** Is there anything to say about this review? The clock runs as long as there is. */
+export const isVisible = (review, now) => Boolean(review && (review.end || review.step !== 'unknown') && !isOld(review, now))
 const height = ({ steps, note }) => 3 + steps.reduce((sum, { helpers }) => sum + 1 + (helpers?.length ?? 0), 0) + (note ? 1 : 0)
 
 /** Fewer rows, for a low window: first the steps that are over become one row, then what comes next and the line below go. */
@@ -135,16 +156,12 @@ function lower(box, maxRows) {
  * @param {{ width?: number, isOpen?: boolean, maxRows?: number }} [screen]
  */
 export function bandOf(review, now, { width = Infinity, isOpen, maxRows = Infinity } = {}) {
+  if (!isVisible(review, now)) return null
   const isNarrow = width < NARROW, fit = (make) => fitting(make, width)
-  if (!review || (review.step === 'unknown' && !review.end) || isOld(review, now)) return null
-  const lineAs = (isShort) => lineOf(review, review.end ? review.since : now, isShort)
-  const long = lineAs(isNarrow), line = lengthOf(long) <= width - FRAME ? long : lineAs(true)
-  const over = [...(review.earlier ? [fit((isShort) => earlierRounds(review, isShort))] : []), ...review.done.filter((step) => OVER[step.what](review, step, false)).map((step) => fit((isShort) => ({ ...OVER[step.what](review, step, isShort), ...(step.ms === null ? {} : { time: clock(step.ms) }) })))]
-  const { next, note, helpers } = review.end ? { next: [], note: '' } : nowOf(review, isNarrow)
-  const isDim = !review.end && Math.floor((now - review.since) / 1000) % 2 === 1
-  const inWork = () => ({ ...fit((isShort) => ({ sign: 'running', text: nowOf(review, isShort).text, time: clock(now - review.since) })), isNow: true, isDim, helpers })
-  const steps = [...over, ...(review.end ? [{ ...line, right: undefined, isNow: true }] : [inWork(), ...next.map((_, i) => fit((isShort) => nowOf(review, isShort).next[i]))])]
+  const line = fit((isShort) => lineOf(review, now, isShort))
+  const shown = review.end ? { rows: [{ ...line, right: undefined, isNow: true }], note: '', right: line.right }
+    : { rows: rowsAhead(review, now, fit), note: nowOf(review, isNarrow).note, right: roundOf(review, isNarrow) }
   const title = !review.size ? 'Review' : `Review with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}`
-  const box = lower({ title, right: review.end ? line.right : `${isNarrow ? 'R' : 'Round '}${review.round}`, steps, note }, maxRows)
+  const box = lower({ title, right: shown.right, steps: [...rowsOver(review, fit), ...shown.rows], note: shown.note }, maxRows)
   return box && (isOpen ?? !review.end) ? { box } : { line, canOpen: Boolean(box) }
 }
