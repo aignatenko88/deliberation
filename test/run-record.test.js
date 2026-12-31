@@ -171,7 +171,7 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   const ratings = path.join(path.dirname(file), "ratings.jsonl");
   const cfg = config({ enabled: true, askRating: true });
   const { step, end } = await rated(cfg, file);
-  const sessionId = end.loopSessionId;
+  const sessionId = readRecords(file)[0].run;
   assert.equal(Object.keys(end)[0], "askRating", "a long reply shows it first");
   for (const part of ["AskUserQuestion", "How useful was this review?", "Good, Fine, Bad, Not now", sessionId]) assert.ok(end.askRating.includes(part), part);
   for (const [bad, error] of /** @type {[any, string][]} */ ([[{ rating: "great" }, "argument-invalid"], [{ rating: "bad", reason: SECRET }, "argument-invalid"], [{ rating: "good", sessionId: "11111111-2222-4333-8444-555555555555" }, "rating-not-expected"]])) {
@@ -183,10 +183,15 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   assert.equal(status, "rated");
   for (const part of ["What was wrong?", "Wrong findings, Missed something, Too slow, Hard to follow", sessionId, '"fine"', ...REASONS]) assert.ok(askReason.includes(part), part);
   assert.deepEqual(await step({ action: "rate", sessionId, rating: "good", reason: "too-slow" }), { status: "rated" });
-  const { run } = readRecords(file)[0];
+  const run = sessionId;
   assert.deepEqual(readRecords(ratings), [{ schema: 1, run, rating: "bad", reason: "too-slow" }, { schema: 1, run, rating: "fine", reason: null }, { schema: 1, run, rating: "good", reason: null }]);
   assert.doesNotMatch(fs.readFileSync(ratings, "utf8"), /SECRET|acme/);
   if (process.platform !== "win32") assert.equal(fs.statSync(ratings).mode & 0o777, 0o600);
+  const later = buildServer({ providers: [peer(() => "")], getConfig: () => cfg, statsFile: file });
+  const rate = async (/** @type {any} */ args) => JSON.parse((await later.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: { action: "rate", ...args } } })).result.content[0].text);
+  assert.equal((await rate({ sessionId, rating: "bad", reason: "other" })).status, "rated", "also after a reconnect");
+  assert.equal((await rate({ sessionId: end.loopSessionId, rating: "bad" })).error, "rating-not-expected");
+  assert.equal((await step({ action: "rate", sessionId: end.loopSessionId, rating: "good" })).status, "rated", "the loop id works while its server runs");
   cfg.stats = { enabled: false, askRating: true };
   assert.equal((await step({ action: "rate", sessionId, rating: "bad" })).error, "rating-not-expected");
 

@@ -1674,7 +1674,7 @@ command long ago or drive the tool without it. The host asks the user once and s
 `{action: "rate", sessionId, rating, reason?}` with `good`, `fine` or `bad`. After `fine` or `bad` without a reason the reply
 holds `askReason` in the same way, and the host sends the rating again with one word of `REASONS`. It goes to `stats/ratings.jsonl` as
 `{schema, run, rating, reason}`; the last line of a run counts. `run` is a random number in the run record, used nowhere
-else. Free words are refused, so the file holds none. Only the server that finished the run can rate it.
+else. Free words are refused, so the file holds none. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 
 ### In-session result cache
 
