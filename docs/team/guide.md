@@ -58,13 +58,20 @@ Use it where a mistake is costly: architecture and design, decisions that are ha
 
 ## What you get
 
-During the run, a small band above the message box shows what happens now:
+During the run, a small band above the message box shows the steps, the earlier rounds and the step in work:
 
 ```text
-→ GPT is reading the fixes                         Round 2
-│ 0:40 elapsed · Usually 3–6 min
-✓ Round 1 · 4 found, 3 fixed, 1 rejected
+Review with GPT                                          Round 2 ⌄
+╭────────────────────────────────────────────────────────────────╮
+│ ✓ Round 1 · 4 found, 3 fixed, 1 rejected                  8:07 │
+│ ✓ Claude wrote its own verdict                            0:20 │
+│ → GPT reads the fixes                                     0:40 │
+│ · Claude checks the answer                                     │
+╰────────────────────────────────────────────────────────────────╯
+Usually 3–6 min
 ```
+
+The arrow folds the list to one line. When the review has ended, one line stays with the result, and the arrow opens its steps again.
 
 You can keep reading or typing while it runs. On the phone, and in tools other than Claude Code, Claude writes one sentence for each step instead.
 
@@ -109,7 +116,7 @@ If you prefer it plain, type `/look minimal`. It counts at once and costs no tur
 *One consensus run · setup, up to 5 rounds, 3 endings*
 
 - A run answers one yes-or-no question in up to five rounds.
-- Before round 1, Claude prints how long the run should take. During the run, a band above the message box shows the current step, the time that has passed and the last result.
+- Before round 1, Claude prints how long the run should take. During the run, a band above the message box shows the steps with their times and what came of the earlier rounds.
 - Each round: Claude writes its own verdict first, the reviewer reviews, Claude rules on every blocker and fixes what it accepts.
 - GPT and Gemini answer in a fixed JSON form, so their reply cannot be misread as an approval. A failed call, a reply that does not fit the form and an answer in plain text all count as an objection. The next round asks again. Two failed calls in a row end the run.
 - For an extra check, say "get consensus with a pre-review". A fresh Claude reader, with none of your conversation, checks the change before the reviewer is called. It is Claude Opus 5.6 with high effort and adds a few minutes.

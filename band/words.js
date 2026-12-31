@@ -23,7 +23,7 @@ export function clock(ms) {
 function earlierRounds({ earlier }, isNarrow) {
   const { from, to, silent, silences, isMute, ms } = earlier, isOne = from === to
   const name = isNarrow ? `R${from}${isOne ? '' : `–${to}`}: ` : isOne ? `Round ${from} · ` : `Rounds ${from}–${to} · `
-  if (isMute) return { sign: 'failed', text: `${name}${silent} did not answer`, time: clock(ms) }
+  if (isMute) return { sign: 'failed', text: isNarrow ? `${name}no answer` : `${name}${silent} did not answer`, time: clock(ms) }
   const words = !isNarrow ? ['found', 'fixed', 'rejected', 'postponed'] : silent ? ['found'] : ['found', 'fixed']
   const counts = words.filter((word) => earlier[word]).map((word) => `${earlier[word]} ${word}`)
   const quiet = silent && `${silent} silent${isOne || isNarrow ? '' : ` in ${silences}`}`
