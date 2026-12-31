@@ -98,8 +98,9 @@ export const register = (on) => {
     await inTurn(async () => {
       await follows($, settingOf((await readLook($)).text))
       // Not only when `isInteractive`: VS Code and the desktop app say false there, though a person sits in front of them.
-      await update($, isHinted, () => !live.setting.isKnown)
       await registerLook($)
+      // Only the plugin that answers `/look` names it, so that one hint stands there and not one for each plugin.
+      await update($, isHinted, () => live.isOurs && !live.setting.isKnown)
     })
     return next(e)
   })
