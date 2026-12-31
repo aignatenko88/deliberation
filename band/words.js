@@ -99,3 +99,9 @@ export function rowsOf(review, now, isNarrow = false) {
   const isDim = review.step === 'reading' && Math.floor((now - review.since) / 1000) % 2 === 1
   return [{ ...first, isDim, right: `${isNarrow ? 'R' : 'Round '}${review.round}` }, ...rest]
 }
+
+/** At the start: that there are two looks, and how to change them. */
+export const hintRows = (isNarrow = false) => [
+  { sign: 'notStarted', parts: [strong('Reviews have two looks'), ...(isNarrow ? [] : [plain(' · full and minimal')])] },
+  { parts: [quiet(isNarrow ? 'Change: /deliberation:look' : 'Change it any time with /deliberation:look')] },
+]

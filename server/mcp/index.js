@@ -3343,6 +3343,8 @@ if (require.main && require.main.filename === __filename) {
     );
   } else if (process.argv[2] === "stats") {
     process.exitCode = require("./stats.js").main(process.argv.slice(3));
+  } else if (process.argv[2] === "look") {
+    process.exitCode = require("./look.js").main(process.argv.slice(3));
   } else if (process.argv[2] === "init") {
     require("./init.js").runInit(process.argv.slice(3), { makeRuntime, buildServer, probeHealth }).then(
       (/** @type {number} */ code) => process.exit(code),

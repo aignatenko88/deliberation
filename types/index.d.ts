@@ -25,6 +25,6 @@ export type Review = {
 
 declare module 'claude-code' {
   interface PluginState {
-    deliberation: { review: Review | null; now: number }
+    deliberation: { review: Review | null; now: number; hint: boolean }
   }
 }
