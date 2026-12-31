@@ -865,7 +865,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
 
   // The host may have read the command long ago, or never, so each reply says itself what to ask.
   /** @param {string} run @param {string} ended how the review ended, in one sentence */
-  const askRatingText = (run, ended) => `Not done yet: ask the user with AskUserQuestion "${ended ? ended + " " : ""}How useful was this review?" (Good, Fine, Bad, Not now) before you write your last answer. `
+  const askRatingText = (run, ended) => `Not done yet: ask the user with AskUserQuestion "${ended ? ended + " " : ""}How useful was this review?" (Good: It helped. Fine: It helped, but something was off. Bad: It did not help. Not now: Skip the question.) before you write your last answer. `
     + "If the review is one step of a longer task, ask when you next report to the user. If you start it again, ask only after the last run. Without that tool, make the question the last line of your answer. "
     + `Then call consensus-step with action "rate", sessionId "${run}" and rating "good", "fine" or "bad". On Not now do nothing. Never choose for them.`;
   /** @param {string} run @param {string} rating @param {string[]} reasons */

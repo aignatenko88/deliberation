@@ -14,3 +14,6 @@ const MOVE = '<style>@media (prefers-reduced-motion:no-preference){.m{animation:
 
 /** The banner as an SVG document. @param {keyof typeof DRAWING} state */
 export const banner = (state) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'>${state === 'running' ? MOVE : ''}${DRAWING[state]}</svg>`
+
+/** Keeps the place of a banner. A Box cannot: its width counts letters. */
+export const NO_BANNER = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>"

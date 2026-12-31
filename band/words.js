@@ -9,6 +9,8 @@ const plain = (text) => ({ text })
 const quiet = (text) => ({ text, dim: true })
 const number = (value) => ({ text: String(value), bold: true, gold: true })
 const isMany = ({ reviewer }) => / and |reviewers$/.test(reviewer)
+/** Two names are long, so a narrow band says both. */
+const who = ({ reviewer }, isNarrow) => (isNarrow && / and /.test(reviewer) ? 'Both' : reviewer)
 const possessive = (name) => (name === 'The reviewer' ? "the reviewer's" : name.endsWith('reviewers') ? `the ${name}'` : `${name}'s`)
 const many = (n, one) => `${one}${n === 1 ? '' : 's'}`
 
@@ -20,8 +22,9 @@ export function clock(ms) {
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`
 }
 
-function usual({ usual: range }) {
+function usual({ usual: range }, isNarrow) {
   if (!range) return []
+  if (isNarrow) return [plain(` · usually ${range.low === range.high ? range.high : `${range.low}–${range.high}`} min`)]
   return [plain(range.low === range.high ? ` · Usually about ${range.high} min` : ` · Usually ${range.low}–${range.high} min`)]
 }
 
@@ -42,27 +45,27 @@ function voices({ voices, reviewer }) {
 
 const RUNNING = {
   verdict: (review, now, isNarrow) => [
-    { sign: 'running', parts: [strong('Claude is writing its verdict')] },
-    { parts: [plain(`Before seeing ${possessive(review.reviewer)} verdict${isMany(review) ? 's' : ''}`)] },
+    { sign: 'running', parts: [strong(isNarrow ? 'Claude writes its verdict' : 'Claude is writing its verdict')] },
+    { parts: [plain(`Before seeing ${isNarrow && isMany(review) ? 'their' : possessive(review.reviewer)} verdict${isMany(review) ? 's' : ''}`)] },
     review.last ? lastRound(review, isNarrow) : { sign: 'notStarted', parts: [quiet(`Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the plan`)] },
   ],
   reading: (review, now, isNarrow) => [
-    { sign: 'running', parts: [strong(`${isNarrow && / and /.test(review.reviewer) ? 'Both' : review.reviewer} ${isMany(review) ? 'are' : 'is'} reading the ${review.round === 1 ? 'plan' : review.last?.fixed ? 'fixes' : 'plan again'}`)] },
-    { parts: [number(clock(now - review.since)), plain(' elapsed'), ...usual(review)] },
+    { sign: 'running', parts: [strong(`${who(review, isNarrow)} ${isMany(review) ? isNarrow ? 'read' : 'are reading' : isNarrow ? 'reads' : 'is reading'} the ${review.round === 1 ? 'plan' : review.last?.fixed ? 'fixes' : 'plan again'}`)] },
+    { parts: [number(clock(now - review.since)), plain(' elapsed'), ...usual(review, isNarrow)] },
     review.last ? lastRound(review, isNarrow) : { sign: 'done', parts: [quiet('Claude recorded its own verdict')] },
   ],
-  checking: (review) => review.voices?.found ? [
-    { sign: 'running', parts: [strong('Claude is checking findings')] },
+  checking: (review, now, isNarrow) => review.voices?.found ? [
+    { sign: 'running', parts: [strong(isNarrow ? 'Claude checks findings' : 'Claude is checking findings')] },
     { parts: [number(review.voices.found), plain(` ${many(review.voices.found, review.voices.isConditional ? 'condition' : 'problem')} to check`)] },
     voices(review),
   ] : [
-    { sign: 'running', parts: [strong(review.voices?.isYes ? 'Claude is finishing the round' : 'Claude is reading the answer')] },
+    { sign: 'running', parts: [strong(review.voices?.isYes ? isNarrow ? 'Claude ends the round' : 'Claude is finishing the round' : isNarrow ? 'Claude reads the answer' : 'Claude is reading the answer')] },
     voices(review),
   ],
   fixing: (review, now, isNarrow) => [
-    { sign: 'running', parts: [strong(review.fixes ? 'Claude is making fixes' : 'Claude is preparing the next round')] },
+    { sign: 'running', parts: [strong(review.fixes ? 'Claude is making fixes' : isNarrow ? 'Claude prepares a round' : 'Claude is preparing the next round')] },
     { parts: review.fixes ? [number(review.fixes), plain(` ${many(review.fixes, 'problem')} to fix`)] : [plain('Nothing to fix')] },
-    { sign: 'notStarted', parts: [quiet(isNarrow || !review.fixes ? `Next · Round ${review.round + 1} with ${review.reviewer}` : `Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the fixes in round ${review.round + 1}`)] },
+    { sign: 'notStarted', parts: [quiet(isNarrow || !review.fixes ? `Next · Round ${review.round + 1} with ${who(review, isNarrow).toLowerCase() === 'both' ? 'both' : review.reviewer}` : `Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the fixes in round ${review.round + 1}`)] },
   ],
 }
 

@@ -1,6 +1,6 @@
 // How the rows of the band look: signs in a terminal, field banners everywhere else.
 
-import { banner } from './banners.js'
+import { banner, NO_BANNER } from './banners.js'
 
 /** Below this many cells the words get their short form. */
 export const NARROW = 58
@@ -14,7 +14,8 @@ const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Your turn', failed:
 export function viewOf({ Box, Text, Svg }, surface, rows) {
   const isTerminal = surface === 'terminal'
   const sign = ({ sign: state, isDim }) => {
-    if (!state) return h(Box, { width: isTerminal ? 1 : 18 }, h(Text, { dimColor: true }, isTerminal ? '│' : ' '))
+    if (!state && !isTerminal && Svg) return h(Svg, { source: NO_BANNER, alt: ' ', width: 18, height: 18 })
+    if (!state) return h(Text, { dimColor: true }, '│')
     if (isTerminal || !Svg) return h(Text, { color: COLOUR[state], ...(isDim ? { dimColor: true } : { bold: true }) }, SIGN[state])
     return h(Svg, { source: banner(state), alt: MEANS[state], width: 18, height: 18 })
   }

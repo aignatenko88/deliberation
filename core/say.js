@@ -9,7 +9,7 @@ const FLAG = { running: "⚑→", yourTurn: "⚑!", agreed: "⚐✓", failed: "�
 
 /** @typedef {{id?:string, description:string, action?:string|null, change?:string, round?:number, source?:string, fromPeer?:boolean}} Point */
 /** @typedef {import("./run-cost.js").Progress} Progress */
-/** What a reviewer said in the last round: nothing, words that cannot count as agreement, a yes (with conditions when count is not 0) or a no. */
+/** What a reviewer said in the last round: nothing, words outside the fixed form, an answer that a rule excludes, a yes (with conditions when count is not 0) or a no. */
 /** @typedef {{name:string, said:"silent"|"text"|"invalid"|"agrees"|"objects", count:number}} Voice */
 /** @typedef {{outcome:"agreed"|"yourTurn"|"failed"|"unclear", sentence:string, points:string[]}} Ending */
 
@@ -40,7 +40,7 @@ function line(text, max = 200) {
 function voicesOf({ opinions }) {
   return opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => ({
     name, count,
-    said: structured === false ? "text" : invalidReply || disqualified ? "invalid" : verdict === null ? "silent" : verdict === "APPROVE" ? "agrees" : "objects",
+    said: disqualified ? "invalid" : structured === false || invalidReply ? "text" : verdict === null ? "silent" : verdict === "APPROVE" ? "agrees" : "objects",
   }));
 }
 /** @param {Voice[]} voices @param {...Voice["said"]} said */
@@ -132,7 +132,7 @@ function ending(state, p, voices, open) {
   const dropped = trippedProviders(state.errorStreak).map(voiceLabel), silent = who(voices, "silent");
   const absent = !isCut ? silent : dropped.length ? dropped : silent.length ? silent : p.panel;
   const cause = isCut ? `${start(names(absent))} ${reason === "no-providers" ? "could not answer" : "did not answer two times in a row"}.`
-    : text.length && !WHY[reason] ? `${start(names(text))} answered in free text, which does not count as agreement.` : WHY[reason]?.[0] ?? "";
+    : text.length && !WHY[reason] ? `${start(names(text))} did not answer in the fixed form, so it does not count as agreement.` : WHY[reason]?.[0] ?? "";
   if (open.length || p.openProblems) {
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
     return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisedBy(open, p.panel))} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
@@ -141,7 +141,7 @@ function ending(state, p, voices, open) {
   if (WHY[reason]) return { outcome: "failed", sentence: WHY[reason][0], points: [WHY[reason][1]] };
   if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked] };
   if (isCut) return { outcome: "failed", sentence: `The review stopped without an answer from ${names(absent)}.`, points: [cause, yes] };
-  if (text.length) return { outcome: "yourTurn", sentence: `${start(names(text))} answered in free text, so the decision is yours.`, points: [asked, "Only an answer in the fixed form counts as agreement.", yes] };
+  if (text.length) return { outcome: "yourTurn", sentence: `${start(names(text))} answered in free text, so the decision is yours.`, points: [asked, "Only an answer in the fixed form counts as agreement. Ask me for the whole answer.", yes] };
   if (silent.length) return { outcome: "failed", sentence: `${start(names(silent))} did not answer in the last round.`, points: [asked, yes] };
   const not = who(voices, "objects", "invalid");
   if (not.length) return { outcome: "unclear", sentence: `${start(names(not))} did not agree.`, points: [asked, "No single point is left open.", yes] };

@@ -75,6 +75,7 @@ test("SAY4: open points are the user's turn, each with my position", () => {
   assert.match(String(say({ status: "stopped" }, [1, 2, 3, 4, 5, 6, 7].map((n) => ({ description: `Point ${n}.`, action: "dismiss" })))), /- Point 5\.\n- Ask me for the other 2\.\n- I'd leave all 7 as they are\.$/);
   assert.match(String(say({ status: "unresolved", stopReason: "all-providers-circuit-broken" }, [{ ...old, action: "accept", change: "x" }])), /\n- GPT did not answer two times in a row\.\n- Old files/);
   assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said("APPROVE", [], { structured: false })] })), /answered in free text/);
+  assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said(null, [], { invalidReply: true })] })), /answered in free text/);
   assert.match(String(say({ status: "stopped", stopReason: "text-only-review", results: [said("APPROVE", [], { structured: false })] })), /^\*\*⚑! GPT answered in free text, so the decision is yours\.\*\*/);
 });
 
@@ -134,7 +135,7 @@ test("SAY10: only those who raised a point are named with it", () => {
   assert.equal(sentenceOf(say({ ...gemini, status: "unresolved" }, open)), "GPT and I disagree on 1 point.");
   const free = run({ ...gemini, status: "stopped", stopReason: "text-only-review", results: [said("REJECT", [issue("a")], { structured: false }), other("APPROVE")] }, open);
   assert.equal(free.outcome, "yourTurn");
-  assert.match(String(free.say), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*\n\n- GPT answered in free text, which does not count as agreement\.\n- Old files stay\./);
+  assert.match(String(free.say), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*\n\n- GPT did not answer in the fixed form, so it does not count as agreement\.\n- Old files stay\./);
 });
 
 test("SAY11: a point is never cut in a way that hides the rest", () => {
