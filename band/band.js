@@ -8,7 +8,8 @@ import { viewOf } from './view.js'
 import { bandOf, isVisible } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
-const current = atom({ plugin: 'deliberation', key: 'review' }, null)
+/** The key changes with the shape of its value: a session from before an update must not show a review that no longer fits. */
+const current = atom({ plugin: 'deliberation', key: 'steps' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
 const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
@@ -39,9 +40,9 @@ async function change($, how) {
 }
 /** One change after the other. The call itself starts at once and never waits for the first of them. */
 let changes = Promise.resolve()
-const inTurn = (work) => (changes = changes.then(() => quietly(work())))
-/** A fault of the band must never reach the review. */
-const quietly = async (work) => { try { await work } catch { /* the band stays as it was */ } }
+const inTurn = (work) => (changes = changes.then(() => quietly(work)))
+/** A fault of the band must never reach the review, also not one before the first await. */
+const quietly = async (work) => { try { await work() } catch { /* the band stays as it was */ } }
 
 const stageOf = ({ id, name, end }) => `${name ?? id}/${end ? 'over' : 'runs'}`
 /** Undefined until the person has pressed the button of this stage. */
@@ -104,36 +105,36 @@ async function runLook($, args) {
 export const register = (on) => {
   on('session.start', async ($, e, next) => {
     // Not in the queue of the review: a slow disk must never hold its replies.
-    await quietly((async () => {
+    await quietly(async () => {
       await reloadLook($)
       // Not only when `isInteractive`: VS Code and the desktop app say false there, though a person sits in front of them.
       await registerLook($)
       // Only the plugin that answers `/look` names it, so that one hint stands there and not one for each plugin.
       await update($, isHinted, () => live.isOurs && !live.setting.isKnown)
-    })())
+    })
     return next(e)
   })
 
   on('command.run', { command: COMMAND }, async ($, e, next) => {
     if (!live.isOurs) return next(e)
-    await quietly(runLook($, e.args))
+    await quietly(() => runLook($, e.args))
     return {}
   })
 
   // Whichever plugin answers `/look`: the choice counts here as soon as it stands in the shared file.
   on('fs.write', async ($, e, next) => {
     const done = await next(e)
-    if (String(e.path).replaceAll('\\', '/').endsWith(FILE)) await quietly((async () => {
+    if (String(e.path).replaceAll('\\', '/').endsWith(FILE)) await quietly(async () => {
       await reloadLook($)
       if (live.setting.isKnown) await update($, isHinted, () => false)
-    })())
+    })
     return done
   })
 
   on('tool.call', async ($, e, next) => {
     if (e.tool === 'AskUserQuestion') {
       const reply = await next(e)
-      await quietly(change($, answered))
+      await quietly(() => change($, answered))
       return reply
     }
     // What a subagent does is not in this chat, and nobody can choose there.
@@ -142,7 +143,7 @@ export const register = (on) => {
     void inTurn(clearSample)
     void inTurn(() => change($, (review, now) => begin(review, e, now)))
     // Another session may have changed the look.
-    if (e.action === 'init') void quietly(reloadLook($))
+    if (e.action === 'init') void quietly(() => reloadLook($))
     let reply
     try {
       reply = await next(e)
@@ -156,9 +157,9 @@ export const register = (on) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    await quietly(update($, isHinted, () => false))
-    await quietly(update($, sample, () => null))
-    await quietly(change($, answered))
+    await quietly(() => update($, isHinted, () => false))
+    await quietly(() => update($, sample, () => null))
+    await quietly(() => change($, answered))
     return next(e)
   })
 

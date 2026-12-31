@@ -36,7 +36,7 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
   const airy = isTerminal ? {} : { paddingY: 0.2 }
   const step = (item) => [
     row(item, { ...airy, ...(item.isNow && !isTerminal && !isPlain ? { backgroundColor: TINT[item.sign] } : {}) }),
-    ...(item.helpers ?? []).map((helper) => row({ ...helper, isDim: item.isDim }, { size: 12, paddingLeft: isTerminal ? 2 : 'lg' })),
+    ...(item.helpers ?? []).map((helper) => row(helper, { size: 12, paddingLeft: isTerminal ? 2 : 'lg' })),
   ]
   return h(Box, { flexDirection: 'column' },
     h(Box, horizontal, h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { bold: true, ...cut }, box.title)), quiet(box.right), ...fold('⌄')),

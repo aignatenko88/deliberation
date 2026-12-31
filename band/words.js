@@ -36,28 +36,34 @@ function earlierRounds({ earlier }, isNarrow) {
 
 /** The step in which the reviewers read. Two names are long, so a narrow band says both. */
 function readingName({ reviewer, size, round, last }, isNarrow) {
-  const who = isNarrow && size === 2 ? 'Both' : reviewer
+  const who = isNarrow && size === 2 ? 'Both' : size ? reviewer : 'The reviewer'
   return `${who} ${size > 1 ? 'read' : 'reads'} the ${round === 1 ? 'plan' : last?.totalFixes ? 'fixes' : 'plan again'}`
 }
 const nextReading = (review, isNarrow) => ({ sign: 'notStarted', text: readingName(review, isNarrow) })
-const nextChecking = (review) => ({ sign: 'notStarted', text: `Claude checks the answer${isMany(review) ? 's' : ''}` })
+const checkingAny = (review) => `Claude checks the answer${isMany(review) ? 's' : ''}`
+const nextChecking = (review) => ({ sign: 'notStarted', text: checkingAny(review) })
 
 /** What the reviewers said. A silent one is never shown as one that answered. */
-function answerOf({ voices, reviewer }, isNarrow) {
+function answerOf({ voices }, isNarrow) {
   const { spoke, silent, finders, found, isConditional, isYes, isOne, isOneFinder } = voices ?? {}
-  if (!spoke && silent) return { sign: 'failed', text: `${silent} did not answer` }
+  if (!spoke) return silent && { sign: 'failed', text: `${silent} did not answer` }
   const who = !isNarrow || isOneFinder ? finders : 'They'
-  const said = found ? (isNarrow && silent ? counted(voices) : `${who} ${isConditional ? 'set' : 'found'} ${counted(voices)}`) : isYes ? `${spoke} agree${isOne ? 's' : ''}` : `${spoke || reviewer} answered`
+  const said = found ? (isNarrow && silent ? counted(voices) : `${who} ${isConditional ? 'set' : 'found'} ${counted(voices)}`) : isYes ? `${spoke} agree${isOne ? 's' : ''}` : `${spoke} answered`
   return { sign: 'done', text: `${said}${silent ? `, ${silent} ${isNarrow ? 'silent' : 'did not answer'}` : ''}` }
 }
 
 const OVER = {
   verdict: (review, step, isNarrow) => ({ sign: 'done', text: isNarrow ? "Claude's own verdict" : 'Claude wrote its own verdict' }),
-  reading: (review, step, isNarrow) => answerOf({ ...step, reviewer: review.reviewer }, isNarrow),
-  checking: (review, { voices }) => (voices?.found ? { sign: 'done', text: `Claude checked ${counted(voices)}` } : !voices?.spoke && voices?.silent ? null : { sign: 'done', text: 'Claude read the answer' }),
+  reading: (review, step, isNarrow) => answerOf(step, isNarrow),
+  checking: (review, { voices }) => (voices?.found ? { sign: 'done', text: `Claude checked ${counted(voices)}` } : voices?.spoke ? { sign: 'done', text: 'Claude read the answer' } : null),
 }
 
-const checkingName = ({ voices }) => (voices?.found ? `Claude checks ${counted(voices)}` : voices?.isYes || voices?.silent && !voices.spoke ? 'Claude ends the round' : 'Claude reads the answer')
+function checkingName(review) {
+  const { found, isYes, spoke, silent } = review.voices ?? {}
+  if (found) return `Claude checks ${counted(review.voices)}`
+  if (isYes || (silent && !spoke)) return 'Claude ends the round'
+  return spoke ? 'Claude reads the answer' : checkingAny(review)
+}
 
 /** For each step in work: its name, what surely comes after it, and one line below. */
 const NOW = {
@@ -68,10 +74,11 @@ const NOW = {
   asking: (review, isNarrow) => ({ text: `Claude asks ${isNarrow && review.size === 2 ? 'both' : review.reviewer}`, next: [nextChecking(review)], note: '' }),
   reading: (review, isNarrow) => ({ text: readingName(review, isNarrow), next: [nextChecking(review)], note: usual(review), helpers: helpersOf(review) }),
   checking: (review) => ({ text: checkingName(review), next: [], note: '' }),
-  fixing: (review, isNarrow) => ({
-    text: review.last.totalFixes ? `Claude makes ${review.last.totalFixes} fix${review.last.totalFixes === 1 ? '' : 'es'}` : `Claude prepares round ${review.round + 1}`, next: [],
-    note: review.last.totalFixes ? `Next: round ${review.round + 1} with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}` : '',
-  }),
+  fixing: (review, isNarrow) => {
+    const fixes = review.last?.totalFixes, next = review.round + 1
+    if (!fixes) return { text: `Claude prepares round ${next}`, next: [], note: '' }
+    return { text: `Claude makes ${fixes} fix${fixes === 1 ? '' : 'es'}`, next: [], note: `Next: round ${next} with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}` }
+  },
 }
 
 function usual({ usual: range }) {
