@@ -22,11 +22,12 @@ export function clock(ms) {
 /** What came of the rounds before this one. Nothing is said about a zero. */
 function earlierRounds({ earlier }, isNarrow) {
   const { from, to, silent, silences, isMute, ms } = earlier, isOne = from === to
-  const name = isNarrow ? `R${from}${isOne ? '' : `–${to}`}` : isOne ? `Round ${from}` : `Rounds ${from}–${to}`
-  if (isOne && isMute) return { sign: 'failed', text: `${name} · ${silent} did not answer`, time: clock(ms) }
-  const counts = (isNarrow ? ['found', 'fixed'] : ['found', 'fixed', 'rejected', 'postponed']).filter((word) => earlier[word]).map((word) => `${earlier[word]} ${word}`)
-  const quiet = silent ? `, ${silent} silent${isOne ? '' : ` in ${silences}`}` : ''
-  return { sign: 'done', text: `${name} · ${counts.join(', ') || 'nothing found'}${quiet}`, time: clock(ms) }
+  const name = isNarrow ? `R${from}${isOne ? '' : `–${to}`}: ` : isOne ? `Round ${from} · ` : `Rounds ${from}–${to} · `
+  if (isMute) return { sign: 'failed', text: `${name}${silent} did not answer`, time: clock(ms) }
+  const words = !isNarrow ? ['found', 'fixed', 'rejected', 'postponed'] : silent ? ['found'] : ['found', 'fixed']
+  const counts = words.filter((word) => earlier[word]).map((word) => `${earlier[word]} ${word}`)
+  const quiet = silent && `${silent} silent${isOne || isNarrow ? '' : ` in ${silences}`}`
+  return { sign: 'done', text: `${name}${[counts.join(', ') || (isNarrow && silent ? '' : 'nothing found'), quiet].filter(Boolean).join(', ')}`, time: clock(ms) }
 }
 
 /** The step in which the reviewers read. Two names are long, so a narrow band says both. */
@@ -39,9 +40,10 @@ const nextChecking = (review) => ({ sign: 'notStarted', text: `Claude checks the
 
 /** What the reviewers said. A silent one is never shown as one that answered. */
 function answerOf({ voices, reviewer }, isNarrow) {
-  const { spoke, silent, finders, found, isConditional, isYes, isOne } = voices ?? {}
+  const { spoke, silent, finders, found, isConditional, isYes, isOne, isOneFinder } = voices ?? {}
   if (!spoke && silent) return { sign: 'failed', text: `${silent} did not answer` }
-  const said = found ? `${finders} ${isConditional ? 'set' : 'found'} ${counted(voices)}` : isYes ? `${spoke} agree${isOne ? 's' : ''}` : `${spoke || reviewer} answered`
+  const who = !isNarrow || isOneFinder ? finders : 'They'
+  const said = found ? (isNarrow && silent ? counted(voices) : `${who} ${isConditional ? 'set' : 'found'} ${counted(voices)}`) : isYes ? `${spoke} agree${isOne ? 's' : ''}` : `${spoke || reviewer} answered`
   return { sign: 'done', text: `${said}${silent ? `, ${silent} ${isNarrow ? 'silent' : 'did not answer'}` : ''}` }
 }
 
@@ -90,7 +92,7 @@ const ENDED = {
   yourTurn: ({ open }, isNarrow) => ['yourTurn', 'Needs your input', !isNarrow && 'Choose in the chat', open && `${isNarrow ? open : many(open, 'point')} open`],
   decided: ({ open }) => ['unclear', 'Not agreed', open && `${many(open, 'point')} open`],
   unclear: () => ['unclear', 'Not agreed'],
-  failed: ({ silent, isMute }) => ['failed', silent ? `${isMute ? 'No' : 'No usable'} answer from ${silent}` : 'The review ended without a result'],
+  failed: ({ silent, isMute }, isNarrow) => ['failed', !silent ? isNarrow ? 'No result' : 'The review ended without a result' : isMute ? `No answer from ${silent}` : isNarrow ? 'No usable answer' : `No usable answer from ${silent}`],
   brokenOff: () => ['failed', 'The review was broken off'],
 }
 

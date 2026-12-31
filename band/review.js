@@ -39,7 +39,7 @@ function voicesOf(progress) {
   return {
     spoke: named(spoke.map((v) => v.name)), silent: named(voices.filter((v) => v?.said === 'silent').map((v) => v.name)), finders: named(finders.map((v) => v.name)),
     found: finders.reduce((sum, v) => sum + v.count, 0), isConditional: finders.every((v) => v.said === 'agrees'),
-    isYes: spoke.length > 0 && spoke.every((v) => v.said === 'agrees'), isOne: spoke.length === 1,
+    isYes: spoke.length > 0 && spoke.every((v) => v.said === 'agrees'), isOne: spoke.length === 1, isOneFinder: finders.length === 1,
   }
 }
 
@@ -61,7 +61,7 @@ function joined(earlier, last, ms) {
   const sum = (key) => (earlier?.[key] ?? 0) + last[key]
   return {
     from: earlier?.from ?? last.round, to: last.round, ms: (earlier?.ms ?? 0) + ms, found: sum('found'), fixed: sum('fixed'), rejected: sum('rejected'), postponed: sum('postponed'),
-    silent: last.silent || earlier?.silent || '', silences: (earlier?.silences ?? 0) + (last.silent ? 1 : 0), isMute: Boolean(last.silent && !(last.spoke && last.found)),
+    silent: last.silent || earlier?.silent || '', silences: (earlier?.silences ?? 0) + (last.silent ? 1 : 0), isMute: Boolean(last.silent && !last.spoke) && (earlier?.isMute ?? true),
   }
 }
 

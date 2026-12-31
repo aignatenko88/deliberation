@@ -1,5 +1,5 @@
 /** Who answered in a round, and what they found. */
-export type Voices = { spoke: string; silent: string; finders: string; found: number; isConditional: boolean; isYes: boolean; isOne: boolean }
+export type Voices = { spoke: string; silent: string; finders: string; found: number; isConditional: boolean; isYes: boolean; isOne: boolean; isOneFinder: boolean }
 
 /** What the band knows about a review. */
 export type Review = {
@@ -21,7 +21,7 @@ export type Review = {
   /** The steps of this round that are over. */
   done: { what: 'verdict' | 'reading' | 'checking'; ms: number; voices: Voices | null }[]
   /** All rounds before this one, together. */
-  earlier: { from: number; to: number; ms: number; found: number; fixed: number; rejected: number; postponed: number; silent: string; silences: number; isMute: boolean } | null
+  earlier: { from: number; to: number; ms: number; found: number; fixed: number; rejected: number; postponed: number; silent: string; silences: number; /** Nobody has answered in any of them. */ isMute: boolean } | null
   /** The start of a wait that was broken off. */
   askedAt?: number
   last: { round: number; found: number; fixed: number; rejected: number; postponed: number; spoke: string; silent: string } | null

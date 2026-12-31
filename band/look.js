@@ -33,7 +33,7 @@ export const lineOf = (look) => (look === 'minimal' ? 'Look: minimal · with des
 export const allOf = (look) => (look === 'minimal' ? 'Look: minimal · /look full, sample' : `Look: ${DESIGN} · /look minimal, sample`)
 export const HELP = 'Say /look, or /look with minimal, full or sample.'
 
-const answered = { spoke: 'GPT', silent: '', finders: 'GPT', found: 4, isConditional: false, isYes: false, isOne: true }
+const answered = { spoke: 'GPT', silent: '', finders: 'GPT', found: 4, isConditional: false, isYes: false, isOne: true, isOneFinder: true }
 const VERDICT = { what: 'verdict', ms: 42_000, voices: null }, READ = { what: 'reading', ms: 238_000, voices: answered }, CHECKED = { what: 'checking', ms: 72_000, voices: answered }
 const base = { round: 1, reviewer: 'GPT', size: 1, names: ['GPT'], usual: { low: 3, high: 6 }, done: [VERDICT], earlier: null, last: null, voices: null, fixes: 0 }
 const second = { ...base, round: 2, earlier: { from: 1, to: 1, ms: 487_000, found: 4, fixed: 3, rejected: 1, postponed: 0, silent: '', silences: 0, isMute: false }, last: { round: 1, fixed: 3 } }
