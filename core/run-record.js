@@ -120,9 +120,23 @@ function readRecords(file) {
   });
 }
 
-/** The user's rating of a run, in words of the lists above. @param {string} run @param {unknown} rating @param {unknown} reason */
-function ratingRecord(run, rating, reason) {
-  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason) };
+const WORDS_MAX = 1000;
+
+/**
+ * The user's rating of a run, in words of the lists above, and their own words if they wrote any.
+ * `share` is true only after they said yes to passing on exactly this text.
+ * @param {string} run @param {unknown} rating @param {unknown} reason @param {string} [words] @param {boolean} [share]
+ */
+function ratingRecord(run, rating, reason, words, share = false) {
+  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(words ? { words, share } : {}) };
 }
 
-module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, ratingRecord, runRecord, appendRecord, readRecords };
+/** Who collects ratings here, as a company's own plugin says in this file, or "". @param {string} dir */
+function collector(dir) {
+  try {
+    const { who } = JSON.parse(fs.readFileSync(path.join(dir, "collector.json"), "utf8"));
+    return typeof who === "string" && /^[\p{L}\p{N} .,'’&-]{1,60}$/u.test(who) ? who : "";
+  } catch { return ""; }
+}
+
+module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, collector, runRecord, appendRecord, readRecords };

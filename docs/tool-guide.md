@@ -182,7 +182,7 @@ Fan-out and single-provider:
   When the user does not want GPT, pass `exclude: ["codex"]`, which covers every
   voice with a GPT model. `opinions[].answer` holds the whole text of a free-text
   reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
-  When a terminal reply starts with `askRating`, or the reply to `rate` holds `askReason`, do what it says before you
+  When a terminal reply starts with `askRating`, or the reply to `rate` holds `askReason` or `askShare`, do what it says before you
   end your answer: it names the question for the user, its buttons and the `action: "rate"` call that saves
   the answer. Never choose for them. It stays on their machine.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost

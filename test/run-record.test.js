@@ -203,6 +203,42 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   assert.equal((await silent.step({ action: "rate", sessionId: silent.end.loopSessionId, rating: "bad" })).error, "rating-not-expected");
 });
 
+test("RR11: own words are kept as written, passed on only after a yes to exactly that text, and never with a password in it", async (t) => {
+  const file = tmp(t);
+  const dir = path.dirname(file);
+  const lines = () => readRecords(path.join(dir, "ratings.jsonl"));
+  const { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { run } = readRecords(file)[0];
+  const rate = (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", reason: "other", ...args });
+  const words = "  It praised the plan,\nbut the lock is still open.  ";
+  assert.ok((await step({ action: "rate", sessionId: run, rating: "bad" })).askReason.includes("`words`"));
+
+  assert.deepEqual(await rate({ words }), { status: "rated" }, "nobody collects, so nobody asks");
+  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: false });
+  assert.equal((await rate({ words, share: true })).error, "share-not-expected");
+
+  fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who: "the plugin team" }));
+  const { askShare } = await rate({ words });
+  for (const part of ["the plugin team", words.trim(), "AskUserQuestion", "Yes, No", run]) assert.ok(askShare.includes(part), part);
+  assert.equal((await rate({ words: "another text", share: true })).error, "share-not-expected", "a yes counts only for the text that was shown");
+  assert.equal(lines().some((r) => r.share), false);
+  assert.deepEqual(await rate({ words, share: true }), { status: "rated" });
+  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: true });
+
+  const before = lines().length;
+  for (const bad of ["password: Winter2026!", "token " + "ghp_" + "16C7e42F292c6912E7710c838347Ae178B4a", "x".repeat(1001)]) assert.equal((await rate({ words: bad })).error, "words-refused", bad.slice(0, 20));
+  assert.equal((await rate({ words: 5 })).error, "words-refused");
+  assert.equal(lines().length, before);
+  assert.deepEqual(await rate({ rating: "good", reason: undefined, words: "   " }), { status: "rated" });
+  assert.equal("words" in lines().at(-1), false);
+
+  for (const who of ["", 7, "x".repeat(90), "a\nb"]) {
+    fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+    assert.equal((await rate({ words })).askShare, undefined, JSON.stringify(who).slice(0, 20));
+  }
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /lock|praised/);
+});
+
 test("RR10: stats counts the last rating of each run with its reason", (t) => {
   const file = tmp(t);
   const { state, report, spent } = poisoned();
