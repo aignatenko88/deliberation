@@ -607,4 +607,4 @@ errors, say failed calls' costs are excluded. For each `evidence.blind[]` round 
 A terminal reply can start with `askRating`, and the reply to `rate` can hold `askReason` or `askShare`. Do what they say:
 they name the question, its buttons and the call that saves the answer. Ask after the final output and any choice the
 user still has to make, and do not end your answer without it. Ask each question once. Send their own
-words unchanged, and `share` only after their yes. A failed `rate` call needs no more than one line.
+words unchanged, and `share` only as their answer. A failed `rate` call needs no more than one line.

@@ -232,7 +232,7 @@ function consensusStepInputSchema() {
       rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. It stays on this machine. The reply can ask for a reason." },
       reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Use other when they write something else." },
       words: { type: "string", description: "rate only: what the user wrote in their own words, unchanged, never yours, at most 1000 characters. It stays on this machine unless they say yes to askShare." },
-      share: { type: "boolean", description: "rate only: true after the user said yes to askShare, with the same words." },
+      share: { type: "boolean", description: "rate only: the answer of the user to askShare, true or false, with the same words." },
       check: { type: "string", minLength: 1, description: "attest_check only. Exact manual requiredChecks entry, on both calls." },
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope, accept_unverified, run_checks or attest_check." },
@@ -866,7 +866,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and reason ${reasons.map((r) => `"${r}"`).join(", ")}: "other" when they write something else. If they write their own words, also send them unchanged as \`words\`.`;
   /** @param {string} run @param {string} rating @param {string} reason @param {string} words @param {string} who */
   const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Show the user exactly the text below and ask with AskUserQuestion "May ${who} read these words, to improve the plugin?" (Yes, No). `
-    + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No do nothing.\n\n${words}`;
+    + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
 
   /** The user's rating of a finished run. @param {any} args */
   function rateRun(args) {
@@ -881,6 +881,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const run = entry ? entry.run : id;
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
     if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
+    if (args.share !== undefined && typeof args.share !== "boolean") return { error: "argument-invalid", field: "share", note: "share is the JSON boolean true or false" };
     const file = path.join(path.dirname(statsFile), "ratings.jsonl");
     const who = collector(path.dirname(statsFile));
     // A call can bring only the reason or only the yes. What the same rating already has stays.
@@ -892,11 +893,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       return { error: "words-refused", note: `nothing was saved: the words are longer than ${WORDS_MAX} characters or look like they hold a password or a key. Ask the user to write them again without it, or send the rating without words` };
     }
     const reason = args.reason || before.reason || undefined;
-    const same = words !== "" && before.words === words;
-    if (args.share === true && !(same && who && before.asked === who)) return { error: "share-not-expected", note: "a yes counts only for the exact words that were shown, and for the one who was named; nothing was changed" };
-    const share = args.share === true || (same && before.share === true);
-    const ask = words !== "" && who !== "" && !share;
-    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, share && !args.share ? before.asked : ask || share ? who : ""));
+    // What was asked and answered about exactly these words. Other words start anew.
+    const known = words !== "" && before.words === words ? before : {};
+    const named = who !== "" && known.asked === who;
+    if (args.share === true && !named) return { error: "share-not-expected", note: "a yes counts only for the exact words that were shown, and for the one who was named; nothing was changed" };
+    const ask = args.share === undefined && words !== "" && who !== "" && !named;
+    const share = args.share ?? (known.share === true && !ask);
+    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, who || known.asked));
     if (ask) return { status: "rated", askShare: askShareText(run, args.rating, reason || "", words, who) };
     if (args.rating === "good" || reason) return { status: "rated" };
     return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };

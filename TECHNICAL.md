@@ -1676,8 +1676,8 @@ holds `askReason` in the same way, and the host sends the rating again with one 
 `{schema, run, rating, reason}`; the last line of a run counts. `run` is a random number in the run record. Only these replies and `ratings.jsonl`
 use it. The user's own words can follow as `words`, refused above 1,000 characters or when `scrubSecrets` would change them. A
 company's plugin that collects ratings writes `stats/collector.json` with `{"who": "..."}`. Then the reply holds `askShare` with
-exactly the saved words, and only the same words with `share: true`, for the same `who`, are stored as shared. A call that brings only the reason keeps the words and the yes. A collector must send no
-`words` of a line without `share: true`. `sessionId` is that `run` here, so the answer also counts after a reconnect.
+exactly the saved words, and only the same words with `share: true`, for the same `who`, are stored as shared. A call that brings only the reason keeps the words and the yes. A collector may send
+`words` only from the last line of a run, with `share: true` and its own name in `asked`. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 
 ### In-session result cache
 
