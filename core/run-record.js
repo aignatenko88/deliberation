@@ -59,6 +59,14 @@ function reviewer(v) {
   return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
 }
 
+/** ISO week, for example 2026-W53. @param {number} at */
+function week(at) {
+  const d = new Date(at);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  return `${d.getUTCFullYear()}-W${String(Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7)).padStart(2, "0")}`;
+}
+
 /** Did a reviewer review in one of the rounds? Framing the question alone is no review. @param {any} state */
 const hasAnswer = (state) => [...(state.history || []), state].some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
 
@@ -127,13 +135,30 @@ function readRecords(file) {
 const WORDS_MAX = 1000;
 
 /**
- * The user's rating of a run, in words of the lists above, and their own words if they wrote any.
- * `share` is true only after they said yes to passing on exactly this text to `asked`.
- * `summary` is Claude's description in plain words (core/plain-words.js).
- * @param {string} run @param {unknown} rating @param {unknown} reason @param {string} [words] @param {boolean} [share] @param {string} [asked] @param {string} [summary]
+ * The user's rating of a run, in words of the lists above. `extra` holds what else belongs to it:
+ * `summary` (Claude's description, core/plain-words.js), the user's own `words` with `share` and `asked`,
+ * and the full text of the review as a hash of its file, `review`, with `shareReview` and `askedReview`.
+ * `share` and `shareReview` are true only after the user said yes to exactly that text for that name.
+ * @param {string} run @param {unknown} rating @param {unknown} reason
+ * @param {{summary?:string, words?:string, share?:boolean, asked?:string, review?:string, shareReview?:boolean, askedReview?:string}} [extra]
  */
-function ratingRecord(run, rating, reason, words, share = false, asked = "", summary = "") {
-  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(summary ? { summary } : {}), ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}) };
+function ratingRecord(run, rating, reason, { summary, words, share = false, asked, review, shareReview = false, askedReview } = {}) {
+  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(summary ? { summary } : {}),
+    ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}), ...(review ? { review, shareReview, ...(askedReview ? { askedReview } : {}) } : {}) };
+}
+
+/**
+ * The rule for passing something on. Only a question that was shown names the collector; a yes counts for that
+ * name and exactly that content, a later no takes it back, and each name is asked about once.
+ * @param {{asked?:string, share?:boolean}} known  what was asked and answered about exactly this content
+ * @param {string} who @param {boolean|undefined} answer
+ * @returns {{ask:boolean, share:boolean, asked:string}|null} null when a yes answers no question
+ */
+function consent(known, who, answer) {
+  const named = who !== "" && known.asked === who;
+  if (answer === true && !named) return null;
+  const ask = answer === undefined && who !== "" && !named;
+  return { ask, share: answer ?? (known.share === true && !ask), asked: ask || named ? who : known.asked || "" };
 }
 
 /** Who collects ratings here, as a company's own plugin says in this file, or "". @param {string} dir */
@@ -144,4 +169,4 @@ function collector(dir) {
   } catch { return ""; }
 }
 
-module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, collector, runRecord, appendRecord, readRecords };
+module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, week, collector, runRecord, appendRecord, readRecords };
