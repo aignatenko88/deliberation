@@ -137,7 +137,7 @@ const WORDS_MAX = 1000;
 /**
  * The user's rating of a run, in words of the lists above. `extra` holds what else belongs to it:
  * `summary` (Claude's description, core/plain-words.js), the user's own `words` with `share` and `asked`,
- * and the full text of the review as a hash of its file, `review`, with `shareReview` and `askedReview`.
+ * and the review as a hash of its file, `review`, with `shareReview` and `askedReview`.
  * `share` and `shareReview` are true only after the user said yes to exactly that text for that name.
  * @param {string} run @param {unknown} rating @param {unknown} reason
  * @param {{summary?:string, words?:string, share?:boolean, asked?:string, review?:string, shareReview?:boolean, askedReview?:string}} [extra]

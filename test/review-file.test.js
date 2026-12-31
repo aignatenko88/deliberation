@@ -13,20 +13,23 @@ const RUN = "11111111-2222-4333-8444-555555555555";
 const tmp = (/** @type {import("node:test").TestContext} */ t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "delib-review-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 
 /** One review through the real server. */
-async function review(/** @type {string} */ dir, { plan = "PLAN ONE", who = "the plugin team", stats = { enabled: true, askRating: true } } = {}) {
+async function review(/** @type {string} */ dir, { plan = "PLAN ONE", who = "the plugin team", stats = { enabled: true, askRating: true }, free = false } = {}) {
   const statsDir = path.join(dir, "stats");
   if (who) { fs.mkdirSync(statsDir, { recursive: true }); fs.writeFileSync(path.join(statsDir, "collector.json"), JSON.stringify({ who })); }
   let n = 0;
-  const codex = { name: "codex", capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; },
-    async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: n++ ? "**Verdict**: APPROVE\n\nThe second plan answers it, and the order of the steps is right." : "**Verdict**: REQUEST_CHANGES\n- [ops] needs a rollback" }; } };
+  const first = free ? "VERDICT: REQUEST_CHANGES\n\nThe plan as I understand it:\n1. Stop the orders worker.\n2. Run the migration." : JSON.stringify({ verdict: "REQUEST_CHANGES", blockers: [{ category: "ops", text: "needs a rollback", condition: false }], notes: [], needs: [] });
+  const second = free ? "VERDICT: APPROVE\n\nThe order of the steps is right." : JSON.stringify({ verdict: "APPROVE", blockers: [], notes: ["The order of the steps is right."], needs: [] });
+  const codex = { name: "codex", structuredReplies: !free, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; },
+    async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: n++ ? second : first }; } };
   const cfg = { providers: {}, openrouter: { maxFanout: 3, models: [] }, stats, consensus: { maxRounds: 3 } };
   const srv = buildServer({ providers: [codex], getConfig: () => cfg, statsFile: path.join(statsDir, "runs.jsonl") });
   const step = async (/** @type {any} */ args) => JSON.parse((await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result.content[0].text);
   fs.writeFileSync(path.join(dir, "attached.txt"), "CONTENT OF AN ATTACHED FILE");
   const { sessionId } = await step({ action: "init", prompt: plan, decision: "Safe to run?", bar: "harm", cwd: fs.realpathSync(dir), files: [{ path: "attached.txt" }] });
-  await step({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
-  const [b] = (await step({ action: "dispatch_peers", sessionId })).opinions[0].criticalIssues;
-  await step({ action: "submit_adjudication", sessionId, verdict: "REQUEST_CHANGES", decisions: [{ id: b.id, source: "codex", category: "ops", description: b.description, action: "accept", reason: "it is true" }] });
+  await step({ action: "record_blind", sessionId, blindVerdict: "VERDICT: REQUEST_CHANGES\n- [scope] the owner of the step is missing" });
+  const sent = await step({ action: "dispatch_peers", sessionId });
+  const issues = [...sent.opinions[0].criticalIssues.map((/** @type {any} */ x) => ({ ...x, source: "codex" })), ...(sent.hostFindings || []).map((/** @type {any} */ x) => ({ ...x, source: "host" }))];
+  await step({ action: "submit_adjudication", sessionId, verdict: "REQUEST_CHANGES", decisions: issues.map((x) => ({ id: x.id, source: x.source, category: x.category, description: x.description, action: "accept", reason: "it is true" })) });
   await step({ action: "submit_revision", sessionId, revisedPlan: "PLAN TWO", diffSummary: "a rollback" });
   await step({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" });
   await step({ action: "dispatch_peers", sessionId });
@@ -44,8 +47,8 @@ test("a bad review is written down in full, and passed on only after a yes to th
   assert.deepEqual(r.files(), [`${r.run}.md`]);
   const file = path.join(r.reviews, `${r.run}.md`);
   const text = fs.readFileSync(file, "utf8");
-  for (const part of ["Safe to run?", "harm", "[ops] needs a rollback", "because it is true", "REQUEST_CHANGES", "APPROVE"]) assert.ok(text.includes(part), part);
-  assert.doesNotMatch(text, /ATTACHED FILE|PLAN ONE|PLAN TWO|the order of the steps/, "no file, no plan, no whole answer");
+  for (const part of ["Safe to run?", "harm", "[ops] needs a rollback", "Claude [scope]: the owner of the step is missing: accept, because it is true", "REQUEST_CHANGES", "APPROVE"]) assert.ok(text.includes(part), part);
+  assert.doesNotMatch(text, /ATTACHED FILE|PLAN ONE|PLAN TWO|[Tt]he order of the steps/, "no file, no plan, no whole answer");
   for (const part of ["the plugin team", file, "Yes, No", "neither the plan nor attached files"]) assert.ok(askReview.includes(part), part);
   const sha = createHash("sha256").update(text).digest("hex");
   assert.deepEqual([r.last().review, r.last().shareReview, r.last().askedReview], [sha, false, "the plugin team"]);
@@ -60,6 +63,25 @@ test("a bad review is written down in full, and passed on only after a yes to th
   assert.equal((await r.rate({ shareReview: true })).error, "share-not-expected");
   assert.ok((await r.rate({})).askReview.includes("another team"));
   if (process.platform !== "win32") assert.deepEqual([fs.statSync(file).mode & 0o777, fs.statSync(r.reviews).mode & 0o777], [0o600, 0o700]);
+});
+
+test("an answer in free text is left out, because it can repeat the plan", async (t) => {
+  const r = await review(tmp(t), { free: true });
+  if (!r.run) return;
+  await r.rate({});
+  const text = r.files().map((n) => fs.readFileSync(path.join(r.reviews, n), "utf8")).join("");
+  assert.match(text, /answered in free text, which is not included/);
+  assert.doesNotMatch(text, /orders worker|migration|understand it/);
+});
+
+test("fine instead of bad keeps the file and the answer about it", async (t) => {
+  const r = await review(tmp(t));
+  await r.rate({});
+  await r.rate({ shareReview: true });
+  assert.equal("askReview" in await r.rate({ rating: "fine" }), false);
+  assert.deepEqual([r.last().rating, r.last().shareReview, r.last().askedReview], ["fine", true, "the plugin team"]);
+  await r.rate({ rating: "fine", shareReview: false });
+  assert.equal(r.last().shareReview, false);
 });
 
 test("nothing is written for a good review, without a collector, or before the reason is known", async (t) => {
@@ -89,7 +111,7 @@ const GONE = [
 ];
 test("what looks like a password or a key is hidden, wherever it stands", () => {
   for (const [text, gone] of /** @type {[string, RegExp][]} */ (GONE)) assert.doesNotMatch(hide(text), gone, text);
-  const text = renderReview({ status: "stopped", round: 1, frame: { decision: `is password: ${W}! fine?`, bar: "x" }, results: [{ source: "codex", verdict: "REJECT", criticalIssues: [{ category: "security", description: 'the chart has db_password = "hunterhunter"' }] }],
+  const text = renderReview({ status: "stopped", round: 1, frame: { decision: `is password: ${W}! fine?`, bar: "x" }, results: [{ source: "codex", structured: true, verdict: "REJECT", criticalIssues: [{ category: "security", description: 'the chart has db_password = "hunterhunter"' }] }],
     ledger: [{ id: "R1-1", fromPeer: true, category: "security", action: "accept", reason: "it says admin / Winter-2026!" }] }, { version: "4.15.0", week: "2026-W53" });
   assert.doesNotMatch(text, /Winter|hunter/);
   assert.match(text, /the chart has db_password/);
@@ -98,7 +120,7 @@ test("what looks like a password or a key is hidden, wherever it stands", () => 
 test("a review stays readable: ordinary words, numbers, files and versions are kept", () => {
   for (const s of ["core/provider.js:269 reads the verdict from NEEDS", "server/mcp/index.js:1719–1733, 1969", "does not validate the token (auth.js:42)", "the token is not checked in step 3", "max_tokens: 4096 and rounds: 3", "version 4.12.1 of 2026-12-27 took 14 minutes",
     "aws_s3_bucket and arn:aws:s3:::logs/*", "gpt-6.3-astra and claude-opus-5-6", "password (CWE-532)", "retry on 500/502/503/504", "Input: { \"max\": 3 } Result: 0 Expected: 3", "потрібен відкат перед кроком 3", "sha256 of the file in base64 and utf8", "[ops] R1-1 needs a rollback, because it is true",
-    "Is the token checked as in RFC6749?", "core/token.js:42 and src/auth/oauth2.ts:42 read the token", "the token is not checked, so an expired token passes", "`password` is missing in the schema", "actions/setup-node@v4", "docker run -p 8080:80"]) assert.equal(hide(s), s, s);
+    "Is the token checked as in RFC6749?", "core/token.js:42 and src/auth/oauth2.ts:42 read the token", "the token is not checked, so an expired token passes", "`password` is missing in the schema", "auth.js:42:7 and Dockerfile:12 read the token", "waits 30000ms and needs 1024Mi or 512MiB", "actions/setup-node@v4", "docker run -p 8080:80"]) assert.equal(hide(s), s, s);
 });
 
 test("a review rated good later is removed, and a yes before the question writes nothing", async (t) => {
@@ -128,7 +150,7 @@ test("a key header in a finding hides only itself", () => {
 
 test("invisible characters go, and long or strange texts stay fast", () => {
   const at = { version: "4.15.0", week: "2026-W53" };
-  const issue = (/** @type {string} */ description) => ({ status: "unresolved", round: 1, frame: { decision: "a\u200db\u0000c\r\nd\ud800e\u202ef" }, results: [{ source: "codex", verdict: "REJECT", criticalIssues: [{ category: "ops", description }] }] });
+  const issue = (/** @type {string} */ description) => ({ status: "unresolved", round: 1, frame: { decision: "a\u200db\u0000c\r\nd\ud800e\u202ef" }, results: [{ source: "codex", structured: true, verdict: "REJECT", criticalIssues: [{ category: "ops", description }] }] });
   const text = renderReview(issue("x"), at);
   assert.ok(text.includes("abc\ndef"), JSON.stringify(text));
   const started = Date.now();
@@ -138,7 +160,7 @@ test("invisible characters go, and long or strange texts stay fast", () => {
 });
 
 test("a long review is cut, and one without rounds is readable", () => {
-  const long = renderReview({ status: "unresolved", round: 1, frame: {}, results: Array(20).fill({ source: "codex", verdict: "REJECT", criticalIssues: Array(4).fill({ category: "ops", description: "b ".repeat(20000) }) }) }, { version: "4.15.0", week: "2026-W53" });
+  const long = renderReview({ status: "unresolved", round: 1, frame: {}, results: Array(20).fill({ source: "codex", structured: true, verdict: "REJECT", criticalIssues: Array(4).fill({ category: "ops", description: "b ".repeat(20000) }) }) }, { version: "4.15.0", week: "2026-W53" });
   assert.ok(long.length < TEXT_MAX + 100 && long.includes("[cut after"));
   assert.match(renderReview({ status: "stopped" }, { version: "4.15.0", week: "2026-W53" }), /Decisions\n\n\(none\)/);
 });

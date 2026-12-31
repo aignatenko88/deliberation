@@ -30,8 +30,8 @@ const FORMS = [
   [/\b(?=[A-Z\d-]{0,60}[A-Z])(?=[A-Z\d-]{0,60}\d)(?:[A-Z\d]{4,6}-){2,8}[A-Z\d]{4,6}\b/g, HIDDEN],
 ];
 // Names of formats and services that mix letters and digits.
-const KNOWN = /^(?:sha(?:1|224|256|384|512)|md5|base(?:32|64)|utf(?:8|16)|oauth2?|http[23s]?|ipv[46]|ec2|x509|k8s|i18n|rfc\d{3,5}|cwe\d*|ed25519|aes(?:128|256)|node\d\d|python3)$/i;
-const FILE = /^[\w./@-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|rb|php|c|h|cpp|cs|swift|sh|ya?ml|json|toml|tf|hcl|md|txt|sql|html?|s?css|lock|xml|vue)(?::\d+(?:[-–]\d+)?)?$/i;
+const KNOWN = /^(?:sha(?:1|224|256|384|512)|md5|base(?:32|64)|utf(?:8|16)|oauth2?|http[23s]?|ipv[46]|ec2|x509|k8s|i18n|rfc\d{3,5}|cwe\d*|ed25519|aes(?:128|256)|node\d\d|python3|\d+(?:ms|sec|min|px|[kmgt]i?b?))$/i;
+const FILE = /^[\w./@-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|rb|php|c|h|cpp|cs|swift|sh|ya?ml|json|toml|tf|hcl|md|txt|sql|html?|s?css|lock|xml|vue)(?::\d+(?:[-–:]\d+)?)?$|^(?:[\w./-]+\/)?(?:Dockerfile|Makefile)(?::\d+)?$/i;
 const ASSIGNED = new RegExp(`^(.*(?:${WORD}|pass)[\\w.-]*["'\`*\\]]*[=:]+["'\`*]*)(.*)$`, "is");
 const mixed = (/** @type {string} */ s) => /\p{L}/u.test(s) && /\d/.test(s);
 
@@ -81,11 +81,13 @@ function renderReview(state, at) {
     out.push(`## Round ${r.round}`);
     for (const v of r.results || []) {
       out.push(`### ${v.source}: ${v.isError ? `failed (${v.errorKind || "error"})` : v.verdict || "no verdict"}`);
+      // Free text can repeat the plan, and nobody can tell its findings from it.
+      if (!v.isError && !v.structured) { out.push("(answered in free text, which is not included)"); continue; }
       const issues = (v.criticalIssues || []).map((/** @type {any} */ i) => `[${i.category}] ${cut(i.description, 4000)}`);
       if (issues.length) out.push(list(issues));
     }
   }
-  const ruled = (state.ledger || []).map((/** @type {any} */ e) => `${e.id} ${e.fromPeer ? "reviewer" : "Claude"} [${e.category}]: ${e.action || "open"}${e.reason ? `, because ${cut(e.reason, 2000)}` : ""}`);
+  const ruled = (state.ledger || []).map((/** @type {any} */ e) => `${e.id} ${e.fromPeer ? "reviewer" : "Claude"} [${e.category}]: ${e.fromPeer ? "" : `${cut(e.description, 4000)}: `}${e.action || "open"}${e.reason ? `, because ${cut(e.reason, 2000)}` : ""}`);
   out.push("## Decisions", ruled.length ? list(ruled) : "(none)");
   // Without invisible characters, so that everybody sees what is there.
   const plain = out.join("\n\n").replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "").replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n");

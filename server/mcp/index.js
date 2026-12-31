@@ -875,7 +875,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
 
   /** @param {string} run @param {string} rating @param {string} who @param {string} file */
-  const askReviewText = (run, rating, who, file) => `This review is saved on this computer only, in ${file}. Tell the user in one line that it holds the question, the findings and the decisions, neither the plan nor attached files, `
+  const askReviewText = (run, rating, who, file) => `This review is saved on this computer only, in ${file}. Tell the user in one line that it holds the question, what blocks, the findings and the decisions, neither the plan nor attached files, `
     + "that words that look like passwords are hidden as far as the plugin sees them, and that they should open it first and look for passwords and names. "
     + `Then ask with AskUserQuestion "May ${who} read this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
     + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and shareReview true or false. Never answer for them.`;
@@ -920,8 +920,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     }
     const summary = args.summary ?? before.summary ?? "";
     const text = consent(words !== "" && before.words === words ? before : {}, words && who, args.share);
-    if (args.shareReview === true && !before.review) return { error: "share-not-expected", note: "the full text was not offered to the user yet; nothing was changed" };
-    let review = before.review || "", reviewFile = path.join(path.dirname(statsFile), "reviews", `${run}.md`);
+    // Fine or bad makes no difference for the file. Good deletes it.
+    const shown = last && last.rating !== "good" && args.rating !== "good" ? last : {};
+    if (args.shareReview === true && !shown.review) return { error: "share-not-expected", note: "there is no review file that the user was asked about; nothing was changed" };
+    let review = shown.review || "", reviewFile = path.join(path.dirname(statsFile), "reviews", `${run}.md`);
     // Offered once: a file that the user deleted does not come back.
     const offered = readRecords(file).some((r) => r.run === run && r.review);
     if (!review && !offered && entry?.text && who && reason && args.rating !== "good") {
@@ -929,7 +931,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     }
     // A file that the user deleted is gone for everybody.
     if (review && !require("node:fs").existsSync(reviewFile)) review = "";
-    const whole = consent(review ? { asked: before.askedReview, share: before.shareReview } : {}, review && who, args.shareReview);
+    const whole = consent(review ? { asked: shown.askedReview, share: shown.shareReview } : {}, review && who, args.shareReview);
     if (!text || !whole) return { error: "share-not-expected", note: "a yes counts only for exactly the text that was shown, and for the one who was named; nothing was changed" };
     appendRecord(file, ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked }));
     if (args.rating === "good") require("node:fs").rmSync(reviewFile, { force: true });

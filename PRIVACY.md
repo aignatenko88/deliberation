@@ -169,8 +169,8 @@ What each one holds:
   key in one of the usual forms are refused. Deliberation sends it nowhere. If your company's own plugin collects ratings, it says so in
   `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for. Claude then also writes a `summary` of a review that
   you rated fine or bad: one or two sentences in plain words, without digits, code, paths or names of people. `/deliberation:stats` shows it.
-- **A review as a file**: only in that case, the question, the findings and the decisions with their reasons, never the plan, attached
-  files or a whole free-text answer. You are asked whether your company may read it, and can open the file first. Words that look like passwords are hidden,
+- **A review as a file**: only in that case, the question, what blocks, the findings and the decisions with their reasons, never the plan, attached
+  files or an answer in free text. You are asked whether your company may read it, and can open the file first. Words that look like passwords are hidden,
   as far as Deliberation sees them. That is best effort, and names can stay, so look at the file before you say yes. If you change the rating to good, the file is
   deleted, and in any case after 90 days. Deliberation sends it nowhere.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
