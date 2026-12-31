@@ -464,7 +464,8 @@ and restart the server. Keep any other providers you already use.
 ```
 
 Only `providers.claude.enabled` needs to change. The example shows the defaults for
-the other fields. Set `providers.claude.bin` to the trusted executable's full path
+the other fields. If your file already names another `model`, such as `claude-fable-5-2`,
+which setup wrote before version 4.16.0, that one is used: change it or delete the line. Set `providers.claude.bin` to the trusted executable's full path
 if it is outside PATH. Check `doctor` and `panel` for the model or a missing CLI.
 
 Claude is a read-only, file-blind reviewer. Each call starts in a new empty
