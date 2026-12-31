@@ -1,5 +1,5 @@
 "use strict";
-// Stop hook (.claude-plugin/plugin.json): text before a tool call reaches the user only as a short
+// Stop hook (.claude-plugin/plugin.json). A review that was left halfway is named once. And text before a tool call reaches the user only as a short
 // note. So when a review ended in this turn and the last answer does not say how, Claude is told once.
 
 const fs = require("fs");
@@ -21,38 +21,46 @@ function lastLines(file) {
   }
 }
 
+/** What comes after each status of a run that goes on. @type {Record<string, string>} */
+const NEXT = { await_blind: "record_blind", await_peers: "dispatch_peers", await_adjudication: "submit_adjudication", await_revision: "submit_revision" };
 /** @param {any} content @returns {any[]} */
 const partsOf = (content) => (Array.isArray(content) ? content : []);
 
-/** The text of the last review that ended in this turn, or "". Each entry of the user names its turn. @param {string[]} lines @param {string} [turn] */
+/** Where the last review of this turn stands: its text when it ended, or the action that comes next. Each entry of the user names its turn. @param {string[]} lines @param {string} [turn] */
 function resultOfTurn(lines, turn) {
-  const calls = new Set();
-  let say = "", saidIn, last = turn;
+  const calls = new Set(), inputs = new Map();
+  const advisory = new Set();
+  let say = "", next = "", saidIn, last = turn;
   for (const line of lines) {
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
     if (entry?.isSidechain) continue;
     if (!turn && entry?.promptId) last = entry.promptId;
     for (const part of partsOf(entry?.message?.content)) {
-      if (part?.type === "tool_use" && /deliberation.*__consensus-step$/.test(String(part.name))) calls.add(part.id);
+      if (part?.type === "tool_use" && /deliberation.*__consensus-step$/.test(String(part.name))) { calls.add(part.id); inputs.set(part.id, part.input); }
       if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
       const text = typeof part.content === "string" ? part.content : partsOf(part.content).map((p) => p?.text ?? "").join("");
       try {
         const reply = JSON.parse(text);
-        if (reply.progress?.outcome && typeof reply.say === "string") [say, saidIn] = [reply.say, entry.promptId];
+        const id = reply.sessionId ?? inputs.get(part.tool_use_id)?.sessionId;
+        if (typeof reply.say === "string" || (inputs.get(part.tool_use_id)?.action === "init" && reply.mode !== "signoff")) advisory.add(id);
+        if (!advisory.has(id) || !reply.status) continue;
+        [say, next, saidIn] = [reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "", NEXT[reply.status] ?? "", entry.promptId];
       } catch { /* an error or a cut reply says nothing */ }
     }
   }
-  return last && saidIn === last ? say : "";
+  return last && saidIn === last ? { say, next } : { say: "", next: "" };
 }
 
 /** What Claude is told, or null. @param {any} input */
 function reminder(input) {
-  if (input?.stop_hook_active || FLAG.test(String(input?.last_assistant_message ?? "")) || !input?.transcript_path) return null;
-  const say = resultOfTurn(lastLines(input.transcript_path), input.prompt_id);
-  return say ? "The user has not read how the review ended: text before a tool call reaches them only as a short note. "
+  if (input?.stop_hook_active || !input?.transcript_path) return null;
+  const { say, next } = resultOfTurn(lastLines(input.transcript_path), input.prompt_id);
+  if (next) return `The review has not ended. Its next step is \`${next}\`. Go on now, unless you wait for an answer of the user or they stopped the review.`;
+  if (!say || FLAG.test(String(input.last_assistant_message ?? ""))) return null;
+  return "The user has not read how the review ended: text before a tool call reaches them only as a short note. "
     + "If they already decided what to do with the result, tell them in one sentence what you did. "
-    + `Otherwise answer now with this text, word for word:\n\n${say}` : null;
+    + `Otherwise answer now with this text, word for word:\n\n${say}`;
 }
 
 module.exports = { reminder };

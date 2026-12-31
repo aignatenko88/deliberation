@@ -13,6 +13,15 @@ const minutes = (ms) => Math.max(1, Math.ceil(ms / 60_000))
 /** Two names, or how many there are. */
 const named = (names) => (names.length > 2 ? `${names.length} reviewers` : names.map(short).join(' and '))
 
+/** Two voices of one maker keep the part that tells them apart. */
+function labelsOf(sources) {
+  const makers = sources.map((source) => source.split(':')[0])
+  return sources.map((source, i) => {
+    const [maker, id] = source.split(':'), name = NAMES[maker]
+    return !name ? source : id && makers.filter((m) => m === maker).length > 1 ? `${name} ${id}` : name
+  })
+}
+
 /** The reviewers of the run: their name for a line, and how many they are. */
 const panelOf = (names) => ({ reviewer: named(names) || 'The reviewer', size: names.length })
 
@@ -45,8 +54,8 @@ function voicesOf(progress) {
 
 /** The numbers of the round that Claude has just ruled on. */
 function ruled(progress) {
-  const { raised, accepted, dismissed, deferred } = progress.rulings ?? {}, { spoke, silent } = voicesOf(progress)
-  return { round: progress.round, found: count(raised), fixed: count(accepted), rejected: count(dismissed), postponed: count(deferred), spoke, silent }
+  const { found, fixed, rejected, postponed } = progress.ruled ?? {}, { spoke, silent } = voicesOf(progress)
+  return { round: progress.round, found: count(found), fixed: count(fixed), rejected: count(rejected), postponed: count(postponed), spoke, silent }
 }
 
 function ended(review, reply, progress, now) {
@@ -74,7 +83,7 @@ export function finish(review, call, reply, now) {
     if (reply.status !== 'await_blind') return review
     // A sign-off shows its steps, signatures and checks in the chat.
     if (reply.mode === 'signoff') return null
-    const voices = list(reply.estimate?.voices).map((voice) => NAMES[String(voice?.source).split(':')[0]] ?? voice?.source)
+    const voices = labelsOf(list(reply.estimate?.voices).map((voice) => String(voice?.source)))
     return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(voices), usual: usualOf(reply.estimate?.roundMs), since: now, last: null, voices: null, fixes: 0 }
   }
   if (isOther(review, call) || call.action === 'rate') return review
@@ -90,7 +99,7 @@ export function finish(review, call, reply, now) {
   return {
     ...rest, step, since: now,
     voices: step === 'checking' ? voicesOf(progress) : known.voices,
-    fixes: step === 'fixing' ? count(progress.rulings?.accepted) : known.fixes,
+    fixes: step === 'fixing' ? count(progress.ruled?.fixed) + count(progress.ruled?.own) : known.fixes,
     absent: step === 'checking' ? '' : named(list(progress.absent)) || known.absent,
     last: step === 'fixing' ? ruled(progress) : known.last,
   }

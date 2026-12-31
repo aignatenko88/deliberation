@@ -796,8 +796,9 @@ can change it.
   inside a subagent. The result stays for 30 minutes or until the next run. It needs Claude Code
   2.1.323 or later. Other hosts show only the sentences.
 - **The end is not lost.** Text before a tool call reaches the user only as a short note. When a run
-  ended in a turn and Claude's last answer holds no flag, the plugin's Stop hook
-  (`scripts/say-check.js`) gives Claude the `say` text once. It reads the end of the session's
+  ended in a turn and Claude's last answer holds no flag, or when Claude stops in the middle of a run,
+  the plugin's Stop hook
+  (`scripts/say-check.js`) gives Claude the `say` text or the next step once. It reads the end of the session's
   transcript on this computer and sends nothing.
   The cumulative `blockers` ledger counts all blockers `raised` in this run, including the arbiter's own, split
   into `accepted`, `dismissed`, `deferred`, `conditions` and `pending`

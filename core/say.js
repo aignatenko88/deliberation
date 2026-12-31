@@ -1,6 +1,6 @@
 "use strict";
 
-const { panelLabel, voiceLabel } = require("./run-cost.js");
+const { panelLabel, voiceLabels } = require("./run-cost.js");
 const { trippedProviders } = require("./consensus-loop.js");
 
 const LISTED = 5;
@@ -26,9 +26,14 @@ const names = (list) => (list.length > 2 ? `${list.length} reviewers` : list.len
 const andI = (list) => (list.length === 2 ? `${list[0]}, ${list[1]} and I` : `${start(names(list))} and I`);
 /** All of n things: it, both, all 3. */
 const allOf = (/** @type {number} */ n) => (n === 1 ? "it" : n === 2 ? "both" : `all ${n}`);
-/** The reviewers behind some points. @param {Point[]} points @param {string[]} otherwise */
-function raisedBy(points, otherwise) {
-  const list = [...new Set(points.filter((e) => e.source && e.source !== "host" && e.fromPeer !== false).map((e) => voiceLabel(/** @type {string} */ (e.source))))];
+/** The names of voices as the user reads them everywhere in this run. @param {any} state @param {string[]} sources */
+function labelled(state, sources) {
+  const labels = voiceLabels([...(state.pinnedProviders || []).map((/** @type {any} */ p) => p.name), ...(state.results || []).map((/** @type {any} */ v) => v.source), ...sources]);
+  return [...new Set(sources.map((source) => /** @type {string} */ (labels.get(source))))];
+}
+/** The reviewers behind some points. @param {any} state @param {Point[]} points @param {string[]} otherwise */
+function raisedBy(state, points, otherwise) {
+  const list = labelled(state, points.flatMap((e) => (e.source && e.source !== "host" && e.fromPeer !== false ? [e.source] : [])));
   return list.length ? list : otherwise;
 }
 
@@ -61,8 +66,15 @@ function told(voices) {
   return [...did].map(([text, list]) => `${start(names(list))} ${text}.`);
 }
 
+/** What I ruled in this round on the points of the reviewers. My own points stand apart, so that nothing is counted twice. @param {any} state @param {Progress} p */
+function ruledOf(state, p) {
+  const round = /** @type {Point[]} */ (state.ledger || []).filter((e) => e.round === p.round), theirs = round.filter((e) => e.fromPeer);
+  const count = (/** @type {string} */ action) => theirs.filter((e) => e.action === action).length;
+  return { found: theirs.length, fixed: count("accept"), rejected: count("dismiss"), postponed: count("defer"), own: round.filter((e) => !e.fromPeer && e.action === "accept").length };
+}
+
 /** Who failed so often that the run ends. @param {any} state */
-const absentOf = (state) => trippedProviders(state.errorStreak).map(voiceLabel);
+const absentOf = (state) => labelled(state, trippedProviders(state.errorStreak));
 
 /** One or two sentences for a step of a run that goes on. @param {any} state @param {Progress} p @param {Voice[]} voices @returns {Step|null} */
 function running(state, p, voices) {
@@ -92,11 +104,10 @@ function running(state, p, voices) {
       : say(`${start(names(who(voices, "agrees")))} found no problems, and I'm finishing this round.`, missing);
   }
   if (p.step === "await_revision") {
-    const { raised, accepted, dismissed, deferred } = p.rulings;
-    if (!accepted) return say(`I'm preparing round ${p.round + 1} with ${panel}.`);
-    const which = accepted < raised ? `${accepted} of the ${many(raised, "problem")}` : raised === 1 ? "the problem" : `${allOf(raised)} problems`;
-    const rest = [dismissed && `rejected ${dismissed}`, deferred && `postponed ${deferred}`].filter(Boolean);
-    return say(`I'm fixing ${which}, and ${panel} ${isMany ? "check" : "checks"} the result next.`, rest.length ? `I ${rest.join(" and ")}.` : "");
+    const { found, fixed, rejected, postponed, own } = ruledOf(state, p);
+    const rest = [rejected && `rejected ${rejected}`, postponed && `postponed ${postponed}`].filter(Boolean);
+    if (fixed) return say(`I agree with ${fixed === found ? found === 1 ? "the problem" : `${allOf(found)} problems` : `${fixed} of the ${many(found, "problem")}`}.`, rest.length ? `I ${rest.join(" and ")}.` : "");
+    return say(own ? `I'm working on ${many(own, "point")} of my own.` : `I'm preparing round ${p.round + 1} with ${panel}.`);
   }
   return null;
 }
@@ -121,7 +132,7 @@ function settled(state, p, ledger) {
     return n ? [`${word} ${n === found.length ? allOf(n) : n}`] : [];
   });
   const list = did.length > 1 ? `${did.slice(0, -1).join(", ")} and ${did.at(-1)}` : did[0];
-  return `${start(names(raisedBy(found, p.panel)))} raised ${many(found.length, "point")}${rounds}.${list ? ` I ${list}.` : ""}`;
+  return `${start(names(raisedBy(state, found, p.panel)))} raised ${many(found.length, "point")}${rounds}.${list ? ` I ${list}.` : ""}`;
 }
 
 /** Where I stand on an open point, or on several with the same answer. @param {Point} point @param {number} [n] */
@@ -155,7 +166,7 @@ function ending(state, p, voices, open) {
   const others = voices.filter((v) => !absent.includes(v.name));
   if (open.length || p.openProblems) {
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
-    const raisers = raisedBy(open, []), rest = others.filter((v) => !raisers.includes(v.name) || ["silent", "text", "invalid"].includes(v.said));
+    const raisers = raisedBy(state, open, []), rest = others.filter((v) => !raisers.includes(v.name) || ["silent", "text", "invalid"].includes(v.said));
     return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisers.length ? raisers : p.panel)} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
       points: [cause, ...told(rest), ...listed(open, position)] };
   }
@@ -175,7 +186,7 @@ function ending(state, p, voices, open) {
  * while the run goes on, and a sentence with a few points at its end. Empty for a sign-off, whose
  * signatures and checks need the full report, and when the progress cannot be shown.
  * @param {any} state @param {Progress} progress @param {Point[]} [open] @param {boolean} [isMinimal]
- * @returns {{say?:string, outcome?:Ending["outcome"], sentence?:string, voices?:Voice[], absent?:string[]}}
+ * @returns {{say?:string, outcome?:Ending["outcome"], sentence?:string, voices?:Voice[], absent?:string[], ruled?:ReturnType<typeof ruledOf>}}
  */
 function describe(state, progress, open = [], isMinimal = false) {
   if (state.mode === "signoff") return {};
@@ -183,7 +194,7 @@ function describe(state, progress, open = [], isMinimal = false) {
     const voices = voicesOf(progress), mark = isMinimal ? SIGN : FLAG;
     if (!["converged", "stopped", "unresolved"].includes(progress.step)) {
       const step = running(state, progress, voices), absent = absentOf(state);
-      return { voices, ...(absent.length ? { absent } : {}),
+      return { voices, ...(progress.step === "await_revision" ? { ruled: ruledOf(state, progress) } : {}), ...(absent.length ? { absent } : {}),
         ...(step ? { say: `**${mark[step.state]} ${step.sentence}**${step.more ? " " + step.more : ""}` } : {}) };
     }
     const { outcome, sentence, points } = ending(state, progress, voices, open);

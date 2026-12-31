@@ -38,10 +38,13 @@ test("SAY1: while a review runs, one or two sentences say what happens now", () 
   check({ status: "await_adjudication", closing: true, results: [said(null, [], { isError: true })] }, "**⚐× GPT did not answer in round 1.**");
   check({ status: "await_adjudication", ...gemini, results: [said("REQUEST_CHANGES", four), { ...said(null, [], { isError: true }), source: "gemini" }] }, "**⚑→ GPT found 4 problems, and I'm checking each one.** Gemini did not answer.");
   const ruled = (/** @type {any[]} */ ...actions) => ({ status: "await_revision", ledger: actions.map((a) => ruling(1, a)) });
-  check(ruled("accept", "accept", "accept", "dismiss"), "**⚑→ I'm fixing 3 of the 4 problems, and GPT checks the result next.** I rejected 1.");
-  check(ruled("accept", "dismiss", "defer"), "**⚑→ I'm fixing 1 of the 3 problems, and GPT checks the result next.** I rejected 1 and postponed 1.");
-  check(ruled("accept", "accept"), "**⚑→ I'm fixing both problems, and GPT checks the result next.**");
-  check(ruled("accept"), "**⚑→ I'm fixing the problem, and GPT checks the result next.**");
+  check(ruled("accept", "accept", "accept", "dismiss"), "**⚑→ I agree with 3 of the 4 problems.** I rejected 1.");
+  check(ruled("accept", "dismiss", "defer"), "**⚑→ I agree with 1 of the 3 problems.** I rejected 1 and postponed 1.");
+  check(ruled("accept", "accept"), "**⚑→ I agree with both problems.**");
+  check(ruled("accept"), "**⚑→ I agree with the problem.**");
+  const mine = (/** @type {string} */ action) => ruling(1, action, { fromPeer: false });
+  check({ status: "await_revision", ledger: [ruling(1, "accept"), mine("dismiss")] }, "**⚑→ I agree with the problem.**");
+  check({ status: "await_revision", ledger: [mine("accept")] }, "**⚑→ I'm working on 1 point of my own.**");
   check(ruled("dismiss"), "**⚑→ I'm preparing round 2 with GPT.**");
 });
 
@@ -178,4 +181,12 @@ test("SAY14: the minimal look has the same words with one sign and no flag", () 
     assert.equal(plain, full.replace(/^\*\*[⚐⚑]/, "**"));
     assert.equal(sentenceOf(plain), sentenceOf(full));
   }
+});
+
+test("SAY15: two models of one maker have two names", () => {
+  const pair = { pinnedProviders: [{ name: "codex" }, { name: "codex:sol" }] };
+  assert.equal(say(pair), "**⚑→ GPT and GPT sol are reviewing this now.** This usually takes 1–5 minutes.");
+  assert.equal(sentenceOf(say({ ...pair, status: "unresolved", stopReason: "quorum-lost", errorStreak: { "codex:sol": 2 }, results: [said("APPROVE"), lost("codex:sol")] })), "The review stopped without an answer from GPT sol.");
+  assert.equal(sentenceOf(say({ ...pair, status: "unresolved" }, [{ description: "Old.", action: "dismiss", source: "codex:sol", fromPeer: true }])), "GPT sol and I disagree on 1 point.");
+  assert.match(String(say({ pinnedProviders: [{ name: "codex:sol" }] })), /GPT is reviewing/, "alone it is just GPT");
 });

@@ -92,7 +92,7 @@ test("BAND3: errors, strange replies and calls that were broken off change nothi
 test("BAND4: no line is too long, also at 40 columns, and a name from outside is shortened and harmless", async () => {
   const { begin, finish, rowsOf } = await load();
   let review = finish(null, { action: "init" }, { status: "await_blind" }, 1);
-  review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, panel: ["GPT", "Gemini"], roundMs: { low: 60_000, high: 600_000 }, rulings: { raised: 14, accepted: 11, dismissed: 3 } } }, 1);
+  review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, panel: ["GPT", "Gemini"], roundMs: { low: 60_000, high: 600_000 }, rulings: { raised: 14, accepted: 11, dismissed: 3 }, ruled: { found: 14, fixed: 11, rejected: 3, postponed: 0, own: 0 } } }, 1);
   review = finish(review, { action: "submit_revision" }, { status: "await_blind", round: 5, progress: {} }, 1);
   for (const step of [review, begin(review, { action: "dispatch_peers" }, 1)]) for (const [narrow, max] of /** @type {[boolean, number][]} */ ([[false, 60], [true, 44]])) for (const row of rowsOf(step, 700_000, narrow)) {
     const line = row.parts.map((/** @type {any} */ p) => p.text).join("");
@@ -134,11 +134,11 @@ test("BAND7: several reviewers have a readable name, and conditions are called c
   const checking = (/** @type {any[]} */ opinions, /** @type {number} */ raised) => text(rowsOf(finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", round: 1, progress: { panel: opinions.map((o) => o.name), voices: opinions, rulings: { raised } } }, 3), 4)).slice(1);
   assert.deepEqual(checking([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], 1), ["│ | 1 problem to check", "done | GPT answered, Gemini did not"]);
   const after = (/** @type {any[]} */ voices, /** @type {any} */ rulings) => {
-    const ruled = finish(start, { action: "submit_adjudication" }, { status: "await_revision", round: 1, progress: { round: 1, voices, rulings } }, 3);
+    const ruled = finish(start, { action: "submit_adjudication" }, { status: "await_revision", round: 1, progress: { round: 1, voices, ruled: rulings } }, 3);
     return text(rowsOf(finish(ruled, { action: "submit_revision" }, { status: "await_blind", round: 2 }, 4), 5)).at(-1);
   };
   assert.equal(after([opinion("GPT", "agrees"), opinion("Gemini", "silent")], {}), "failed | Round 1 · No answer from Gemini");
-  assert.equal(after([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], { raised: 1, accepted: 1 }), "done | Round 1 · 1 found, 1 fixed, Gemini silent");
+  assert.equal(after([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], { found: 1, fixed: 1 }), "done | Round 1 · 1 found, 1 fixed, Gemini silent");
   assert.deepEqual(checking([opinion("GPT", "agrees", 2)], 2), ["│ | 2 conditions to check", "done | GPT answered"]);
 });
 
@@ -200,6 +200,8 @@ test("BAND12: nothing on the band is found in a text: a name may hold any words"
   const start = (/** @type {string[]} */ names) => finish(null, { action: "init" }, { status: "await_blind", estimate: { voices: names.map((source) => ({ source })) } }, 1);
   assert.deepEqual(text(rowsOf(start(["rock and roll"]), 2)).slice(1), ["│ | Before seeing rock and roll's verdict", "notStarted | Next · rock and roll reviews the plan"]);
   assert.equal(text(rowsOf(start(["my reviewers"]), 2))[1], "│ | Before seeing my reviewers's verdict");
+  assert.equal(text(rowsOf(start(["codex", "codex:sol"]), 2))[2], "notStarted | Next · GPT and GPT sol review the plan");
+  assert.equal(text(rowsOf(start(["codex:sol"]), 2))[2], "notStarted | Next · GPT reviews the plan");
   assert.equal(text(rowsOf(start(["codex", "gemini"]), 2, true))[1], "│ | Before seeing their verdicts");
   const review = finish(start(["codex"]), { action: "dispatch_peers" }, { status: "await_adjudication", say: "**⚐✓ GPT and I agree.**", progress: { voices: [{ name: "GPT", said: "objects", count: 2 }] } }, 3);
   assert.equal(text(rowsOf(review, 4))[1], "│ | 2 problems to check", "the text of a reply is not read");

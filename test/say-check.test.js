@@ -39,10 +39,9 @@ test("CHECK1: Claude is told the result when its last answer leaves it out, and 
   assert.equal(ask(file, "Done.", { prompt_id: "p2" }), null, "a result of another turn");
 });
 
-test("CHECK2: an earlier turn, a running review, another tool and an unreadable reply say nothing", (t) => {
+test("CHECK2: an earlier turn, another tool and an unreadable reply say nothing", (t) => {
   assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), answer("Done."), user("thanks")])), null);
   assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), answer(SAY), user("a report of an agent", { isMeta: true }), answer("Noted.")])), null, "a note of the host can start a turn too");
-  assert.equal(ask(transcript(t, [user("x"), call("a"), result("a", { status: "await_peers", say: "**⚑→ x**", progress: {} })])), null);
   assert.equal(ask(transcript(t, [user("x"), call("a", "Bash"), result("a", ended)])), null);
   assert.equal(ask(transcript(t, [user("x"), call("a"), result("a", "Error: result exceeds maximum allowed tokens.")])), null);
   assert.equal(ask(transcript(t, [user("x")])), null);
@@ -68,4 +67,13 @@ test("CHECK4: as a program it is quick on a long transcript, prints valid JSON a
   assert.equal(status, 0);
   assert.equal(JSON.parse(stdout).hookSpecificOutput.hookEventName, "Stop");
   for (const bad of ["", "{", "null", JSON.stringify({ transcript_path: "/does/not/exist" })]) assert.deepEqual([go(bad).status, go(bad).stdout, go(bad).stderr], [0, "", ""]);
+});
+
+test("CHECK6: a review that was left halfway is named once, with its next step", (t) => {
+  const start = (/** @type {any} */ reply) => { const c = call("a"); /** @type {any} */ (c.message.content[0]).input = { action: "init" }; return [user("get consensus"), c, result("a", { sessionId: "s", status: "await_blind", ...reply })]; };
+  assert.match(String(ask(transcript(t, start({})), "VERDICT: APPROVE")), /has not ended\. Its next step is `record_blind`/);
+  assert.equal(ask(transcript(t, start({})), "x", { stop_hook_active: true }), null);
+  assert.equal(ask(transcript(t, start({ mode: "signoff" })), "Please sign."), null, "a sign-off waits for the signature");
+  assert.match(String(ask(transcript(t, [...start({}), call("b"), result("b", { status: "await_peers", say: "**⚑→ x**", progress: {} })]), "**⚑→ x**")), /`dispatch_peers`/);
+  assert.equal(ask(transcript(t, [...start({}), call("b"), result("b", ended)]), SAY), null, "ended and told");
 });

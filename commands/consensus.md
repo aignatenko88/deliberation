@@ -278,7 +278,7 @@ filed field from its file before you act on the reply, as if it were inline.
 
 Use only `blindPrompt` and its files. Open and read every listed file first. Judge the
 framed decision by its bar. **Before calling `record_blind`, publish your blind verdict
-in a message of its own.** The user may see it only as a short note that somebody else words, so
+as text of its own.** The user may see it only as a short note that somebody else words, so
 begin with whose verdict it is. Then use exactly one verdict line and one line per blocker.
 Choose APPROVE, REQUEST_CHANGES or REJECT. Omit the bullets if there are no blockers.
 
@@ -291,8 +291,9 @@ VERDICT: REQUEST_CHANGES
 Categories are `security`, `correctness`, `scope`, `ambiguity`, `performance` and `ops`.
 Name the reviewer of this run in the first line.
 
-In the **next message**, call `record_blind` with only the verdict line and the list as `blindVerdict`.
-Never edit it after seeing the panel.
+Call `record_blind` right after that text, in the same reply, with only the verdict line and the list
+as `blindVerdict`. Do not end your turn here: the review would stop halfway. Never edit the verdict
+after seeing the panel.
 
 ### `await_peers` → `dispatch_peers`
 
