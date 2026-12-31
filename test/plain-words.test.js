@@ -45,6 +45,8 @@ test("a colleague called like an ordinary word does not stop a description, and 
 test("a short name that Git knows is refused in small letters too", () => {
   assert.match(notPlain("The reviewer missed that ivan owns the release.", new Set(["ivan"])), /"ivan"/);
   assert.match(notPlain("The reviewer missed that li wu owns the release.", new Set(["li", "wu"])), /"li"/);
+  assert.match(notPlain("The reviewer missed that o'brien owns the release.", new Set(["liam", "brien"])), /"brien"/);
+  assert.equal(notPlain("The reviewer didn't see it, and that isn't the plan's fault.", new Set(["didn", "liam"])), "");
   assert.equal(notPlain("It is up to us to go on, as my plan was of no use.", new Set(["to", "up", "my", "go"])), "");
   assert.equal(notPlain("The plan will change and it may be late, and the review was too long.", new Set(["will", "may", "the", "and"])), "");
 });

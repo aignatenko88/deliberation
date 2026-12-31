@@ -360,6 +360,12 @@ test("RR12b: a no counts at once, whatever else stands in the call, and a torn l
     assert.deepEqual(box(dir).filter((k) => k === "words"), []);
   }
   await rate({ words });
+  if (process.getuid?.()) {
+    fs.chmodSync(file, 0);
+    await rate({ words, share: true });
+    fs.chmodSync(file, 0o600);
+    assert.ok(box(dir).includes("words"), "a yes counts also when the record of the run cannot be read at that moment");
+  }
   await rate({ words, share: true });
   fs.appendFileSync(path.join(dir, "ratings.jsonl"), '{"schema":1,"ru');
   await rate({ words, share: false });

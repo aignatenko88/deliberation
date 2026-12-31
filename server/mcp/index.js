@@ -841,18 +841,19 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     return !!sessionsDir && sessionsCfg().persist;
   }
 
-  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean, dir:string, text:string}>} */
+  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean, dir:string, text:string, day:string, plugin:string}>} */
   const recordedRuns = new Map();
   /** Every finished consensus-step run comes through here. A failure never reaches the run. @param {any} state @param {string} loopSid @param {any} report */
   function recordStats(state, loopSid, report) {
     if (!statsFile || getConfig()?.stats?.enabled !== true || recordedRuns.has(loopSid)) return;
-    const entry = { run: require("node:crypto").randomUUID(), answered: false, asked: false, dir: state.reviewRoot || state.projectDir || "", text: "" };
+    const entry = { run: require("node:crypto").randomUUID(), answered: false, asked: false, dir: state.reviewRoot || state.projectDir || "", text: "", day: "", plugin: "" };
     recordedRuns.set(loopSid, entry);
     try {
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
       const { runRecord, appendRecord } = require("../../core/run-record.js");
       const record = runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run });
+      Object.assign(entry, { day: record.day, plugin: record.plugin });
       appendRecord(statsFile, record);
       entry.answered = record.answered;
       const { collector, week } = require("../../core/run-record.js");
@@ -953,7 +954,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const whole = consent(review ? { asked: shown.askedReview, share: shown.shareReview } : {}, review && who, args.shareReview);
     if (!text || !whole) return { error: "share-not-expected", note: "a yes counts only for exactly the text that was shown, and for the one who was named; nothing was changed" };
     const record = ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked, to: who });
-    const source = who && readRecords(statsFile).find((r) => r.run === run);
+    const source = who && (entry?.day ? entry : readRecords(statsFile, true).find((r) => r.run === run));
     if (source) {
       const from = { to: who, tool: "deliberation", id: run, week: week(Date.parse(source.day)), version: source.plugin };
       outbox.put(box, "rating", { ...from, rating: record.rating, reason: record.reason, also: [], summary: summary || null });

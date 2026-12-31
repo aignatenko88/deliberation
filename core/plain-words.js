@@ -31,7 +31,7 @@ function notPlain(text, names) {
   let start = true;
   for (const part of text.split(" ")) {
     const word = part.replace(/^\(+|[),.;:]+$/g, "").replace(/'s$/, "");
-    for (const w of word.split("-")) {
+    for (const w of word.replace(/n't$/, "").split(/[-']/)) {
       if (/[.,;:()]/.test(w)) return "put a space after punctuation";
       if (w.length > 25) return "use ordinary words";
       const capital = /[A-Z]/.test(w);
