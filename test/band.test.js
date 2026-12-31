@@ -370,4 +370,9 @@ test("BAND22: a row that does not fit takes its short form, at every width", asy
     const { box } = /** @type {any} */ (bandOf(state, state.since + 9000, { width }));
     for (const row of box.steps) assert.ok(row.text.length + (row.time ? row.time.length + 1 : 0) <= width - 6, `${width}: ${row.text} ${row.time}`);
   }
+  for (const outcome of ["agreed", "yourTurn", "unclear", "failed"]) for (const absent of [[], ["GPT"], ["GPT", "Gemini"]]) for (let width = 44; width <= 110; width++) {
+    const end = finish(review, { action: "submit_adjudication", ...S }, { status: "unresolved", progress: { outcome, voices: [], absent, isMute: false, openProblems: 12, rulings: { conditions: 12 } } }, now);
+    const { line } = /** @type {any} */ (bandOf(end, now, { width }));
+    assert.ok([line.text, line.more].filter(Boolean).join(" · ").length + line.right.length <= width - 6, `${width}: ${line.text} ${line.more} ${line.right}`);
+  }
 });

@@ -107,6 +107,8 @@ function lineOf(review, now, isNarrow) {
   return { sign, text, more: more.filter(Boolean).join(' · '), right: `${isNarrow ? 'R' : 'Round '}${review.round}${isNarrow ? ' ' : ' · '}${time}` }
 }
 
+const lengthOf = ({ text, more, right }) => text.length + (more ? more.length + 3 : 0) + right.length
+
 /** The long form of a row where it fits, otherwise the short one. */
 function fitting(make, width) {
   const row = width < NARROW ? null : make(false)
@@ -135,7 +137,8 @@ function lower(box, maxRows) {
 export function bandOf(review, now, { width = Infinity, isOpen, maxRows = Infinity } = {}) {
   const isNarrow = width < NARROW, fit = (make) => fitting(make, width)
   if (!review || (review.step === 'unknown' && !review.end) || isOld(review, now)) return null
-  const line = lineOf(review, review.end ? review.since : now, isNarrow)
+  const lineAs = (isShort) => lineOf(review, review.end ? review.since : now, isShort)
+  const long = lineAs(isNarrow), line = lengthOf(long) <= width - FRAME ? long : lineAs(true)
   const over = [...(review.earlier ? [fit((isShort) => earlierRounds(review, isShort))] : []), ...review.done.filter((step) => OVER[step.what](review, step, false)).map((step) => fit((isShort) => ({ ...OVER[step.what](review, step, isShort), ...(step.ms === null ? {} : { time: clock(step.ms) }) })))]
   const { next, note, helpers } = review.end ? { next: [], note: '' } : nowOf(review, isNarrow)
   const isDim = !review.end && Math.floor((now - review.since) / 1000) % 2 === 1
