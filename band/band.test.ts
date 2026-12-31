@@ -68,3 +68,40 @@ test('the minimal look has signs, no pictures and no own colours, on every surfa
     await ui.unmount()
   }
 })
+
+test('the hint about the looks shows at three starts, until the first message, and never over a review', async ($, on) => {
+  mock.clock(on)
+  let hints: unknown
+  on('store.get', () => ({ value: hints }) as never)
+  on('store.set', (_, e) => { hints = (e as { value: unknown }).value; return { value: undefined } as never })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', () => reply(STARTED))
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
+  const shows = async (words: RegExp) => { const ui = await $.ui.mount({ ...BAND, surface: 'desktop' }); const found = !!(await ui.find({ type: 'Text', text: words })); await ui.unmount(); return found }
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(await shows(/Reviews have two looks/)).toBe(true)
+  await $.prompt.submit({ text: 'hello' } as never)
+  expect(await shows(/Reviews have two looks/)).toBe(false)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(await shows(/Claude is writing its verdict/)).toBe(true)
+  expect(await shows(/Reviews have two looks/)).toBe(false)
+  expect(hints).toBe(2)
+})
+
+test('after three starts the hint stays away, also in a session without a person', async ($, on) => {
+  mock.clock(on)
+  let hints = 3
+  on('store.get', () => ({ value: hints }) as never)
+  on('store.set', () => ({ value: undefined }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
+  for (const isInteractive of [true, false]) {
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive })
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+    await ui.unmount()
+    hints = 0
+  }
+})

@@ -4,11 +4,14 @@ import { atom, read, update } from 'claude-code'
 
 import { answered, begin, brokenOff, finish, replyOf } from './review.js'
 import { NARROW, viewOf } from './view.js'
-import { rowsOf } from './words.js'
+import { hintRows, rowsOf } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 const current = atom({ plugin: 'deliberation', key: 'review' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
+const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
+/** So many starts show the hint about the looks. */
+const HINTS = 3
 
 /** Every second while a reviewer reads, for the clock. Every minute otherwise, so that an old state goes away. */
 const beat = { timer: null, ms: 0 }
@@ -38,6 +41,16 @@ const inTurn = (work) => (changes = changes.then(() => quietly(work())))
 const quietly = async (work) => { try { await work } catch { /* the band stays as it was */ } }
 
 export const register = (on) => {
+  on('session.start', async ($, e, next) => {
+    if (e.isInteractive) await inTurn(async () => {
+      const count = await $.store.get('hints'), shown = Number.isInteger(count) ? count : 0
+      if (shown >= HINTS) return
+      await $.store.set('hints', shown + 1)
+      await update($, isHinted, () => true)
+    })
+    return next(e)
+  })
+
   on('tool.call', async ($, e, next) => {
     if (e.tool === 'AskUserQuestion') {
       const reply = await next(e)
@@ -59,14 +72,16 @@ export const register = (on) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    await quietly(update($, isHinted, () => false))
     await quietly(change($, answered))
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const review = await read($, current)
-    const rows = e.props.hasSurvey ? [] : rowsOf(review, await read($, tick), e.props.bodyColumns < NARROW)
+    const isNarrow = e.props.bodyColumns < NARROW, state = e.props.hasSurvey ? [] : rowsOf(review, await read($, tick), isNarrow)
+    const rows = !state.length && !e.props.hasSurvey && (await read($, isHinted)) ? hintRows(isNarrow) : state
     if (!rows.length) return next(e)
-    return viewOf($.ui.resolve(e), e.surface, rows, review.isMinimal)
+    return viewOf($.ui.resolve(e), e.surface, rows, review?.isMinimal)
   })
 }

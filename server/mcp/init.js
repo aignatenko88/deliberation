@@ -588,4 +588,4 @@ function printInstall(out, env, short, root) {
   for (const [h, line] of rows) out(`  ${h.padEnd(12)} ${line}`);
 }
 
-module.exports = { runInit, planConfig, parseArgs, detectBedrock, detectHost, installRows, readExisting, INSTALL, DEMO_PROMPT };
+module.exports = { runInit, planConfig, parseArgs, detectBedrock, detectHost, installRows, readExisting, writeConfig, INSTALL, DEMO_PROMPT };

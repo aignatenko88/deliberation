@@ -216,3 +216,9 @@ test("BAND13: the band names who failed, and a repeated call starts no new wait"
   const checking = finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", progress: { voices: [] } }, 2);
   assert.equal(begin(checking, { action: "dispatch_peers" }, 9), checking);
 });
+
+test("BAND14: the hint names both looks and the command, and fits a narrow band", async () => {
+  const { hintRows } = await load();
+  assert.deepEqual(text(hintRows()), ["notStarted | Reviews have two looks · full and minimal", "│ | Change it any time with /deliberation:look"]);
+  for (const row of text(hintRows(true))) assert.ok(row.split(" | ").at(-1).length <= 38, row);
+});

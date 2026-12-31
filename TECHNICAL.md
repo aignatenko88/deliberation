@@ -2186,12 +2186,13 @@ installs `extras/rules/`, so run setup again after an update (see `extras/README
 
 ### Look
 
-`"look": "minimal"` in the config takes away everything that is only decoration. The words, points and
+`/deliberation:look minimal`, or `"look": "minimal"` in the config, takes away everything that is only decoration. The words, points and
 questions stay the same. The text begins with one plain sign (`→` runs, `!` needs the user, `✓` agreed,
 `×` no answer or no result, `?` not agreed) in place of the flag. The band shows the same signs in the
 font and the colours of the program, without banners, coloured numbers or movement. The band also looks
 like this by itself where a program cannot draw the banners. The default is `full`. A change counts from
-the next run.
+the next run. In the first three interactive starts the band names the command until your first message;
+the count stands in the storage that Claude Code keeps for the plugin.
 
 ### Built-in panel (key only)
 
