@@ -208,6 +208,7 @@ function validateConfig(raw, env = {}) {
   const { dashboard, warnings: dashboardWarnings } = resolveDashboard(raw.dashboard);
   const { stats, warnings: statsWarnings } = resolveStats(raw.stats);
   const { pricing, warnings: pricingWarnings } = resolvePricing(raw.pricing);
+  const lookWarnings = raw.look === undefined || ["full", "minimal"].includes(raw.look) ? [] : [`look must be "full" or "minimal" (got ${JSON.stringify(raw.look)}); using "full"`];
   const surfaceWarnings = raw.surface === undefined || isSurface(raw.surface) ? [] : [`surface must be "all" or "consensus" (got ${JSON.stringify(raw.surface)}); ignored`];
   const providers = resolveProviders(providersRaw, defaultsWarnings);
   const bedrock = resolveBedrock(providersRaw.bedrock);
@@ -225,6 +226,7 @@ function validateConfig(raw, env = {}) {
     resolved: {
       version,
       ...(isSurface(raw.surface) ? { surface: raw.surface } : {}),
+      look: raw.look === "minimal" ? "minimal" : "full",
       timeoutPolicy,
       orientation: resolveOrientation(raw.orientation),
       providers,
@@ -238,7 +240,7 @@ function validateConfig(raw, env = {}) {
       // Defaults-, sessions-, debug-, dashboard-, pricing- and models-validation warnings ride the same
       // consensusWarnings channel the bridge already surfaces, so a dropped/degraded
       // value is visible, not silent.
-      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...statsWarnings, ...pricingWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings, ...bedrock.warnings],
+      consensusWarnings: [...defaultsWarnings, ...providerPresetWarnings, ...warnings, ...sessionsWarnings, ...debugWarnings, ...dashboardWarnings, ...statsWarnings, ...lookWarnings, ...pricingWarnings, ...defaultWarnings, ...modelsWarnings, ...surfaceWarnings, ...bedrock.warnings],
     },
   };
 }

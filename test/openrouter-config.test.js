@@ -1026,3 +1026,10 @@ test("C-PR2: a pricing block that is not an object sets no prices and never reje
     assert.equal(resolved.consensusWarnings.filter((x) => x.startsWith("pricing must be an object")).length, 1);
   }
 });
+
+test("look: full unless the config says minimal, and a wrong value is named", () => {
+  const read = (/** @type {any} */ extra) => { const r = /** @type {any} */ (validateConfig({ version: 1, providers: {}, ...extra })); return [r.resolved.look, JSON.stringify(r.resolved.consensusWarnings).includes("look must be")]; };
+  assert.deepEqual(read({}), ["full", false]);
+  assert.deepEqual(read({ look: "minimal" }), ["minimal", false]);
+  assert.deepEqual(read({ look: "tiny" }), ["full", true]);
+});

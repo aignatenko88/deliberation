@@ -450,7 +450,7 @@ private files (0600) in the same folder, largest first, until it fits: `blindPro
 `finalReport`, `ledger`, `openBlockers`, `acknowledgements`, `snapshots`, `deliveries`,
 `securityFindings`, `independentFrames`, `opinions`, `risks`, `needs`, `unverified` and `raised`
 can move. `filed` names the moved fields and `<field>Path` holds each file (`.md` for text,
-`.json` otherwise). Control fields (status, ids, progress, card, checks, carry, scope) stay
+`.json` otherwise). Control fields (status, ids, progress, say, checks, carry, scope) stay
 inline. Hosts refuse a tool reply of a few hundred KB, and a sign-off reply inlines whole files;
 the state the server keeps is unchanged. A field that cannot be written stays inline, and the
 next largest is tried. A file is named after the action, the round and the field
@@ -776,15 +776,30 @@ can change it.
   directly for `spent`. Neither object covers
   the host model's own tokens, which the server never sees.
 - **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`,
-  `card` and `progressLines`, including on terminal replies. `card` is one fenced code block
-  for the chat: a row per finished round, the current step, what comes next and the time. A
-  sign-off has none, because its signatures and checks need the full report. `progressLines`
+  `say` and `progressLines`, including on terminal replies. `say` is Markdown for the user: one or
+  two sentences about the current step, and at the end one bold sentence with a few points: every condition, or up to five open points. It
+  starts with a flag: `⚑→` runs, `⚑!` needs the user, `⚐✓` agreed, `⚐×` no answer or no result and
+  `⚐?` not agreed. With [`look`](#look) `minimal` the sign stands without the flag. A sign-off has none, because its signatures and checks need the full report. `progressLines`
   gives only the current step and, when available, the timing. For older hosts,
   `estimateLine` and `progressLine` join each array with a single space.
   `progress` gives `round`, `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`,
   `blockers`, `leftMs`, `roundMs`, `step` (the resulting status), `host`, `reviewer`
   (display name), `panel` (individual names), `opinions` (name, effective verdict and count), this round's
-  `rulings`, `openProblems` and `stopReason`.
+  `rulings`, `openProblems` and `stopReason`. An advisory run adds `voices`: for each reviewer of the
+  last round `said` (`silent`, `text`, `invalid`, `agrees` or `objects`), `verdict` and `count`, and `absent` when a
+  reviewer failed so often that the run ends. A terminal reply adds `outcome`: `agreed`, `yourTurn`,
+  `failed` or `unclear`.
+- **The band in Claude Code.** The plugin ships a hooks module (`band/`) that shows a running review
+  above the message box: what happens now, the time that has passed and the last result. It reads
+  only the calls and replies of `consensus-step`, keeps the state in the session, sends nothing and
+  never stops a call. It follows the newest advisory run of the session, not a sign-off and not a run
+  inside a subagent. The result stays for 30 minutes or until the next run. It needs Claude Code
+  2.1.323 or later. Other hosts show only the sentences.
+- **The end is not lost.** Text before a tool call reaches the user only as a short note. When a run
+  ended in a turn and Claude's last answer holds no flag, or when Claude stops in the middle of a run,
+  the plugin's Stop hook
+  (`scripts/say-check.js`) gives Claude the `say` text or the next step once. It reads the end of the session's
+  transcript on this computer and sends nothing.
   The cumulative `blockers` ledger counts all blockers `raised` in this run, including the arbiter's own, split
   into `accepted`, `dismissed`, `deferred`, `conditions` and `pending`
   (no ruling). The run uses the per-round range from `init` or, if unavailable, the
@@ -2168,6 +2183,15 @@ The Claude Code files follow the surface. `rules/` (one short file) and `command
 prints `rules/consensus.md`, and `scripts/commands/setup.sh` removes installed rule files and the
 short names of the commands that are turned off. Under `all` the hook prints nothing and setup
 installs `extras/rules/`, so run setup again after an update (see `extras/README.md`).
+
+### Look
+
+`"look": "minimal"` in the config takes away everything that is only decoration. The words, points and
+questions stay the same. The text begins with one plain sign (`→` runs, `!` needs the user, `✓` agreed,
+`×` no answer or no result, `?` not agreed) in place of the flag. The band shows the same signs in the
+font and the colours of the program, without banners, coloured numbers or movement. The band also looks
+like this by itself where a program cannot draw the banners. The default is `full`. A change counts from
+the next run.
 
 ### Built-in panel (key only)
 

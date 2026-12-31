@@ -615,7 +615,7 @@ In this fork `/consensus` asks one external model unless you ask for the whole p
 
 The four guards:
 
-- **Blind verdict.** Claude posts its own verdict (APPROVE / REQUEST CHANGES / REJECT) in a message sent *before* the one that calls the panel. The pre-commitment sits in the transcript, so Claude cannot reshape its opinion after seeing the others. The engine enforces this: the panel is not revealed until the blind verdict is recorded.
+- **Blind verdict.** Claude records its own verdict (APPROVE / REQUEST CHANGES / REJECT) with `record_blind` before the call that asks the panel. The engine refuses to call a reviewer without it. The verdict stands in the transcript as the input of that call; a sign-off also shows it in the chat.
 - **Peer review.** Each external model reviews the plan independently and returns a verdict plus categorized critical issues; Claude weighs them as the arbiter. The models vote, Claude adjudicates.
 - **No self-approval.** Sign-off requires a valid JSON approval from every selected reviewer, a ruling on every blocker and risk, and an answer to every request for material. An advisory run [agrees](TECHNICAL.md#when-an-advisory-run-agrees) only when the last answer of every reviewer in it is an approval in valid JSON. A failed call, a refused or cut reply and free text never clear an objection. Under the [stop rule](TECHNICAL.md#consensus-flow-details) a run can end as `stopped`, with the blockers open and the decision yours.
 - **No silent dismissal.** Every critical issue that gets dismissed or deferred ships with a one-line reason in the final report, including the times Claude walks back one of its own blind objections. The engine rejects an adjudication that dismisses an issue without a reason.
@@ -635,7 +635,7 @@ When the review is about files (a document, a diff, the modules a plan touches),
 
 `/consensus` is a thin driver over the core convergence engine (`core/consensus-loop.js`); the loop mechanics - round counting, the convergence rule, the configurable max-rounds cap, history, and the confidence label - live in the engine, not the command. Each round:
 
-1. **Blind verdict.** Claude commits its own verdict (transcript-visible) BEFORE the panel is revealed; the engine gates the reveal on it.
+1. **Blind verdict.** Claude commits its own verdict (in the transcript, as the input of `record_blind`) BEFORE the panel is asked; the engine gates the reveal on it.
 2. **Panel review.** The selected providers review the plan in parallel and emit APPROVE / REQUEST CHANGES / REJECT plus categorized critical issues. The server validates JSON replies against a [review schema](TECHNICAL.md#structured-replies) and in advisory mode reads the findings of text voices, which cannot approve. Invalid JSON blocks agreement and keeps the voice on the panel.
 3. **Arbiter adjudication + revision.** Claude reconciles the panel verdicts and its own blind verdict; for each critical issue it picks accept, dismiss (reason required), or defer, then revises the plan for the next round.
 

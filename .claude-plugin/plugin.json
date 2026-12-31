@@ -1,5 +1,6 @@
 {
   "name": "deliberation",
+  "types": "./types/index.d.ts",
   "description": "A second opinion from other models before you ship. Any host, any vendor, one verdict, and the disagreement stays visible. GPT (Codex), Gemini, Grok (xAI), local, and OpenRouter (400+) models review your plan or diff through eight expert subagents (Architect, Plan Reviewer, Scope Analyst, Code Reviewer, Security Analyst, Researcher, Debugger, Writing Editor) and the ask-gpt/ask-gemini/ask-grok/ask-openrouter/ask-all/consensus commands. Every provider advises (read-only); only Gemini can also implement (write).",
   "version": "4.15.0",
   "author": {
@@ -10,11 +11,26 @@
   "repository": "https://github.com/antonbabenko/deliberation",
   "license": "MIT",
   "keywords": ["second-opinion", "council", "consensus", "code-review", "delegation", "mcp", "codex", "gpt", "openai", "gemini", "antigravity", "agy", "google", "grok", "xai", "files", "experts", "subagents", "orchestration"],
-  "hooks": {
-    "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session-rule.js"], "timeout": 10 }] }
-    ]
-  },
+  "hooks": [
+    "./band/hooks.json",
+    {
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "node",
+              "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/say-check.js"],
+              "timeout": 10
+            }
+          ]
+        }
+      ],
+      "SessionStart": [
+        { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session-rule.js"], "timeout": 10 }] }
+      ]
+    }
+  ],
   "mcpServers": {
     "deliberation-gemini": {
       "command": "node",

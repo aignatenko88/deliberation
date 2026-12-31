@@ -204,9 +204,9 @@ Fan-out and single-provider:
   Pass your model name as `host` on `init` (up to 40 characters, no control characters,
   default `Claude`). Print `estimateLines` first, word for word, one entry per line.
   After each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`, print
-  `card` exactly as given. It is a complete code block with the rounds so far, the current
-  step and the time. Repeat the last one with the final report. Without a `card`, as in a
-  sign-off, print `progressLines` the same way, one entry per line. `progress` includes
+  `say` exactly as given: one or two sentences about the current step. On a terminal reply it
+  holds the result in one sentence and a few points, so end your answer with it. Without a
+  `say`, as in a sign-off, print `progressLines` the same way, one entry per line. `progress` includes
   the step, round, current opinions and decisions, cumulative counts, time spent,
   budget and estimated review time left. The figures exclude your own tokens.
   A loop signs off one decision. Pass it on `init` as `decision` (one yes-or-no question

@@ -1426,7 +1426,8 @@ test("the printed lines follow a two-round review from estimate through revision
     else {
       assert.equal(reply.progressLine, reply.progressLines.join(" "));
       assert.equal(reply.progressLines.length, 2);
-      assert.match(reply.card, /^```\n[^]*\n```$/);
+      assert.match(reply.say, /^\*\*[⚐⚑][→✓] [^*]+\*\*/);
+      assert.equal(reply.card, undefined);
       assert.equal(reply.progressLines[1].indexOf("Time:"), 20);
     }
     return reply;
@@ -1448,7 +1449,7 @@ test("the printed lines follow a two-round review from estimate through revision
   const end = await send("submit_adjudication", { verdict: "APPROVE" });
   assert.equal(end.progressLines[0], r2 + "Done: GPT and Claude Opus 5.5 agree after 2 rounds.");
   assert.equal(end.progressLines[1].trim(), "Time: GPT 3m 50s, Claude Opus 5.5 1m in total.");
-  assert.match(end.card, /^```\n✔ Agreed[^]*Round 1     GPT found 1 problem · 1 accepted\n  ✔ Round 2     GPT approved\n/);
+  assert.match(end.say, /^\*\*⚐✓ GPT and I agree\.\*\*\n[^]*\n- GPT raised 1 point in 2 rounds\. I fixed it\.$/);
 });
 
 test("terminal dispatch and closing adjudication print the actual stop reason and open count", async () => {
@@ -1469,7 +1470,8 @@ test("terminal dispatch and closing adjudication print the actual stop reason an
   ] }, 7);
   assert.equal(end.progress.openProblems, end.openBlockers.length);
   assert.equal(end.progressLines[0], "Round 1 of 1 (last round) ■  Done without agreement after 1 round: 1 problem still open.");
-  assert.ok(end.card.includes(`○ Open        ${end.openBlockers[0].id}: `), end.card);
+  assert.match(end.say, /^\*\*⚑! 1 point is still open\.\*\*\n\n- [^\n]+ {2}\n {2}I agree, and it is not fixed yet\.$/);
+  assert.match(stopped.say, /^\*\*⚐× The review stopped without an answer from the reviewer\.\*\*/);
 });
 
 /** @param {{why:string}} state */

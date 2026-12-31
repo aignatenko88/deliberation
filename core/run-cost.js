@@ -302,6 +302,15 @@ function voiceLabel(source) {
   return source.replace(/^openrouter:/, "");
 }
 
+/** A label for each voice. Two voices with the same name keep the part of the id that tells them apart. @param {string[]} sources @returns {Map<string, string>} */
+function voiceLabels(sources) {
+  const all = [...new Set(sources)], labels = all.map(voiceLabel);
+  return new Map(all.map((source, i) => {
+    const id = source.split(":").slice(1).join(":");
+    return [source, id && labels.filter((l) => l === labels[i]).length > 1 && !labels[i].includes(id) ? `${labels[i]} ${id}` : labels[i]];
+  }));
+}
+
 /** @param {string[]} names @param {string} [group] */
 function panelLabel(names, group = "models") {
   if (!names.length) return "the reviewer";
@@ -411,16 +420,19 @@ function progressOf(state) {
   const { reviewerMs, hostMs } = spent;
   const blockers = countRulings(ledger);
   const rulings = countRulings(ledger.filter(e => e.round === undefined || e.round === round));
+  const pinned = state.pinnedProviders?.map(p => p.name) ?? state.voices ?? [];
+  const labels = voiceLabels([...pinned, ...(state.results || []).map(r => r.source)]);
+  const labelOf = (/** @type {string} */ source) => labels.get(source) ?? voiceLabel(source);
   const opinions = (state.results || []).map(r => ({
     ...(r.disqualified ? { disqualified: true } : {}),
     ...(r.structured !== undefined && !r.isError ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
-    name: voiceLabel(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
+    ...(r.isError ? { isError: true } : {}),
+    name: labelOf(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
   }));
-  const pinned = state.pinnedProviders?.map(p => p.name) ?? state.voices ?? [];
   const dropped = trippedProviders(state.errorStreak);
   const active = pinned.filter(name => !dropped.includes(name));
-  const panel = opinions.length && !stopReason ? opinions.map(o => o.name) : (active.length ? active : pinned).map(voiceLabel);
+  const panel = opinions.length && !stopReason ? opinions.map(o => o.name) : (active.length ? active : pinned).map(labelOf);
   // A blind verdict starts a round, but its fan-out still lies ahead.
   const done = status === "converged" || status === "stopped" || status === "unresolved";
   const framing = state.mode === "signoff" && status === "await_peers" && round === 1;
@@ -655,4 +667,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, stepText, panelLabel, voiceLabel, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, stepText, panelLabel, voiceLabel, voiceLabels, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };

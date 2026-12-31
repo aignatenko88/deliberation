@@ -66,39 +66,32 @@ A run reviews one decision: a question with a yes-or-no answer tied to your next
 
 ## What you get
 
-During the run, Claude shows this card after each step:
+During the run, a small band above the message box shows what happens now:
 
 ```text
-Consensus · Is the new retry rule safe to merge?
-  ✔ Round 1     GPT found 3 problems · 2 accepted, 1 dismissed
-  ▸ Round 2     Sending the plan to GPT for review (usually 4m 10s)…
-  ○ Result      when all agree, or after round 5.
-  ■■□□□  2 of 5 rounds · GPT 4m 10s of 30 minutes · at most 16m 40s more
+→ GPT is reading the fixes                         Round 2
+│ 0:40 elapsed · Usually 3–6 min
+✓ Round 1 · 4 found, 3 fixed, 1 rejected
 ```
 
-At the end of a run you get one report in the chat. It lists every problem the reviewer raised and what Claude did about it. A **blocker** is a problem that must be fixed before the reviewer says yes; a **note** is a suggestion that never blocks.
+You can keep reading or typing while it runs. On the phone, and in tools other than Claude Code, Claude writes one sentence for each step instead.
+
+At the end Claude tells you in one sentence how the review ended, with every condition and every point that is still open. A **blocker** is a problem that must be fixed before the reviewer says yes; a **note** is a suggestion that never blocks. If you have to decide something, a small window asks you.
 
 Claude fixes the problems it accepts as the run goes: it edits your plan or code, and you see every change in the chat. It does not commit or push.
 
 A run usually takes 5 to 15 minutes. GPT's part counts against your ChatGPT plan; Claude's part is your normal Claude usage.
 
-An example report, shortened:
+An example of the end:
 
-```text
-Result: Agreed after 2 rounds (confidence: medium)
-Decision: Is this diff safe to merge? Only data loss or a broken deploy blocks.
+> **⚐✓ GPT and I agree.**
+>
+> - The question was, “Is this diff safe to merge?”
+> - GPT raised 3 points in 2 rounds. I fixed 2 and postponed 1.
 
-Blockers the reviewer raised, and what Claude did:
-- [ops] The plan replaces the RDS instance instead of updating it.
-  Accepted: Claude split the change and added prevent_destroy.
-- [security] The new IAM policy allows s3:* on every bucket.
-  Accepted: Claude limited it to the one bucket the service uses.
-- [scope] Rename the module to match the others.
-  Deferred to a follow-up: naming does not block the merge.
+The flag shows the result at a glance: `⚐✓` agreed, `⚑!` you decide, `⚐?` not agreed, `⚐×` no result. Ask for the full report to see each point with its ruling, the time and the cost.
 
-Notes: the README example still uses the old variable name.
-Time: 9m 40s in all (GPT 3m 10s, Claude 6m 30s).
-```
+If you prefer it plain, say "use the minimal look for Deliberation", or set `"look": "minimal"` in the config. The words stay the same, without flags, banners and movement.
 
 ## Useful features
 
@@ -123,7 +116,7 @@ Time: 9m 40s in all (GPT 3m 10s, Claude 6m 30s).
 *One consensus run · setup, up to 5 rounds, 3 endings*
 
 - A run answers one yes-or-no question in up to five rounds.
-- Before round 1, Claude prints how long the run should take. After each step, a small card shows the rounds so far, the current step and the time left.
+- Before round 1, Claude prints how long the run should take. During the run, a band above the message box shows the current step, the time that has passed and the last result.
 - Each round: Claude writes its own verdict first, the reviewer reviews, Claude rules on every blocker and fixes what it accepts.
 - GPT and Gemini answer in a fixed JSON form, so their reply cannot be misread as an approval. A failed call, a reply that does not fit the form and an answer in plain text all count as an objection. The next round asks again. Two failed calls in a row end the run.
 - For an extra check, say "get consensus with a pre-review". A fresh Claude reader, with none of your conversation, checks the change before the reviewer is called. It is Claude Opus 5.6 with high effort and adds a few minutes.
@@ -249,6 +242,7 @@ Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on
 | `providers.gemini.apiModel` | gemini-4-carbon, when you run `init --gemini` | The Gemini reviewer |
 | `pricing` | empty | Prices per model, so a run reports its cost |
 | `sessions.persist` | false | Keeps a record of each run |
+| `look` | full | `minimal` takes away flags, banners and movement: the same words with one plain sign, in the colours of your program |
 | `stats.enabled` | true | Keeps counts, times and model names of each run on your machine, never text or paths. Nothing is sent |
 | `stats.askRating` | true | Asks once after a review how useful it was. Deliberation sends your answer nowhere. A plugin of your company can collect ratings: it gets your choice, the reason and a short description in plain words, and your own words or the findings and decisions of a review only after your yes |
 | `dashboard.enabled` | false | Records runs for the dashboard |
