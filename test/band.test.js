@@ -435,6 +435,10 @@ test("BAND26: the edges of numbers, names and windows", async () => {
   assert.deepEqual(ends(begin(start(["GPT"]), call, 1), { voices: [{ name: "GPT", said: "silent", count: 0 }] }), ["failed | GPT did not answer | 0:00"]);
   assert.deepEqual(ends(said(["GPT", "objects", 4]), {}), ["done | GPT found 4 problems | 0:00", "done | Claude checked 4 problems | 0:00"]);
 
+  let closing = finish(start(["GPT"]), { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1, absent: ["GPT"], isMute: false, voices: [], ruled: {} } }, 4);
+  closing = finish(closing, { action: "submit_revision", ...S }, { status: "await_blind", round: 2, progress: {} }, 5);
+  assert.equal(lines(closing).at(-1), "GPT gave no usable answer twice", "a reply that does not tell it again changes nothing");
+
   const dims = [0, 999, 1000, 2000].map((later) => /** @type {any} */ (bandOf(start(["GPT"]), later)).box.steps[0].isDim);
   assert.deepEqual(dims, [false, false, true, false], "the sign in a terminal changes each second");
 
