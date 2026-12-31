@@ -129,10 +129,11 @@ const WORDS_MAX = 1000;
 /**
  * The user's rating of a run, in words of the lists above, and their own words if they wrote any.
  * `share` is true only after they said yes to passing on exactly this text to `asked`.
- * @param {string} run @param {unknown} rating @param {unknown} reason @param {string} [words] @param {boolean} [share] @param {string} [asked]
+ * `summary` is Claude's description in plain words (core/plain-words.js).
+ * @param {string} run @param {unknown} rating @param {unknown} reason @param {string} [words] @param {boolean} [share] @param {string} [asked] @param {string} [summary]
  */
-function ratingRecord(run, rating, reason, words, share = false, asked = "") {
-  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}) };
+function ratingRecord(run, rating, reason, words, share = false, asked = "", summary = "") {
+  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(summary ? { summary } : {}), ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}) };
 }
 
 /** Who collects ratings here, as a company's own plugin says in this file, or "". @param {string} dir */

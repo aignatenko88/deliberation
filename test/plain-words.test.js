@@ -1,0 +1,55 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { notPlain, namesIn } = require("../core/plain-words.js");
+
+const names = new Set(["olena", "petrenko", "mkovalenko", "will"]);
+const why = (/** @type {any} */ text) => notPlain(text, names);
+
+test("a description in plain words passes", () => {
+  for (const s of [
+    "A plan to move a nightly job to a queue was reviewed. The reviewer repeated a finding that was already fixed.",
+    "Terraform change of a storage rule; GPT missed that the old rule stays active (low impact).",
+    "It took too long: the review of a small documentation change went through all rounds.",
+    "Claude's rulings were hard to follow. I would not trust the API part.",
+    "We will retry later, and the reviewer will too.",
+  ]) assert.equal(why(s), "", s);
+});
+
+test("nothing that can hold a secret, code or an address passes", () => {
+  for (const s of [
+    "The password Winter2026! was in the chart.", "The value pass: 'secretword' stays in the file there.", "It reads `token` from the file and prints it.", "The key was \"correct horse battery\" in the plan.",
+    "See https://example.org for the whole story of it.", "Mail anna@corp.example about the change please.", "The file core/provider.js is wrong in this case.", "The function read_people fails on a missing folder.",
+    "The call readPeople fails on a missing folder here.", "Phone the owner on +380 67 123 45 67 about it.", "The bucket shop-prod-7 was public for a long time.", "The host is ten.internal=true in the settings.",
+    "Перевірка плану пройшла, але зауваження повторилось.", "Two lines\nare not one description of a review.", "The tab\tis not a plain space in the text.", "A zero width\u200b sign hides in this sentence.",
+  ]) assert.notEqual(why(s), "", s);
+});
+
+test("names of people and products do not pass", () => {
+  for (const s of ["The plan of Olena was reviewed and it was late.", "Olena wrote a plan and the reviewer missed a lock.", "It was reviewed for Petrenko, who found it slow.", "The account mkovalenko could not start the review.",
+    "The plan for Bodybuilder Shop was reviewed and it was late.", "The review of the CRMX import repeated old findings.", "A review for SomeCompany repeated old findings again."]) assert.notEqual(why(s), "", s);
+});
+
+test("length and kind are bounded", () => {
+  for (const s of [undefined, null, 5, "", "Too short", "word ".repeat(61), "a".repeat(41) + " is no word of a description"]) assert.notEqual(why(s), "", String(s).slice(0, 20));
+});
+
+test("the names come from the computer and from Git", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "delib-names-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+  git("init", "-q");
+  git("config", "user.name", "Ivanna Bondar");
+  git("-c", "user.name=Stepan Lysenko", "-c", "user.email=s.lys@corp.example", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x");
+  const found = namesIn(dir);
+  for (const n of ["ivanna", "bondar", "stepan", "lysenko", os.userInfo().username.toLowerCase()]) assert.ok(found.has(n), n);
+  assert.notEqual(notPlain("The plan of Stepan was reviewed and it was late.", found), "");
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; });
+  process.env.PATH = path.join(dir, "empty");
+  assert.throws(() => namesIn(dir), "without Git nobody knows the names");
+});

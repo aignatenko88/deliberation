@@ -166,7 +166,8 @@ What each one holds:
 - **Ratings**: that random number, `good`, `fine` or `bad`, and one of five fixed reasons, when you answer the
   question after a run, and your own words if you write any, up to 1,000 characters. Words that hold a password or a
   key in one of the usual forms are refused. Deliberation sends it nowhere. If your company's own plugin collects ratings, it says so in
-  `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for.
+  `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for. Claude then also writes a `summary` of a review that
+  you rated fine or bad: one or two sentences in plain words, without digits, code, paths or names of people. `/deliberation:stats` shows it.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
 - **Problems log**: the path and reason of each attachment a voice did not receive, and the
