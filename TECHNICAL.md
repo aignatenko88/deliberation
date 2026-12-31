@@ -1668,11 +1668,13 @@ shipped model, an expert or a reason in `STOP_TEXT` is missing from the lists.
 full. `--json` prints the raw records, `--last N` limits them. A `stats` value or key that cannot be read
 turns the record off and adds a config warning. A failed write never reaches the run.
 
-**Rating (`stats.askRating`, ON by default).** The first terminal reply of a run in which a reviewer answered carries
-`askRating: true`. The host asks the user once and sends `consensus-step` `{action: "rate", sessionId, rating, reason?}`
-with `good`, `fine` or `bad`, and after `fine` or `bad` one word of `REASONS`. It goes to `stats/ratings.jsonl` as
+**Rating (`stats.askRating`, ON by default).** The first terminal reply of a run in which a reviewer answered starts with
+`askRating`: the question, its buttons and the call that saves the answer, in words, because the host may have read the
+command long ago or drive the tool without it. The host asks the user once and sends `consensus-step`
+`{action: "rate", sessionId, rating, reason?}` with `good`, `fine` or `bad`. After `fine` or `bad` without a reason the reply
+holds `askReason` in the same way, and the host sends the rating again with one word of `REASONS`. It goes to `stats/ratings.jsonl` as
 `{schema, run, rating, reason}`; the last line of a run counts. `run` is a random number in the run record, used nowhere
-else. Free words are refused, so the file holds none. Only the server that finished the run can rate it.
+else. Free words are refused, so the file holds none. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 
 ### In-session result cache
 
