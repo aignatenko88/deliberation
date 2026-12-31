@@ -278,18 +278,20 @@ filed field from its file before you act on the reply, as if it were inline.
 
 Use only `blindPrompt` and its files. Open and read every listed file first. Judge the
 framed decision by its bar. **Before calling `record_blind`, publish your blind verdict
-in a message of its own.** Use exactly one verdict line, then one line per blocker.
+in a message of its own.** The user may see it only as a short note that somebody else words, so
+begin with whose verdict it is. Then use exactly one verdict line and one line per blocker.
 Choose APPROVE, REQUEST_CHANGES or REJECT. Omit the bullets if there are no blockers.
 
 ```
+This is my own verdict. GPT has not read anything yet.
 VERDICT: REQUEST_CHANGES
 - [correctness] The second step discards the first step's output.
 ```
 
 Categories are `security`, `correctness`, `scope`, `ambiguity`, `performance` and `ops`.
-Also print `Claude's own reading first (before seeing <reviewer>): approve | request changes | reject, N problems`.
+Name the reviewer of this run in the first line.
 
-In the **next message**, call `record_blind` with only that verdict and list as `blindVerdict`.
+In the **next message**, call `record_blind` with only the verdict line and the list as `blindVerdict`.
 Never edit it after seeing the panel.
 
 ### `await_peers` → `dispatch_peers`
@@ -443,6 +445,9 @@ matter. In sign-off a returning reviewer's structured request for changes with o
 outside correctness and security ends the run the same way. Keep every verdict and blocker. A
 closing condition or reference to an earlier blocker id prevents this stop. It is not agreement:
 the user decides.
+
+**The same point twice.** When a reviewer raises a point of your own blind verdict, rule on the
+reviewer's and `dismiss` yours with the reason `same as <id>`. Otherwise the user reads one problem as two.
 
 **Repeated issues.** If two or more sources raise substantially the same issue, default
 to `accept` unless you have a concrete factual reason to dismiss. "Out of scope" alone
