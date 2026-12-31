@@ -20,6 +20,10 @@ export function viewOf({ Box, Text, Svg }, surface, rows) {
     return h(Svg, { source: banner(state), alt: MEANS[state], width: 18, height: 18 })
   }
   const part = ({ text, bold, dim, gold }) => h(Text, { ...(bold ? { bold: true } : {}), ...(dim ? { dimColor: true } : {}), ...(gold && isTerminal ? { color: NUMBER } : {}) }, text)
-  const line = (row) => h(Box, { gap: isTerminal ? 1 : 'sm' }, sign(row), h(Text, { wrap: 'truncate-end' }, ...row.parts.map(part)), ...(row.right ? [h(Box, { flexGrow: 1 }), h(Text, { dimColor: true }, row.right)] : []))
+  // The sign keeps its place at the left. In a very narrow panel the words go on below themselves; in a terminal they are cut.
+  const line = (row) => h(Box, { gap: isTerminal ? 1 : 'sm', flexWrap: 'nowrap', alignItems: 'flex-start' },
+    h(Box, { flexShrink: 0 }, sign(row)),
+    h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, isTerminal ? { wrap: 'truncate-end' } : {}, ...row.parts.map(part))),
+    ...(row.right ? [h(Box, { flexShrink: 0 }, h(Text, { dimColor: true }, row.right))] : []))
   return h(Box, { flexDirection: 'column' }, ...rows.map(line))
 }
