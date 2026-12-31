@@ -933,7 +933,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     if (review && !require("node:fs").existsSync(reviewFile)) review = "";
     const whole = consent(review ? { asked: shown.askedReview, share: shown.shareReview } : {}, review && who, args.shareReview);
     if (!text || !whole) return { error: "share-not-expected", note: "a yes counts only for exactly the text that was shown, and for the one who was named; nothing was changed" };
-    appendRecord(file, ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked }));
+    appendRecord(file, ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked, to: who }));
     if (args.rating === "good") require("node:fs").rmSync(reviewFile, { force: true });
     const describe = who && args.rating !== "good" && reason && !summary && !askedSummary.has(run) ? { askSummary: askSummaryText(run, args.rating) } : {};
     if (describe.askSummary) askedSummary.add(run);

@@ -1684,7 +1684,8 @@ or with a capital letter. A product name in small letters can pass. Such a ratin
 text), kept for 90 days, and the reply holds `askReview`. The answer is stored as `shareReview` with the hash of the file in `review` and
 the name in `askedReview`. `hide` replaces words that look like passwords: a second net, best effort. One rule, `consent` in `core/run-record.js`, decides both questions. A collector may send
 a review only when the hash fits the file, with `shareReview: true` and its own name in `askedReview`, and
-`words` only from the last line of a run, with `share: true` and its own name in `asked`. `sessionId` is that `run` here, so the answer also counts after a reconnect.
+`words` only from the last line of a run, with `share: true` and its own name in `asked`. Every answer that was given while somebody collects
+holds that name in `to`. An answer without it was given before, or while the user had `DELIBERATION_STATS_SEND` set to `off`, and must not be passed on. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 
 ### In-session result cache
 

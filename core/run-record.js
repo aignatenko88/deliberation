@@ -138,13 +138,14 @@ const WORDS_MAX = 1000;
  * The user's rating of a run, in words of the lists above. `extra` holds what else belongs to it:
  * `summary` (Claude's description, core/plain-words.js), the user's own `words` with `share` and `asked`,
  * and the review as a hash of its file, `review`, with `shareReview` and `askedReview`.
+ * `to` is the collector that the answer was given for; an answer without it is for nobody but the user.
  * `share` and `shareReview` are true only after the user said yes to exactly that text for that name.
  * @param {string} run @param {unknown} rating @param {unknown} reason
- * @param {{summary?:string, words?:string, share?:boolean, asked?:string, review?:string, shareReview?:boolean, askedReview?:string}} [extra]
+ * @param {{summary?:string, words?:string, share?:boolean, asked?:string, review?:string, shareReview?:boolean, askedReview?:string, to?:string}} [extra]
  */
-function ratingRecord(run, rating, reason, { summary, words, share = false, asked, review, shareReview = false, askedReview } = {}) {
+function ratingRecord(run, rating, reason, { summary, words, share = false, asked, review, shareReview = false, askedReview, to } = {}) {
   return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(summary ? { summary } : {}),
-    ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}), ...(review ? { review, shareReview, ...(askedReview ? { askedReview } : {}) } : {}) };
+    ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}), ...(review ? { review, shareReview, ...(askedReview ? { askedReview } : {}) } : {}), ...(to ? { to } : {}) };
 }
 
 /**
@@ -161,8 +162,12 @@ function consent(known, who, answer) {
   return { ask, share: answer ?? (known.share === true && !ask), asked: ask || named ? who : known.asked || "" };
 }
 
-/** Who collects ratings here, as a company's own plugin says in this file, or "". @param {string} dir */
-function collector(dir) {
+/**
+ * Who collects ratings here, as a company's own plugin says in this file, or "" when nobody does or the user
+ * switched passing on off with DELIBERATION_STATS_SEND. @param {string} dir @param {NodeJS.ProcessEnv} [env]
+ */
+function collector(dir, env = process.env) {
+  if (!["", "on", "true", "yes", "1"].includes(String(env.DELIBERATION_STATS_SEND || "").trim().toLowerCase())) return "";
   try {
     const { who } = JSON.parse(fs.readFileSync(path.join(dir, "collector.json"), "utf8"));
     return typeof who === "string" && /^(?=.*\p{L})[\p{L}\p{N} .,'’&-]{1,60}$/u.test(who) ? who : "";

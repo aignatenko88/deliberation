@@ -227,7 +227,7 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
   assert.equal((await rate({ words: "another text", share: true })).error, "share-not-expected", "a yes counts only for the text that was shown");
   assert.equal(lines().some((r) => r.share), false);
   assert.deepEqual(await rate({ words, share: true }), { status: "rated" });
-  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: true, asked: "the plugin team" });
+  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: true, asked: "the plugin team", to: "the plugin team" });
 
   const before = lines().length;
   for (const bad of ["password: Winter2026!", "token " + "ghp_" + "16C7e42F292c6912E7710c838347Ae178B4a", "x".repeat(1001)]) assert.equal((await rate({ words: bad })).error, "words-refused", bad.slice(0, 20));
@@ -241,6 +241,31 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
     assert.equal((await rate({ words })).askShare, undefined, JSON.stringify(who).slice(0, 20));
   }
   assert.doesNotMatch(fs.readFileSync(file, "utf8"), /lock|praised/);
+});
+
+test("RR11b: an answer says for whom it was given, and not while passing on is switched off", async (t) => {
+  const file = tmp(t);
+  const dir = path.dirname(file);
+  const last = () => readRecords(path.join(dir, "ratings.jsonl")).at(-1);
+  const { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { run } = readRecords(file)[0];
+  const rate = (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", reason: "too-slow", ...args });
+  await rate({});
+  assert.equal("to" in last(), false, "nobody collects");
+  fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who: "the plugin team" }));
+  const known = process.env.DELIBERATION_STATS_SEND;
+  t.after(() => { if (known === undefined) delete process.env.DELIBERATION_STATS_SEND; else process.env.DELIBERATION_STATS_SEND = known; });
+  for (const off of ["off", "no", "0", "maybe"]) {
+    process.env.DELIBERATION_STATS_SEND = off;
+    assert.deepEqual(await rate({ words: "It was slow" }), { status: "rated" }, "nobody is named, and no file is written");
+    assert.equal("to" in last(), false, off);
+    assert.equal(fs.existsSync(path.join(dir, "reviews")), false);
+  }
+  for (const on of ["", "on", " ON "]) {
+    process.env.DELIBERATION_STATS_SEND = on;
+    await rate({});
+    assert.equal(last().to, "the plugin team", on);
+  }
 });
 
 test("RR12: words and a yes survive the question for the reason, and a yes belongs to the one who was named", async (t) => {
@@ -265,14 +290,14 @@ test("RR12: words and a yes survive the question for the reason, and a yes belon
   assert.ok((await rate({ words })).askShare.includes("team two"));
   assert.deepEqual(await rate({ words }), { status: "rated" }, "asked once for each name");
   assert.deepEqual(await rate({ words, share: true }), { status: "rated" }, "the reason is known, so nothing more is asked");
-  const shared = { rating: "bad", reason: "missed-something", words, share: true, asked: "team two" };
+  const shared = { rating: "bad", reason: "missed-something", words, share: true, asked: "team two", to: "team two" };
   assert.deepEqual(last(), shared);
   assert.deepEqual(await rate({ reason: "missed-something" }), { status: "rated" });
   assert.deepEqual(last(), shared);
   assert.deepEqual(await rate({ reason: "missed-something", words }), { status: "rated" }, "the same words are not asked about again");
   assert.deepEqual(last(), shared);
   await rate({ rating: "good" });
-  assert.deepEqual(last(), { rating: "good", reason: null }, "another rating starts anew");
+  assert.deepEqual(last(), { rating: "good", reason: null, to: "team two" }, "another rating starts anew");
   collect(" ");
   assert.equal((await rate({ words, reason: "other" })).askShare, undefined);
   assert.equal((await rate({ words, share: "true" })).error, "argument-invalid");
@@ -344,12 +369,12 @@ test("RR14: while somebody collects, Claude describes a fine or bad review in pl
   }
   assert.equal("summary" in last(), false);
   assert.deepEqual(await rate({ summary }), { status: "rated" });
-  assert.deepEqual(last(), { rating: "bad", reason: "too-slow", summary });
+  assert.deepEqual(last(), { rating: "bad", reason: "too-slow", summary, to: "the plugin team" });
   const words = "It missed the lock";
   const next = await rate({ words });
   assert.ok(next.askShare);
   assert.equal("askSummary" in next, false, "it is there already");
-  assert.deepEqual(last(), { rating: "bad", reason: "too-slow", summary, words, share: false, asked: "the plugin team" });
+  assert.deepEqual(last(), { rating: "bad", reason: "too-slow", summary, words, share: false, asked: "the plugin team", to: "the plugin team" });
   await rate({ rating: "fine", reason: "other" });
   assert.equal("summary" in last(), false, "another rating starts anew");
   assert.doesNotMatch(fs.readFileSync(file, "utf8"), /nightly/);
