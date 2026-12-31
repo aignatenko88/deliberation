@@ -59,6 +59,9 @@ function reviewer(v) {
   return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
 }
 
+/** Did a reviewer review in one of the rounds? Framing the question alone is no review. @param {any} state */
+const hasAnswer = (state) => [...(state.history || []), state].some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
+
 /**
  * @param {any} state  the finished loop state
  * @param {any} report  what loop.finalize returned for it
@@ -78,6 +81,7 @@ function runRecord(state, report, spent, at) {
   return {
     schema: SCHEMA,
     run: /^[0-9a-f-]{36}$/.test(at.run) ? at.run : null,
+    answered: hasAnswer(state),
     plugin: /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(at.version) ? at.version : "other",
     day: new Date(at.now).toISOString().slice(0, 10),
     mode: word(MODES, state.mode || "advisory"),
@@ -120,9 +124,23 @@ function readRecords(file) {
   });
 }
 
-/** The user's rating of a run, in words of the lists above. @param {string} run @param {unknown} rating @param {unknown} reason */
-function ratingRecord(run, rating, reason) {
-  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason) };
+const WORDS_MAX = 1000;
+
+/**
+ * The user's rating of a run, in words of the lists above, and their own words if they wrote any.
+ * `share` is true only after they said yes to passing on exactly this text to `asked`.
+ * @param {string} run @param {unknown} rating @param {unknown} reason @param {string} [words] @param {boolean} [share] @param {string} [asked]
+ */
+function ratingRecord(run, rating, reason, words, share = false, asked = "") {
+  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}) };
 }
 
-module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, ratingRecord, runRecord, appendRecord, readRecords };
+/** Who collects ratings here, as a company's own plugin says in this file, or "". @param {string} dir */
+function collector(dir) {
+  try {
+    const { who } = JSON.parse(fs.readFileSync(path.join(dir, "collector.json"), "utf8"));
+    return typeof who === "string" && /^(?=.*\p{L})[\p{L}\p{N} .,'’&-]{1,60}$/u.test(who) ? who : "";
+  } catch { return ""; }
+}
+
+module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, collector, runRecord, appendRecord, readRecords };

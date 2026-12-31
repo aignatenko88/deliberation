@@ -42,7 +42,7 @@ test("RR1: nothing that a user, a reviewer or a config wrote gets into a record"
   const r = runRecord(state, report, spent, AT);
   assert.doesNotMatch(JSON.stringify(r), /SECRET|acme|home|repo|arn:|123456789012/i);
   assert.deepEqual(r, {
-    schema: 1, run: AT.run, plugin: "4.11.0", day: "2026-12-24", mode: "advisory", expert: "other", result: "unresolved", stopReason: "other", confidence: "other", rounds: 2, maxRounds: 5, followUp: true, files: 2,
+    schema: 1, run: AT.run, answered: true, plugin: "4.11.0", day: "2026-12-24", mode: "advisory", expert: "other", result: "unresolved", stopReason: "other", confidence: "other", rounds: 2, maxRounds: 5, followUp: true, files: 2,
     findings: { perRound: [2, 0, 0, 1], byCategory: Object.fromEntries(["security", "correctness", "scope", "ambiguity", "performance", "ops"].map((c) => [c, { accept: c === "ops" ? 1 : 0, dismiss: 0, defer: c === "security" ? 1 : 0, condition: 0, open: 0 }])) },
     checks: { ran: 1, read: 0, unchecked: 0, none: 0 }, blind: { approve: 1, requestChanges: 0, reject: 0, unread: 1, approvedThenAccepted: 1 },
     reviewers: [["codex", "gpt-6.3-astra"], ["codex", "other"], ["bedrock", null], ["openrouter", null], ["other", null], ["codex", "other"]].map(([provider, model]) => ({ provider, model, calls: 1, errors: 0, seconds: 2, tokens: 10 })),
@@ -191,7 +191,10 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   const rate = async (/** @type {any} */ args) => JSON.parse((await later.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: { action: "rate", ...args } } })).result.content[0].text);
   assert.equal((await rate({ sessionId, rating: "bad", reason: "other" })).status, "rated", "also after a reconnect");
   assert.equal((await rate({ sessionId: end.loopSessionId, rating: "bad" })).error, "rating-not-expected");
-  assert.equal((await step({ action: "rate", sessionId: end.loopSessionId, rating: "good" })).status, "rated", "the loop id works while its server runs");
+  assert.deepEqual(await step({ action: "rate", sessionId: end.loopSessionId, rating: "good" }), { status: "rated" }, "the loop id works while its server runs, and good asks nothing more");
+  assert.equal(readRecords(ratings).at(-1).run, run);
+  appendRecord(file, { ...readRecords(file)[0], run: "11111111-2222-4333-8444-555555555555", answered: false });
+  assert.equal((await rate({ sessionId: "11111111-2222-4333-8444-555555555555", rating: "bad" })).error, "rating-not-expected", "no reviewer answered in that run");
   cfg.stats = { enabled: false, askRating: true };
   assert.equal((await step({ action: "rate", sessionId, rating: "bad" })).error, "rating-not-expected");
 
@@ -201,6 +204,119 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   assert.ok(silent.end.finalReport);
   assert.equal(silent.end.askRating, undefined);
   assert.equal((await silent.step({ action: "rate", sessionId: silent.end.loopSessionId, rating: "bad" })).error, "rating-not-expected");
+});
+
+test("RR11: own words are kept as written, passed on only after a yes to exactly that text, and never with a password in it", async (t) => {
+  const file = tmp(t);
+  const dir = path.dirname(file);
+  const lines = () => readRecords(path.join(dir, "ratings.jsonl"));
+  const { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { run } = readRecords(file)[0];
+  const rate = (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", reason: "other", ...args });
+  const words = "  It praised the plan,\nbut the lock is still open.  ";
+  assert.ok((await step({ action: "rate", sessionId: run, rating: "bad" })).askReason.includes("`words`"));
+
+  assert.deepEqual(await rate({ words }), { status: "rated" }, "nobody collects, so nobody asks");
+  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: false });
+  assert.equal((await rate({ words, share: true })).error, "share-not-expected");
+
+  fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who: "the plugin team" }));
+  const { askShare } = await rate({ words });
+  for (const part of ["the plugin team", words.trim(), "AskUserQuestion", "Yes, No", run]) assert.ok(askShare.includes(part), part);
+  assert.equal((await rate({ words: "another text", share: true })).error, "share-not-expected", "a yes counts only for the text that was shown");
+  assert.equal(lines().some((r) => r.share), false);
+  assert.deepEqual(await rate({ words, share: true }), { status: "rated" });
+  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: true, asked: "the plugin team" });
+
+  const before = lines().length;
+  for (const bad of ["password: Winter2026!", "token " + "ghp_" + "16C7e42F292c6912E7710c838347Ae178B4a", "x".repeat(1001)]) assert.equal((await rate({ words: bad })).error, "words-refused", bad.slice(0, 20));
+  assert.equal((await rate({ words: 5 })).error, "words-refused");
+  assert.equal(lines().length, before);
+  assert.deepEqual(await rate({ rating: "good", reason: undefined, words: "   " }), { status: "rated" });
+  assert.equal("words" in lines().at(-1), false);
+
+  for (const who of ["", 7, "x".repeat(90), "a\nb"]) {
+    fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+    assert.equal((await rate({ words })).askShare, undefined, JSON.stringify(who).slice(0, 20));
+  }
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /lock|praised/);
+});
+
+test("RR12: words and a yes survive the question for the reason, and a yes belongs to the one who was named", async (t) => {
+  const file = tmp(t);
+  const dir = path.dirname(file);
+  const last = () => { const { schema, run, ...r } = readRecords(path.join(dir, "ratings.jsonl")).at(-1); return r; };
+  const collect = (/** @type {string} */ who) => fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+  const { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { run } = readRecords(file)[0];
+  const rate = (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", ...args });
+  const words = "It missed the lock";
+
+  assert.ok((await rate({ words })).askReason);
+  await rate({ reason: "missed-something" });
+  assert.deepEqual(last(), { rating: "bad", reason: "missed-something", words, share: false });
+
+  collect("team one");
+  assert.equal((await rate({ words, share: true })).error, "share-not-expected", "saved, but never shown to the user");
+  assert.ok((await rate({ words })).askShare.includes("team one"));
+  collect("team two");
+  assert.equal((await rate({ words, share: true })).error, "share-not-expected", "the yes was for team one");
+  assert.ok((await rate({ words })).askShare.includes("team two"));
+  assert.deepEqual(await rate({ words }), { status: "rated" }, "asked once for each name");
+  assert.deepEqual(await rate({ words, share: true }), { status: "rated" }, "the reason is known, so nothing more is asked");
+  const shared = { rating: "bad", reason: "missed-something", words, share: true, asked: "team two" };
+  assert.deepEqual(last(), shared);
+  assert.deepEqual(await rate({ reason: "missed-something" }), { status: "rated" });
+  assert.deepEqual(last(), shared);
+  assert.deepEqual(await rate({ reason: "missed-something", words }), { status: "rated" }, "the same words are not asked about again");
+  assert.deepEqual(last(), shared);
+  await rate({ rating: "good" });
+  assert.deepEqual(last(), { rating: "good", reason: null }, "another rating starts anew");
+  collect(" ");
+  assert.equal((await rate({ words, reason: "other" })).askShare, undefined);
+  assert.equal((await rate({ words, share: "true" })).error, "argument-invalid");
+  collect("team one");
+  assert.deepEqual(await rate({ rating: "good", reason: undefined, words, share: false }), { status: "rated" });
+  assert.equal((await rate({ rating: "good", reason: undefined, words, share: true })).error, "share-not-expected", "a no that nobody asked for is no question");
+  assert.ok((await rate({ rating: "good", reason: undefined, words })).askShare);
+});
+
+test("RR13: in any order of answers, shared means that the last word of the user was a yes to these words for this name", async (t) => {
+  const file = tmp(t);
+  const dir = path.dirname(file);
+  const { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { run } = readRecords(file)[0];
+  let seed = 7;
+  const pick = (/** @type {any[]} */ list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  let who = "";
+  for (let round = 0; round < 60; round++) {
+    fs.rmSync(path.join(dir, "ratings.jsonl"), { force: true });
+    // Only what the replies really asked counts here: the words and the name of the last askShare, and the answer to it.
+    let words = "", rating = "", shown = { words: "", who: "" }, yes = false;
+    for (let i = 0; i < 25; i++) {
+      if (pick([true, false, false])) {
+        who = pick(["", "team one", "team two"]);
+        if (who) fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+        else fs.rmSync(path.join(dir, "collector.json"), { force: true });
+      }
+      const call = { rating: pick(["bad", "bad", "bad", "fine"]), words: pick([undefined, undefined, "first text", "second text"]), share: pick([undefined, undefined, true, false]) };
+      const next = call.words ?? (call.rating === rating ? words : "");
+      if (call.rating !== rating || next !== words) shown = { words: "", who: "" };
+      const reply = await step({ action: "rate", sessionId: run, reason: "other", ...call });
+      const trace = JSON.stringify({ round, i, who, call, shown, reply: Object.keys(reply) });
+      const allowed = call.share !== true || (next !== "" && who !== "" && shown.words === next && shown.who === who);
+      assert.equal(reply.error, allowed ? undefined : "share-not-expected", trace);
+      if (!allowed) { if (call.rating !== rating || next !== words) shown = { words: "", who: "" }; const l = readRecords(path.join(dir, "ratings.jsonl")).at(-1); rating = l?.rating ?? ""; words = l?.words ?? ""; shown = l?.asked ? { words, who: l.asked } : { words: "", who: "" }; yes = l?.share ?? false; continue; }
+      const fresh = call.rating !== rating || next !== words;
+      yes = call.share ?? (!fresh && !reply.askShare && yes);
+      if (reply.askShare) shown = { words: next, who };
+      [rating, words] = [call.rating, next];
+      const line = readRecords(path.join(dir, "ratings.jsonl")).at(-1);
+      assert.deepEqual([line.rating, line.words ?? "", line.share ?? false], [rating, words, words !== "" && yes], trace);
+      if (line.share) assert.deepEqual([shown.words, shown.who], [line.words, line.asked], "shared without a question: " + trace);
+      if (words !== "" && who !== "" && call.share === undefined) assert.equal(shown.who, who, "never asked: " + trace);
+    }
+  }
 });
 
 test("RR10: stats counts the last rating of each run with its reason", (t) => {

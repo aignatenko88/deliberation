@@ -59,6 +59,8 @@ function main(argv, deps = {}) {
   out("");
   out("The latest record, complete, with every field there is:");
   out(JSON.stringify(records.at(-1), null, 2));
+  const latest = readRecords(path.join(path.dirname(file), "ratings.jsonl")).at(-1);
+  if (latest) { out(""); out("The latest rating, complete:"); out(JSON.stringify(latest, null, 2)); }
   return 0;
 }
 

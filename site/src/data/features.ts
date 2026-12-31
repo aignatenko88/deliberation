@@ -211,7 +211,7 @@ ${tbl('Session settings, under the sessions key', ['Key', 'Default', 'What it co
 <p>Deliberation sends nothing to its author. There is no telemetry, analytics, crash reporting or update check. Your prompt, attached files and the orientation bundle go only to the providers you enabled.</p>
 ${tbl('What is on or off before you change anything', ['Setting', 'Default', 'Meaning'], [
   [c('stats.enabled'), onOff('stats.enabled'), 'One line of numbers per finished consensus run on your disk: counts, times, tokens and model names. No text, no paths, never sent.'],
-  [c('stats.askRating'), onOff('stats.askRating'), 'One question after a review: good, fine or bad, with a fixed reason. Kept next to the run record, never sent.'],
+  [c('stats.askRating'), onOff('stats.askRating'), 'One question after a review: good, fine or bad, a reason, and your own words if you write any. Kept next to the run record; this plugin never sends it.'],
   [c('sessions.persist'), onOff('sessions.persist'), 'No run history on disk.'],
   [c('sessions.captureText'), onOff('sessions.captureText'), 'No response bodies stored, even with history on.'],
   [c('debug.enabled'), 'off', 'No latency and token log.'],

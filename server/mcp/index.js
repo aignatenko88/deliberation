@@ -230,12 +230,14 @@ function consensusStepInputSchema() {
     properties: {
       action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check", "rate"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
       rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. It stays on this machine. The reply can ask for a reason." },
-      reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Their own words are not kept; use other for them." },
+      reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Use other when they write something else." },
+      words: { type: "string", description: "rate only: what the user wrote in their own words, unchanged, never yours, at most 1000 characters. It stays on this machine unless they say yes to askShare." },
+      share: { type: "boolean", description: "rate only: the answer of the user to askShare, true or false, with the same words." },
       check: { type: "string", minLength: 1, description: "attest_check only. Exact manual requiredChecks entry, on both calls." },
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope, accept_unverified, run_checks or attest_check." },
       principal: { type: "string", description: "Signoff only. The user's enrolled SSH principal." },
-      sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
+      sessionId: { type: "string", description: "Loop id returned by init; required on every action except init. For rate: the number that askRating names." },
       mode: { type: "string", enum: ["advisory", "signoff"], default: "advisory", description: "init only. Signoff requires structured approvals, complete rulings and stable snapshots. In advisory mode Codex and agy-backed Gemini can read the live project folder, including files Git ignores. Signoff gives them a snapshot." },
       diff: { type: "object", additionalProperties: false, required: ["target", "head"], properties: { target: { type: "string" }, head: { type: "string" } }, description: "Signoff init only. Generate review.diff from the merge base to head in cwd." },
       riskDecisions: { type: "array", description: "Signoff adjudication requires one ruling per risk. duplicate names a noted risk in of and needs acknowledgement from its raiser.", items: { type: "object", required: ["id", "action", "reason"], properties: { id: { type: "string" }, action: { enum: ["blocker", "noted", "duplicate"], type: "string" }, of: { type: "string" }, reason: { type: "string" }, evidence: { type: "string" } } } },
@@ -848,9 +850,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
       const { runRecord, appendRecord } = require("../../core/run-record.js");
-      appendRecord(statsFile, runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run }));
-      const rounds = [...(state.history || []), state];
-      entry.answered = rounds.some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
+      const record = runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run });
+      appendRecord(statsFile, record);
+      entry.answered = record.answered;
     } catch { /* the record is a side note: the run's answer goes out without it */ }
   }
 
@@ -861,23 +863,45 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     + `Then call consensus-step with action "rate", sessionId "${run}" and rating "good", "fine" or "bad". On Not now do nothing. Never choose for them.`;
   /** @param {string} run @param {string} rating @param {string[]} reasons */
   const askReasonText = (run, rating, reasons) => 'Ask the user now with AskUserQuestion "What was wrong?" (Wrong findings, Missed something, Too slow, Hard to follow). '
-    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and reason ${reasons.map((r) => `"${r}"`).join(", ")}: "other" when they write something else.`;
+    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and reason ${reasons.map((r) => `"${r}"`).join(", ")}: "other" when they write something else. If they write their own words, also send them unchanged as \`words\`.`;
+  /** @param {string} run @param {string} rating @param {string} reason @param {string} words @param {string} who */
+  const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Show the user exactly the text below and ask with AskUserQuestion "May ${who} read these words, to improve the plugin?" (Yes, No). `
+    + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
 
   /** The user's rating of a finished run. @param {any} args */
   function rateRun(args) {
     const id = String(args.sessionId);
-    const { RATINGS, REASONS, ratingRecord, appendRecord, readRecords } = require("../../core/run-record.js");
+    const { RATINGS, REASONS, WORDS_MAX, ratingRecord, appendRecord, readRecords, collector } = require("../../core/run-record.js");
     const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved" };
     if (!statsFile || getConfig()?.stats?.enabled !== true) return refused;
     const entry = recordedRuns.get(id) ?? [...recordedRuns.values()].find((e) => e.run === id);
     // The answer can come after a reconnect. Then the run is known only from its record.
-    const answered = entry ? entry.answered : readRecords(statsFile).some((r) => r.run === id && Array.isArray(r.reviewers) && r.reviewers.some((/** @type {any} */ v) => v?.calls > v?.errors));
+    const answered = entry ? entry.answered : readRecords(statsFile).some((r) => r.run === id && r.answered === true);
     if (!answered) return refused;
     const run = entry ? entry.run : id;
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
     if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
-    appendRecord(path.join(path.dirname(statsFile), "ratings.jsonl"), ratingRecord(run, args.rating, args.reason || undefined));
-    if (args.rating === "good" || args.reason) return { status: "rated" };
+    if (args.share !== undefined && typeof args.share !== "boolean") return { error: "argument-invalid", field: "share", note: "share is the JSON boolean true or false" };
+    const file = path.join(path.dirname(statsFile), "ratings.jsonl");
+    const who = collector(path.dirname(statsFile));
+    // A call can bring only the reason or only the yes. What the same rating already has stays.
+    const last = readRecords(file).filter((r) => r.run === run).at(-1);
+    const before = last?.rating === args.rating ? last : {};
+    const given = args.words ?? before.words ?? "";
+    const words = typeof given === "string" ? given.trim() : null;
+    if (words === null || words.length > WORDS_MAX || sessions.scrubSecrets(words) !== words) {
+      return { error: "words-refused", note: `nothing was saved: the words are longer than ${WORDS_MAX} characters or look like they hold a password or a key. Ask the user to write them again without it, or send the rating without words` };
+    }
+    const reason = args.reason || before.reason || undefined;
+    // What was asked and answered about exactly these words. Other words start anew.
+    const known = words !== "" && before.words === words ? before : {};
+    const named = who !== "" && known.asked === who;
+    if (args.share === true && !named) return { error: "share-not-expected", note: "a yes counts only for the exact words that were shown, and for the one who was named; nothing was changed" };
+    const ask = args.share === undefined && words !== "" && who !== "" && !named;
+    const share = args.share ?? (known.share === true && !ask);
+    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, ask || named ? who : known.asked));
+    if (ask) return { status: "rated", askShare: askShareText(run, args.rating, reason || "", words, who) };
+    if (args.rating === "good" || reason) return { status: "rated" };
     return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };
   }
 
