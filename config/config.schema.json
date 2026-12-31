@@ -400,7 +400,7 @@
         "askRating": {
           "type": "boolean",
           "default": true,
-          "description": "Ask once after a finished run how useful it was. The choice (good, fine or bad, and a fixed reason) goes to ratings.jsonl next to the run records and is never sent. Default ON."
+          "description": "Ask once after a finished run how useful it was. The choice (good, fine or bad, a reason, and the user's own words if they write any) goes to ratings.jsonl next to the run records. This plugin never sends it. Default ON."
         }
       }
     },

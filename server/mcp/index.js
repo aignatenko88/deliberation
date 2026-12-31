@@ -231,7 +231,7 @@ function consensusStepInputSchema() {
       action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check", "rate"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
       rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. It stays on this machine. The reply can ask for a reason." },
       reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Use other when they write something else." },
-      words: { type: "string", maxLength: 4000, description: "rate only: what the user wrote in their own words, unchanged, never yours. It stays on this machine." },
+      words: { type: "string", description: "rate only: what the user wrote in their own words, unchanged, never yours, at most 1000 characters. It stays on this machine unless they say yes to askShare." },
       share: { type: "boolean", description: "rate only: true after the user said yes to askShare, with the same words." },
       check: { type: "string", minLength: 1, description: "attest_check only. Exact manual requiredChecks entry, on both calls." },
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
@@ -881,18 +881,24 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const run = entry ? entry.run : id;
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
     if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
-    const given = args.words ?? "";
+    const file = path.join(path.dirname(statsFile), "ratings.jsonl");
+    const who = collector(path.dirname(statsFile));
+    // A call can bring only the reason or only the yes. What the same rating already has stays.
+    const last = readRecords(file).filter((r) => r.run === run).at(-1);
+    const before = last?.rating === args.rating ? last : {};
+    const given = args.words ?? before.words ?? "";
     const words = typeof given === "string" ? given.trim() : null;
     if (words === null || words.length > WORDS_MAX || sessions.scrubSecrets(words) !== words) {
       return { error: "words-refused", note: `nothing was saved: the words are longer than ${WORDS_MAX} characters or look like they hold a password or a key. Ask the user to write them again without it, or send the rating without words` };
     }
-    const file = path.join(path.dirname(statsFile), "ratings.jsonl");
-    const who = words && collector(path.dirname(statsFile));
-    const shown = readRecords(file).filter((r) => r.run === run).at(-1)?.words;
-    if (args.share === true && (!who || shown !== words)) return { error: "share-not-expected", note: "a yes counts only for the exact words that were saved and shown before; nothing was changed" };
-    appendRecord(file, ratingRecord(run, args.rating, args.reason || undefined, words, args.share === true));
-    if (who && args.share !== true) return { status: "rated", askShare: askShareText(run, args.rating, args.reason || "", words, who) };
-    if (args.rating === "good" || args.reason) return { status: "rated" };
+    const reason = args.reason || before.reason || undefined;
+    const same = words !== "" && before.words === words;
+    if (args.share === true && !(same && who && before.asked === who)) return { error: "share-not-expected", note: "a yes counts only for the exact words that were shown, and for the one who was named; nothing was changed" };
+    const share = args.share === true || (same && before.share === true);
+    const ask = words !== "" && who !== "" && !share;
+    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, share && !args.share ? before.asked : ask || share ? who : ""));
+    if (ask) return { status: "rated", askShare: askShareText(run, args.rating, reason || "", words, who) };
+    if (args.rating === "good" || reason) return { status: "rated" };
     return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };
   }
 

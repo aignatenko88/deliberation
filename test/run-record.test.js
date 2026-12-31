@@ -226,7 +226,7 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
   assert.equal((await rate({ words: "another text", share: true })).error, "share-not-expected", "a yes counts only for the text that was shown");
   assert.equal(lines().some((r) => r.share), false);
   assert.deepEqual(await rate({ words, share: true }), { status: "rated" });
-  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: true });
+  assert.deepEqual(lines().at(-1), { schema: 1, run, rating: "bad", reason: "other", words: words.trim(), share: true, asked: "the plugin team" });
 
   const before = lines().length;
   for (const bad of ["password: Winter2026!", "token " + "ghp_" + "16C7e42F292c6912E7710c838347Ae178B4a", "x".repeat(1001)]) assert.equal((await rate({ words: bad })).error, "words-refused", bad.slice(0, 20));
@@ -240,6 +240,39 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
     assert.equal((await rate({ words })).askShare, undefined, JSON.stringify(who).slice(0, 20));
   }
   assert.doesNotMatch(fs.readFileSync(file, "utf8"), /lock|praised/);
+});
+
+test("RR12: words and a yes survive the question for the reason, and a yes belongs to the one who was named", async (t) => {
+  const file = tmp(t);
+  const dir = path.dirname(file);
+  const last = () => { const { schema, run, ...r } = readRecords(path.join(dir, "ratings.jsonl")).at(-1); return r; };
+  const collect = (/** @type {string} */ who) => fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+  const { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { run } = readRecords(file)[0];
+  const rate = (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", ...args });
+  const words = "It missed the lock";
+
+  assert.ok((await rate({ words })).askReason);
+  await rate({ reason: "missed-something" });
+  assert.deepEqual(last(), { rating: "bad", reason: "missed-something", words, share: false });
+
+  collect("team one");
+  assert.equal((await rate({ words, share: true })).error, "share-not-expected", "saved, but never shown to the user");
+  assert.ok((await rate({ words })).askShare.includes("team one"));
+  collect("team two");
+  assert.equal((await rate({ words, share: true })).error, "share-not-expected", "the yes was for team one");
+  assert.ok((await rate({ words })).askShare.includes("team two"));
+  assert.deepEqual(await rate({ words, share: true }), { status: "rated" }, "the reason is known, so nothing more is asked");
+  const shared = { rating: "bad", reason: "missed-something", words, share: true, asked: "team two" };
+  assert.deepEqual(last(), shared);
+  assert.deepEqual(await rate({ reason: "missed-something" }), { status: "rated" });
+  assert.deepEqual(last(), shared);
+  assert.deepEqual(await rate({ reason: "missed-something", words }), { status: "rated" }, "the same words are not asked about again");
+  assert.deepEqual(last(), shared);
+  await rate({ rating: "good" });
+  assert.deepEqual(last(), { rating: "good", reason: null }, "another rating starts anew");
+  collect(" ");
+  assert.equal((await rate({ words, reason: "other" })).askShare, undefined);
 });
 
 test("RR10: stats counts the last rating of each run with its reason", (t) => {
