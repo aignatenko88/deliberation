@@ -275,6 +275,10 @@ test("RR12: words and a yes survive the question for the reason, and a yes belon
   collect(" ");
   assert.equal((await rate({ words, reason: "other" })).askShare, undefined);
   assert.equal((await rate({ words, share: "true" })).error, "argument-invalid");
+  collect("team one");
+  assert.deepEqual(await rate({ rating: "good", reason: undefined, words, share: false }), { status: "rated" });
+  assert.equal((await rate({ rating: "good", reason: undefined, words, share: true })).error, "share-not-expected", "a no that nobody asked for is no question");
+  assert.ok((await rate({ rating: "good", reason: undefined, words })).askShare);
 });
 
 test("RR13: in any order of answers, shared means that the last word of the user was a yes to these words for this name", async (t) => {
@@ -287,25 +291,30 @@ test("RR13: in any order of answers, shared means that the last word of the user
   let who = "";
   for (let round = 0; round < 60; round++) {
     fs.rmSync(path.join(dir, "ratings.jsonl"), { force: true });
-    /** @type {{words:string, asked:string, yes:boolean}} */
-    let now = { words: "", asked: "", yes: false };
+    // Only what the replies really asked counts here: the words and the name of the last askShare, and the answer to it.
+    let words = "", rating = "", shown = { words: "", who: "" }, yes = false;
     for (let i = 0; i < 25; i++) {
       if (pick([true, false, false])) {
         who = pick(["", "team one", "team two"]);
-        fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+        if (who) fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+        else fs.rmSync(path.join(dir, "collector.json"), { force: true });
       }
-      const call = { words: pick([undefined, undefined, "first text", "second text"]), share: pick([undefined, undefined, true, false]) };
-      const words = call.words ?? now.words;
-      const known = words === now.words ? now : { words, asked: "", yes: false };
-      const allowed = call.share !== true || (words !== "" && who !== "" && known.asked === who);
-      const asks = allowed && call.share === undefined && words !== "" && who !== "" && known.asked !== who;
-      if (allowed && words !== "") now = { words, asked: who || known.asked, yes: call.share ?? (known.yes && !asks) };
-      const reply = await step({ action: "rate", sessionId: run, rating: "bad", reason: "other", ...call });
-      const trace = JSON.stringify({ round, i, who, call, reply: Object.keys(reply) });
+      const call = { rating: pick(["bad", "bad", "bad", "fine"]), words: pick([undefined, undefined, "first text", "second text"]), share: pick([undefined, undefined, true, false]) };
+      const next = call.words ?? (call.rating === rating ? words : "");
+      if (call.rating !== rating || next !== words) shown = { words: "", who: "" };
+      const reply = await step({ action: "rate", sessionId: run, reason: "other", ...call });
+      const trace = JSON.stringify({ round, i, who, call, shown, reply: Object.keys(reply) });
+      const allowed = call.share !== true || (next !== "" && who !== "" && shown.words === next && shown.who === who);
       assert.equal(reply.error, allowed ? undefined : "share-not-expected", trace);
-      assert.equal("askShare" in reply, asks, trace);
+      if (!allowed) { if (call.rating !== rating || next !== words) shown = { words: "", who: "" }; const l = readRecords(path.join(dir, "ratings.jsonl")).at(-1); rating = l?.rating ?? ""; words = l?.words ?? ""; shown = l?.asked ? { words, who: l.asked } : { words: "", who: "" }; yes = l?.share ?? false; continue; }
+      const fresh = call.rating !== rating || next !== words;
+      yes = call.share ?? (!fresh && !reply.askShare && yes);
+      if (reply.askShare) shown = { words: next, who };
+      [rating, words] = [call.rating, next];
       const line = readRecords(path.join(dir, "ratings.jsonl")).at(-1);
-      if (line) assert.deepEqual([line.words ?? "", line.share ?? false, line.asked ?? ""], [now.words, now.yes, now.asked], trace);
+      assert.deepEqual([line.rating, line.words ?? "", line.share ?? false], [rating, words, words !== "" && yes], trace);
+      if (line.share) assert.deepEqual([shown.words, shown.who], [line.words, line.asked], "shared without a question: " + trace);
+      if (words !== "" && who !== "" && call.share === undefined) assert.equal(shown.who, who, "never asked: " + trace);
     }
   }
 });

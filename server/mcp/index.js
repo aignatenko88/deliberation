@@ -899,7 +899,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     if (args.share === true && !named) return { error: "share-not-expected", note: "a yes counts only for the exact words that were shown, and for the one who was named; nothing was changed" };
     const ask = args.share === undefined && words !== "" && who !== "" && !named;
     const share = args.share ?? (known.share === true && !ask);
-    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, who || known.asked));
+    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, ask || named ? who : known.asked));
     if (ask) return { status: "rated", askShare: askShareText(run, args.rating, reason || "", words, who) };
     if (args.rating === "good" || reason) return { status: "rated" };
     return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };

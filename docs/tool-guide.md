@@ -184,7 +184,7 @@ Fan-out and single-provider:
   reviewer: rule on its points. `files: []` on `submit_revision` clears the file list.
   When a terminal reply starts with `askRating`, or the reply to `rate` holds `askReason` or `askShare`, do what it says before you
   end your answer: it names the question for the user, its buttons and the `action: "rate"` call that saves
-  the answer. Never choose for them. This plugin sends nothing.
+  the answer. Never choose for them. This plugin does not send the rating anywhere.
   `init` calls no provider and returns `estimate`: what the run is likely to take and cost
   on the reviewers' side (`roundMs`, `runMs` and `costUsd` as `{low, high}` ranges, with
   the round limit `rounds` and the budget for the reviewers' time `budgetMs`), from the earlier calls of the
