@@ -76,7 +76,7 @@ test("Claude uses the read-only argv, stdin, filtered environment and a disposab
   const result = await provider.ask({ prompt, cwd: root });
   assert.equal(result.isError, false, result.message);
   const first = call();
-  assert.deepEqual(first.argv, ["-p", "--model", "claude-fable-5-2", "--effort", "high", "--output-format", "json",
+  assert.deepEqual(first.argv, ["-p", "--model", "claude-opus-5-6", "--effort", "high", "--output-format", "json",
     "--json-schema", JSON.stringify(REVIEW_SCHEMA), "--no-session-persistence", "--tools", "", "--strict-mcp-config"]);
   assert.ok(first.stdin.endsWith(prompt));
   assert.deepEqual(first.removed, []);

@@ -142,18 +142,17 @@ $ARGUMENTS
    `/consensus: follow-up of the earlier run ([n] earlier blockers carried over)`.
 
 7. **Pre-review with a fresh reader, only when the user asks.** Run this step only when
-   the user asked for it ("fresh reader", "pre-review", "fresh Fable read") on a plan
+   the user asked for it ("fresh reader", "pre-review") on a plan
    or diff and the host can start a subagent without this conversation. Otherwise skip
-   it without a line: it adds 1–3 minutes on Opus, 5–10 on Fable. Also skip on a follow-up
+   it without a line: it adds a few minutes. Also skip on a follow-up
    whose earlier run had one.
 
    Before starting, print this line (substitute "diff" for "plan" on a diff).
    ```
-   Before round 1: a fresh Claude Opus 5.5 reader checks the plan first (usually 1–3 minutes)…
+   Before round 1: a fresh Claude Opus 5.6 reader checks the plan first (a few minutes)…
    ```
-   Start ONE fresh reader with the Agent tool's `model: "opus"`, or `model: "fable"` when
-   the user asked for Fable (then the line names Claude Fable 5.2 and 5–10 minutes). It is
-   not a vote and replaces no round. Only if the host cannot start that model, start it on
+   Start ONE fresh reader with the Agent tool's `model: "opus"` and `effort: "high"` (leave
+   `effort` out where the tool does not have it). It is not a vote and replaces no round. Only if the host cannot start that model, start it on
    your own model and name that model above. Never use another vendor's model for it: the external reviewers
    are the only other models in a run, and they are called only by `dispatch_peers`.
    This applies to the main loop. Sign-off adds a separate final review through `dispatch_fresh`.

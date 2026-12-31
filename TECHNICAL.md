@@ -1043,14 +1043,14 @@ prose.
 `core/providers/claude.js` is a single-shot reviewer for the built-in panel.
 It is off by default, including when the config is missing. In `config.json`,
 set `providers.claude.enabled` to `true` and restart the server. For example,
-`"claude": { "enabled": true, "model": "claude-fable-5-2", "effort": "high" }`
+`"claude": { "enabled": true, "model": "claude-opus-5-6", "effort": "high" }`
 goes inside `providers`. Calls use your own Claude Code login and count against
 your Claude usage.
 
 | Key under `providers.claude` | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Join the ask and consensus panels. Only explicit `true` opts in. |
-| `model` | `"claude-fable-5-2"` | Requested model shown by `panel` and `doctor`. |
+| `model` | `"claude-opus-5-6"` | Requested model shown by `panel` and `doctor`. |
 | `effort` | `"high"` | Reasoning effort for every review. |
 | `timeoutMs` | `900000` | Per-call timeout in milliseconds, subject to fan-out and host deadlines. |
 | `bin` | `"claude"` | Trusted Claude Code executable name or path. |
