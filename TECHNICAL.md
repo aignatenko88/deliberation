@@ -790,7 +790,10 @@ can change it.
   reviewer failed so often that the run ends. A terminal reply adds `outcome`: `agreed`, `yourTurn`,
   `failed` or `unclear`.
 - **The band in Claude Code.** The plugin ships a hooks module (`band/`) that shows a running review
-  above the message box: what happens now, the time that has passed and the last result. It reads
+  above the message box as a list of steps: earlier rounds in one row, the steps of this round with their
+  times, the step in work, and what surely comes next. Two or more reviewers stand under the step in which
+  they read, with one sign, because the engine tells of them when all have ended. A result is one line. A
+  button folds and opens the list, and a low window gets fewer rows. It reads
   only the calls and replies of `consensus-step`, keeps the state in the session, sends nothing and
   never stops a call. It follows the newest advisory run of the session, not a sign-off and not a run
   inside a subagent. The result stays for 30 minutes or until the next run. It needs Claude Code
@@ -2190,9 +2193,9 @@ installs `extras/rules/`, so run setup again after an update (see `extras/README
 alone says what is on. The words, points and questions stay the same. In the minimal look the text begins
 with one plain sign (`→` runs, `!` needs the user, `✓` agreed, `×` no answer or no result, `?` not agreed)
 in place of the flag. The band shows the same signs in the font and the colours of the program, without
-banners, coloured numbers or movement. The band also looks like this by itself where a program cannot
+banners, a tint behind the step in work, or movement. The band also looks like this by itself where a program cannot
 draw the banners. `/look sample` shows a made-up review, and the same command takes it away. The names are
-`reading`, `checking`, `fixing`, `turn`, `agreed` and `failed`.
+`reading`, `two`, `checking`, `fixing`, `again`, `turn`, `agreed` and `failed`.
 
 The plugin's hooks module answers `/look` at once, without a turn of Claude, and the change counts for the
 band and the texts right away. The choice stands in `~/.config/plugin-look/look.json`, a small file that
@@ -2202,7 +2205,8 @@ Until somebody has used the command, one line in the band names it before the fi
 
 Where Claude Code has no hooks modules, `/deliberation:change-look` does the same through Claude. It has
 another name on purpose: a command file called `look` would take `/look` from every plugin. The config key
-`"look"` (`full` by default) counts only while the shared file holds no look.
+`"look"` (`full` by default) counts only while the shared file holds no look, and the band learns it from the
+first review of a session.
 
 ### Built-in panel (key only)
 

@@ -3,6 +3,8 @@
 const SILENT = ['all-providers-circuit-broken', 'no-providers', 'quorum-lost', 'objector-dropped']
 const OUTCOMES = ['agreed', 'yourTurn', 'failed', 'unclear']
 const ENDS = ['converged', 'stopped', 'unresolved']
+/** The calls that wait for reviewers. */
+const ASKS = ['dispatch_peers', 'dispatch_fresh']
 const STEPS = { await_blind: 'verdict', await_peers: 'asking', await_adjudication: 'checking', await_revision: 'fixing' }
 
 const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0)
@@ -13,7 +15,7 @@ const minutes = (ms) => Math.max(1, Math.ceil(ms / 60_000))
 const named = (names) => (names.length > 2 ? `${names.length} reviewers` : names.map(short).join(' and '))
 
 /** The reviewers of the run: their name for a line, and how many they are. */
-const panelOf = (names) => ({ reviewer: named(names) || 'The reviewer', size: names.length })
+const panelOf = (names) => ({ reviewer: named(names) || 'The reviewer', size: names.length, names: names.map(short) })
 
 /** The measured time of a round in minutes, or null when none is known. */
 function usualOf(range) {
@@ -37,8 +39,9 @@ function voicesOf(progress) {
   const voices = list(progress.voices), spoke = voices.filter((v) => v?.said !== 'silent')
   const finders = spoke.filter((v) => count(v.count))
   return {
-    spoke: named(spoke.map((v) => v.name)), silent: named(voices.filter((v) => v?.said === 'silent').map((v) => v.name)),
-    found: finders.reduce((sum, v) => sum + v.count, 0), isConditional: finders.every((v) => v.said === 'agrees'), isYes: spoke.every((v) => v.said === 'agrees'),
+    spoke: named(spoke.map((v) => v.name)), silent: named(voices.filter((v) => v?.said === 'silent').map((v) => v.name)), finders: named(finders.map((v) => v.name)),
+    found: finders.reduce((sum, v) => sum + v.count, 0), isConditional: finders.every((v) => v.said === 'agrees'),
+    isYes: spoke.length > 0 && spoke.every((v) => v.said === 'agrees'), isOne: spoke.length === 1, isOneFinder: finders.length === 1,
   }
 }
 
@@ -48,10 +51,32 @@ function ruled(progress) {
   return { round: progress.round, found: count(found), fixed: count(fixed), rejected: count(rejected), postponed: count(postponed), spoke, silent }
 }
 
+/** What comes after a step that has ended well. */
+const AFTER = { verdict: ['asking'], reading: ['checking', 'ended'], checking: ['fixing', 'ended'] }
+/** The steps of this round that are over, each with its time. A step that nobody could follow is not in the list. */
+function doneOf({ step, since, done, voices }, next, now, reply) {
+  // An answer that is handed over a second time came earlier, and nobody measured when.
+  const ms = step === 'reading' && reply.repeated ? null : now - since
+  return AFTER[step]?.includes(next) ? [...done, { what: step, ms, voices }] : done
+}
+
+/** The rounds before this one, as one. */
+function joined(earlier, last, ms) {
+  const sum = (key) => (earlier?.[key] ?? 0) + last[key]
+  const silent = last.silent && earlier?.silent && last.silent !== earlier.silent ? 'a reviewer' : last.silent || earlier?.silent || ''
+  return {
+    from: earlier?.from ?? last.round, to: last.round, ms: (earlier?.ms ?? 0) + ms, found: sum('found'), fixed: sum('fixed'), rejected: sum('rejected'), postponed: sum('postponed'),
+    silent, silences: (earlier?.silences ?? 0) + (last.silent ? 1 : 0), isMute: Boolean(last.silent && !last.spoke) && (earlier?.isMute ?? true),
+  }
+}
+
 function ended(review, reply, progress, now) {
   const end = OUTCOMES.includes(progress.outcome) ? progress.outcome : reply.status === 'converged' ? 'agreed' : 'unclear'
-  const silent = voicesOf(progress).silent
-  return { ...review, end, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
+  const voices = voicesOf(progress), { silent } = voices
+  // A run can end before anybody is asked. Then the voices are none, or those of the round before.
+  const isAnswered = (voices.spoke || silent) && !(count(progress.round) && progress.round < review.round)
+  const done = review.end || (review.step === 'reading' && !isAnswered) ? review.done : doneOf(review.step === 'reading' ? { ...review, voices } : review, 'ended', now, reply)
+  return { ...review, end, done, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
 }
 
 /** A call of another run than the one on the screen. */
@@ -59,11 +84,12 @@ const isOther = (review, call) => !review || (call.sessionId !== undefined && re
 
 /** When a call begins: only the wait for the reviewer changes what the person sees. */
 export function begin(review, call, now) {
-  if (isOther(review, call) || !['dispatch_peers', 'dispatch_fresh'].includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
+  if (isOther(review, call) || !ASKS.includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
   // The round has landed or still runs: a second call asks nobody.
   if (['reading', 'checking'].includes(review.step) && !review.end) return review
-  const { end, ...rest } = review
-  return { ...rest, step: 'reading', since: now }
+  // After a call that was broken off the reviewer still reads, so the time goes on from the first call.
+  const { end, askedAt, ...rest } = review
+  return { ...rest, step: 'reading', since: askedAt ?? now }
 }
 
 /** When a call has ended: the reply says where the review stands. What cannot be known is not shown until the next reply. */
@@ -74,7 +100,7 @@ export function finish(review, call, reply, now) {
     if (reply.status !== 'await_blind') return review
     // A sign-off shows its steps, signatures and checks in the chat.
     if (reply.mode === 'signoff') return null
-    return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)), usual: usualOf(reply.estimate?.roundMs), since: now, last: null, voices: null, fixes: 0 }
+    return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)), usual: usualOf(reply.estimate?.roundMs), since: now, startedAt: now, roundAt: now, done: [], earlier: null, last: null, voices: null, fixes: 0 }
   }
   if (isOther(review, call) || call.action === 'rate') return review
   const progress = reply?.progress ?? {}
@@ -85,14 +111,17 @@ export function finish(review, call, reply, now) {
   if (reply?.error) return review.step === 'reading' && reply.error !== 'dispatch-in-flight' ? { ...review, step: 'unknown' } : review
   const step = STEPS[reply?.status]
   if (!step) return { ...review, step: 'unknown' }
-  const { end, ...rest } = known
+  const { end, askedAt, ...rest } = known
+  const voices = step === 'checking' ? voicesOf(progress) : known.voices, isNew = known.round > review.round
+  // Without the rulings of a round nothing is said about it, nor about those before it.
+  const isFollowed = review.last?.round === review.round
   return {
-    ...rest, step, since: now,
-    voices: step === 'checking' ? voicesOf(progress) : known.voices,
+    ...rest, step, since: step === review.step && !isNew ? review.since : now, voices,
+    ...(isNew ? { done: [], roundAt: now, earlier: isFollowed ? joined(review.earlier, review.last, now - review.roundAt) : null } : { done: doneOf({ ...review, voices }, step, now, reply) }),
     fixes: step === 'fixing' ? count(progress.ruled?.fixed) + count(progress.ruled?.own) : known.fixes,
     absent: step === 'checking' ? '' : named(list(progress.absent)) || known.absent,
     isMute: typeof progress.isMute === 'boolean' ? progress.isMute : known.isMute ?? true,
-    last: step === 'fixing' ? ruled(progress) : known.last,
+    last: step === 'fixing' ? ruled(progress) : isNew && !isFollowed ? null : known.last,
   }
 }
 
@@ -100,4 +129,4 @@ export function finish(review, call, reply, now) {
 export const answered = (review) => (review?.end === 'yourTurn' ? { ...review, end: 'decided' } : review)
 
 /** A call that was broken off tells nothing about the review, except that nobody reads any more. */
-export const brokenOff = (review, call, now) => (!isOther(review, call) && !review.end && review.step === 'reading' ? { ...review, end: 'brokenOff', since: now } : review)
+export const brokenOff = (review, call, now) => (!isOther(review, call) && ASKS.includes(call.action) && !review.end && review.step === 'reading' ? { ...review, end: 'brokenOff', since: now, askedAt: review.since } : review)
