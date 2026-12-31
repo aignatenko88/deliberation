@@ -875,9 +875,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
 
   /** @param {string} run @param {string} rating @param {string} who @param {string} file */
-  const askReviewText = (run, rating, who, file) => `The full text of this review is saved on this computer only, in ${file}. Tell the user in one line that it holds the request with its plans, the answers and the decisions, and no attached files, `
-    + "that words with digits or signs are hidden in it, and that they should open it first and look for passwords and names. "
-    + `Then ask with AskUserQuestion "May ${who} read the full text of this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
+  const askReviewText = (run, rating, who, file) => `This review is saved on this computer only, in ${file}. Tell the user in one line that it holds the question, the findings and the decisions, neither the plan nor attached files, `
+    + "that words that look like passwords are hidden as far as the plugin sees them, and that they should open it first and look for passwords and names. "
+    + `Then ask with AskUserQuestion "May ${who} read this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
     + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and shareReview true or false. Never answer for them.`;
   /** Runs whose description was asked for: once is enough, Claude may leave it out. @type {Set<string>} */
   const askedSummary = new Set();
@@ -922,7 +922,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const text = consent(words !== "" && before.words === words ? before : {}, words && who, args.share);
     if (args.shareReview === true && !before.review) return { error: "share-not-expected", note: "the full text was not offered to the user yet; nothing was changed" };
     let review = before.review || "", reviewFile = path.join(path.dirname(statsFile), "reviews", `${run}.md`);
-    if (!review && entry?.text && who && reason && args.rating !== "good") {
+    // Offered once: a file that the user deleted does not come back.
+    const offered = readRecords(file).some((r) => r.run === run && r.review);
+    if (!review && !offered && entry?.text && who && reason && args.rating !== "good") {
       try { ({ sha: review, file: reviewFile } = require("../../core/review-file.js").saveReview(path.dirname(reviewFile), run, entry.text)); } catch { /* without the file there is nothing to ask about */ }
     }
     // A file that the user deleted is gone for everybody.

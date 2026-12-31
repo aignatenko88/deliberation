@@ -27,7 +27,7 @@ const COMMON = new Set("small brown black white green young grace grant chase fr
 /** @param {unknown} text @param {Set<string>} names  lower case @returns {string} what is wrong, or "" */
 function notPlain(text, names) {
   if (typeof text !== "string" || text.length < MIN || text.length > MAX) return `use ${MIN} to ${MAX} characters`;
-  if (!ALLOWED.test(text) || /(?:^|[^A-Za-z])'|'(?:[^A-Za-z]|$)|(?:^|\s)-[A-Za-z]/.test(text)) return "use only English words and simple punctuation: no digits, quotes, code, paths or addresses";
+  if (!ALLOWED.test(text) || /(?:^|[^A-Za-z])'|'(?:[^A-Za-z]|$)|(?:^|\s)--?[A-Za-z]/.test(text)) return "use only English words and simple punctuation: no digits, quotes, code, paths or addresses";
   let start = true;
   for (const part of text.split(" ")) {
     const word = part.replace(/^\(+|[),.;:]+$/g, "").replace(/'s$/, "");

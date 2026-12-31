@@ -32,7 +32,7 @@ test("nothing that can hold a secret, code or an address passes", () => {
 test("names of people and products do not pass", () => {
   for (const s of ["The plan of Olena was reviewed and it was late.", "Olena wrote a plan and the reviewer missed a lock.", "It was reviewed for Petrenko, who found it slow.", "The account mkovalenko could not start the review.",
     "The plan for Bodybuilder Shop was reviewed and it was late.", "The review of the CRMX import repeated old findings.", "A review for SomeCompany repeated old findings again.",
-    "The plan of dmytro ivanov was reviewed and was late.", "It was about the plan: Kateryna wrote it last week.", "Kateryna wrote a plan and the reviewer missed a lock.", "It went well. Kateryna was not happy with the time.", "The step rm -rf was not found by the reviewer."]) assert.notEqual(why(s), "", s);
+    "The plan of dmytro ivanov was reviewed and was late.", "It was about the plan: Kateryna wrote it last week.", "Kateryna wrote a plan and the reviewer missed a lock.", "It went well. Kateryna was not happy with the time.", "The step rm -rf was not found by the reviewer.", "The plan said make --force and nobody saw it."]) assert.notEqual(why(s), "", s);
 });
 
 test("a colleague called like an ordinary word does not stop a description, and a refusal names the word", () => {

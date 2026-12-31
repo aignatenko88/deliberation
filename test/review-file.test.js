@@ -44,9 +44,9 @@ test("a bad review is written down in full, and passed on only after a yes to th
   assert.deepEqual(r.files(), [`${r.run}.md`]);
   const file = path.join(r.reviews, `${r.run}.md`);
   const text = fs.readFileSync(file, "utf8");
-  for (const part of ["Safe to run?", "harm", "PLAN ONE", "PLAN TWO", "[ops] needs a rollback", "because it is true", "REQUEST_CHANGES", "APPROVE", "the order of the steps is right"]) assert.ok(text.includes(part), part);
-  assert.doesNotMatch(text, /ATTACHED FILE/);
-  for (const part of ["the plugin team", file, "Yes, No", "no attached files"]) assert.ok(askReview.includes(part), part);
+  for (const part of ["Safe to run?", "harm", "[ops] needs a rollback", "because it is true", "REQUEST_CHANGES", "APPROVE"]) assert.ok(text.includes(part), part);
+  assert.doesNotMatch(text, /ATTACHED FILE|PLAN ONE|PLAN TWO|the order of the steps/, "no file, no plan, no whole answer");
+  for (const part of ["the plugin team", file, "Yes, No", "neither the plan nor attached files"]) assert.ok(askReview.includes(part), part);
   const sha = createHash("sha256").update(text).digest("hex");
   assert.deepEqual([r.last().review, r.last().shareReview, r.last().askedReview], [sha, false, "the plugin team"]);
   assert.equal("askReview" in await r.rate({}), false, "asked once");
@@ -81,23 +81,24 @@ const GONE = [
   ...["DB pass: @!", "password: @!", "set the password to @!", "The password is @ for now.", "The DB password: Winter#2026", "The DB password: Winter.2026", "password (prod): @!", "Password - @!", "пароль @!", "Use @! as the password", "password: Password123!",
     "Password:\n@", "Password:\n\n```\n@!\n```", "| user | password |\n|---|---|\n| app | @! |", "**password**: @!", "DBPASS=@!", '{"user":"app","password":"@"}', "curl -u admin:@! https://x.example", "docker login -u app -p @!", "mysql -h db -uroot -p@!", "mysql -p'@!'",
     "nothing says what @! is", "hunter:@"].map((s) => [s.replace("@", W), /Winter|2026|Password123/]),
-  ["password: hunterhunter", /hunterhunter/], ["DB_PASSWORD='x1y2$z3w4'", /x1y2|z3w4/], [`API key: ${KEY20}`, /9f8e/], [`Access key: ${KEY20}`, /9f8e/], [`the value ${KEY20} is there`, /9f8e/], ["postgres://app:secret@db/x", /app:secret/],
+  ["password: hunterhunter", /hunterhunter/], ['db_password = "hunterhunter"', /hunterhunter/], ["db_password = hunterhunter", /hunterhunter/], ['{"user":"app","password":"hunterhunter"}', /hunterhunter/], ["client_secret: 'correct horse battery'", /correct|horse|battery/],
+  ["admin / Winter-2026!", /Winter|2026/], ["sshpass -p 'Winter_2026!' ssh x", /Winter|2026/], ["pw: Winter!Sunny", /Winter|Sunny/], ["license key: A1B2-C3D4-E5F6-G7H8", /A1B2|G7H8/],
+  ['{"key":"-----BEGIN PRIVATE KEY-----\\nabcdefghijkl\\n-----END PRIVATE KEY-----\\n","x":1}', /abcdef/], ["DB_PASSWORD='x1y2$z3w4'", /x1y2|z3w4/], [`API key: ${KEY20}`, /9f8e/], [`Access key: ${KEY20}`, /9f8e/], [`the value ${KEY20} is there`, /9f8e/], ["postgres://app:secret@db/x", /app:secret/],
   ["Authorization: Bearer abc123def456ghi7", /abc123/], ["Authorization: Basic YWRtaW46cGFzcw==", /YWRt/], ["key gh" + "p_16C7e42F292c6912E7710c838347Ae178B4a", /16C7/], ["sk" + "_live_4eC39HqLyjWDarjtT1zdp7dc", /4eC39/], ["https://hooks.slack.com/" + "services/T000/B000/XXXXXXXXXXXX", /XXXX/],
   ["-----BEGIN RSA PRIVATE KEY-----\nabcdefghijkl\nmnop\n-----END RSA PRIVATE KEY-----\nafter", /abcdef|mnop/], ["-----BEGIN PRIVATE KEY-----\nabcdefghijkl", /abcdef/], ["wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY", /K7MDENG/],
 ];
-test("no password or key is left in the file, wherever it stands", async (t) => {
+test("what looks like a password or a key is hidden, wherever it stands", () => {
   for (const [text, gone] of /** @type {[string, RegExp][]} */ (GONE)) assert.doesNotMatch(hide(text), gone, text);
-  const r = await review(tmp(t), { plan: `deploy with password: ${W}! after step 2` });
-  assert.ok((await r.rate({})).askReview);
-  const text = fs.readFileSync(path.join(r.reviews, r.files()[0]), "utf8");
-  assert.doesNotMatch(text, /Winter2026/);
-  assert.match(text, /deploy with password: \[hidden\]! after step 2|deploy with password: \[hidden\] after step 2/);
+  const text = renderReview({ status: "stopped", round: 1, frame: { decision: `is password: ${W}! fine?`, bar: "x" }, results: [{ source: "codex", verdict: "REJECT", criticalIssues: [{ category: "security", description: 'the chart has db_password = "hunterhunter"' }] }],
+    ledger: [{ id: "R1-1", fromPeer: true, category: "security", action: "accept", reason: "it says admin / Winter-2026!" }] }, { version: "4.15.0", week: "2026-W53" });
+  assert.doesNotMatch(text, /Winter|hunter/);
+  assert.match(text, /the chart has db_password/);
 });
 
 test("a review stays readable: ordinary words, numbers, files and versions are kept", () => {
   for (const s of ["core/provider.js:269 reads the verdict from NEEDS", "server/mcp/index.js:1719–1733, 1969", "does not validate the token (auth.js:42)", "the token is not checked in step 3", "max_tokens: 4096 and rounds: 3", "version 4.12.1 of 2026-12-27 took 14 minutes",
     "aws_s3_bucket and arn:aws:s3:::logs/*", "gpt-6.3-astra and claude-opus-5-6", "password (CWE-532)", "retry on 500/502/503/504", "Input: { \"max\": 3 } Result: 0 Expected: 3", "потрібен відкат перед кроком 3", "sha256 of the file in base64 and utf8", "[ops] R1-1 needs a rollback, because it is true",
-    "Is the token checked as in RFC6749?", "actions/setup-node@v4", "docker run -p 8080:80"]) assert.equal(hide(s), s, s);
+    "Is the token checked as in RFC6749?", "core/token.js:42 and src/auth/oauth2.ts:42 read the token", "the token is not checked, so an expired token passes", "`password` is missing in the schema", "actions/setup-node@v4", "docker run -p 8080:80"]) assert.equal(hide(s), s, s);
 });
 
 test("a review rated good later is removed, and a yes before the question writes nothing", async (t) => {
@@ -115,22 +116,29 @@ test("a review rated good later is removed, and a yes before the question writes
   assert.equal((await gone.rate({ shareReview: true })).error, "share-not-expected", "the user deleted it");
   fs.writeFileSync(path.join(gone.statsDir, "collector.json"), JSON.stringify({ who: "another team" }));
   assert.equal("askReview" in await gone.rate({}), false);
+  await gone.rate({ shareReview: false });
+  const after = await gone.rate({ summary: "A plan was reviewed and the review took too long." });
+  assert.equal("askReview" in after, false);
+  assert.deepEqual(gone.files(), [], "a deleted file does not come back");
 });
 
-test("invisible characters, many empty lines and a last plan that nobody reviewed", () => {
+test("a key header in a finding hides only itself", () => {
+  assert.equal(hide("must find -----BEGIN RSA PRIVATE KEY----- here\nand the next finding stays"), "must find [hidden] here\nand the next finding stays");
+});
+
+test("invisible characters go, and long or strange texts stay fast", () => {
   const at = { version: "4.15.0", week: "2026-W53" };
-  const text = renderReview({ status: "unresolved", round: 2, frame: {}, currentPlan: "LAST PLAN", results: [], history: [{ round: 1, plan: "a\u200db\u0000c\r\nd\ud800e\u202ef", results: [{ source: "codex", verdict: "REJECT" }] }] }, at);
+  const issue = (/** @type {string} */ description) => ({ status: "unresolved", round: 1, frame: { decision: "a\u200db\u0000c\r\nd\ud800e\u202ef" }, results: [{ source: "codex", verdict: "REJECT", criticalIssues: [{ category: "ops", description }] }] });
+  const text = renderReview(issue("x"), at);
   assert.ok(text.includes("abc\ndef"), JSON.stringify(text));
-  assert.match(text, /Last plan, not reviewed\n\nLAST PLAN/);
   const started = Date.now();
-  const long = renderReview({ status: "stopped", round: 1, frame: {}, currentPlan: "\n".repeat(29000), results: [{ source: "codex", verdict: "REJECT", text: " \n".repeat(14000) }] }, at);
-  hide(long);
-  for (const unit of ["a", " ", "password ", "token: ", "x=", "| ", "Bearer ", "a1", "a1b2c3 ", "://", "-----BEGIN ", "\n"]) { hide(unit.repeat(200000 / unit.length)); }
+  renderReview(issue("\n".repeat(29000)), at);
+  for (const unit of ["a", " ", "password ", "token: ", "x=", "| ", "Bearer ", "a1", "a1b2c3 ", "://", "-----BEGIN ", "-----BEGIN PRIVATE KEY-----", "\n", "password='", "A1B2-", "a!", "password=", "pass:"]) hide(unit.repeat(200000 / unit.length));
   assert.ok(Date.now() - started < 4000, `${Date.now() - started} ms`);
 });
 
 test("a long review is cut, and one without rounds is readable", () => {
-  const long = renderReview({ status: "unresolved", round: 1, frame: {}, currentPlan: "a ".repeat(60000), results: Array(20).fill({ source: "codex", verdict: "REJECT", text: "b ".repeat(20000) }) }, { version: "4.15.0", week: "2026-W53" });
+  const long = renderReview({ status: "unresolved", round: 1, frame: {}, results: Array(20).fill({ source: "codex", verdict: "REJECT", criticalIssues: Array(4).fill({ category: "ops", description: "b ".repeat(20000) }) }) }, { version: "4.15.0", week: "2026-W53" });
   assert.ok(long.length < TEXT_MAX + 100 && long.includes("[cut after"));
   assert.match(renderReview({ status: "stopped" }, { version: "4.15.0", week: "2026-W53" }), /Decisions\n\n\(none\)/);
 });

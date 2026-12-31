@@ -1,14 +1,13 @@
 "use strict";
 
 /**
- * core/review-file.js - the full text of one review as a readable file on this computer: the request
- * with its plans, the reviewers' answers, Claude's decisions. Made only while a company's plugin collects
- * ratings and the user rated the review fine or bad. The user can open it before saying yes. Never in it:
- * attached files, diffs and the rest of the chat.
+ * core/review-file.js - one review as a readable file on this computer: the question, the findings and
+ * Claude's decisions. Made only while a company's plugin collects ratings and the user rated the review fine
+ * or bad. The user can open it before saying yes. Never in it: the plan, attached files, a whole answer in
+ * free text. Passwords stand mostly in plans, and no program can make a plan safe.
  *
- * No program recognises every password. So none is searched for: every word that mixes letters with digits
- * or signs is hidden, and on lines near a word like "password" every value. What it hides too much costs little.
- * A password made only of letters, far from such a word, stays. The user's yes remains the protection.
+ * As a second net, words that look like passwords are hidden: those that mix letters with digits or signs, and
+ * near a word like "password" the values. That is best effort. The user's yes remains the protection.
  */
 
 const fs = require("node:fs");
@@ -16,24 +15,27 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 
 const KEEP_DAYS = 90;
-const PLAN_MAX = 30000;
 const TEXT_MAX = 200000;
 const NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md(?:\.\d+\.tmp)?$/;
 const HIDDEN = "[hidden]";
+const WORD = "password|passwd|passphrase|pwd|_pass|dbpass|secret|token(?!s)|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential";
+const KEY = new RegExp(`${WORD}|(?:^|[^a-z])pass(?![a-z])|\\blogin\\b|парол`, "i");
 // Forms that are hidden as a whole, wherever they stand.
 /** @type {[RegExp, string][]} */
 const FORMS = [
-  [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY[^\n]*(?:\n(?!-----END)[^\n]*)*(?:\n-----END[^\n]*)?/g, HIDDEN],
+  [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?:(?!-----BEGIN)[\s\S]){0,10000}?-----END [A-Z ]{0,30}PRIVATE KEY-----|(?:\n[ \t]*[\w+/=]{12,}[ \t]*(?=\n|$))*)/g, HIDDEN],
+  [new RegExp(`((?:${WORD})[\\w.-]{0,40}["'\`\\]]{0,2}\\s{0,3}(?:=>|:=|==?|:)\\s{0,3})(["'\`])[^"'\`\\n]{1,200}\\2`, "gi"), `$1$2${HIDDEN}$2`],
   [/:\/\/[^\s:@/]{0,64}:[^\s@/]{1,200}@/g, `://${HIDDEN}@`], [/\bhttps:\/\/hooks\.slack\.com\/\S+/g, HIDDEN],
   [/\b(Bearer|Basic) [\w.~+/=-]{8,}/g, `$1 ${HIDDEN}`], [/(\s(?:-u|--user)[ =]["']?)[^\s:"']{1,64}:[^\s"']+/g, `$1${HIDDEN}`], [/(\bmysql\w{0,10} [^\n]{0,120}? -p)[^\s]+/g, `$1${HIDDEN}`],
+  [/\b(?=[A-Z\d-]{0,60}[A-Z])(?=[A-Z\d-]{0,60}\d)(?:[A-Z\d]{4,6}-){2,8}[A-Z\d]{4,6}\b/g, HIDDEN],
 ];
-const KEY = /password|passwd|passphrase|(?:^|[^a-z])pass(?![a-z])|dbpass|_pass|pwd|secret|token(?!s)|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential|\blogin\b|парол/i;
 // Names of formats and services that mix letters and digits.
 const KNOWN = /^(?:sha(?:1|224|256|384|512)|md5|base(?:32|64)|utf(?:8|16)|oauth2?|http[23s]?|ipv[46]|ec2|x509|k8s|i18n|rfc\d{3,5}|cwe\d*|ed25519|aes(?:128|256)|node\d\d|python3)$/i;
-const FILE = /^[\w./@-]*[\p{L}_-]\.[a-z]{1,5}(?::\d+(?:[-–]\d+)?)?$/iu;
+const FILE = /^[\w./@-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|kts?|rb|php|c|h|cpp|cs|swift|sh|ya?ml|json|toml|tf|hcl|md|txt|sql|html?|s?css|lock|xml|vue)(?::\d+(?:[-–]\d+)?)?$/i;
+const ASSIGNED = new RegExp(`^(.*(?:${WORD}|pass)[\\w.-]*["'\`*\\]]*[=:]+["'\`*]*)(.*)$`, "is");
 const mixed = (/** @type {string} */ s) => /\p{L}/u.test(s) && /\d/.test(s);
 
-/** Every password-like word of a text replaced. @param {string} text */
+/** Words that look like passwords replaced. @param {string} text */
 function hide(text) {
   for (const [re, to] of FORMS) text = text.replace(re, to);
   let near = 0;
@@ -42,21 +44,24 @@ function hide(text) {
     const own = KEY.test(line);
     const hot = own || near > 0;
     near = own ? 3 : near - 1;
-    let value = false;
+    let value = false, after = false;
     return line.replace(/\S+/g, (word) => {
-      // `password: x`, `"password":"x"`, `DB_PASSWORD=x`: what follows the sign is the value, whatever it is.
-      const [, name, rest] = /^(.*?[=:]["'`*]*)(.*)$/s.exec(word) || [, "", ""];
-      const names = own && name && KEY.test(name);
-      if (names && /[\p{L}\d]/u.test(rest)) return name + HIDDEN;
-      const isValue = value && /[\p{L}\d]/u.test(word) && !/^\(/.test(word);
-      value = !!names && !rest;
+      const core = word.replace(/^["'`*|(<[{]+|["'`*|)>\]},.;:?]+$/g, "");
+      if (word.includes(HIDDEN)) return word;
+      if (FILE.test(core)) { value = false; return word; }
+      // `password: x`, `"password":"x"`, `password = x`: what follows the sign is the value, whatever it is.
+      const [, name, rest] = (own && word.length < 2000 && ASSIGNED.exec(word)) || [, "", ""];
+      if (name && /[\p{L}\d]/u.test(rest)) return name + HIDDEN;
+      const isValue = value && /[\p{L}\d]/u.test(word) && !word.startsWith("(");
+      value = (!!name && !rest) || (after && /^(?:=|:|:=|=>)$/.test(word));
+      after = KEY.test(core);
       if (isValue) return HIDDEN;
+      if (core.length < 6) return word;
       if (hot) {
-        const core = word.replace(/^["'`*|(<[{]+|["'`*|)>\]},.;:?]+$/g, "");
-        if (FILE.test(core) || KNOWN.test(core.replace(/-/g, "")) || /^[\w-]+\/[\w-]+@v\d+$/.test(core)) return word;
-        if (core.length > 5 && (mixed(core.replace(/^[A-Z]{1,5}-\d+$/, "")) || (/[!@#$%^&*+?~]/.test(core) && /[\p{L}\d]/u.test(core)))) return word.replace(core, HIDDEN);
-        return word;
+        if (KNOWN.test(core.replace(/-/g, "")) || /^[\w-]+\/[\w-]+@v\d+$/.test(core)) return word;
+        return mixed(core.replace(/^[A-Z]{1,5}-\d+$/, "")) || (/[!@#$%^&*+?~]/.test(core) && /[\p{L}\d]/u.test(core)) ? word.replace(core, HIDDEN) : word;
       }
+      if (((mixed(core) && /[!$%^&~]/.test(core)) || /\p{L}[!$%^~]\p{L}/u.test(core)) && !/[[\](){}<>=/\\]/.test(core)) return word.replace(core, HIDDEN);
       return word.replace(/[\p{L}\d!@#$%^&*+?~]{6,}/gu, (part) => (mixed(part) && !KNOWN.test(part) && !/^[a-z]+@v\d{1,3}$/i.test(part) ? HIDDEN : part));
     });
   }).join("\n");
@@ -68,26 +73,23 @@ const list = (/** @type {unknown[]} */ items) => items.map((i) => `- ${String(i)
 /** @param {any} state  the finished loop state @param {{version:string, week:string}} at @returns {string} */
 function renderReview(state, at) {
   const frame = state.frame || {};
-  const last = { round: state.round, plan: state.currentPlan, blindVerdict: state.blindVerdict, results: state.results };
-  const rounds = [...(state.history || []).filter((/** @type {any} */ h) => h.round !== last.round || !(last.results || []).length), ...((last.results || []).length ? [last] : [])];
+  const now = (state.results || []).length ? [{ round: state.round, results: state.results }] : [];
+  const rounds = [...(state.history || []).filter((/** @type {any} */ h) => !now.length || h.round !== state.round), ...now];
   const out = [`# Review, ${at.week}, Deliberation ${at.version}`, `Result: ${state.status}${state.stopReason ? ` (${state.stopReason})` : ""}, rounds: ${rounds.length}`,
-    "## Request", `Question: ${cut(frame.decision, 2000)}`, `What blocks: ${cut(frame.bar, 2000)}`];
-  if (frame.outOfScope) out.push(`Out of scope: ${cut(frame.outOfScope, 2000)}`);
+    `Question: ${cut(frame.decision, 2000)}`, `What blocks: ${cut(frame.bar, 2000)}`];
   for (const r of rounds) {
-    out.push(`## Round ${r.round}`, "### Plan", cut(r.plan, PLAN_MAX) || "(none)", "### Claude's own verdict first", cut(r.blindVerdict, 5000) || "(none)");
+    out.push(`## Round ${r.round}`);
     for (const v of r.results || []) {
-      out.push(`### Answer of ${v.source}: ${v.isError ? `failed (${v.errorKind || "error"})` : v.verdict || "no verdict"}`);
-      const issues = (v.criticalIssues || []).map((/** @type {any} */ i) => `[${i.category}] ${i.description}`);
+      out.push(`### ${v.source}: ${v.isError ? `failed (${v.errorKind || "error"})` : v.verdict || "no verdict"}`);
+      const issues = (v.criticalIssues || []).map((/** @type {any} */ i) => `[${i.category}] ${cut(i.description, 4000)}`);
       if (issues.length) out.push(list(issues));
-      if ((v.notes || []).length) out.push("Notes:", list(v.notes.map((/** @type {any} */ n) => n.text || n)));
-      if (v.text && !v.structured) out.push(cut(v.text, PLAN_MAX));
     }
   }
-  if (state.currentPlan && !rounds.some((r) => r.plan === state.currentPlan)) out.push("## Last plan, not reviewed", cut(state.currentPlan, PLAN_MAX));
-  const ruled = (state.ledger || []).map((/** @type {any} */ e) => `${e.id} ${e.fromPeer ? "reviewer" : "Claude"} [${e.category}]: ${e.action || "open"}${e.reason ? `, because ${e.reason}` : ""}`);
+  const ruled = (state.ledger || []).map((/** @type {any} */ e) => `${e.id} ${e.fromPeer ? "reviewer" : "Claude"} [${e.category}]: ${e.action || "open"}${e.reason ? `, because ${cut(e.reason, 2000)}` : ""}`);
   out.push("## Decisions", ruled.length ? list(ruled) : "(none)");
   // Without invisible characters, so that everybody sees what is there.
-  return cut(hide(out.join("\n\n").replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "").replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n")), TEXT_MAX) + "\n";
+  const plain = out.join("\n\n").replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "").replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n");
+  return cut(hide(plain), TEXT_MAX) + "\n";
 }
 
 const isOurs = (/** @type {string} */ dir) => fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
