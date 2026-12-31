@@ -178,4 +178,6 @@ test("BAND10: a new run that cannot be read takes the old result away, and the c
   assert.equal(finish({ ...run, step: "checking" }, { action: "submit_adjudication", sessionId: "s" }, { error: "session-expired" }, 2), null);
   const closing = finish(run, { action: "submit_adjudication", sessionId: "s" }, { status: "await_revision", round: 2, progress: { round: 2, panel: ["GPT"], absent: ["GPT"], rulings: {} } }, 2);
   assert.deepEqual(text(rowsOf(closing, 3)), ["running | Claude is closing the review | Round 2", "failed | GPT did not answer twice"]);
+  const third = finish(closing, { action: "submit_revision", sessionId: "s" }, { status: "await_blind", round: 3 }, 4);
+  assert.deepEqual(text(rowsOf(third, 5)), ["running | Claude is closing the review | Round 3", "failed | GPT did not answer twice"]);
 });

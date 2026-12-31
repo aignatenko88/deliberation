@@ -96,7 +96,7 @@ export function finish(review, call, reply, now) {
     ...rest, step, since: now,
     voices: step === 'checking' ? voicesOf(progress) : known.voices,
     fixes: step === 'fixing' ? count(progress.rulings?.accepted) : known.fixes,
-    absent: named(list(progress.absent)),
+    absent: step === 'checking' ? '' : named(list(progress.absent)) || known.absent,
     last: step === 'fixing' ? ruled(progress) : known.last,
   }
 }

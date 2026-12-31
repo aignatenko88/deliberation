@@ -35,7 +35,7 @@ function resultOfTurn(lines) {
     // A turn ends with an answer and begins with the next entry of the user, which can also be a note of the host.
     const isBrokenOff = [entry?.message?.content, ...parts.map((p) => p?.text)].some((t) => typeof t === "string" && t.startsWith("[Request interrupted by user"));
     if (entry?.type === "user" && (isAnswered || isBrokenOff)) [say, isAnswered] = ["", false];
-    if (entry?.type === "assistant") isAnswered = ["end_turn", "stop_sequence"].includes(entry.message?.stop_reason);
+    if (entry?.type === "assistant") isAnswered = ![undefined, null, "tool_use", "pause_turn"].includes(entry.message?.stop_reason);
     for (const part of parts) {
       if (part?.type === "tool_use" && /deliberation.*__consensus-step$/.test(String(part.name))) calls.add(part.id);
       if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;

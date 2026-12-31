@@ -65,6 +65,8 @@ const absentOf = (state) => trippedProviders(state.errorStreak).map(voiceLabel);
 function running(state, p, voices) {
   const panel = names(p.panel), isMany = p.panel.length > 1;
   const say = (/** @type {string} */ sentence, more = "", flag = FLAG.running) => `**${flag} ${sentence}**${more ? " " + more : ""}`;
+  const absent = absentOf(state);
+  if (absent.length && p.step !== "await_adjudication") return say(`I'm closing the review, because ${names(absent)} did not answer twice.`);
   if (p.step === "await_peers") {
     const range = p.roundMs && [minutes(p.roundMs.low), minutes(p.roundMs.high)];
     const time = range ? `This usually takes ${range[0] === range[1] ? many(range[0], "minute") : `${range[0]}–${range[1]} minutes`}.` : "";
@@ -74,22 +76,20 @@ function running(state, p, voices) {
   if (p.step === "await_adjudication" && voices.length) {
     const silent = who(voices, "silent"), found = voices.filter((v) => v.count > 0), count = found.reduce((sum, v) => sum + v.count, 0);
     if (silent.length === voices.length) {
-      const isLast = absentOf(state).length > 0;
-      return say(`${start(names(silent))} did not answer in round ${p.round}.`, isLast ? "This was the second time in a row, so the review ends." : p.closing ? "" : "I ask again in the next round.", FLAG.failed);
+      return say(`${start(names(silent))} did not answer in round ${p.round}.`, absent.length ? "This was the second time in a row, so the review ends." : p.closing ? "" : "I ask again in the next round.", FLAG.failed);
     }
     const missing = silent.length ? `${start(names(silent))} did not answer.` : "";
     if (count) {
       const isConditional = found.every((v) => v.said === "agrees"), none = voices.filter((v) => v.said === "agrees" && !v.count).map((v) => v.name);
       return say(`${start(names(found.map((v) => v.name)))} ${isConditional ? `would agree on ${many(count, "condition")}` : `found ${many(count, "problem")}`}, and I'm checking ${count === 1 ? "it" : "each one"}.`,
-        [none.length ? `${start(names(none))} found none.` : "", missing].filter(Boolean).join(" "));
+        [none.length ? `${start(names(none))} found none.` : "", ...told(voices.filter((v) => !v.count && v.said !== "agrees"))].filter(Boolean).join(" "));
     }
     const unclear = who(voices, "text", "invalid", "objects");
     return unclear.length ? say(`${start(names(unclear))} answered, and I'm reading the answer.`, missing)
       : say(`${start(names(who(voices, "agrees")))} found no problems, and I'm finishing this round.`, missing);
   }
   if (p.step === "await_revision") {
-    const { raised, accepted, dismissed, deferred } = p.rulings, absent = absentOf(state);
-    if (absent.length) return say(`I'm closing the review, because ${names(absent)} did not answer twice.`);
+    const { raised, accepted, dismissed, deferred } = p.rulings;
     if (!accepted) return say(`I'm preparing round ${p.round + 1} with ${panel}.`);
     const which = accepted < raised ? `${accepted} of the ${many(raised, "problem")}` : raised === 1 ? "the problem" : `${allOf(raised)} problems`;
     const rest = [dismissed && `rejected ${dismissed}`, deferred && `postponed ${deferred}`].filter(Boolean);
@@ -112,7 +112,7 @@ function settled(state, p, ledger) {
   const answered = new Set((state.history || []).filter((/** @type {any} */ h) => isAnswered(h.results)).map((/** @type {any} */ h) => h.round));
   if (isAnswered(state.results)) answered.add(p.round);
   const found = ledger.filter((e) => e.fromPeer), rounds = answered.size > 1 ? ` in ${answered.size} rounds` : "";
-  if (!found.length) return `${start(names(p.panel))} found no problems${rounds}.`;
+  if (!found.length) return `${start(names(p.panel))} ${answered.size > 1 ? `agreed in round ${p.round}` : "found no problems"}.`;
   const did = [["accept", "fixed"], ["dismiss", "rejected"], ["defer", "postponed"]].flatMap(([action, word]) => {
     const n = found.filter((e) => e.action === action).length;
     return n ? [`${word} ${n === found.length ? allOf(n) : n}`] : [];
@@ -152,11 +152,12 @@ function ending(state, p, voices, open) {
   const others = voices.filter((v) => !absent.includes(v.name));
   if (open.length || p.openProblems) {
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
-    return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisedBy(open, p.panel))} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
-      points: [cause, ...told(others.filter((v) => ["silent", "text", "invalid"].includes(v.said))), ...listed(open, position)] };
+    const raisers = raisedBy(open, []), rest = others.filter((v) => !raisers.includes(v.name) || ["silent", "text", "invalid"].includes(v.said));
+    return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisers.length ? raisers : p.panel)} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
+      points: [cause, ...told(rest), ...listed(open, position)] };
   }
   if (WHY[reason]) return { outcome: "failed", sentence: WHY[reason][0], points: [WHY[reason][1]] };
-  if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked] };
+  if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked, ...told(voices)] };
   if (isCut) return { outcome: "failed", sentence: `The review stopped without an answer from ${names(absent)}.`, points: [cause, ...told(others)] };
   if (!voices.length) return { outcome: "failed", sentence: "The review ended without a result.", points: [asked] };
   const all = [asked, ...told(voices)];

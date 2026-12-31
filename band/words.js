@@ -43,8 +43,14 @@ function voices({ voices, reviewer }) {
   return { sign: 'done', parts: [quiet(`${spoke || reviewer} answered${silent ? `, ${silent} did not` : ''}`)] }
 }
 
+/** A reviewer failed so often that no other round comes. */
+const closing = ({ absent }, isNarrow) => [
+  { sign: 'running', parts: [strong(isNarrow ? 'Claude ends the review' : 'Claude is closing the review')] },
+  { sign: 'failed', parts: [quiet(`${absent} did not answer twice`)] },
+]
+
 const RUNNING = {
-  verdict: (review, now, isNarrow) => [
+  verdict: (review, now, isNarrow) => review.absent ? closing(review, isNarrow) : [
     { sign: 'running', parts: [strong(isNarrow ? 'Claude writes its verdict' : 'Claude is writing its verdict')] },
     { parts: [plain(`Before seeing ${isNarrow && isMany(review) ? 'their' : possessive(review.reviewer)} verdict${isMany(review) ? 's' : ''}`)] },
     review.last ? lastRound(review, isNarrow) : { sign: 'notStarted', parts: [quiet(`Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the plan`)] },
@@ -62,10 +68,7 @@ const RUNNING = {
     { sign: 'running', parts: [strong(review.voices?.isYes ? isNarrow ? 'Claude ends the round' : 'Claude is finishing the round' : isNarrow ? 'Claude reads the answer' : 'Claude is reading the answer')] },
     voices(review),
   ],
-  fixing: (review, now, isNarrow) => review.absent ? [
-    { sign: 'running', parts: [strong(isNarrow ? 'Claude ends the review' : 'Claude is closing the review')] },
-    { sign: 'failed', parts: [quiet(`${review.absent} did not answer twice`)] },
-  ] : [
+  fixing: (review, now, isNarrow) => review.absent ? closing(review, isNarrow) : [
     { sign: 'running', parts: [strong(review.fixes ? 'Claude is making fixes' : isNarrow ? 'Claude prepares a round' : 'Claude is preparing the next round')] },
     { parts: review.fixes ? [number(review.fixes), plain(` ${many(review.fixes, 'problem')} to fix`)] : [plain('Nothing to fix')] },
     { sign: 'notStarted', parts: [quiet(isNarrow || !review.fixes ? `Next · Round ${review.round + 1} with ${who(review, isNarrow).toLowerCase() === 'both' ? 'both' : review.reviewer}` : `Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the fixes in round ${review.round + 1}`)] },

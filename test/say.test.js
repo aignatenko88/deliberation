@@ -137,7 +137,7 @@ test("SAY10: only those who raised a point are named with it", () => {
   assert.equal(sentenceOf(say({ ...gemini, status: "unresolved" }, open)), "GPT and I disagree on 1 point.");
   const free = run({ ...gemini, status: "stopped", stopReason: "text-only-review", results: [said("REJECT", [issue("a")], { structured: false }), other("APPROVE")] }, open);
   assert.equal(free.outcome, "yourTurn");
-  assert.match(String(free.say), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*\n\n- GPT rejected it in free text, which does not count as agreement\.\n- Old files stay\./);
+  assert.match(String(free.say), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*\n\n- GPT rejected it in free text, which does not count as agreement\.\n- Gemini agreed\.\n- Old files stay\./);
 });
 
 test("SAY11: a point is never cut in a way that hides the rest", () => {
@@ -156,10 +156,14 @@ test("SAY12: at the end nobody is left out", () => {
   assert.match(last([said("REJECT"), other("APPROVE", [], { structured: false })]), /^\*\*⚑! Gemini's answer does not count[^]*\n- GPT did not agree\.\n- Gemini approved in free text/);
   const open = [{ description: "Old files stay.", action: "dismiss", source: "codex", fromPeer: true }];
   assert.deepEqual(lines(last([said("REQUEST_CHANGES", [issue("a")]), lost("gemini")], open)).slice(0, 2), ["**⚑! GPT and I disagree on 1 point.**", "- Gemini did not answer."]);
+  assert.deepEqual(lines(last([said("REQUEST_CHANGES", [issue("a")]), other("REJECT")], open)).slice(0, 2), ["**⚑! GPT and I disagree on 1 point.**", "- Gemini did not agree."]);
+  assert.match(last([said("REJECT")], [], { stopReason: "ended-by-host", pinnedProviders: [{ name: "codex" }] }), /^\*\*⚐\? I ended the review early\.\*\*[^]*\n- GPT did not agree\.$/);
+  assert.equal(say({ ...gemini, status: "await_adjudication", results: [said("REQUEST_CHANGES", [issue("a")]), other("REJECT")] }), "**⚑→ GPT found 1 problem, and I'm checking it.** Gemini did not agree.");
   assert.match(last([lost("codex")], [{ ...open[0], action: "accept" }], { pinnedProviders: [{ name: "codex" }] }), /1 point is still open\.\*\*\n\n- GPT did not answer\./);
 });
 
 test("SAY13: after the second failure nothing promises another round", () => {
   const state = { status: "await_revision", round: 2, errorStreak: { codex: 2 }, results: [lost("codex")] };
   assert.equal(say(state), "**⚑→ I'm closing the review, because GPT did not answer twice.**");
+  assert.equal(say({ ...state, status: "await_peers", round: 3 }), say(state));
 });
