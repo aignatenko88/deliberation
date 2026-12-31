@@ -342,6 +342,7 @@ test("RR12b: a no counts at once, whatever else stands in the call, and a torn l
   assert.equal(box(dir).filter((k) => k === "words").length, 1, "a no counts also after the records are switched off");
   const outside = path.join(dir, "x.words.json");
   fs.writeFileSync(outside, "mine");
+  assert.match((await step({ action: "rate", sessionId: "x", rating: "bad", share: false })).note, /number that the question/, "after a reconnect only that number finds the answer");
   for (const strange of ["../x", "", "x"]) assert.equal((await step({ action: "rate", sessionId: strange, rating: "bad", share: false })).error, "rating-not-expected");
   assert.ok(fs.existsSync(outside), "a strange number reaches nothing outside the outbox");
   const log = path.join(dir, "ratings.jsonl");

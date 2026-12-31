@@ -1678,8 +1678,8 @@ use it. The user's own words can follow as `words`, refused above 1,000 characte
 company's plugin that collects ratings writes `stats/collector.json` with `{"who": "..."}`. Then the reply holds `askShare` with
 exactly the saved words, and only the same words with `share: true`, for the same `who`, are stored as shared. A call that brings only the reason keeps the words and the yes. While a
 collector is there, a fine or bad rating also asks the host, not the user, for `summary`: what was reviewed and what went wrong, in 20 to 300
-characters. `core/plain-words.js` lets through only plain English words: no digits, quotes, code or paths, and no names of people from Git
-or with a capital letter. A product name in small letters can pass. Such a rating also writes the review to
+characters. `core/plain-words.js` lets through only plain English words: no digits, quotes, code or paths, no names of people from Git
+(except a few that are also ordinary words) or with a capital letter, and nothing that repeats four of the user's own words in a row. A product name in small letters can pass. Such a rating also writes the review to
 `stats/reviews/<run>.md` (`core/review-file.js`: the question, what blocks, the findings and the decisions; never the plan, attached files or an answer in free
 text), kept for 90 days, and the reply holds `askReview`. `hide` replaces words that look like passwords: a second net, best effort. One rule, `consent` in
 `core/run-record.js`, decides both questions, and a yes to words has to bring exactly these words.

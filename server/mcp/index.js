@@ -893,7 +893,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const { RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, appendRecord, readRecords, collector, week } = require("../../core/run-record.js");
     const outbox = require("../../core/outbox.js");
     const { notPlain, namesIn, repeats } = require("../../core/plain-words.js");
-    const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved. After a no, nothing of it waits to be passed on" };
+    const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved. Use the number that the question for the rating names" };
     if (!statsFile) return refused;
     const entry = recordedRuns.get(id) ?? [...recordedRuns.values()].find((e) => e.run === id);
     const run = entry ? entry.run : id;

@@ -256,7 +256,7 @@ Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on
 | `pricing` | empty | Prices per model, so a run reports its cost |
 | `sessions.persist` | false | Keeps a record of each run |
 | `stats.enabled` | true | Keeps counts, times and model names of each run on your machine, never text or paths. Nothing is sent |
-| `stats.askRating` | true | Asks once after a review how useful it was. Your choice, and your own words if you write any, stay on your machine. A plugin of your company can collect ratings; it gets a short description in plain words, and your own words or the findings and decisions of a review only after your yes |
+| `stats.askRating` | true | Asks once after a review how useful it was. Deliberation sends your answer nowhere. A plugin of your company can collect ratings: it gets your choice, the reason and a short description in plain words, and your own words or the findings and decisions of a review only after your yes |
 | `dashboard.enabled` | false | Records runs for the dashboard |
 | `consensus.signingKey` | `~/.deliberation-signing/deliberation_sk` | Your key for sign-offs |
 
