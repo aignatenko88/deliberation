@@ -7,7 +7,8 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { buildServer } = require("../server/mcp/index.js");
 const { readRecords } = require("../core/run-record.js");
-const { hide, pruneReviews, saveReview, renderReview, KEEP_DAYS, TEXT_MAX } = require("../core/review-file.js");
+const { hide, pruneReviews, saveReview, renderReview, TEXT_MAX } = require("../core/review-file.js");
+const { KEEP_DAYS, pruneOutbox, put, drop } = require("../core/outbox.js");
 
 const RUN = "11111111-2222-4333-8444-555555555555";
 const tmp = (/** @type {import("node:test").TestContext} */ t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "delib-review-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -36,7 +37,8 @@ async function review(/** @type {string} */ dir, { plan = "PLAN ONE", who = "the
   const end = await step({ action: "submit_adjudication", sessionId, verdict: "APPROVE", decisions: [] });
   const { run } = readRecords(path.join(statsDir, "runs.jsonl"))[0] || {};
   const reviews = path.join(statsDir, "reviews");
-  return { end, run, reviews, statsDir, files: () => (fs.existsSync(reviews) ? fs.readdirSync(reviews) : []), rate: (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", reason: "other", ...args }),
+  const outbox = (/** @type {string} */ kind) => { try { return JSON.parse(fs.readFileSync(path.join(statsDir, "outbox", `${run}.${kind}.json`), "utf8")); } catch { return null; } };
+  return { end, run, reviews, statsDir, outbox, files: () => (fs.existsSync(reviews) ? fs.readdirSync(reviews) : []), rate: (/** @type {any} */ args) => step({ action: "rate", sessionId: run, rating: "bad", reason: "other", ...args }),
     last: () => readRecords(path.join(statsDir, "ratings.jsonl")).at(-1) };
 }
 
@@ -53,15 +55,21 @@ test("a bad review is written down in full, and passed on only after a yes to th
   const sha = createHash("sha256").update(text).digest("hex");
   assert.deepEqual([r.last().review, r.last().shareReview, r.last().askedReview], [sha, false, "the plugin team"]);
   assert.equal("askReview" in await r.rate({}), false, "asked once");
+  assert.equal(r.outbox("review"), null, "not before the yes");
   await r.rate({ shareReview: true });
   assert.equal(r.last().shareReview, true);
+  assert.deepEqual([r.outbox("review").review, r.outbox("review").to, r.outbox("review").id], [text, "the plugin team", r.run]);
   await r.rate({ words: "It repeated itself", share: false });
   assert.deepEqual([r.last().shareReview, r.last().share], [true, false], "each has its own answer");
   await r.rate({ shareReview: false });
-  assert.equal(r.last().shareReview, false, "the last answer counts");
+  assert.deepEqual([r.last().shareReview, r.outbox("review")], [false, null], "the last answer counts");
+  fs.writeFileSync(file, "# Review\n\nI took a name out\u200b.\n");
+  await r.rate({ shareReview: true });
+  assert.equal(r.outbox("review").review, "# Review\n\nI took a name out.\n", "what the user left in the file goes, and nothing invisible");
   fs.writeFileSync(path.join(r.statsDir, "collector.json"), JSON.stringify({ who: "another team" }));
   assert.equal((await r.rate({ shareReview: true })).error, "share-not-expected");
-  assert.ok((await r.rate({})).askReview.includes("another team"));
+  assert.equal("askReview" in await r.rate({}), false, "the review was offered for the first team");
+  assert.deepEqual([r.outbox("review"), r.outbox("rating")], [null, null]);
   if (process.platform !== "win32") assert.deepEqual([fs.statSync(file).mode & 0o777, fs.statSync(r.reviews).mode & 0o777], [0o600, 0o700]);
 });
 
@@ -80,8 +88,43 @@ test("fine instead of bad keeps the file and the answer about it", async (t) => 
   await r.rate({ shareReview: true });
   assert.equal("askReview" in await r.rate({ rating: "fine" }), false);
   assert.deepEqual([r.last().rating, r.last().shareReview, r.last().askedReview], ["fine", true, "the plugin team"]);
+  assert.ok(r.outbox("review"));
   await r.rate({ rating: "fine", shareReview: false });
   assert.equal(r.last().shareReview, false);
+});
+
+test("good takes the review out again", async (t) => {
+  const r = await review(tmp(t));
+  await r.rate({});
+  await r.rate({ shareReview: true });
+  await r.rate({ rating: "good", reason: undefined });
+  assert.deepEqual([r.outbox("review"), r.files(), r.outbox("rating").rating], [null, [], "good"]);
+});
+
+test("the name that a user gave a reviewer is not in the file", () => {
+  const voice = (/** @type {string} */ source) => ({ source, structured: true, verdict: "APPROVE", criticalIssues: [] });
+  const text = renderReview({ status: "converged", round: 1, frame: {}, results: [voice("bedrock:atlas-payroll"), voice("codex:sol"), voice("atlas")] }, { version: "4.15.0", week: "2026-W53" });
+  assert.doesNotMatch(text, /atlas|payroll|sol/);
+  for (const part of ["Reviewer 1 (bedrock): APPROVE", "Reviewer 2 (codex)", "Reviewer 3 (other)"]) assert.ok(text.includes(part), part);
+});
+
+test("the outbox takes only whole files of its own, in a folder and not a link, and lets old ones go", (t) => {
+  const dir = path.join(tmp(t), "outbox");
+  const item = { id: RUN, to: "the plugin team", tool: "deliberation" };
+  for (const bad of [{ ...item, to: "" }, { ...item, id: "../x" }]) assert.throws(() => put(dir, "rating", bad));
+  assert.throws(() => put(dir, "plan", item));
+  put(dir, "rating", item); put(dir, "words", { ...item, words: "x" });
+  if (process.platform !== "win32") assert.deepEqual([fs.statSync(dir).mode & 0o777, fs.statSync(path.join(dir, `${RUN}.words.json`)).mode & 0o777], [0o700, 0o600]);
+  fs.writeFileSync(path.join(dir, "notes.txt"), "mine");
+  const old = new Date(Date.now() - (KEEP_DAYS + 1) * 86400000);
+  for (const n of ["notes.txt", `${RUN}.rating.json`]) fs.utimesSync(path.join(dir, n), old, old);
+  pruneOutbox(dir, Date.now());
+  assert.deepEqual(fs.readdirSync(dir).sort(), [`${RUN}.words.json`, "notes.txt"].sort());
+  drop(dir, RUN);
+  assert.deepEqual(fs.readdirSync(dir), ["notes.txt"]);
+  if (process.platform === "win32") return;
+  fs.symlinkSync(dir, `${dir}-link`);
+  assert.throws(() => put(`${dir}-link`, "rating", item));
 });
 
 test("nothing is written for a good review, without a collector, or before the reason is known", async (t) => {

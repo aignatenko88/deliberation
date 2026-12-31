@@ -1681,11 +1681,15 @@ collector is there, a fine or bad rating also asks the host, not the user, for `
 characters. `core/plain-words.js` lets through only plain English words: no digits, quotes, code or paths, and no names of people from Git
 or with a capital letter. A product name in small letters can pass. Such a rating also writes the review to
 `stats/reviews/<run>.md` (`core/review-file.js`: the question, what blocks, the findings and the decisions; never the plan, attached files or an answer in free
-text), kept for 90 days, and the reply holds `askReview`. The answer is stored as `shareReview` with the hash of the file in `review` and
-the name in `askedReview`. `hide` replaces words that look like passwords: a second net, best effort. One rule, `consent` in `core/run-record.js`, decides both questions. A collector may send
-a review only when the hash fits the file, with `shareReview: true` and its own name in `askedReview`, and
-`words` only from the last line of a run, with `share: true` and its own name in `asked`. Every answer that was given while somebody collects
-holds that name in `to`. An answer without it was given before, or while the user had `DELIBERATION_STATS_SEND` set to `off`, and must not be passed on. `sessionId` is that `run` here, so the answer also counts after a reconnect.
+text), kept for 90 days, and the reply holds `askReview`. `hide` replaces words that look like passwords: a second net, best effort. One rule, `consent` in
+`core/run-record.js`, decides both questions, and a yes to words has to bring exactly these words.
+
+What may be passed on lies in `stats/outbox/` (`core/outbox.js`), one JSON file for each thing: `<run>.rating.json`, and after a yes `<run>.words.json` and
+`<run>.review.json`. Each holds `{schema, to, tool, id, week, version}` and its own part: `rating`, `reason`, `also` and `summary`, or `words`, or `review` as the
+file stood at the yes. A no deletes the file before anything else in the call is checked, and a call while nobody collects, or with `DELIBERATION_STATS_SEND` off,
+deletes all files of that run. A run belongs to the collector its first answer was given for (`to` in the log); a run that was first rated for nobody never gets there.
+A collector reads only this folder, takes only files with its own name in `to`, and deletes what it has sent. It must not read `ratings.jsonl` or `reviews`, which are
+the user's own log. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 
 ### In-session result cache
 

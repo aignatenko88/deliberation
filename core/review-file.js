@@ -10,11 +10,10 @@
  * near a word like "password" the values. That is best effort. The user's yes remains the protection.
  */
 
-const fs = require("node:fs");
-const path = require("node:path");
 const { createHash } = require("node:crypto");
+const { prune, writeWhole, visible } = require("./outbox.js");
+const { PROVIDERS } = require("./run-record.js");
 
-const KEEP_DAYS = 90;
 const TEXT_MAX = 200000;
 const NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md(?:\.\d+\.tmp)?$/;
 const HIDDEN = "[hidden]";
@@ -79,8 +78,10 @@ function renderReview(state, at) {
     `Question: ${cut(frame.decision, 2000)}`, `What blocks: ${cut(frame.bar, 2000)}`];
   for (const r of rounds) {
     out.push(`## Round ${r.round}`);
-    for (const v of r.results || []) {
-      out.push(`### ${v.source}: ${v.isError ? `failed (${v.errorKind || "error"})` : v.verdict || "no verdict"}`);
+    for (const [i, v] of (r.results || []).entries()) {
+      // The name after the provider is the user's own and can be that of a project.
+      const [provider] = String(v.source).split(":");
+      out.push(`### Reviewer ${i + 1} (${PROVIDERS.includes(provider) ? provider : "other"}): ${v.isError ? `failed (${v.errorKind || "error"})` : v.verdict || "no verdict"}`);
       // Free text can repeat the plan, and nobody can tell its findings from it.
       if (!v.isError && !v.structured) { out.push("(answered in free text, which is not included)"); continue; }
       const issues = (v.criticalIssues || []).map((/** @type {any} */ i) => `[${i.category}] ${cut(i.description, 4000)}`);
@@ -90,36 +91,17 @@ function renderReview(state, at) {
   const ruled = (state.ledger || []).map((/** @type {any} */ e) => `${e.id} ${e.fromPeer ? "reviewer" : "Claude"} [${e.category}]: ${e.fromPeer ? "" : `${cut(e.description, 4000)}: `}${e.action || "open"}${e.reason ? `, because ${cut(e.reason, 2000)}` : ""}`);
   out.push("## Decisions", ruled.length ? list(ruled) : "(none)");
   // Without invisible characters, so that everybody sees what is there.
-  const plain = out.join("\n\n").replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "").replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n");
+  const plain = visible(out.join("\n\n")).replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n");
   return cut(hide(plain), TEXT_MAX) + "\n";
 }
 
-const isOurs = (/** @type {string} */ dir) => fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
-
 /** @param {string} dir @param {string} run @param {string} text @returns {{file:string, sha:string}} */
 function saveReview(dir, run, text) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (!isOurs(dir)) throw new Error("the folder for reviews is a link");
   pruneReviews(dir, Date.now());
-  const file = path.join(dir, `${run}.md`);
-  const temp = `${file}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
-    fs.renameSync(temp, file);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-  return { file, sha: createHash("sha256").update(text).digest("hex") };
+  return { file: writeWhole(dir, `${run}.md`, text), sha: createHash("sha256").update(text).digest("hex") };
 }
 
-/** Delete our files that are older than KEEP_DAYS. @param {string} dir @param {number} now */
-function pruneReviews(dir, now) {
-  if (!isOurs(dir)) return;
-  for (const n of fs.readdirSync(dir)) {
-    const file = path.join(dir, n);
-    const stat = NAME.test(n) && fs.lstatSync(file, { throwIfNoEntry: false });
-    if (stat && stat.isFile() && stat.mtimeMs < now - KEEP_DAYS * 86400000) fs.rmSync(file, { force: true });
-  }
-}
+/** @param {string} dir @param {number} now */
+const pruneReviews = (dir, now) => prune(dir, NAME, now);
 
-module.exports = { KEEP_DAYS, TEXT_MAX, renderReview, hide, saveReview, pruneReviews };
+module.exports = { TEXT_MAX, renderReview, hide, saveReview, pruneReviews };

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { notPlain, namesIn } = require("../core/plain-words.js");
+const { notPlain, namesIn, repeats } = require("../core/plain-words.js");
 
 const names = new Set(["olena", "petrenko", "mkovalenko", "will", "dmytro", "ivanov"]);
 const why = (/** @type {any} */ text) => notPlain(text, names);
@@ -40,6 +40,20 @@ test("a colleague called like an ordinary word does not stop a description, and 
   for (const s of ["A small change was reviewed and took too long.", "A plan to deploy a service was reviewed. The user found it slow.", "Small changes went through all rounds of the review."]) assert.equal(notPlain(s, people), "", s);
   assert.match(notPlain("It was a plan of olena and it was late.", people), /"olena"/);
   assert.notEqual(notPlain("It was a plan of Grace and it was late.", people), "");
+});
+
+test("a short name that Git knows is refused in small letters too", () => {
+  assert.match(notPlain("The reviewer missed that ivan owns the release.", new Set(["ivan"])), /"ivan"/);
+  assert.equal(notPlain("The plan will change and it may be late, and the review was too long.", new Set(["will", "may", "the", "and"])), "");
+});
+
+test("a description that repeats the user's own words is noticed", () => {
+  const said = "The review missed the rollback for our nightly order sync!";
+  for (const s of [said, "It was slow, and it missed the rollback for a job.", "THE ROLLBACK FOR OUR part was the problem."]) assert.equal(repeats(s, said), true, s);
+  for (const s of ["The reviewer did not see that a way back was missing.", "The review was slow."]) assert.equal(repeats(s, said), false, s);
+  assert.equal(repeats("The reviewer was much too slow for a small plan.", "too slow"), true);
+  assert.equal(repeats("The reviewer was slow.", "slow"), false, "one word is everybody's");
+  assert.equal(repeats("The reviewer was slow.", ""), false);
 });
 
 test("length and kind are bounded", () => {

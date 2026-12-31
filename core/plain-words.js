@@ -22,7 +22,7 @@ const STARTS = new Set(("A An The This That These Those It Its There They Their 
   + "Review Reviews Reviewer Reviewers Plan Plans Design Change Changes Code Finding Findings Question User Rounds Answers Decisions Rulings Small Large Long Short Old New Same Too Very").split(" "));
 
 // People can be called so, and in small letters these are ordinary words.
-const COMMON = new Set("small brown black white green young grace grant chase frank price power major field stone baker cooper deploy release service system admin build support owner tester first second third north south summer winter light short stark sharp quick swift".split(" "));
+const COMMON = new Set("will may mark max test main user root team info mail data long rich small brown black white green young grace grant chase frank price power major field stone baker cooper deploy release service system admin build support owner tester first second third north south summer winter light short stark sharp quick swift".split(" ").concat([...STARTS].map((w) => w.toLowerCase())));
 
 /** @param {unknown} text @param {Set<string>} names  lower case @returns {string} what is wrong, or "" */
 function notPlain(text, names) {
@@ -36,8 +36,7 @@ function notPlain(text, names) {
       if (w.length > 25) return "use ordinary words";
       const capital = /[A-Z]/.test(w);
       if (capital && !KNOWN.has(w) && !(start && STARTS.has(w))) return "leave out names of people, products and code, and begin a sentence with a common word such as The, A or It";
-      // A short name such as "will" is also a word, so it counts only with a capital.
-      if (names.has(w.toLowerCase()) && !KNOWN.has(w) && !(start && STARTS.has(w)) && (capital || (w.length > 4 && !COMMON.has(w)))) return `leave out names of people: "${w}" looks like one`;
+      if (names.has(w.toLowerCase()) && !KNOWN.has(w) && !(start && STARTS.has(w)) && (capital || !COMMON.has(w))) return `leave out names of people: "${w}" looks like one`;
       if (w) start = false;
     }
     if (/\.$/.test(part.replace(/\)+$/, ""))) start = true;
@@ -67,4 +66,13 @@ function namesIn(cwd) {
   return names;
 }
 
-module.exports = { notPlain, namesIn, MAX };
+/** Four of the user's own words in a row, or all of them when there are fewer. @param {string} text @param {string} words */
+function repeats(text, words) {
+  const list = (/** @type {string} */ s) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const said = list(words);
+  const n = Math.min(4, said.length);
+  const all = ` ${list(text).join(" ")} `;
+  return n > 1 && said.some((_, i) => i + n <= said.length && all.includes(` ${said.slice(i, i + n).join(" ")} `));
+}
+
+module.exports = { notPlain, namesIn, repeats, MAX };

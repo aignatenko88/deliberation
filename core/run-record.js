@@ -120,14 +120,17 @@ function runRecord(state, report, spent, at) {
 function appendRecord(file, record) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > FILE_MAX) fs.renameSync(file, file + ".old");
-  fs.appendFileSync(file, JSON.stringify(record) + "\n", { mode: 0o600 });
+  // A line that broke off in a crash must not swallow this one.
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
 /** The saved records, oldest first. A line that is no record is skipped. @param {string} file @returns {any[]} */
 function readRecords(file) {
-  return [file + ".old", file].flatMap((f) => {
-    let text;
-    try { text = fs.readFileSync(f, "utf8"); } catch { return []; }
+  // The newer part first: when it moves to ".old" in between, it is read twice and not missed.
+  const read = (/** @type {string} */ f) => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
+  const newer = read(file);
+  return [read(file + ".old"), newer].flatMap((text) => {
     return text.split("\n").flatMap((line) => { try { const r = JSON.parse(line); return r && typeof r === "object" && !Array.isArray(r) ? [r] : []; } catch { return []; } });
   });
 }
@@ -139,7 +142,7 @@ const WORDS_MAX = 1000;
  * `summary` (Claude's description, core/plain-words.js), the user's own `words` with `share` and `asked`,
  * and the review as a hash of its file, `review`, with `shareReview` and `askedReview`.
  * `to` is the collector that the answer was given for; an answer without it is for nobody but the user.
- * `share` and `shareReview` are true only after the user said yes to exactly that text for that name.
+ * This log is for the user. What may be passed on lies in core/outbox.js.
  * @param {string} run @param {unknown} rating @param {unknown} reason
  * @param {{summary?:string, words?:string, share?:boolean, asked?:string, review?:string, shareReview?:boolean, askedReview?:string, to?:string}} [extra]
  */
@@ -174,4 +177,4 @@ function collector(dir, env = process.env) {
   } catch { return ""; }
 }
 
-module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, week, collector, runRecord, appendRecord, readRecords };
+module.exports = { PROVIDERS, SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, week, collector, runRecord, appendRecord, readRecords };

@@ -101,6 +101,7 @@ when `XDG_CONFIG_HOME` is set (Windows: `%APPDATA%\deliberation\config.json`).
 | Sign-off snapshots | On for sign-off with files or Git diff | `<cache>/snapshots/<sha256>` | `/consensus` or `consensus-step` in sign-off mode |
 | Run records | On | `<cache>/stats/runs.jsonl` and `runs.jsonl.old`, or `DELIBERATION_STATS` | On by default; `stats.enabled: false` turns it off |
 | A review as a file | Only after you rated it fine or bad, while your company's plugin collects ratings | `reviews/<number>.md` in the folder of the run records | `stats.askRating: false` |
+| Outbox | Only while your company's plugin collects ratings and passing on is not off | `outbox/` in the folder of the run records | `DELIBERATION_STATS_SEND=off` or `stats.askRating: false` |
 | Ratings | Only when you rate a run | `ratings.jsonl` and `ratings.jsonl.old` in the folder of the run records | `stats.askRating: false` stops the question |
 | Session store | Off | `<cache>/sessions/<id>.json`, or `DELIBERATION_SESSIONS` | `sessions.persist: true` |
 | Debug log | Off | `<cache>/debug.jsonl`, `debug.path`, or `DELIBERATION_DEBUG_LOG` | `debug.enabled: true` |
@@ -168,12 +169,15 @@ What each one holds:
   question after a run, and your own words if you write any, up to 1,000 characters. Words that hold a password or a
   key in one of the usual forms are refused. Deliberation sends it nowhere. If your company's own plugin collects ratings, it says so in
   `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for. Claude then also writes a `summary` of a review that
-  you rated fine or bad: one or two sentences in plain words, without digits, code, paths or names of people. `/deliberation:stats` shows it. `to` in an answer says for whom you gave it.
+  you rated fine or bad: one or two sentences in plain words, without digits, code, paths, the names that Git knows, or your own words. `/deliberation:stats` shows it. `to` in an answer says for whom you gave it.
   With `DELIBERATION_STATS_SEND` set to `off`, for example under `env` in `~/.claude/settings.json`, Deliberation names nobody and your answers stay yours.
 - **A review as a file**: only in that case, the question, what blocks, the findings and the decisions with their reasons, never the plan, attached
-  files or an answer in free text. You are asked whether your company may read it, and can open the file first. Words that look like passwords are hidden,
-  as far as Deliberation sees them. That is best effort, and names can stay, so look at the file before you say yes. If you change the rating to good, the file is
+  files or an answer in free text. You are asked whether your company may read it. Open the file first: you can change it, and what stands in it when you say yes
+  is what goes. Words that look like passwords are hidden, as far as Deliberation sees them. That is best effort, and names can stay. If you change the rating to good, the file is
   deleted, and in any case after 90 days. Deliberation sends it nowhere.
+- **Outbox**: the folder `outbox` next to these files holds exactly what your company's plugin may take: your rating with the reason and the `summary`, your own words
+  after a yes to them, and a review after a yes to it, each in a file of its own. A no deletes the file at once. An answer that you gave while nobody collected, or while
+  `DELIBERATION_STATS_SEND` was `off`, never lies there, also not when you change it later. What the plugin has already taken, a no cannot bring back. Files are deleted after 90 days at the latest.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
 - **Problems log**: the path and reason of each attachment a voice did not receive, and the
@@ -232,7 +236,7 @@ delete `~/.config/deliberation` (or `$XDG_CONFIG_HOME/deliberation`; Windows:
 If you set any of these, delete the files or directories they point to as well:
 `DELIBERATION_CONFIG`, `DELIBERATION_STATS`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
 `DELIBERATION_PROBLEMS_LOG`, `debug.problems.path` and `DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
-`history` directory next to it. The `ratings.jsonl` files and the `reviews` directory lie next to the file of `DELIBERATION_STATS`. If one of them points into a directory you share with
+`history` directory next to it. The `ratings.jsonl` files and the `reviews` and `outbox` directories lie next to the file of `DELIBERATION_STATS`. If one of them points into a directory you share with
 other tools, delete only the Deliberation files there.
 
 ## This website
