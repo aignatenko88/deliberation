@@ -1,17 +1,19 @@
 /** What the band knows about a review. */
 export type Review = {
+  id?: string
   step: 'verdict' | 'reading' | 'checking' | 'fixing' | 'unknown'
   round: number
   reviewer: string
   usual: { low: number; high: number } | null
   since: number
-  last: { round: number; found: number; fixed: number; rejected: number } | null
-  found: number
+  last: { round: number; found: number; fixed: number; rejected: number; postponed: number; spoke: string; silent: string } | null
+  /** Who answered in the last round, and what they found. */
+  voices: { spoke: string; silent: string; found: number; isConditional: boolean; isYes: boolean } | null
   fixes: number
   end?: 'agreed' | 'yourTurn' | 'decided' | 'failed' | 'unclear' | 'brokenOff'
   open?: number
   conditions?: number
-  isSilent?: boolean
+  silent?: string
 }
 
 declare module 'claude-code' {

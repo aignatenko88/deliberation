@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { buildServer } = require("../server/mcp/index.js");
 
-const load = async () => ({ ...(await import("../hooks/review.js")), ...(await import("../hooks/words.js")), ...(await import("../hooks/banners.js")) });
+const load = async () => ({ ...(await import("../band/review.js")), ...(await import("../band/words.js")), ...(await import("../band/banners.js")) });
 const text = (/** @type {any[]} */ rows) => rows.map((r) => [r.sign ?? "│", r.parts.map((/** @type {any} */ p) => p.text).join(""), r.right].filter(Boolean).join(" | "));
 
 /** A review through the real server, with the band listening as the mod does. */
@@ -68,13 +68,14 @@ test("BAND2: open points are the person's turn, and the band folds when they hav
 
 test("BAND3: errors, strange replies and calls that were broken off change nothing for the worse", async () => {
   const { begin, finish, brokenOff, answered, replyOf, rowsOf } = await load();
-  const init = { action: "init" }, ok = { status: "await_blind", estimate: { voices: [{ source: "codex:sol" }, { source: "gemini" }], roundMs: { low: 38_000, high: 294_000 } } };
+  const init = { action: "init" }, ok = { status: "await_blind", estimate: { voices: [{ source: "codex:sol" }, { source: "gemini" }], roundMs: { low: 38_000, high: 294_000 } }, sessionId: "a" };
   assert.equal(finish(null, init, { error: "voices-unavailable" }, 1), null);
   for (const strange of [null, undefined, {}, { status: "new-status" }, { progress: 5 }, { status: "await_adjudication", progress: { rulings: "x" } }]) assert.doesNotThrow(() => rowsOf(finish(finish(null, init, ok, 1), { action: "dispatch_peers" }, strange, 2), 3));
   const reading = begin(finish(null, init, ok, 1), { action: "dispatch_peers" }, 5000);
   assert.deepEqual(text(rowsOf(reading, 5000 + 3_723_000)).slice(0, 2), ["running | GPT and Gemini are reading the plan | Round 1", "│ | 1:02:03 elapsed · Usually 1–5 min"]);
-  assert.deepEqual(text(rowsOf(brokenOff(reading, 9), 10)), ["failed | The review was broken off"]);
-  assert.equal(finish(reading, { action: "dispatch_peers" }, { error: "dispatch-in-flight" }, 9).step, "checking");
+  assert.deepEqual(text(rowsOf(brokenOff(reading, {}, 9), 10)), ["failed | The review was broken off"]);
+  assert.equal(finish(reading, { action: "dispatch_peers" }, { error: "dispatch-in-flight" }, 9).step, "reading", "the first call still waits for the reviewer");
+  assert.deepEqual(rowsOf(finish(reading, { action: "dispatch_peers" }, { error: "blind-outdated" }, 9), 10), [], "nobody was asked");
   const hidden = finish(reading, { action: "submit_adjudication" }, replyOf("Error: result (300,386 characters) exceeds maximum allowed tokens."), 9);
   assert.deepEqual(rowsOf(hidden, 10), [], "a reply that cannot be read must not leave an old step on the screen");
   assert.deepEqual(text(rowsOf(finish(hidden, { action: "record_blind" }, { status: "converged" }, 11), 12)), ["done | Agreed"]);
@@ -85,7 +86,7 @@ test("BAND3: errors, strange replies and calls that were broken off change nothi
   assert.equal(begin(null, { action: "dispatch_peers" }, 1), null);
   assert.equal(answered(null), null);
   const none = finish(reading, { action: "dispatch_peers" }, { status: "unresolved", progress: { outcome: "failed", stopReason: "all-providers-circuit-broken", reviewer: "GPT", openProblems: 0 } }, 9);
-  assert.deepEqual(text(rowsOf(none, 10)), ["failed | No answer from GPT"]);
+  assert.deepEqual(text(rowsOf(none, 10)), ["failed | No answer from GPT and Gemini"]);
   const agreed = finish(reading, { action: "submit_adjudication" }, { status: "converged", progress: { rulings: { conditions: 1 } } }, 9);
   assert.deepEqual(text(rowsOf(agreed, 10)), ["done | Agreed · 1 condition"]);
 });
@@ -93,13 +94,13 @@ test("BAND3: errors, strange replies and calls that were broken off change nothi
 test("BAND4: no line is too long, also at 40 columns, and a name from outside is shortened and harmless", async () => {
   const { begin, finish, rowsOf } = await load();
   let review = finish(null, { action: "init" }, { status: "await_blind" }, 1);
-  review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, reviewer: "GPT and Gemini", roundMs: { low: 60_000, high: 600_000 }, rulings: { raised: 14, accepted: 11, dismissed: 3 } } }, 1);
+  review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, panel: ["GPT", "Gemini"], roundMs: { low: 60_000, high: 600_000 }, rulings: { raised: 14, accepted: 11, dismissed: 3 } } }, 1);
   review = finish(review, { action: "submit_revision" }, { status: "await_blind", round: 5, progress: {} }, 1);
   for (const step of [review, begin(review, { action: "dispatch_peers" }, 1)]) for (const [narrow, max] of /** @type {[boolean, number][]} */ ([[false, 60], [true, 44]])) for (const row of rowsOf(step, 700_000, narrow)) {
     const line = row.parts.map((/** @type {any} */ p) => p.text).join("");
     assert.ok(line.length + 2 + (row.right ? row.right.length + 1 : 0) <= max, `${narrow} ${line}`);
   }
-  const odd = finish(review, { action: "record_blind" }, { status: "await_peers", progress: { reviewer: "<b>`x`\n" + "y".repeat(90) } }, 1);
+  const odd = finish(review, { action: "record_blind" }, { status: "await_peers", progress: { panel: ["<b>`x`\n" + "y".repeat(90)] } }, 1);
   assert.doesNotMatch(odd.reviewer, /[<>`\n]/);
   assert.ok(odd.reviewer.length <= 24);
 });
@@ -108,5 +109,54 @@ test("BAND5: every state has its own banner, with a sign beside the colour", asy
   const { banner } = await load();
   const all = ["done", "running", "yourTurn", "failed", "unclear", "notStarted"].map(banner);
   assert.equal(new Set(all).size, 6);
+  assert.deepEqual(all.map((svg) => /@keyframes/.test(svg)), [false, true, false, false, false, false], "only the running mark moves");
+  assert.match(all[1], /prefers-reduced-motion:no-preference/);
   for (const svg of all) { assert.match(svg, /^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 36 36'>.*<\/svg>$/s); assert.doesNotMatch(svg, /script|href|undefined/); }
+});
+
+test("BAND6: a reviewer that did not answer is never shown as one that did, and a zero is not counted", async (t) => {
+  const r = await run(t, [null, yes]);
+  await r.step({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd: r.cwd });
+  await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" });
+  await r.step({ action: "dispatch_peers", cwd: r.cwd });
+  assert.deepEqual(r.seen.at(-1), ["running | Claude is finishing the round | Round 1", "failed | GPT did not answer"]);
+  await r.step({ action: "submit_adjudication", verdict: "APPROVE", decisions: [] });
+  await r.step({ action: "submit_revision", revisedPlan: "plan", diffSummary: "same" });
+  assert.equal(r.seen.at(-1)?.at(-1), "failed | Round 1 · No answer from GPT");
+  await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" });
+  await r.step({ action: "dispatch_peers", cwd: r.cwd });
+  assert.equal(r.seen.at(-2)?.[0], "running | GPT is reading the plan again | Round 2");
+});
+
+test("BAND7: several reviewers have a readable name, and conditions are called conditions", async () => {
+  const { finish, rowsOf } = await load();
+  const opinion = (/** @type {string} */ name, /** @type {string} */ said, count = 0) => ({ name, said, count });
+  const start = finish(null, { action: "init" }, { status: "await_blind", estimate: { voices: ["codex", "gemini", "grok"].map((source) => ({ source })) } }, 1);
+  assert.deepEqual(text(rowsOf(start, 2)).slice(1), ["│ | Before seeing the 3 reviewers' verdicts", "notStarted | Next · 3 reviewers review the plan"]);
+  const checking = (/** @type {any[]} */ opinions, /** @type {number} */ raised) => text(rowsOf(finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", round: 1, progress: { panel: opinions.map((o) => o.name), voices: opinions, rulings: { raised } } }, 3), 4)).slice(1);
+  assert.deepEqual(checking([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], 1), ["│ | 1 problem to check", "done | GPT answered, Gemini did not"]);
+  assert.deepEqual(checking([opinion("GPT", "agrees", 2)], 2), ["│ | 2 conditions to check", "done | GPT answered"]);
+});
+
+test("BAND8: the band follows the newest run only, and a run that was broken off goes on", async () => {
+  const { begin, finish, brokenOff, rowsOf } = await load();
+  const init = (/** @type {string} */ id) => finish(null, { action: "init" }, { status: "await_blind", sessionId: id, estimate: { voices: [{ source: "codex" }] } }, 1);
+  const b = begin(init("b"), { action: "dispatch_peers", sessionId: "b" }, 2);
+  const other = { action: "submit_adjudication", sessionId: "a" };
+  assert.equal(finish(b, other, { status: "converged", progress: { outcome: "agreed" } }, 3), b, "the end of another run is not the end of this one");
+  assert.equal(brokenOff(b, other, 3), b);
+  const again = begin(brokenOff(b, { sessionId: "b" }, 3), { action: "dispatch_peers", sessionId: "b" }, 4);
+  assert.equal(text(rowsOf(again, 5))[0], "running | GPT is reading the plan | Round 1");
+  const next = finish(brokenOff(b, { sessionId: "b" }, 3), { action: "record_blind", sessionId: "b" }, { status: "await_peers", progress: {} }, 4);
+  assert.equal(text(rowsOf(next, 5))[0], "running | Claude is writing its verdict | Round 1");
+});
+
+test("BAND9: a sign-off has no band, and an old state goes away", async () => {
+  const { finish, rowsOf } = await load();
+  const init = (extra = {}) => finish({ id: "old", step: "checking", since: 1 }, { action: "init" }, { status: "await_blind", sessionId: "s", ...extra }, 1);
+  assert.equal(init({ mode: "signoff" }), null);
+  assert.equal(rowsOf(init(), 3_600_000).length, 3);
+  assert.deepEqual(rowsOf(init(), 7_300_000), []);
+  const idle = finish(init(), { action: "dispatch_peers", sessionId: "s" }, { error: "session-expired", status: "unresolved", progress: { outcome: "failed", stopReason: "idle-expired" } }, 2);
+  assert.deepEqual(text(rowsOf(idle, 3)), ["failed | The review ended without a result"]);
 });

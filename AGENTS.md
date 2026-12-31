@@ -25,6 +25,7 @@ local read-only dashboard.
 ```bash
 npm run check                 # typecheck + every test suite; must pass before any PR
 npm run test:contracts        # hermetic multi-host contract suite
+claude plugin test .          # the band above the message box (band/); files of site/test cannot load there
 npm run sync                  # regenerate every generated file (personas, host files, command fallbacks)
 npm run sync:check            # fail if any generated file is stale (CI runs the same check)
 node server/mcp/index.js      # run the MCP server from this checkout (any host)

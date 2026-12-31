@@ -534,7 +534,8 @@ note, so ask first and write last.
    Preserve the advisory notice in one sentence. Name the total price when `spent` has one. Leave out
    the mode, times, round history, dismissed points and notes, and give them when the user asks.
 4. End with `say`, word for word, with nothing after it. When the user already chose what to do, end
-   with what you did instead.
+   with one bold sentence of the same form about what you did, such as
+   `**⚐✓ I fixed the lost rows, and the tests pass.**`
 
 Without `AskUserQuestion`, put the question after `say` as the last line.
 

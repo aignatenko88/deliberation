@@ -21,7 +21,7 @@ function sessionStart(/** @type {any} */ config, /** @type {string} */ plugin = 
     const file = path.join(dir, "config.json");
     if (config !== undefined) fs.writeFileSync(file, typeof config === "string" ? config : JSON.stringify(config));
     const { DELIBERATION_SURFACE, ...env } = process.env;
-    const [{ hooks: [hook] }] = manifest.hooks.SessionStart;
+    const [{ hooks: [hook] }] = manifest.hooks[1].SessionStart;
     const args = hook.args.map((/** @type {string} */ a) => a.replace("${CLAUDE_PLUGIN_ROOT}", plugin));
     const r = spawnSync(hook.command, args, { cwd: dir, env: { ...env, DELIBERATION_CONFIG: file }, encoding: "utf8", timeout: 20000 });
     return { status: r.status, out: r.stdout };
@@ -53,7 +53,9 @@ test("PU3: a plugin without its rule file fails the hook with a code that does n
   } finally { fs.rmSync(plugin, { recursive: true, force: true }); }
 });
 
-test("PU4: only the Claude Code manifest declares the hook; hooks/hooks.json would load in other hosts too", () => {
+test("PU4: only the Claude Code manifest declares the hooks and the band; hooks/hooks.json would load in other hosts too", () => {
+  assert.equal(JSON.parse(read(".claude-plugin/plugin.json")).hooks[0], "./band/hooks.json");
+  assert.deepEqual(JSON.parse(read("band/hooks.json")), { hooks: {}, modules: ["./band.js"] });
   assert.equal(fs.existsSync(path.join(root, "hooks")), false);
   for (const rel of ["gemini-extension.json", "plugin.json", "plugins/deliberation/.codex-plugin/plugin.json"]) {
     assert.equal("hooks" in JSON.parse(read(rel)), false, rel);

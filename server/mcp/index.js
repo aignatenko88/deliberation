@@ -29,7 +29,7 @@ const { PROMPTS } = require("../../core/prompts/index.js");
 const analyzeCore = require("../../core/analyze.js");
 const { fitToHostBudget } = require("../../core/host-budget.js");
 const runCost = require("../../core/run-cost.js");
-const { sayOf, sentenceOf, outcomeOf } = require("../../core/say.js");
+const { describe, sentenceOf } = require("../../core/say.js");
 const { createJournal, NULL_JOURNAL, isSafeId } = require("../../core/journal.js");
 const { resolveSurface, isToolVisible, hiddenToolMessage } = require("../../core/surface.js");
 
@@ -1597,8 +1597,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
     const progress = runCost.progressOf({ ...state, spent, budgetMs: wallBudgetMs(state.config) });
     const progressLines = runCost.formatProgressLines(progress);
-    const say = sayOf(state, progress, open), outcome = outcomeOf(progress);
-    return { progress: { ...progress, ...(outcome ? { outcome } : {}) }, progressLines, progressLine: progressLines.join(" "), ...(say ? { say } : {}), ...(includeSpent ? { spent } : {}) };
+    const { say, ...facts } = describe(state, progress, open);
+    return { progress: { ...progress, ...facts }, progressLines, progressLine: progressLines.join(" "), ...(say ? { say } : {}), ...(includeSpent ? { spent } : {}) };
   }
 
   /**

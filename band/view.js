@@ -1,0 +1,24 @@
+// How the rows of the band look: signs in a terminal, field banners everywhere else.
+
+import { banner } from './banners.js'
+
+/** Below this many cells the words get their short form. */
+export const NARROW = 58
+const SIGN = { done: '✓', running: '→', yourTurn: '!', failed: '×', unclear: '?', notStarted: '·' }
+// Names of the theme, so that they can be read on a light terminal too. The banners have their own colours.
+const COLOUR = { done: 'success', running: 'suggestion', yourTurn: 'claude', failed: 'error', unclear: 'warning', notStarted: 'inactive' }
+const NUMBER = 'warning'
+const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Your turn', failed: 'Failed', unclear: 'Open', notStarted: 'Not started' }
+
+/** @param {any} elements what the surface can draw @param {string} surface @param {any[]} rows */
+export function viewOf({ Box, Text, Svg }, surface, rows) {
+  const isTerminal = surface === 'terminal'
+  const sign = ({ sign: state, isDim }) => {
+    if (!state) return h(Box, { width: isTerminal ? 1 : 18 }, h(Text, { dimColor: true }, isTerminal ? '│' : ' '))
+    if (isTerminal || !Svg) return h(Text, { color: COLOUR[state], ...(isDim ? { dimColor: true } : { bold: true }) }, SIGN[state])
+    return h(Svg, { source: banner(state), alt: MEANS[state], width: 18, height: 18 })
+  }
+  const part = ({ text, bold, dim, gold }) => h(Text, { ...(bold ? { bold: true } : {}), ...(dim ? { dimColor: true } : {}), ...(gold && isTerminal ? { color: NUMBER } : {}) }, text)
+  const line = (row) => h(Box, { gap: isTerminal ? 1 : 'sm' }, sign(row), h(Text, { wrap: 'truncate-end' }, ...row.parts.map(part)), ...(row.right ? [h(Box, { flexGrow: 1 }), h(Text, { dimColor: true }, row.right)] : []))
+  return h(Box, { flexDirection: 'column' }, ...rows.map(line))
+}

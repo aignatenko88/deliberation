@@ -11,6 +11,7 @@ const SAY = "**⚐✓ GPT and I agree.**\n\n- GPT found no problems.";
 const NAME = "mcp__plugin_deliberation_deliberation__consensus-step";
 const user = (/** @type {string} */ text, extra = {}) => ({ type: "user", message: { role: "user", content: text }, ...extra });
 const call = (/** @type {string} */ id, name = NAME) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input: {} }] } });
+const answer = (/** @type {string} */ text) => ({ type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text }] } });
 const result = (/** @type {string} */ id, /** @type {any} */ reply) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: typeof reply === "string" ? reply : JSON.stringify(reply) }] }] } });
 const ended = { status: "converged", say: SAY, progress: { outcome: "agreed" } };
 
@@ -32,7 +33,8 @@ test("CHECK1: Claude is told the result when its last answer leaves it out, and 
 });
 
 test("CHECK2: an earlier turn, a running review, another tool and an unreadable reply say nothing", (t) => {
-  assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), user("thanks")])), null);
+  assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), answer("Done."), user("thanks")])), null);
+  assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), answer(SAY), user("a report of an agent", { isMeta: true }), answer("Noted.")])), null, "a note of the host can start a turn too");
   assert.equal(ask(transcript(t, [user("x"), call("a"), result("a", { status: "await_peers", say: "**⚑→ x**", progress: {} })])), null);
   assert.equal(ask(transcript(t, [user("x"), call("a", "Bash"), result("a", ended)])), null);
   assert.equal(ask(transcript(t, [user("x"), call("a"), result("a", "Error: result exceeds maximum allowed tokens.")])), null);
@@ -41,7 +43,7 @@ test("CHECK2: an earlier turn, a running review, another tool and an unreadable 
 
 test("CHECK3: answers to a question and notes of the host do not start a new turn, and the last run counts", (t) => {
   const second = { ...ended, say: "**⚐? GPT did not agree.**" };
-  const file = transcript(t, [user("x"), call("a"), result("a", ended), call("q", "AskUserQuestion"), result("q", "Good"), user("note", { isMeta: true }), call("b"), result("b", second)]);
+  const file = transcript(t, [user("x"), call("a"), result("a", ended), call("q", "AskUserQuestion"), result("q", "Good"), user("note", { isMeta: true }), call("b"), result("b", second), user("and hurry"), answer("Done.")]);
   assert.ok(String(ask(file)).endsWith(second.say));
 });
 

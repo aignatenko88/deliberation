@@ -778,21 +778,26 @@ can change it.
 - **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`,
   `say` and `progressLines`, including on terminal replies. `say` is Markdown for the user: one or
   two sentences about the current step, and at the end one bold sentence with two to four points. It
-  starts with a flag: `⚑→` runs, `⚑!` needs the user, `⚐✓` agreed, `⚐×` ended without a result and
+  starts with a flag: `⚑→` runs, `⚑!` needs the user, `⚐✓` agreed, `⚐×` no answer or no result and
   `⚐?` not agreed. A sign-off has none, because its signatures and checks need the full report. `progressLines`
   gives only the current step and, when available, the timing. For older hosts,
   `estimateLine` and `progressLine` join each array with a single space.
   `progress` gives `round`, `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`,
   `blockers`, `leftMs`, `roundMs`, `step` (the resulting status), `host`, `reviewer`
   (display name), `panel` (individual names), `opinions` (name, effective verdict and count), this round's
-  `rulings`, `openProblems` and `stopReason`. A terminal reply adds `outcome`: `agreed`, `yourTurn`,
+  `rulings`, `openProblems` and `stopReason`. An advisory run adds `voices`: for each reviewer of the
+  last round `said` (`silent`, `text`, `invalid`, `agrees` or `objects`) and `count`. A terminal reply adds `outcome`: `agreed`, `yourTurn`,
   `failed` or `unclear`.
-- **The band in Claude Code.** The plugin ships a hooks module (`hooks/`) that shows a running review
+- **The band in Claude Code.** The plugin ships a hooks module (`band/`) that shows a running review
   above the message box: what happens now, the time that has passed and the last result. It reads
   only the calls and replies of `consensus-step`, keeps the state in the session, sends nothing and
-  never stops a call. The result stays for 30 minutes or until the next run. When a run has ended and
-  Claude's last answer does not say how, the module tells Claude once to add `say`. It needs Claude
-  Code 2.1.323 or later. Other hosts show only the sentences.
+  never stops a call. It follows the newest advisory run of the session, not a sign-off and not a run
+  inside a subagent. The result stays for 30 minutes or until the next run. It needs Claude Code
+  2.1.323 or later. Other hosts show only the sentences.
+- **The end is not lost.** Text before a tool call reaches the user only as a short note. When a run
+  ended in a turn and Claude's last answer holds no flag, the plugin's Stop hook
+  (`scripts/say-check.js`) gives Claude the `say` text once. It reads the end of the session's
+  transcript on this computer and sends nothing.
   The cumulative `blockers` ledger counts all blockers `raised` in this run, including the arbiter's own, split
   into `accepted`, `dismissed`, `deferred`, `conditions` and `pending`
   (no ruling). The run uses the per-round range from `init` or, if unavailable, the

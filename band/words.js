@@ -1,13 +1,15 @@
 // What the band says for each state, as rows of parts. No drawing here: the terminal and the app draw the same rows.
 
+/** A result stays for half an hour. A run that is left alone ends in the engine after two hours. */
 const KEEP_MS = 30 * 60_000
+const RUN_MS = 2 * 60 * 60_000
 
 const strong = (text) => ({ text, bold: true })
 const plain = (text) => ({ text })
 const quiet = (text) => ({ text, dim: true })
 const number = (value) => ({ text: String(value), bold: true, gold: true })
 const isMany = ({ reviewer }) => / and |reviewers$/.test(reviewer)
-const possessive = (name) => (name === 'The reviewer' ? "the reviewer's" : name.endsWith('s') ? `${name}'` : `${name}'s`)
+const possessive = (name) => (name === 'The reviewer' ? "the reviewer's" : name.endsWith('reviewers') ? `the ${name}'` : `${name}'s`)
 const many = (n, one) => `${one}${n === 1 ? '' : 's'}`
 
 /** Time that has passed, as 1:24 or 1:02:03. */
@@ -23,26 +25,39 @@ function usual({ usual: range }) {
   return [plain(range.low === range.high ? ` · Usually about ${range.high} min` : ` · Usually ${range.low}–${range.high} min`)]
 }
 
-const lastRound = ({ last }, isNarrow) => ({
-  sign: 'done',
-  parts: [quiet(`${isNarrow ? 'R' : 'Round '}${last.round} · ${last.found} found, ${last.fixed} fixed, ${last.rejected} rejected`)],
-})
+/** What came of the last round. Nothing is said about a zero. */
+function lastRound({ last }, isNarrow) {
+  const name = `${isNarrow ? 'R' : 'Round '}${last.round} · `
+  if (!last.spoke && last.silent) return { sign: 'failed', parts: [quiet(`${name}No answer from ${last.silent}`)] }
+  const counts = ['found', 'fixed', 'rejected', 'postponed'].filter((word) => last[word]).map((word) => `${last[word]} ${word}`)
+  return { sign: 'done', parts: [quiet(name + (counts.join(', ') || 'Nothing found'))] }
+}
+
+/** Who answered. A silent reviewer is never shown as one that did. */
+function voices({ voices, reviewer }) {
+  const { spoke, silent } = voices ?? {}
+  if (!spoke && silent) return { sign: 'failed', parts: [quiet(`${silent} did not answer`)] }
+  return { sign: 'done', parts: [quiet(`${spoke || reviewer} answered${silent ? `, ${silent} did not` : ''}`)] }
+}
 
 const RUNNING = {
   verdict: (review, now, isNarrow) => [
     { sign: 'running', parts: [strong('Claude is writing its verdict')] },
-    { parts: [plain(`Before seeing ${possessive(review.reviewer)} verdict`)] },
+    { parts: [plain(`Before seeing ${possessive(review.reviewer)} verdict${isMany(review) ? 's' : ''}`)] },
     review.last ? lastRound(review, isNarrow) : { sign: 'notStarted', parts: [quiet(`Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the plan`)] },
   ],
   reading: (review, now, isNarrow) => [
-    { sign: 'running', parts: [strong(`${review.reviewer} ${isMany(review) ? 'are' : 'is'} reading the ${review.round > 1 ? 'fixes' : 'plan'}`)] },
+    { sign: 'running', parts: [strong(`${isNarrow && / and /.test(review.reviewer) ? 'Both' : review.reviewer} ${isMany(review) ? 'are' : 'is'} reading the ${review.round === 1 ? 'plan' : review.last?.fixed ? 'fixes' : 'plan again'}`)] },
     { parts: [number(clock(now - review.since)), plain(' elapsed'), ...usual(review)] },
     review.last ? lastRound(review, isNarrow) : { sign: 'done', parts: [quiet('Claude recorded its own verdict')] },
   ],
-  checking: (review) => [
+  checking: (review) => review.voices?.found ? [
     { sign: 'running', parts: [strong('Claude is checking findings')] },
-    { parts: review.found ? [number(review.found), plain(` ${many(review.found, 'problem')} to check`)] : [plain('No new problems')] },
-    { sign: 'done', parts: [quiet(`${review.reviewer} answered`)] },
+    { parts: [number(review.voices.found), plain(` ${many(review.voices.found, review.voices.isConditional ? 'condition' : 'problem')} to check`)] },
+    voices(review),
+  ] : [
+    { sign: 'running', parts: [strong(review.voices?.isYes ? 'Claude is finishing the round' : 'Claude is reading the answer')] },
+    voices(review),
   ],
   fixing: (review, now, isNarrow) => [
     { sign: 'running', parts: [strong(review.fixes ? 'Claude is making fixes' : 'Claude is preparing the next round')] },
@@ -59,14 +74,15 @@ const ENDED = {
   ],
   decided: ({ open }) => [{ sign: 'unclear', parts: [strong('Not agreed'), ...(open ? [plain(' · '), number(open), plain(` ${many(open, 'point')} open`)] : [])] }],
   unclear: () => [{ sign: 'unclear', parts: [strong('Not agreed')] }],
-  failed: ({ reviewer, isSilent }) => [{ sign: 'failed', parts: [strong(isSilent ? `No answer from ${reviewer}` : 'The review ended without a result')] }],
+  failed: ({ silent }) => [{ sign: 'failed', parts: [strong(silent ? `No answer from ${silent}` : 'The review ended without a result')] }],
   brokenOff: () => [{ sign: 'failed', parts: [strong('The review was broken off')] }],
 }
 
 /** The rows of the band, or none. A result stays until the next review, but not all day. */
 export function rowsOf(review, now, isNarrow = false) {
-  if (!review || (review.step === 'unknown' && !review.end) || (review.end && now - review.since > KEEP_MS)) return []
+  if (!review || (review.step === 'unknown' && !review.end) || now - review.since > (review.end ? KEEP_MS : RUN_MS)) return []
   if (review.end) return ENDED[review.end](review)
   const [first, ...rest] = RUNNING[review.step](review, now, isNarrow)
-  return [{ ...first, right: `${isNarrow ? 'R' : 'Round '}${review.round}` }, ...rest]
+  const isDim = review.step === 'reading' && Math.floor((now - review.since) / 1000) % 2 === 1
+  return [{ ...first, isDim, right: `${isNarrow ? 'R' : 'Round '}${review.round}` }, ...rest]
 }

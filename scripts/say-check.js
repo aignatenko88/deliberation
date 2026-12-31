@@ -23,16 +23,18 @@ function lastLines(file) {
 /** @param {any} content @returns {any[]} */
 const partsOf = (content) => (Array.isArray(content) ? content : []);
 
-/** The result text of the last review that ended since the user last wrote, or "". @param {string[]} lines */
+/** The result text of the last review that ended in this turn, or "". @param {string[]} lines */
 function resultOfTurn(lines) {
   const calls = new Set();
-  let say = "";
+  let say = "", isAnswered = false;
   for (const line of lines) {
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
-    if (entry?.isSidechain || entry?.isMeta) continue;
-    const content = entry?.message?.content, parts = partsOf(content);
-    if (entry?.type === "user" && !parts.some((p) => p?.type === "tool_result")) say = "";
+    if (entry?.isSidechain) continue;
+    const parts = partsOf(entry?.message?.content);
+    // A turn ends with an answer and begins with the next entry of the user, which can also be a note of the host.
+    if (entry?.type === "user" && isAnswered) [say, isAnswered] = ["", false];
+    if (entry?.type === "assistant") isAnswered = ["end_turn", "stop_sequence"].includes(entry.message?.stop_reason);
     for (const part of parts) {
       if (part?.type === "tool_use" && /deliberation.*__consensus-step$/.test(String(part.name))) calls.add(part.id);
       if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
