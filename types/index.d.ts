@@ -8,10 +8,13 @@ export type Review = {
   last: { round: number; found: number; fixed: number; rejected: number } | null
   found: number
   fixes: number
-  end?: 'agreed' | 'open' | 'noAnswer' | 'brokenOff'
+  end?: 'agreed' | 'yourTurn' | 'decided' | 'failed' | 'unclear' | 'brokenOff'
+  /** How it ended, as the user should read it. */
+  say?: string
+  isTold?: boolean
   open?: number
   conditions?: number
-  isYourTurn?: boolean
+  isSilent?: boolean
 }
 
 declare module 'claude-code' {

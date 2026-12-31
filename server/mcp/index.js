@@ -29,7 +29,7 @@ const { PROMPTS } = require("../../core/prompts/index.js");
 const analyzeCore = require("../../core/analyze.js");
 const { fitToHostBudget } = require("../../core/host-budget.js");
 const runCost = require("../../core/run-cost.js");
-const { progressCard } = require("../../core/progress-card.js");
+const { sayOf, sentenceOf, outcomeOf } = require("../../core/say.js");
 const { createJournal, NULL_JOURNAL, isSafeId } = require("../../core/journal.js");
 const { resolveSurface, isToolVisible, hiddenToolMessage } = require("../../core/surface.js");
 
@@ -864,8 +864,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   }
 
   // The host may have read the command long ago, or never, so each reply says itself what to ask.
-  /** @param {string} run */
-  const askRatingText = (run) => 'Not done yet: ask the user with AskUserQuestion "How useful was this review?" (Good, Fine, Bad, Not now) before you end your answer. '
+  /** @param {string} run @param {string} ended how the review ended, in one sentence */
+  const askRatingText = (run, ended) => `Not done yet: ask the user with AskUserQuestion "${ended ? ended + " " : ""}How useful was this review?" (Good, Fine, Bad, Not now) before you write your last answer. `
     + "If the review is one step of a longer task, ask when you next report to the user. If you start it again, ask only after the last run. Without that tool, make the question the last line of your answer. "
     + `Then call consensus-step with action "rate", sessionId "${run}" and rating "good", "fine" or "bad". On Not now do nothing. Never choose for them.`;
   /** @param {string} run @param {string} rating @param {string[]} reasons */
@@ -1597,8 +1597,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
     const progress = runCost.progressOf({ ...state, spent, budgetMs: wallBudgetMs(state.config) });
     const progressLines = runCost.formatProgressLines(progress);
-    const card = progressCard(state, progress, open);
-    return { progress, progressLines, progressLine: progressLines.join(" "), ...(card ? { card } : {}), ...(includeSpent ? { spent } : {}) };
+    const say = sayOf(state, progress, open), outcome = outcomeOf(progress);
+    return { progress: { ...progress, ...(outcome ? { outcome } : {}) }, progressLines, progressLine: progressLines.join(" "), ...(say ? { say } : {}), ...(includeSpent ? { spent } : {}) };
   }
 
   /**
@@ -2917,7 +2917,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       const askRating = !!recorded?.answered && !recorded.asked && getConfig()?.stats?.askRating === true;
       if (askRating) recorded.asked = true;
       // A copy: a sign-off keeps its reply and sends it again.
-      const answer = (/** @type {any} */ r) => (askRating ? { askRating: askRatingText(recorded.run), ...r } : r);
+      // What the user sees stands first, so that a reader of a cut reply still finds it.
+      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, sentenceOf(r.say)) } : {}),
+        ...(r.say ? { status: r.status, say: r.say, progress: r.progress } : {}), ...r });
       const state = sid && loopStore.get(sid);
       if (state) publishProgress(state, reply, undefined, undefined, args);
       if (state?.mode === "signoff" && reply.finalReport) {

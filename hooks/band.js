@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 
 import { banner } from './banners.js'
-import { answered, begin, brokenOff, finish, replyOf } from './review.js'
+import { answered, begin, brokenOff, finish, replyOf, told, untold } from './review.js'
 import { rowsOf } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
@@ -56,6 +56,17 @@ export const register = (on) => {
   on('prompt.submit', async ($, e, next) => {
     await quietly(change($, answered))
     return next(e)
+  })
+
+  on('classic.Stop', async ($, e, next) => {
+    const result = await next(e)
+    let missing = null
+    await quietly((async () => {
+      const review = await read($, current)
+      if (!e.stop_hook_active) missing = untold(review, e.last_assistant_message)
+      if (review?.end && !review.isTold) await change($, told)
+    })())
+    return missing ? { ...result, additionalContext: [...(result?.additionalContext ?? []), missing] } : result
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
