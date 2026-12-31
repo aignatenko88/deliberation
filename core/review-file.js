@@ -6,8 +6,9 @@
  * ratings and the user rated the review fine or bad. The user can open it before saying yes. Never in it:
  * attached files, diffs and the rest of the chat.
  *
- * No program knows every password. So a clear one stops everything, and a line that only looks like
- * one is shown to the user before the question (doubtfulLines). The user's yes stays the protection.
+ * No program recognises every password. So none is searched for: every word that mixes letters with digits
+ * or signs is hidden, and on lines near a word like "password" every value. What it hides too much costs little.
+ * A password made only of letters, far from such a word, stays. The user's yes remains the protection.
  */
 
 const fs = require("node:fs");
@@ -18,48 +19,48 @@ const KEEP_DAYS = 90;
 const PLAN_MAX = 30000;
 const TEXT_MAX = 200000;
 const NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md(?:\.\d+\.tmp)?$/;
-// Forms that are a secret wherever they stand.
+const HIDDEN = "[hidden]";
+// Forms that are hidden as a whole, wherever they stand.
+/** @type {[RegExp, string][]} */
 const FORMS = [
-  /-----BEGIN [A-Z ]{0,30}PRIVATE KEY/, /\beyJ[\w-]{10,}\.[\w-]{10,}/, /:\/\/[^\s:@/]{0,64}:[^\s@/]{1,200}@/, /\bhttps:\/\/hooks\.slack\.com\/\S/, /\bIDENTIFIED BY ['"]/i,
-  /\b(?:Bearer|Basic) (?=[^\s"'`]{0,60}\d)[\w.~+/=-]{12,}/, /\s(?:-u|--user)[ =]["']?[^\s:"']{1,64}:[^\s"']{3,}/, /\bmysql\w{0,10} [^\n]{0,120}? -p[^\s"']{4,}/,
-  /\b(?:gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|xapp-[\w-]{10,}|A[KS]IA[0-9A-Z]{16}|AIza[\w-]{30,}|hv[sb]\.[\w-]{12,}|ya29\.[\w-]{10,}|npm_[A-Za-z0-9]{36}|sk-(?:[a-z]+-)?[\w-]{20,})/,
+  [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY[^\n]*(?:\n(?!-----END)[^\n]*)*(?:\n-----END[^\n]*)?/g, HIDDEN],
+  [/:\/\/[^\s:@/]{0,64}:[^\s@/]{1,200}@/g, `://${HIDDEN}@`], [/\bhttps:\/\/hooks\.slack\.com\/\S+/g, HIDDEN],
+  [/\b(Bearer|Basic) [\w.~+/=-]{8,}/g, `$1 ${HIDDEN}`], [/(\s(?:-u|--user)[ =]["']?)[^\s:"']{1,64}:[^\s"']+/g, `$1${HIDDEN}`], [/(\bmysql\w{0,10} [^\n]{0,120}? -p)[^\s]+/g, `$1${HIDDEN}`],
 ];
-const KEY = /password|passwd|passphrase|(?:^|[^a-z])pass(?![a-z])|pwd|secret|token(?!s)|api[_-]?key|access[_-]?key|private[_-]?key|credential|парол/i;
+const KEY = /password|passwd|passphrase|(?:^|[^a-z])pass(?![a-z])|dbpass|_pass|pwd|secret|token(?!s)|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential|\blogin\b|парол/i;
+// Names of formats and services that mix letters and digits.
+const KNOWN = /^(?:sha(?:1|224|256|384|512)|md5|base(?:32|64)|utf(?:8|16)|oauth2?|http[23s]?|ipv[46]|ec2|x509|k8s|i18n|rfc\d{3,5}|cwe\d*|ed25519|aes(?:128|256)|node\d\d|python3)$/i;
+const FILE = /^[\w./@-]*[\p{L}_-]\.[a-z]{1,5}(?::\d+(?:[-–]\d+)?)?$/iu;
+const mixed = (/** @type {string} */ s) => /\p{L}/u.test(s) && /\d/.test(s);
 
-/**
- * Looks at the words after a key word such as "password", on its line and on the next three lines with text.
- * @param {string} text @returns {{clear:boolean, doubtful:string[]}}
- */
-function look(text) {
-  const doubtful = /** @type {string[]} */ ([]);
-  let lines = 0;
-  for (const line of text.split("\n")) {
-    const words = line.slice(0, 20000).match(/\S+/g);
-    if (!words) continue;
-    let hot = lines-- > 0, own = false, seen = false;
-    for (let i = 0; i < words.length; i++) {
-      let w = words[i].slice(0, 400);
-      if (KEY.test(w) || (/^api$/i.test(w) && /^key/i.test(words[i + 1] || ""))) {
-        [hot, own, lines] = [true, true, 3];
-        w = /[=:](.*)$/s.exec(w)?.[1] ?? "";
+/** Every password-like word of a text replaced. @param {string} text */
+function hide(text) {
+  for (const [re, to] of FORMS) text = text.replace(re, to);
+  let near = 0;
+  return text.split("\n").map((line) => {
+    if (!/\S/.test(line)) return line;
+    const own = KEY.test(line);
+    const hot = own || near > 0;
+    near = own ? 3 : near - 1;
+    let value = false;
+    return line.replace(/\S+/g, (word) => {
+      // `password: x`, `"password":"x"`, `DB_PASSWORD=x`: what follows the sign is the value, whatever it is.
+      const [, name, rest] = /^(.*?[=:]["'`*]*)(.*)$/s.exec(word) || [, "", ""];
+      const names = own && name && KEY.test(name);
+      if (names && /[\p{L}\d]/u.test(rest)) return name + HIDDEN;
+      const isValue = value && /[\p{L}\d]/u.test(word) && !/^\(/.test(word);
+      value = !!names && !rest;
+      if (isValue) return HIDDEN;
+      if (hot) {
+        const core = word.replace(/^["'`*|(<[{]+|["'`*|)>\]},.;:?]+$/g, "");
+        if (FILE.test(core) || KNOWN.test(core.replace(/-/g, "")) || /^[\w-]+\/[\w-]+@v\d+$/.test(core)) return word;
+        if (core.length > 5 && (mixed(core.replace(/^[A-Z]{1,5}-\d+$/, "")) || (/[!@#$%^&*+?~]/.test(core) && /[\p{L}\d]/u.test(core)))) return word.replace(core, HIDDEN);
+        return word;
       }
-      if (!hot) continue;
-      w = w.replace(/^["'`*|(<[]+|["'`*|)>\],.;:]+$/g, "");
-      if (w.length < 6 || /^\$[A-Z{(]/.test(w) || !/\d/.test(w) || !/\p{L}/u.test(w)) continue;
-      const sign = /[!@$%^&*?~+]/.test(w), code = /[[\](){}\\]|\/\//.test(w);
-      const random = (w.length > 19 && /^[0-9a-f]+$/i.test(w)) || (w.length > 19 && /^[\w+/=-]+$/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w) && (w.match(/\d+/g) || []).length > 2);
-      if (random || (sign && !code)) return { clear: true, doubtful: [] };
-      if (own && (sign || /^[\w-]+$/.test(w))) seen = true;
-    }
-    if (seen && doubtful.length < 5) doubtful.push(line.trim().slice(0, 200));
-  }
-  return { clear: false, doubtful };
+      return word.replace(/[\p{L}\d!@#$%^&*+?~]{6,}/gu, (part) => (mixed(part) && !KNOWN.test(part) && !/^[a-z]+@v\d{1,3}$/i.test(part) ? HIDDEN : part));
+    });
+  }).join("\n");
 }
-
-/** @param {string} text */
-const mayHoldSecret = (text) => FORMS.some((re) => re.test(text)) || look(text).clear;
-/** Up to five lines in which a password may stand, for the eyes of the user. @param {string} text */
-const doubtfulLines = (text) => look(text).doubtful;
 
 const cut = (/** @type {unknown} */ s, /** @type {number} */ max) => { const t = typeof s === "string" ? s.trim() : ""; return t.length > max ? `${t.slice(0, max)}\n[cut after ${max} characters]` : t; };
 const list = (/** @type {unknown[]} */ items) => items.map((i) => `- ${String(i).replace(/\s*\n\s*/g, " ")}`).join("\n");
@@ -86,7 +87,7 @@ function renderReview(state, at) {
   const ruled = (state.ledger || []).map((/** @type {any} */ e) => `${e.id} ${e.fromPeer ? "reviewer" : "Claude"} [${e.category}]: ${e.action || "open"}${e.reason ? `, because ${e.reason}` : ""}`);
   out.push("## Decisions", ruled.length ? list(ruled) : "(none)");
   // Without invisible characters, so that everybody sees what is there.
-  return cut(out.join("\n\n").replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "").replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n"), TEXT_MAX) + "\n";
+  return cut(hide(out.join("\n\n").replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "").replace(/[\u00a0\u202f]/g, " ").replace(/\n[ \t\n]*\n/g, "\n\n")), TEXT_MAX) + "\n";
 }
 
 const isOurs = (/** @type {string} */ dir) => fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -117,4 +118,4 @@ function pruneReviews(dir, now) {
   }
 }
 
-module.exports = { KEEP_DAYS, TEXT_MAX, renderReview, mayHoldSecret, doubtfulLines, saveReview, pruneReviews };
+module.exports = { KEEP_DAYS, TEXT_MAX, renderReview, hide, saveReview, pruneReviews };

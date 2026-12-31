@@ -21,6 +21,9 @@ const STARTS = new Set(("A An The This That These Those It Its There They Their 
   + "In On At By For From With Without Within After Before During When While Where Why How What Which Who If Because Since Although But And So Then However Still Later First Second Third Next Finally Overall "
   + "Review Reviews Reviewer Reviewers Plan Plans Design Change Changes Code Finding Findings Question User Rounds Answers Decisions Rulings Small Large Long Short Old New Same Too Very").split(" "));
 
+// People can be called so, and in small letters these are ordinary words.
+const COMMON = new Set("small brown black white green young grace grant chase frank price power major field stone baker cooper deploy release service system admin build support owner tester first second third north south summer winter light short stark sharp quick swift".split(" "));
+
 /** @param {unknown} text @param {Set<string>} names  lower case @returns {string} what is wrong, or "" */
 function notPlain(text, names) {
   if (typeof text !== "string" || text.length < MIN || text.length > MAX) return `use ${MIN} to ${MAX} characters`;
@@ -34,7 +37,7 @@ function notPlain(text, names) {
       const capital = /[A-Z]/.test(w);
       if (capital && !KNOWN.has(w) && !(start && STARTS.has(w))) return "leave out names of people, products and code, and begin a sentence with a common word such as The, A or It";
       // A short name such as "will" is also a word, so it counts only with a capital.
-      if (names.has(w.toLowerCase()) && (capital || w.length > 4) && !KNOWN.has(w)) return "leave out names of people";
+      if (names.has(w.toLowerCase()) && !KNOWN.has(w) && !(start && STARTS.has(w)) && (capital || (w.length > 4 && !COMMON.has(w)))) return `leave out names of people: "${w}" looks like one`;
       if (w) start = false;
     }
     if (/\.$/.test(part.replace(/\)+$/, ""))) start = true;

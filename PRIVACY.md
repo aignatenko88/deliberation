@@ -170,7 +170,7 @@ What each one holds:
   `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for. Claude then also writes a `summary` of a review that
   you rated fine or bad: one or two sentences in plain words, without digits, code, paths or names of people. `/deliberation:stats` shows it.
 - **Full text of a review**: only in that case, the request with its plans, the reviewers' answers and the decisions, never attached files. You are
-  asked whether your company may read it, and can open the file first. A text with a clear password or key is not written, and lines in which one could stand are shown to you first. That check is best effort, so look at the file. The
+  asked whether your company may read it, and can open the file first. Every word that mixes letters with digits or signs is hidden in the file, and near words like "password" every value. A password made only of letters can stay, and so can a name, so look at the file before you say yes. If you change the rating to good, the file is deleted. The
   file goes after 90 days. Deliberation sends it nowhere.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.

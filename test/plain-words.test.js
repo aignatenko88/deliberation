@@ -35,6 +35,13 @@ test("names of people and products do not pass", () => {
     "The plan of dmytro ivanov was reviewed and was late.", "It was about the plan: Kateryna wrote it last week.", "Kateryna wrote a plan and the reviewer missed a lock.", "It went well. Kateryna was not happy with the time.", "The step rm -rf was not found by the reviewer."]) assert.notEqual(why(s), "", s);
 });
 
+test("a colleague called like an ordinary word does not stop a description, and a refusal names the word", () => {
+  const people = new Set(["grace", "small", "deploy", "user", "olena"]);
+  for (const s of ["A small change was reviewed and took too long.", "A plan to deploy a service was reviewed. The user found it slow.", "Small changes went through all rounds of the review."]) assert.equal(notPlain(s, people), "", s);
+  assert.match(notPlain("It was a plan of olena and it was late.", people), /"olena"/);
+  assert.notEqual(notPlain("It was a plan of Grace and it was late.", people), "");
+});
+
 test("length and kind are bounded", () => {
   for (const s of [undefined, null, 5, "", "Too short", "word ".repeat(61), "a".repeat(41) + " is no word of a description"]) assert.notEqual(why(s), "", String(s).slice(0, 20));
 });

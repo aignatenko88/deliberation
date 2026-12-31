@@ -7,7 +7,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { buildServer } = require("../server/mcp/index.js");
 const { readRecords } = require("../core/run-record.js");
-const { mayHoldSecret, doubtfulLines, pruneReviews, saveReview, renderReview, KEEP_DAYS, TEXT_MAX } = require("../core/review-file.js");
+const { hide, pruneReviews, saveReview, renderReview, KEEP_DAYS, TEXT_MAX } = require("../core/review-file.js");
 
 const RUN = "11111111-2222-4333-8444-555555555555";
 const tmp = (/** @type {import("node:test").TestContext} */ t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "delib-review-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -75,27 +75,29 @@ test("nothing is written for a good review, without a collector, or before the r
 });
 
 const KEY20 = "9f8e7d6c5b4a" + "3210ffee";
-test("a clear password or key is refused: nothing is written, nobody is asked", async (t) => {
-  for (const plan of ["DB pass: Winter2026!", `API key: ${KEY20}`, "set the password to Winter2026!", "curl -u admin:Winter2026! https://x.example", "Password:\n\n```\nWinter2026!\n```", "password (prod): Winter2026!", "Password - Winter2026!",
-    "пароль Winter2026!", "mysql -h db -uroot -pWinter2026!", "| user | password |\n|---|---|\n| app | Winter2026! |", "https://hooks.slack.com/" + "services/T000/B000/XXXXXXXXXXXX", "**password**: Winter2026!", "env DB_PASSWORD='x1y2$z3w4'",
-    "Authorization: Bearer abc123def456ghi7", "postgres://app:secret@db/x", "key gh" + "p_16C7e42F292c6912E7710c838347Ae178B4a", "-----BEGIN RSA PRIVATE KEY-----"]) {
-    assert.equal(mayHoldSecret(plan), true, plan);
-  }
-  const r = await review(tmp(t), { plan: "deploy with password: Winter2026!" });
-  assert.equal("askReview" in await r.rate({}), false);
-  assert.deepEqual(r.files(), []);
+const W = "Winter2026";
+/** [text, what must be gone] */
+const GONE = [
+  ...["DB pass: @!", "password: @!", "set the password to @!", "The password is @ for now.", "The DB password: Winter#2026", "The DB password: Winter.2026", "password (prod): @!", "Password - @!", "пароль @!", "Use @! as the password", "password: Password123!",
+    "Password:\n@", "Password:\n\n```\n@!\n```", "| user | password |\n|---|---|\n| app | @! |", "**password**: @!", "DBPASS=@!", '{"user":"app","password":"@"}', "curl -u admin:@! https://x.example", "docker login -u app -p @!", "mysql -h db -uroot -p@!", "mysql -p'@!'",
+    "nothing says what @! is", "hunter:@"].map((s) => [s.replace("@", W), /Winter|2026|Password123/]),
+  ["password: hunterhunter", /hunterhunter/], ["DB_PASSWORD='x1y2$z3w4'", /x1y2|z3w4/], [`API key: ${KEY20}`, /9f8e/], [`Access key: ${KEY20}`, /9f8e/], [`the value ${KEY20} is there`, /9f8e/], ["postgres://app:secret@db/x", /app:secret/],
+  ["Authorization: Bearer abc123def456ghi7", /abc123/], ["Authorization: Basic YWRtaW46cGFzcw==", /YWRt/], ["key gh" + "p_16C7e42F292c6912E7710c838347Ae178B4a", /16C7/], ["sk" + "_live_4eC39HqLyjWDarjtT1zdp7dc", /4eC39/], ["https://hooks.slack.com/" + "services/T000/B000/XXXXXXXXXXXX", /XXXX/],
+  ["-----BEGIN RSA PRIVATE KEY-----\nabcdefghijkl\nmnop\n-----END RSA PRIVATE KEY-----\nafter", /abcdef|mnop/], ["-----BEGIN PRIVATE KEY-----\nabcdefghijkl", /abcdef/], ["wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY", /K7MDENG/],
+];
+test("no password or key is left in the file, wherever it stands", async (t) => {
+  for (const [text, gone] of /** @type {[string, RegExp][]} */ (GONE)) assert.doesNotMatch(hide(text), gone, text);
+  const r = await review(tmp(t), { plan: `deploy with password: ${W}! after step 2` });
+  assert.ok((await r.rate({})).askReview);
+  const text = fs.readFileSync(path.join(r.reviews, r.files()[0]), "utf8");
+  assert.doesNotMatch(text, /Winter2026/);
+  assert.match(text, /deploy with password: \[hidden\]! after step 2|deploy with password: \[hidden\] after step 2/);
 });
 
-test("an ordinary review about security is offered, and doubtful lines are shown before the question", async (t) => {
-  const plain = ["does not validate the token (auth.js:42)", "the token is not checked", "max_tokens: 4096 and rounds: 3", "rotate the secret before step 3", "password (CWE-532)", "token_count: 120000", "secretName: app-tls-v2", "password = await getPassword(id)", "the key idea is version 2", "the token\nr2-deepseek-v4-pro-0813-2", "id must match `^[a-z0-9]+(-[a-z0-9]+)*$`, not a token", "path: `/?t=${token}`, headers: { Host: `127.0.0.1:${port}` }", "a secret in eventbridge#212"];
-  for (const s of plain) assert.equal(mayHoldSecret(s), false, s);
-  assert.deepEqual(doubtfulLines("The password is Winter2026 for now.\nall fine\npassword_hash: argon2id"), ["The password is Winter2026 for now.", "password_hash: argon2id"]);
-  assert.equal(doubtfulLines(Array(40).fill("password is Winter2026").join("\n")).length, 5);
-  const r = await review(tmp(t), { plan: "The password is Winter2026 for now." });
-  const { askReview } = await r.rate({});
-  assert.ok(askReview.includes("Show the user these lines first") && askReview.includes("The password is Winter2026 for now."));
-  const calm = await review(tmp(t));
-  assert.ok(!(await calm.rate({})).askReview.includes("these lines"));
+test("a review stays readable: ordinary words, numbers, files and versions are kept", () => {
+  for (const s of ["core/provider.js:269 reads the verdict from NEEDS", "server/mcp/index.js:1719–1733, 1969", "does not validate the token (auth.js:42)", "the token is not checked in step 3", "max_tokens: 4096 and rounds: 3", "version 4.12.1 of 2026-12-27 took 14 minutes",
+    "aws_s3_bucket and arn:aws:s3:::logs/*", "gpt-6.3-astra and claude-opus-5-6", "password (CWE-532)", "retry on 500/502/503/504", "Input: { \"max\": 3 } Result: 0 Expected: 3", "потрібен відкат перед кроком 3", "sha256 of the file in base64 and utf8", "[ops] R1-1 needs a rollback, because it is true",
+    "Is the token checked as in RFC6749?", "actions/setup-node@v4", "docker run -p 8080:80"]) assert.equal(hide(s), s, s);
 });
 
 test("a review rated good later is removed, and a yes before the question writes nothing", async (t) => {
@@ -107,6 +109,12 @@ test("a review rated good later is removed, and a yes before the question writes
   await r.rate({ rating: "good", reason: undefined });
   assert.deepEqual(r.files(), []);
   assert.equal("review" in r.last(), false);
+  const gone = await review(tmp(t));
+  await gone.rate({});
+  fs.rmSync(path.join(gone.reviews, gone.files()[0]));
+  assert.equal((await gone.rate({ shareReview: true })).error, "share-not-expected", "the user deleted it");
+  fs.writeFileSync(path.join(gone.statsDir, "collector.json"), JSON.stringify({ who: "another team" }));
+  assert.equal("askReview" in await gone.rate({}), false);
 });
 
 test("invisible characters, many empty lines and a last plan that nobody reviewed", () => {
@@ -116,8 +124,8 @@ test("invisible characters, many empty lines and a last plan that nobody reviewe
   assert.match(text, /Last plan, not reviewed\n\nLAST PLAN/);
   const started = Date.now();
   const long = renderReview({ status: "stopped", round: 1, frame: {}, currentPlan: "\n".repeat(29000), results: [{ source: "codex", verdict: "REJECT", text: " \n".repeat(14000) }] }, at);
-  mayHoldSecret(long); doubtfulLines(long);
-  for (const unit of ["a", " ", "password ", "token: ", "x=", "| ", "Bearer "]) { const s = unit.repeat(200000 / unit.length); mayHoldSecret(s.slice(0, 200000)); doubtfulLines(s); }
+  hide(long);
+  for (const unit of ["a", " ", "password ", "token: ", "x=", "| ", "Bearer ", "a1", "a1b2c3 ", "://", "-----BEGIN ", "\n"]) { hide(unit.repeat(200000 / unit.length)); }
   assert.ok(Date.now() - started < 4000, `${Date.now() - started} ms`);
 });
 
