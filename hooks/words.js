@@ -65,7 +65,7 @@ const ENDED = {
 
 /** The rows of the band, or none. A result stays until the next review, but not all day. */
 export function rowsOf(review, now, isNarrow = false) {
-  if (!review || (review.end && now - review.since > KEEP_MS)) return []
+  if (!review || (review.step === 'unknown' && !review.end) || (review.end && now - review.since > KEEP_MS)) return []
   if (review.end) return ENDED[review.end](review)
   const [first, ...rest] = RUNNING[review.step](review, now, isNarrow)
   return [{ ...first, right: `${isNarrow ? 'R' : 'Round '}${review.round}` }, ...rest]

@@ -37,7 +37,7 @@ function cutReply(text) {
   const field = (name) => { try { return JSON.parse(new RegExp(`"${name}":("(?:[^"\\\\]|\\\\.)*"|\\d+)`).exec(text)[1]) } catch { return undefined } }
   const status = field('status')
   if (!status) return null
-  return { status, say: field('say'), round: field('round'), progress: { outcome: field('outcome'), openProblems: field('openProblems'), stopReason: field('stopReason'), rulings: { conditions: field('conditions') } } }
+  return { status, round: field('round'), progress: { outcome: field('outcome'), openProblems: field('openProblems'), stopReason: field('stopReason'), rulings: { conditions: field('conditions') } } }
 }
 
 /** When a call begins: only the wait for the reviewer changes what the person sees. */
@@ -48,8 +48,7 @@ export function begin(review, call, now) {
 
 function ended(review, reply, progress, now) {
   const end = OUTCOMES.includes(progress.outcome) ? progress.outcome : reply.status === 'converged' ? 'agreed' : 'unclear'
-  const say = typeof reply.say === 'string' ? reply.say.slice(0, 4000) : ''
-  return { ...review, end, say, isTold: !say, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isSilent: SILENT.includes(progress.stopReason), since: now }
+  return { ...review, end, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isSilent: SILENT.includes(progress.stopReason), since: now }
 }
 
 /** The numbers of the round that Claude has just ruled on. */
@@ -60,9 +59,10 @@ function ruled(progress) {
 
 const STEPS = { await_blind: 'verdict', await_peers: 'verdict', await_fresh: 'verdict', await_adjudication: 'checking', await_revision: 'fixing' }
 
-/** When a call has ended: the reply says where the review stands. An error or a strange reply changes nothing. */
+/** When a call has ended: the reply says where the review stands. An error changes nothing. A reply that cannot be read hides the band until the next one. */
 export function finish(review, call, reply, now) {
-  if (!reply || reply.error) return call.action === 'init' ? review : review && !review.end && review.step === 'reading' ? { ...review, step: 'checking' } : review
+  if (!reply) return review && !review.end && call.action !== 'rate' ? { ...review, step: 'unknown' } : review
+  if (reply.error) return call.action === 'init' ? review : review && !review.end && review.step === 'reading' ? { ...review, step: 'checking' } : review
   if (call.action === 'rate') return review
   const progress = reply.progress ?? {}
   if (call.action === 'init') {
@@ -84,17 +84,6 @@ export function finish(review, call, reply, now) {
 
 /** The person wrote or chose something, so it is no longer their turn. */
 export const answered = (review) => (review?.end === 'yourTurn' ? { ...review, end: 'decided' } : review)
-
-/**
- * The person sees only the last answer in full. When it does not say how the review ended, Claude is told once.
- * @returns {string|null} what to tell Claude
- */
-export function untold(review, answer) {
-  if (!review?.end || review.isTold || /[⚐⚑]/.test(String(answer ?? ''))) return null
-  return 'The user has not yet read how the review ended: text before a tool call reaches them only as a short note. '
-    + `End your answer with this text, word for word, unless they have already decided what to do with it:\n\n${review.say}`
-}
-export const told = (review) => (review?.end && !review.isTold ? { ...review, isTold: true } : review)
 
 /** A call that was broken off tells nothing about the review, except that nobody reads any more. */
 export const brokenOff = (review, now) => (review && !review.end && review.step === 'reading' ? { ...review, end: 'brokenOff', since: now } : review)

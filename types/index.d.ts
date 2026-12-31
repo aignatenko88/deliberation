@@ -1,6 +1,6 @@
 /** What the band knows about a review. */
 export type Review = {
-  step: 'verdict' | 'reading' | 'checking' | 'fixing'
+  step: 'verdict' | 'reading' | 'checking' | 'fixing' | 'unknown'
   round: number
   reviewer: string
   usual: { low: number; high: number } | null
@@ -9,9 +9,6 @@ export type Review = {
   found: number
   fixes: number
   end?: 'agreed' | 'yourTurn' | 'decided' | 'failed' | 'unclear' | 'brokenOff'
-  /** How it ended, as the user should read it. */
-  say?: string
-  isTold?: boolean
   open?: number
   conditions?: number
   isSilent?: boolean

@@ -242,10 +242,11 @@ After they sign, call `confirm_scope`
 with the init `sessionId`, `signaturePath` set to `scope.payloadPath` plus `.sig`
 and their enrolled `principal`.
 
-**Immediately after each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`,
-print `card` exactly as given, even on terminal replies.** It is a complete code block: add no
-fence, box or comment of your own inside it. Without a `card`, as in a sign-off, print every entry
-of `progressLines` word for word, one per line. Never rebuild the card or either set of lines.
+**After each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`, write `say`
+word for word as your only text before the next call.** It is one or two sentences: add no report,
+table or box to it. On a terminal reply `say` holds the result: keep it for the end of your answer
+(see Final output). Without a `say`, as in a sign-off, print every entry of `progressLines` word for
+word, one per line. Never rebuild either text.
 
 These errors leave a started run alive, so follow their note and go on: `argument-invalid`, `blind-outdated`,
 `revision-unchanged`, `review-file-invalid`, `config-invalid`, and `step-failed` about a missing ruling, id or
@@ -338,7 +339,7 @@ user when `init` returns `textOnly`.
 
 - If `opinions[]` has more than three voices in round 1, print
   `Warning: N voting voices x up to maxRounds rounds = significant token cost AND a stricter convergence bar (every responding voice must APPROVE).`
-- Only on multi-voice panels, add a line for each voice whose status the card or `progressLines`
+- Only on multi-voice panels, add a line for each voice whose status `say` or `progressLines`
   leaves incomplete. Give source and round, then just the missing details (verdict
   or ERRORED with `errorKind`, nonzero problem, condition and note counts).
   Label approval subject only to closing conditions APPROVE WITH CONDITIONS.
@@ -520,6 +521,25 @@ Return to `await_blind` with the new round and closing flag.
 
 ## Final output
 
+**An advisory run ends in this order.** Text before a tool call reaches the user only as a short
+note, so ask first and write last.
+
+1. When `say` starts with `⚑!`, the user has to decide. Ask one question with `AskUserQuestion`. Name
+   the open points in the question itself, in plain words. Offer two or three choices, your
+   recommendation first, and say under each what you do next. Then do what they chose.
+   Skip this when the user asked only for the review.
+2. Ask for the rating when the reply has `askRating` (see Rating).
+3. Write your answer. Use short, plain sentences: for each condition and open point what it means,
+   what the reviewer wants and what you would do. Use no table, no heading and no code block for text.
+   Preserve the advisory notice in one sentence. Name the total price when `spent` has one. Leave out
+   the mode, times, round history, dismissed points and notes, and give them when the user asks.
+4. End with `say`, word for word, with nothing after it. When the user already chose what to do, end
+   with what you did instead.
+
+Without `AskUserQuestion`, put the question after `say` as the last line.
+
+**The rest of this section holds for a sign-off.** For an advisory run it explains the fields.
+
 If a check or signature returns `await_adjudication`, resume the round loop
 with the original loop id and address the newly imported findings.
 
@@ -605,6 +625,6 @@ errors, say failed calls' costs are excluded. For each `evidence.blind[]` round 
 ## Rating
 
 A terminal reply can start with `askRating`, and the reply to `rate` can hold `askReason`, `askShare`, `askReview` or `askSummary`. Do what
-they say: they name the question, its buttons and the call that saves the answer. `askSummary` is for you, not for the user. Ask after the final output and any choice the
-user still has to make, and do not end your answer without it. Ask each question once. Send their own
+they say: they name the question, its buttons and the call that saves the answer. `askSummary` is for you, not for the user. Ask after any choice the
+user still has to make and before you write your last answer. Ask each question once. Send their own
 words unchanged, and `share` only as their answer. A failed `rate` call needs no more than one line.

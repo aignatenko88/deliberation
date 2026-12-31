@@ -75,6 +75,9 @@ test("BAND3: errors, strange replies and calls that were broken off change nothi
   assert.deepEqual(text(rowsOf(reading, 5000 + 3_723_000)).slice(0, 2), ["running | GPT and Gemini are reading the plan | Round 1", "│ | 1:02:03 elapsed · Usually 1–5 min"]);
   assert.deepEqual(text(rowsOf(brokenOff(reading, 9), 10)), ["failed | The review was broken off"]);
   assert.equal(finish(reading, { action: "dispatch_peers" }, { error: "dispatch-in-flight" }, 9).step, "checking");
+  const hidden = finish(reading, { action: "submit_adjudication" }, replyOf("Error: result (300,386 characters) exceeds maximum allowed tokens."), 9);
+  assert.deepEqual(rowsOf(hidden, 10), [], "a reply that cannot be read must not leave an old step on the screen");
+  assert.deepEqual(text(rowsOf(finish(hidden, { action: "record_blind" }, { status: "converged" }, 11), 12)), ["done | Agreed"]);
   for (const nothing of [null, undefined, "", "text", {}, { content: [] }, { content: [{ type: "text", text: "{cut" }] }]) assert.equal(replyOf(nothing), null);
   assert.deepEqual(replyOf([{ type: "text", text: "{\"a\":1}" }]), { a: 1 });
   const long = JSON.stringify({ status: "unresolved", say: "**⚑! 2 points are \"still\" open.**", progress: { round: 1, openProblems: 2, outcome: "yourTurn" }, finalReport: "x".repeat(99) }).slice(0, 200);
@@ -106,20 +109,4 @@ test("BAND5: every state has its own banner, with a sign beside the colour", asy
   const all = ["done", "running", "yourTurn", "failed", "unclear", "notStarted"].map(banner);
   assert.equal(new Set(all).size, 6);
   for (const svg of all) { assert.match(svg, /^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 36 36'>.*<\/svg>$/s); assert.doesNotMatch(svg, /script|href|undefined/); }
-});
-
-test("BAND6: Claude is told once when its last answer does not say how the review ended", async (t) => {
-  const { untold, told } = await load();
-  const r = await run(t, [yes]);
-  await r.step({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd: r.cwd });
-  assert.equal(untold(r.review, "still working"), null, "a run that goes on needs nothing");
-  await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" });
-  const reply = await r.step({ action: "dispatch_peers", cwd: r.cwd });
-  const last = r.review.end ? reply : await r.step({ action: "submit_adjudication", verdict: "APPROVE", decisions: [] });
-  assert.match(last.say, /^\*\*⚐✓ GPT and I agree\.\*\*/);
-  assert.equal(last.progress.outcome, "agreed");
-  assert.ok(String(untold(r.review, "Done.")).endsWith(last.say));
-  assert.equal(untold(r.review, "Text.\n\n" + last.say), null);
-  assert.equal(untold(told(r.review), "Done."), null, "once is enough");
-  assert.equal(untold(null, "Done."), null);
 });

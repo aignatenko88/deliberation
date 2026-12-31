@@ -42,7 +42,7 @@ and offer a consensus run. `"surface": "all"` in `~/.config/deliberation/config.
 
 ## After the run
 
-Report the decision that was put to the reviewer, the verdict, the points the reviewer
-raised, how each was settled, and how the run ended: agreed, agreed with conditions (list
-them), or unresolved (list the open points with both positions and what the user can
-decide). The reviewer can be wrong: weigh its points before you act on them.
+Say in a few plain sentences what the reviewer wanted and what you did about it. For each
+condition and each open point give both positions and what the user can decide. End your
+answer with the `say` text of the last reply, word for word: it tells how the run ended. The
+reviewer can be wrong: weigh its points before you act on them.

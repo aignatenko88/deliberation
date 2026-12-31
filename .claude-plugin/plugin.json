@@ -12,6 +12,18 @@
   "license": "MIT",
   "keywords": ["second-opinion", "council", "consensus", "code-review", "delegation", "mcp", "codex", "gpt", "openai", "gemini", "antigravity", "agy", "google", "grok", "xai", "files", "experts", "subagents", "orchestration"],
   "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/say-check.js"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session-rule.js"], "timeout": 10 }] }
     ]
