@@ -59,6 +59,9 @@ function reviewer(v) {
   return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
 }
 
+/** Did a reviewer review in one of the rounds? Framing the question alone is no review. @param {any} state */
+const hasAnswer = (state) => [...(state.history || []), state].some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
+
 /**
  * @param {any} state  the finished loop state
  * @param {any} report  what loop.finalize returned for it
@@ -78,6 +81,7 @@ function runRecord(state, report, spent, at) {
   return {
     schema: SCHEMA,
     run: /^[0-9a-f-]{36}$/.test(at.run) ? at.run : null,
+    answered: hasAnswer(state),
     plugin: /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(at.version) ? at.version : "other",
     day: new Date(at.now).toISOString().slice(0, 10),
     mode: word(MODES, state.mode || "advisory"),

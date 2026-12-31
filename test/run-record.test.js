@@ -42,7 +42,7 @@ test("RR1: nothing that a user, a reviewer or a config wrote gets into a record"
   const r = runRecord(state, report, spent, AT);
   assert.doesNotMatch(JSON.stringify(r), /SECRET|acme|home|repo|arn:|123456789012/i);
   assert.deepEqual(r, {
-    schema: 1, run: AT.run, plugin: "4.11.0", day: "2026-12-24", mode: "advisory", expert: "other", result: "unresolved", stopReason: "other", confidence: "other", rounds: 2, maxRounds: 5, followUp: true, files: 2,
+    schema: 1, run: AT.run, answered: true, plugin: "4.11.0", day: "2026-12-24", mode: "advisory", expert: "other", result: "unresolved", stopReason: "other", confidence: "other", rounds: 2, maxRounds: 5, followUp: true, files: 2,
     findings: { perRound: [2, 0, 0, 1], byCategory: Object.fromEntries(["security", "correctness", "scope", "ambiguity", "performance", "ops"].map((c) => [c, { accept: c === "ops" ? 1 : 0, dismiss: 0, defer: c === "security" ? 1 : 0, condition: 0, open: 0 }])) },
     checks: { ran: 1, read: 0, unchecked: 0, none: 0 }, blind: { approve: 1, requestChanges: 0, reject: 0, unread: 1, approvedThenAccepted: 1 },
     reviewers: [["codex", "gpt-6.3-astra"], ["codex", "other"], ["bedrock", null], ["openrouter", null], ["other", null], ["codex", "other"]].map(([provider, model]) => ({ provider, model, calls: 1, errors: 0, seconds: 2, tokens: 10 })),
@@ -191,7 +191,10 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   const rate = async (/** @type {any} */ args) => JSON.parse((await later.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: { action: "rate", ...args } } })).result.content[0].text);
   assert.equal((await rate({ sessionId, rating: "bad", reason: "other" })).status, "rated", "also after a reconnect");
   assert.equal((await rate({ sessionId: end.loopSessionId, rating: "bad" })).error, "rating-not-expected");
-  assert.equal((await step({ action: "rate", sessionId: end.loopSessionId, rating: "good" })).status, "rated", "the loop id works while its server runs");
+  assert.deepEqual(await step({ action: "rate", sessionId: end.loopSessionId, rating: "good" }), { status: "rated" }, "the loop id works while its server runs, and good asks nothing more");
+  assert.equal(readRecords(ratings).at(-1).run, run);
+  appendRecord(file, { ...readRecords(file)[0], run: "11111111-2222-4333-8444-555555555555", answered: false });
+  assert.equal((await rate({ sessionId: "11111111-2222-4333-8444-555555555555", rating: "bad" })).error, "rating-not-expected", "no reviewer answered in that run");
   cfg.stats = { enabled: false, askRating: true };
   assert.equal((await step({ action: "rate", sessionId, rating: "bad" })).error, "rating-not-expected");
 

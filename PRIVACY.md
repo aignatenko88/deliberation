@@ -156,13 +156,13 @@ What each one holds:
   `sessions.maxRecords`).
 - **Run records**: one line of numbers per finished consensus run: the day, the plugin version, the
   record format, the mode, the built-in expert, the result, the stop reason, the confidence, rounds and their limit,
-  whether it continued an earlier run, how many files were attached, counts of findings by round,
+  whether it continued an earlier run, whether a reviewer answered, how many files were attached, counts of findings by round,
   category and ruling, how often a ruling rested on a check, Claude's first verdicts and how
   often it accepted a finding after approving, the reviewers' time and the rest of the run's time, and per reviewer the provider, the model, calls, errors, time and
   tokens. A model name is kept only for GPT, Claude, Gemini and Grok voices, and only when every
   part of it is a short number, a release date or a word that these vendors use in model names; any other name is
   stored as `other`. A record never holds a prompt, a reply, a finding's text, a file path, a project, a user
-  name or an id of a session; a random number joins it with its rating. Deliberation sends it nowhere. `/deliberation:stats` prints every field.
+  name or an id of a session; a random number joins it with its rating, and Claude sees that number when it asks for one. Deliberation sends it nowhere. `/deliberation:stats` prints every field.
 - **Ratings**: that random number, `good`, `fine` or `bad`, and one of five fixed reasons, when you answer the
   question after a run, and your own words if you write any, up to 1,000 characters. Words that look like they hold a password or a
   key are refused. Deliberation sends it nowhere. If your company's own plugin collects ratings, it says so in

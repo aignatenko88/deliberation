@@ -237,7 +237,7 @@ function consensusStepInputSchema() {
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
       signaturePath: { type: "string", description: "Signoff only. Path to the user's .sig file for confirm_scope, accept_unverified, run_checks or attest_check." },
       principal: { type: "string", description: "Signoff only. The user's enrolled SSH principal." },
-      sessionId: { type: "string", description: "Loop id returned by init; required on every action except init." },
+      sessionId: { type: "string", description: "Loop id returned by init; required on every action except init. For rate: the number that askRating names." },
       mode: { type: "string", enum: ["advisory", "signoff"], default: "advisory", description: "init only. Signoff requires structured approvals, complete rulings and stable snapshots. In advisory mode Codex and agy-backed Gemini can read the live project folder, including files Git ignores. Signoff gives them a snapshot." },
       diff: { type: "object", additionalProperties: false, required: ["target", "head"], properties: { target: { type: "string" }, head: { type: "string" } }, description: "Signoff init only. Generate review.diff from the merge base to head in cwd." },
       riskDecisions: { type: "array", description: "Signoff adjudication requires one ruling per risk. duplicate names a noted risk in of and needs acknowledgement from its raiser.", items: { type: "object", required: ["id", "action", "reason"], properties: { id: { type: "string" }, action: { enum: ["blocker", "noted", "duplicate"], type: "string" }, of: { type: "string" }, reason: { type: "string" }, evidence: { type: "string" } } } },
@@ -850,9 +850,9 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
       const { runRecord, appendRecord } = require("../../core/run-record.js");
-      appendRecord(statsFile, runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run }));
-      const rounds = [...(state.history || []), state];
-      entry.answered = rounds.some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
+      const record = runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run });
+      appendRecord(statsFile, record);
+      entry.answered = record.answered;
     } catch { /* the record is a side note: the run's answer goes out without it */ }
   }
 
@@ -876,7 +876,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     if (!statsFile || getConfig()?.stats?.enabled !== true) return refused;
     const entry = recordedRuns.get(id) ?? [...recordedRuns.values()].find((e) => e.run === id);
     // The answer can come after a reconnect. Then the run is known only from its record.
-    const answered = entry ? entry.answered : readRecords(statsFile).some((r) => r.run === id && Array.isArray(r.reviewers) && r.reviewers.some((/** @type {any} */ v) => v?.calls > v?.errors));
+    const answered = entry ? entry.answered : readRecords(statsFile).some((r) => r.run === id && r.answered === true);
     if (!answered) return refused;
     const run = entry ? entry.run : id;
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
