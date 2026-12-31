@@ -217,8 +217,27 @@ test("BAND13: the band names who failed, and a repeated call starts no new wait"
   assert.equal(begin(checking, { action: "dispatch_peers" }, 9), checking);
 });
 
-test("BAND14: the hint names both looks and the command, and fits a narrow band", async () => {
-  const { hintRows } = await load();
-  assert.deepEqual(text(hintRows()), ["notStarted | Reviews have two looks · full and minimal", "│ | Change it any time with /deliberation:look"]);
-  for (const row of text(hintRows(true))) assert.ok(row.split(" | ").at(-1).length <= 38, row);
+test("BAND14: one shared choice changes the texts at once, also in a run that goes on", async (t) => {
+  const { replyOf } = await load();
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "band-shared-"))), lookPath = path.join(cwd, "look.json");
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const codex = { name: "codex", structuredReplies: true, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: JSON.stringify(yes) }; } };
+  const srv = buildServer({ providers: [codex], lookPath, getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, look: "minimal" }) });
+  const call = async (/** @type {any} */ args) => replyOf(/** @type {any} */ (await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result);
+  const { sessionId } = await call({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd });
+  assert.match((await call({ action: "record_blind", sessionId, blindVerdict: "VERDICT: APPROVE" })).say, /^\*\*→ /, "nobody chose: our own config counts");
+  fs.writeFileSync(lookPath, '{"look":"full","mode":"light"}');
+  assert.match((await call({ action: "dispatch_peers", sessionId, cwd })).say, /^\*\*⚑→ /, "the shared choice wins");
+});
+
+test("BAND15: the setting keeps what it does not know, and a sample is a state like any other", async () => {
+  const { changed, fieldsOf, settingOf, lineOf, allOf, isWord, SAMPLES, sampleOf } = await import("../band/look.js"), { rowsOf } = await load();
+  for (const text of ["", "{oops", "[1]", "null", '{"look":"tiny","mode":7}']) assert.deepEqual(settingOf(text), { look: null, mode: null, isKnown: false }, text);
+  assert.deepEqual(changed(fieldsOf('{"look":"minimal","mode":"auto","theirs":1}'), "light"), { look: "full", mode: "light", theirs: 1, isKnown: true });
+  assert.deepEqual(changed({ mode: "dark" }, "minimal"), { mode: "dark", look: "minimal", isKnown: true });
+  assert.deepEqual(changed({}, ""), { isKnown: true });
+  assert.equal(isWord("sample") || isWord("constructor"), false);
+  for (const line of [lineOf("full"), lineOf("minimal"), allOf("full"), allOf("minimal")]) assert.ok(line.length <= 56 && !line.includes("\n"), line);
+  for (const name of SAMPLES) assert.ok(rowsOf(sampleOf(name, 1000), 1000).length > 0, name);
+  assert.equal(sampleOf("toString", 1), null);
 });

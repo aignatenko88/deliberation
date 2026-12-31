@@ -30,6 +30,7 @@ const analyzeCore = require("../../core/analyze.js");
 const { fitToHostBudget } = require("../../core/host-budget.js");
 const runCost = require("../../core/run-cost.js");
 const { describe } = require("../../core/say.js");
+const { lookFile, lookOf } = require("../../core/look.js");
 const { createJournal, NULL_JOURNAL, isSafeId } = require("../../core/journal.js");
 const { resolveSurface, isToolVisible, hiddenToolMessage } = require("../../core/surface.js");
 
@@ -452,8 +453,9 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
  * @param {import("../../core/journal.js").Journal} [deps.journal]  // dashboard run journal; default NULL_JOURNAL (writes nothing)
  * @param {Record<string, string|undefined>} [deps.env]  // read for DELIBERATION_SURFACE only; default process.env
  * @param {number} [deps.loopTtlMs]  // idle time after which a consensus-step loop lapses; default core/loop-store.js DEFAULT_TTL_MS
+ * @param {string} [deps.lookPath]  // the shared file with the look that the person chose; omit to use only our own config
  */
-function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs }) {
+function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, configPath, notify, write, journal = NULL_JOURNAL, env = process.env, loopTtlMs, lookPath }) {
   const registry = makeRegistry(providers);
   const surface = () => resolveSurface(getConfig() || {}, env);
   const startupConfig = structuredClone(getConfig() || {});
@@ -1597,7 +1599,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
     const progress = runCost.progressOf({ ...state, spent, budgetMs: wallBudgetMs(state.config) });
     const progressLines = runCost.formatProgressLines(progress);
-    const { say, ...facts } = describe(state, progress, open, state.config?.look === "minimal");
+    const { say, ...facts } = describe(state, progress, open, lookOf(lookPath, state.config) === "minimal");
     return { progress: { ...progress, ...facts }, progressLines, progressLine: progressLines.join(" "), ...(say ? { say } : {}), ...(includeSpent ? { spent } : {}) };
   }
 
@@ -3312,7 +3314,7 @@ function startStdio() {
     require("../../core/review-file.js").pruneReviews(path.join(path.dirname(statsFile), "reviews"), Date.now());
     require("../../core/outbox.js").pruneOutbox(path.join(path.dirname(statsFile), "outbox"), Date.now());
   } catch { /* tried again at the next start */ }
-  srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, notify, write, journal });
+  srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, notify, write, journal, lookPath: lookFile() });
 
   if (typeof globalThis.fetch !== "function") {
     console.error("deliberation-mcp requires Node 18+ (global fetch unavailable).");

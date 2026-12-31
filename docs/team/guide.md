@@ -83,7 +83,7 @@ An example of the end:
 
 The flag shows the result at a glance: `⚐✓` agreed, `⚑!` you decide, `⚐?` not agreed, `⚐×` no result. Ask for the full report to see each point with its ruling, the time and the cost.
 
-If you prefer it plain, run `/deliberation:look minimal`. The words stay the same, without flags, banners and movement. `/deliberation:look full` brings them back. The first three starts of Claude Code remind you of it in the band.
+If you prefer it plain, type `/look minimal`. It counts at once and costs no turn: the words stay the same, without flags, banners and movement. `/look full` brings them back, and `/look sample` shows an example. Other plugins with a band can follow the same choice. In an older Claude Code use `/deliberation:change-look`.
 
 ## Useful features
 
@@ -99,7 +99,7 @@ If you prefer it plain, run `/deliberation:look minimal`. The words stay the sam
 | Check the setup and get a fix for each problem | `/deliberation:doctor` |
 | Send one tiny paid call to each model, to see that it answers | `/deliberation:ping-models` |
 | See which models are slow or add little | `/deliberation:analyze` |
-| Change how reviews look, with banners or plain | `/deliberation:look` |
+| Change how reviews look, with banners or plain | `/look` |
 | See the numbers and ratings kept about your runs, with every field | `/deliberation:stats` |
 
 ## How a run works

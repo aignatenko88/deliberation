@@ -2,16 +2,17 @@
 
 import { atom, read, update } from 'claude-code'
 
+import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
 import { answered, begin, brokenOff, finish, replyOf } from './review.js'
 import { NARROW, viewOf } from './view.js'
-import { hintRows, rowsOf } from './words.js'
+import { rowsOf } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 const current = atom({ plugin: 'deliberation', key: 'review' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
-/** So many starts show the hint about the looks. */
-const HINTS = 3
+const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
+const redrawn = atom({ plugin: 'deliberation', key: 'redrawn' }, 0)
 
 /** Every second while a reviewer reads, for the clock. Every minute otherwise, so that an old state goes away. */
 const beat = { timer: null, ms: 0 }
@@ -40,15 +41,83 @@ const inTurn = (work) => (changes = changes.then(() => quietly(work())))
 /** A fault of the band must never reach the review. */
 const quietly = async (work) => { try { await work } catch { /* the band stays as it was */ } }
 
+const COMMAND = 'look', PLUGIN = 'deliberation'
+const FILE = '/.config/plugin-look/look.json'
+/** The choice stands in the module, so that /clear does not lose it. */
+const live = { setting: settingOf(''), isOurs: false }
+
+/** The file for all plugins with a band. Read again before each change, because another plugin can write it too. */
+async function readLook($) {
+  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+  const path = home ? home + FILE : null
+  return { path, text: path ? await $.fs.read(path).catch(() => '') : '' }
+}
+async function follows($, setting) {
+  live.setting = setting
+  await update($, redrawn, (n) => n + 1)
+}
+/** What the person sees now: their choice for all plugins, or the key `look` of our own config. */
+const lookNow = async ($) => live.setting.look ?? ((await read($, current))?.isMinimal ? 'minimal' : 'full')
+
+/** The plugin that has the command first keeps it. */
+async function registerLook($) {
+  const commands = await $.command.list().catch(() => [])
+  live.isOurs = !commands.some(({ name, plugin }) => name === COMMAND && plugin !== PLUGIN)
+  if (live.isOurs) await $.command.register({ name: COMMAND, description: 'Change the look of reviews: with design or minimal, or show a sample', argumentHint: '[minimal|full|sample NAME]', immediate: true })
+}
+
+async function showSample($, name = SAMPLES[0]) {
+  const now = await $.clock.now(), made = sampleOf(name, now), shown = await read($, sample)
+  if (!made) return $.ui.toast(`Say /look sample with ${SAMPLES.join(', ')}.`)
+  const next = shown?.name === name ? null : made
+  await update($, tick, () => now)
+  await update($, sample, () => next)
+  follow($, next ?? (await read($, current)))
+  $.ui.toast(next ? 'This is a sample. The same command takes it away.' : 'The sample is gone.')
+}
+
+/** `/look` with a word changes the look at once, and alone it says what there is. */
+async function runLook($, args) {
+  const [word, name] = String(args ?? '').trim().toLowerCase().split(/\s+/)
+  if (word === 'sample') return showSample($, name)
+  if (word && !isWord(word)) return $.ui.toast(HELP)
+  const { path, text } = await readLook($), fields = changed(fieldsOf(text), word)
+  await follows($, settingOf(JSON.stringify(fields)))
+  await update($, isHinted, () => false)
+  $.ui.toast((word ? lineOf : allOf)(await lookNow($)))
+  try {
+    if (!path) throw new Error('no home folder')
+    await $.fs.write(path, `${JSON.stringify(fields)}\n`)
+  } catch {
+    $.ui.toast('The look could not be kept for the next chat.')
+  }
+}
+
 export const register = (on) => {
   on('session.start', async ($, e, next) => {
-    if (e.isInteractive) await inTurn(async () => {
-      const count = await $.store.get('hints'), shown = Number.isInteger(count) ? count : 0
-      if (shown >= HINTS) return
-      await $.store.set('hints', shown + 1)
-      await update($, isHinted, () => true)
+    await inTurn(async () => {
+      await follows($, settingOf((await readLook($)).text))
+      // Not only when `isInteractive`: VS Code and the desktop app say false there, though a person sits in front of them.
+      await update($, isHinted, () => !live.setting.isKnown)
+      await registerLook($)
     })
     return next(e)
+  })
+
+  on('command.run', { command: COMMAND }, async ($, e, next) => {
+    if (!live.isOurs) return next(e)
+    await quietly(runLook($, e.args))
+    return {}
+  })
+
+  // Whichever plugin answers `/look`: the choice counts here as soon as it stands in the shared file.
+  on('fs.write', async ($, e, next) => {
+    const done = await next(e)
+    if (String(e.path).replaceAll('\\', '/').endsWith(FILE)) await quietly((async () => {
+      await follows($, settingOf((await readLook($)).text))
+      if (live.setting.isKnown) await update($, isHinted, () => false)
+    })())
+    return done
   })
 
   on('tool.call', async ($, e, next) => {
@@ -59,6 +128,7 @@ export const register = (on) => {
     }
     // What a subagent does is not in this chat, and nobody can choose there.
     if (!TOOL.test(e.tool) || e.agentId !== undefined) return next(e)
+    void inTurn(() => update($, sample, () => null))
     void inTurn(() => change($, (review, now) => begin(review, e, now)))
     let reply
     try {
@@ -73,15 +143,18 @@ export const register = (on) => {
 
   on('prompt.submit', async ($, e, next) => {
     await quietly(update($, isHinted, () => false))
+    await quietly(update($, sample, () => null))
     await quietly(change($, answered))
     return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const review = await read($, current)
-    const isNarrow = e.props.bodyColumns < NARROW, state = e.props.hasSurvey ? [] : rowsOf(review, await read($, tick), isNarrow)
-    const rows = !state.length && !e.props.hasSurvey && (await read($, isHinted)) ? hintRows(isNarrow) : state
+    const review = (await read($, sample)) ?? (await read($, current))
+    await read($, redrawn)
+    const look = live.setting.look ?? (review?.isMinimal ? 'minimal' : 'full')
+    const state = e.props.hasSurvey ? [] : rowsOf(review, await read($, tick), e.props.bodyColumns < NARROW)
+    const rows = !state.length && !e.props.hasSurvey && (await read($, isHinted)) ? [{ sign: 'notStarted', parts: [{ text: lineOf(look), dim: true }] }] : state
     if (!rows.length) return next(e)
-    return viewOf($.ui.resolve(e), e.surface, rows, review?.isMinimal)
+    return viewOf($.ui.resolve(e), e.surface, rows, look === 'minimal')
   })
 }

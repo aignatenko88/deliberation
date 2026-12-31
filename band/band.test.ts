@@ -69,39 +69,86 @@ test('the minimal look has signs, no pictures and no own colours, on every surfa
   }
 })
 
-test('the hint about the looks shows at three starts, until the first message, and never over a review', async ($, on) => {
+const FILE = '/home/me/.config/plugin-look/look.json'
+/** A person's computer: one file, one list of commands, and what the engine said. */
+function desk(on: any, { file = '', commands = [] as { name: string; plugin?: string }[], isWritable = true } = {}) {
+  const seen = { file, toasts: [] as string[], registered: 0, passed: 0 }
   mock.clock(on)
-  let hints: unknown
-  on('store.get', () => ({ value: hints }) as never)
-  on('store.set', (_, e) => { hints = (e as { value: unknown }).value; return { value: undefined } as never })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('env.get', (_: unknown, e: { name?: string; key?: string }) => ({ value: (e.name ?? e.key) === 'HOME' ? '/home/me' : undefined }))
+  on('fs.read', () => { if (!seen.file) throw new Error('ENOENT'); return { value: seen.file } })
+  on('fs.write', (_: unknown, e: any) => { if (!isWritable) throw new Error('EACCES'); if (e.path === FILE) seen.file = String(e.content ?? e.data ?? e.text); return { value: undefined } })
+  on('command.list', () => ({ value: commands }))
+  on('command.register', () => { seen.registered++; return { value: { command: 'look' } } })
+  on('command.run', () => { seen.passed++; return {} })
+  on('ui.toast', (_: unknown, e: any) => { seen.toasts.push(String(e.text ?? e.message ?? e)); return { value: undefined } })
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: unknown, e: any) => ({ text: e.text }))
   on('tool.call', () => reply(STARTED))
-  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
-  const shows = async (words: RegExp) => { const ui = await $.ui.mount({ ...BAND, surface: 'desktop' }); const found = !!(await ui.find({ type: 'Text', text: words })); await ui.unmount(); return found }
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  expect(await shows(/Reviews have two looks/)).toBe(true)
-  await $.prompt.submit({ text: 'hello' } as never)
-  expect(await shows(/Reviews have two looks/)).toBe(false)
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  on('ui.render', ($: any, e: any) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
+  return seen
+}
+const begin = ($: any, isInteractive = true) => $.session.start({ cwd: '/', surface: 'desktop', isInteractive })
+const say = ($: any, args: string) => $.command.run({ command: 'look', args })
+const find = async ($: any, what: object) => { const ui = await $.ui.mount({ ...BAND, surface: 'desktop' }); const found = await ui.find(what); await ui.unmount(); return found }
+
+test('/look changes the band that stands there, says one line and keeps the choice', async ($, on) => {
+  const seen = desk(on, { file: '{"mode":"light","theirs":1}' })
+  await begin($)
+  expect(seen.registered).toBe(1)
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
-  expect(await shows(/Claude is writing its verdict/)).toBe(true)
-  expect(await shows(/Reviews have two looks/)).toBe(false)
-  expect(hints).toBe(2)
+  expect(!!(await find($, { type: 'Svg' }))).toBe(true)
+  await say($, 'minimal')
+  expect(!!(await find($, { type: 'Svg' }))).toBe(false)
+  expect(seen.toasts.at(-1)).toBe('Look: minimal · with design: /look full')
+  expect(JSON.parse(seen.file)).toEqual({ mode: 'light', theirs: 1, look: 'minimal', isKnown: true })
+  await say($, 'dark')
+  expect(!!(await find($, { type: 'Svg' }))).toBe(true)
+  expect(JSON.parse(seen.file)).toEqual({ mode: 'dark', theirs: 1, look: 'full', isKnown: true })
+  await say($, 'tiny')
+  expect(seen.toasts.at(-1)).toMatch(/^Say \/look/)
 })
 
-test('after three starts the hint stays away, also in a session without a person', async ($, on) => {
-  mock.clock(on)
-  let hints = 3
-  on('store.get', () => ({ value: hints }) as never)
-  on('store.set', () => ({ value: undefined }) as never)
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
-  for (const isInteractive of [true, false]) {
-    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive })
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
-    await ui.unmount()
-    hints = 0
-  }
+test('where another plugin has /look, ours lets the command pass', async ($, on) => {
+  const seen = desk(on, { commands: [{ name: 'look', plugin: 'other' }] })
+  await begin($)
+  expect(seen.registered).toBe(0)
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  await say($, 'minimal')
+  expect(seen.passed).toBe(1)
+  expect(seen.toasts.length).toBe(0)
+})
+
+test('the hint is one line until the first message, and gone for good once the command was used', async ($, on) => {
+  const seen = desk(on)
+  await begin($, false) // as VS Code and the desktop app say it
+  expect(seen.registered).toBe(1)
+  expect(!!(await find($, { type: 'Text', text: /Look: Quiet · plain: \/look minimal/ }))).toBe(true)
+  await $.prompt.submit({ text: 'hello' } as never)
+  expect(!!(await find($, { type: 'Text', text: /Look:/ }))).toBe(false)
+  await say($, '')
+  expect(JSON.parse(seen.file)).toEqual({ isKnown: true })
+  await begin($)
+  expect(!!(await find($, { type: 'Text', text: /Look:/ }))).toBe(false)
+})
+
+test('a file that cannot be written: the look counts for this chat, and one line says so', async ($, on) => {
+  const seen = desk(on, { isWritable: false })
+  await begin($)
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  await say($, 'minimal')
+  expect(!!(await find($, { type: 'Svg' }))).toBe(false)
+  expect(seen.toasts.at(-1)).toMatch(/could not be kept/)
+})
+
+test('a sample shows a state, the same word takes it away, and a real review wins', async ($, on) => {
+  desk(on)
+  await begin($)
+  await $.prompt.submit({ text: 'hello' } as never)
+  await say($, 'sample agreed')
+  expect(!!(await find($, { type: 'Text', text: /Agreed/ }))).toBe(true)
+  await say($, 'sample agreed')
+  expect(!!(await find($, { type: 'Text', text: /Agreed/ }))).toBe(false)
+  await say($, 'sample turn')
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(!!(await find($, { type: 'Text', text: /Claude is writing its verdict/ }))).toBe(true)
 })
