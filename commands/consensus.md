@@ -277,23 +277,23 @@ filed field from its file before you act on the reply, as if it were inline.
 ### `await_blind` → `record_blind`
 
 Use only `blindPrompt` and its files. Open and read every listed file first. Judge the
-framed decision by its bar. **Before calling `record_blind`, publish your blind verdict
-as text of its own.** The user may see it only as a short note that somebody else words, so
-begin with whose verdict it is. Then use exactly one verdict line and one line per blocker.
+framed decision by its bar. Write exactly one verdict line, then one line per blocker.
 Choose APPROVE, REQUEST_CHANGES or REJECT. Omit the bullets if there are no blockers.
 
 ```
-This is my own verdict. GPT has not read anything yet.
 VERDICT: REQUEST_CHANGES
 - [correctness] The second step discards the first step's output.
 ```
 
 Categories are `security`, `correctness`, `scope`, `ambiguity`, `performance` and `ops`.
-Name the reviewer of this run in the first line.
 
-Call `record_blind` right after that text, in the same reply, with only the verdict line and the list
-as `blindVerdict`. Do not end your turn here: the review would stop halfway. Never edit the verdict
-after seeing the panel.
+- **In an advisory run,** send the verdict only as `blindVerdict` of `record_blind`, and write nothing about
+  it in the chat. The engine keeps it before any reviewer is asked, and a note about it could be read as
+  the reviewer's opinion.
+- **In a sign-off,** first publish the verdict as text of its own, and call `record_blind` right after
+  it in the same reply. Do not end your turn between the two.
+
+Never edit the verdict after seeing the panel.
 
 ### `await_peers` → `dispatch_peers`
 
