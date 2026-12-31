@@ -170,7 +170,7 @@ What each one holds:
   `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for. Claude then also writes a `summary` of a review that
   you rated fine or bad: one or two sentences in plain words, without digits, code, paths or names of people. `/deliberation:stats` shows it.
 - **Full text of a review**: only in that case, the request with its plans, the reviewers' answers and the decisions, never attached files. You are
-  asked whether your company may read it, and can open the file first. A text in which a password may stand is not written; that check is best effort. The
+  asked whether your company may read it, and can open the file first. A text with a clear password or key is not written, and lines in which one could stand are shown to you first. That check is best effort, so look at the file. The
   file goes after 90 days. Deliberation sends it nowhere.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
@@ -230,7 +230,7 @@ delete `~/.config/deliberation` (or `$XDG_CONFIG_HOME/deliberation`; Windows:
 If you set any of these, delete the files or directories they point to as well:
 `DELIBERATION_CONFIG`, `DELIBERATION_STATS`, `DELIBERATION_SESSIONS`, `DELIBERATION_DEBUG_LOG`, `debug.path`,
 `DELIBERATION_PROBLEMS_LOG`, `debug.problems.path` and `DELIBERATION_CACHE`. If you set `DELIBERATION_RUNS`, delete that directory and the
-`history` directory next to it. The `ratings.jsonl` files lie next to the file of `DELIBERATION_STATS`. If one of them points into a directory you share with
+`history` directory next to it. The `ratings.jsonl` files and the `reviews` directory lie next to the file of `DELIBERATION_STATS`. If one of them points into a directory you share with
 other tools, delete only the Deliberation files there.
 
 ## This website

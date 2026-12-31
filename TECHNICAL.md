@@ -1681,8 +1681,8 @@ collector is there, a fine or bad rating also asks the host, not the user, for `
 characters. `core/plain-words.js` lets through only plain English words: no digits, quotes, code or paths, and no names of people from Git
 or with a capital letter. A product name in small letters can pass. Such a rating also writes the full text of the
 review to `stats/reviews/<run>.md` (`core/review-file.js`: the request with its plans, the answers, the decisions; no attached files), kept for 90 days, and
-the reply holds `askReview`. The answer is stored as `shareReview` with the hash of the file in `review` and the name in `askedReview`. A text in
-which a password may stand is neither written nor offered. One rule, `consent` in `core/run-record.js`, decides both questions. A collector may send
+the reply holds `askReview`. The answer is stored as `shareReview` with the hash of the file in `review` and the name in `askedReview`. A text with
+a clear password or key is neither written nor offered, and lines that only look like one stand in `askReview` for the user to see. One rule, `consent` in `core/run-record.js`, decides both questions. A collector may send
 a review only when the hash fits the file, with `shareReview: true` and its own name in `askedReview`, and
 `words` only from the last line of a run, with `share: true` and its own name in `asked`. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 

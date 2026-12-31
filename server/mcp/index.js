@@ -876,10 +876,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Show the user exactly the text below and ask with AskUserQuestion "May ${who} read these words, to improve the plugin?" (Yes, No). `
     + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
 
-  /** @param {string} run @param {string} rating @param {string} who @param {string} file */
-  const askReviewText = (run, rating, who, file) => `The full text of this review is saved on this computer only, in ${file}. Tell the user in one line that it holds the request with its plans, the answers and the decisions, and no attached files, `
-    + `and that they can open it first. Then ask with AskUserQuestion "May ${who} read the full text of this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
+  /** @param {string} run @param {string} rating @param {string} who @param {string} file @param {string[]} lines */
+  const askReviewText = (run, rating, who, file, lines) => `The full text of this review is saved on this computer only, in ${file}. Tell the user in one line that it holds the request with its plans, the answers and the decisions, and no attached files, `
+    + "and that they can open it first. " + (lines.length ? `Show the user these lines first, because a password could stand in them:\n${lines.map((l) => `> ${l}`).join("\n")}\n` : "")
+    + `Then ask with AskUserQuestion "May ${who} read the full text of this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
     + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and shareReview true or false. Never answer for them.`;
+  /** @param {string} file */
+  const reviewLines = (file) => { try { return require("../../core/review-file.js").doubtfulLines(require("node:fs").readFileSync(file, "utf8")); } catch { return []; } };
   /** Runs whose description was asked for: once is enough, Claude may leave it out. @type {Set<string>} */
   const askedSummary = new Set();
   /** @param {string} run @param {string} rating */
@@ -915,11 +918,13 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     if (args.summary !== undefined) {
       if (!who || args.rating === "good") return { error: "summary-not-expected", note: "nobody collects descriptions here; nothing was saved" };
       const { notPlain, namesIn } = require("../../core/plain-words.js");
-      const wrong = notPlain(args.summary, namesIn(entry?.dir || process.cwd()));
+      let wrong;
+      try { wrong = notPlain(args.summary, namesIn(entry?.dir || process.cwd())); } catch { wrong = "Git did not answer, so names cannot be checked"; }
       if (wrong) return { error: "summary-refused", note: `nothing was saved: ${wrong}. Write it again once in plain words, or leave it out` };
     }
     const summary = args.summary ?? before.summary ?? "";
     const text = consent(words !== "" && before.words === words ? before : {}, words && who, args.share);
+    if (args.shareReview === true && !before.review) return { error: "share-not-expected", note: "the full text was not offered to the user yet; nothing was changed" };
     let review = before.review || "", reviewFile = path.join(path.dirname(statsFile), "reviews", `${run}.md`);
     if (!review && entry?.text && who && reason && args.rating !== "good") {
       try { ({ sha: review, file: reviewFile } = require("../../core/review-file.js").saveReview(path.dirname(reviewFile), run, entry.text)); } catch { /* without the file there is nothing to ask about */ }
@@ -927,9 +932,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const whole = consent(review ? { asked: before.askedReview, share: before.shareReview } : {}, review && who, args.shareReview);
     if (!text || !whole) return { error: "share-not-expected", note: "a yes counts only for exactly the text that was shown, and for the one who was named; nothing was changed" };
     appendRecord(file, ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked }));
+    if (args.rating === "good") require("node:fs").rmSync(reviewFile, { force: true });
     const describe = who && args.rating !== "good" && reason && !summary && !askedSummary.has(run) ? { askSummary: askSummaryText(run, args.rating) } : {};
     if (describe.askSummary) askedSummary.add(run);
-    const questions = { ...(text.ask ? { askShare: askShareText(run, args.rating, reason || "", words, who) } : {}), ...(whole.ask ? { askReview: askReviewText(run, args.rating, who, reviewFile) } : {}) };
+    const questions = { ...(text.ask ? { askShare: askShareText(run, args.rating, reason || "", words, who) } : {}), ...(whole.ask ? { askReview: askReviewText(run, args.rating, who, reviewFile, reviewLines(reviewFile)) } : {}) };
     if (text.ask || whole.ask) return { status: "rated", ...questions, ...describe };
     if (args.rating === "good" || reason) return { status: "rated", ...describe };
     return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };

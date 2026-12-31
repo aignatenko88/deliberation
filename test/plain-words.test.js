@@ -7,7 +7,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { notPlain, namesIn } = require("../core/plain-words.js");
 
-const names = new Set(["olena", "petrenko", "mkovalenko", "will"]);
+const names = new Set(["olena", "petrenko", "mkovalenko", "will", "dmytro", "ivanov"]);
 const why = (/** @type {any} */ text) => notPlain(text, names);
 
 test("a description in plain words passes", () => {
@@ -31,7 +31,8 @@ test("nothing that can hold a secret, code or an address passes", () => {
 
 test("names of people and products do not pass", () => {
   for (const s of ["The plan of Olena was reviewed and it was late.", "Olena wrote a plan and the reviewer missed a lock.", "It was reviewed for Petrenko, who found it slow.", "The account mkovalenko could not start the review.",
-    "The plan for Bodybuilder Shop was reviewed and it was late.", "The review of the CRMX import repeated old findings.", "A review for SomeCompany repeated old findings again."]) assert.notEqual(why(s), "", s);
+    "The plan for Bodybuilder Shop was reviewed and it was late.", "The review of the CRMX import repeated old findings.", "A review for SomeCompany repeated old findings again.",
+    "The plan of dmytro ivanov was reviewed and was late.", "It was about the plan: Kateryna wrote it last week.", "Kateryna wrote a plan and the reviewer missed a lock.", "It went well. Kateryna was not happy with the time.", "The step rm -rf was not found by the reviewer."]) assert.notEqual(why(s), "", s);
 });
 
 test("length and kind are bounded", () => {
@@ -44,9 +45,9 @@ test("the names come from the computer and from Git", (t) => {
   const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
   git("init", "-q");
   git("config", "user.name", "Ivanna Bondar");
-  git("-c", "user.name=Stepan Lysenko", "-c", "user.email=s.lys@corp.example", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x");
+  git("-c", "user.name=Stepan Lysenko", "-c", "user.email=s.lys@corp.example", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x\n\nCo-authored-by: Halyna Moroz <halyna@users.noreply.github.com>");
   const found = namesIn(dir);
-  for (const n of ["ivanna", "bondar", "stepan", "lysenko", os.userInfo().username.toLowerCase()]) assert.ok(found.has(n), n);
+  for (const n of ["ivanna", "bondar", "stepan", "lysenko", "halyna", "moroz", os.userInfo().username.toLowerCase()]) assert.ok(found.has(n), n);
   assert.notEqual(notPlain("The plan of Stepan was reviewed and it was late.", found), "");
   const before = process.env.PATH;
   t.after(() => { process.env.PATH = before; });
