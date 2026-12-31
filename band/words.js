@@ -169,6 +169,6 @@ export function bandOf(review, now, { width = Infinity, isOpen, maxRows = Infini
   const shown = review.end ? { rows: [{ ...line, right: undefined, isNow: true }], note: '', right: line.right }
     : { rows: rowsAhead(review, now, fit), note: nowOf(review, isNarrow).note, right: roundOf(review, isNarrow) }
   const title = !review.size ? 'Review' : `Review with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}`
-  const box = lower({ title, right: shown.right, steps: [...rowsOver(review, fit), ...shown.rows], note: shown.note }, maxRows)
+  const box = lower({ title, state: line.sign, right: shown.right, steps: [...rowsOver(review, fit), ...shown.rows], note: shown.note }, maxRows)
   return box && (isOpen ?? !review.end) ? { box } : { line, canOpen: Boolean(box) }
 }

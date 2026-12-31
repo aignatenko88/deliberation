@@ -71,7 +71,7 @@ Review with GPT                                          Round 2 ⌄
 Usually 3–6 min
 ```
 
-The arrow folds the list to one line. When the review has ended, one line stays with the result, and the arrow opens its steps again.
+In VS Code and the desktop app a small owl stands before the title: it reads while the review runs, and shows at the end how it went. The arrow folds the list to one line. When the review has ended, one line stays with the result, and the arrow opens its steps again.
 
 You can keep reading or typing while it runs. On the phone, and in tools other than Claude Code, Claude writes one sentence for each step instead.
 

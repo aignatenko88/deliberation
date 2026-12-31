@@ -113,11 +113,15 @@ test("BAND4: no line is too long, also at 41 columns, and a name from outside is
 });
 
 test("BAND5: every state has its own banner, with a sign beside the colour", async () => {
-  const { banner } = await load();
+  const { banner, stillBanner } = await load();
   const all = ["done", "running", "yourTurn", "failed", "unclear", "notStarted"].map(banner);
   assert.equal(new Set(all).size, 6);
   assert.deepEqual(all.map((svg) => /@keyframes/.test(svg)), [false, true, false, false, false, false], "only the running mark moves");
   assert.match(all[1], /prefers-reduced-motion:no-preference/);
+  assert.doesNotMatch(stillBanner("running"), /@keyframes/, "still, where the owl moves");
+  const { owl } = await import("../band/owl.js"), owls = ["done", "running", "yourTurn", "failed", "unclear"].map(owl);
+  assert.equal(new Set(owls).size, 5);
+  for (const svg of owls) { assert.match(svg, /^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 44 44'[^>]*>.*<\/svg>$/s); assert.match(svg, /\.b\{opacity:0\}@media \(prefers-reduced-motion:no-preference\)/); assert.doesNotMatch(svg, /script|href|undefined/); assert.ok(svg.length < 9000); }
   for (const svg of all) { assert.match(svg, /^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 36 36'>.*<\/svg>$/s); assert.doesNotMatch(svg, /script|href|undefined/); }
 });
 
@@ -271,6 +275,7 @@ test("BAND16: earlier rounds are one row, a new round starts with an empty list,
 test("BAND17: a result is one line, the button opens its steps, and a low window gets fewer rows", async () => {
   const { bandOf } = await load(), { sampleOf } = await import("../band/look.js");
   const at = (/** @type {string} */ name, /** @type {any} */ screen) => text(bandOf(sampleOf(name, 1e6), 1e6, screen));
+  assert.deepEqual(["reading", "turn", "agreed", "failed"].map((name) => bandOf(sampleOf(name, 1e6), 1e6, { isOpen: true })?.box.state), ["running", "yourTurn", "done", "failed"], "the owl tells the state of the whole review");
   assert.deepEqual(at("agreed", {}), ["done | Agreed · 1 condition | Round 2 · 9:31"]);
   assert.deepEqual(at("agreed", { isOpen: true }).slice(-2), ["done | Claude wrote its own verdict | 0:42", "[done] | Agreed · 1 condition"]);
   assert.deepEqual(at("reading", { isOpen: false }), ["running | GPT reads the plan | Round 1 · 1:24"]);
