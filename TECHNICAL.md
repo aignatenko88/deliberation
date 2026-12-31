@@ -2205,7 +2205,8 @@ Until somebody has used the command, one line in the band names it before the fi
 
 Where Claude Code has no hooks modules, `/deliberation:change-look` does the same through Claude. It has
 another name on purpose: a command file called `look` would take `/look` from every plugin. The config key
-`"look"` (`full` by default) counts only while the shared file holds no look.
+`"look"` (`full` by default) counts only while the shared file holds no look, and the band learns it from the
+first review of a session.
 
 ### Built-in panel (key only)
 

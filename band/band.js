@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
 import { answered, begin, brokenOff, finish, replyOf } from './review.js'
-import { NARROW, viewOf } from './view.js'
+import { viewOf } from './view.js'
 import { bandOf } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
@@ -35,7 +35,7 @@ async function change($, how) {
   let after = null
   await update($, tick, () => now)
   await update($, current, (review) => (after = how(review, now)))
-  follow($, after)
+  follow($, (await read($, sample)) ?? after)
 }
 /** One change after the other. The call itself starts at once and never waits for the first of them. */
 let changes = Promise.resolve()
@@ -101,13 +101,14 @@ async function runLook($, args) {
 
 export const register = (on) => {
   on('session.start', async ($, e, next) => {
-    await inTurn(async () => {
+    // Not in the queue of the review: a slow disk must never hold its replies.
+    await quietly((async () => {
       await follows($, settingOf((await readLook($)).text))
       // Not only when `isInteractive`: VS Code and the desktop app say false there, though a person sits in front of them.
       await registerLook($)
       // Only the plugin that answers `/look` names it, so that one hint stands there and not one for each plugin.
       await update($, isHinted, () => live.isOurs && !live.setting.isKnown)
-    })
+    })())
     return next(e)
   })
 
@@ -135,8 +136,11 @@ export const register = (on) => {
     }
     // What a subagent does is not in this chat, and nobody can choose there.
     if (!TOOL.test(e.tool) || e.agentId !== undefined) return next(e)
-    void inTurn(() => update($, sample, () => null))
+    const isReal = () => update($, sample, () => null)
+    void inTurn(isReal)
     void inTurn(() => change($, (review, now) => begin(review, e, now)))
+    // Another session may have changed the look.
+    if (e.action === 'init') void quietly((async () => follows($, settingOf((await readLook($)).text)))())
     let reply
     try {
       reply = await next(e)
@@ -144,6 +148,7 @@ export const register = (on) => {
       await inTurn(() => change($, (review, now) => brokenOff(review, e, now)))
       throw error
     }
+    await inTurn(isReal)
     await inTurn(() => change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
     return reply
   })
@@ -161,7 +166,7 @@ export const register = (on) => {
     const look = live.setting.look ?? (review?.isMinimal ? 'minimal' : 'full')
     if (e.props.hasSurvey) return next(e)
     const isOpen = review ? await isOpenNow($, review) : undefined
-    const band = bandOf(review, await read($, tick), { isNarrow: e.props.bodyColumns < NARROW, isOpen, maxRows: e.props.maxRows })
+    const band = bandOf(review, await read($, tick), { width: e.props.bodyColumns, isOpen, maxRows: e.props.maxRows })
     const elements = $.ui.resolve(e), isMinimal = look === 'minimal'
     if (band) return viewOf(elements, e.surface, band, { isMinimal, onFold: () => update($, folded, () => ({ stage: stageOf(review), isOpen: !band.box })) })
     if (await read($, isHinted)) return viewOf(elements, e.surface, { line: { sign: 'notStarted', text: lineOf(look) } }, { isMinimal })

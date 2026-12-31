@@ -3,6 +3,8 @@
 const SILENT = ['all-providers-circuit-broken', 'no-providers', 'quorum-lost', 'objector-dropped']
 const OUTCOMES = ['agreed', 'yourTurn', 'failed', 'unclear']
 const ENDS = ['converged', 'stopped', 'unresolved']
+/** The calls that wait for reviewers. */
+const ASKS = ['dispatch_peers', 'dispatch_fresh']
 const STEPS = { await_blind: 'verdict', await_peers: 'asking', await_adjudication: 'checking', await_revision: 'fixing' }
 
 const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0)
@@ -52,23 +54,29 @@ function ruled(progress) {
 /** What comes after a step that has ended well. */
 const AFTER = { verdict: ['asking'], reading: ['checking', 'ended'], checking: ['fixing', 'ended'] }
 /** The steps of this round that are over, each with its time. A step that nobody could follow is not in the list. */
-function doneOf({ step, since, done, voices }, next, now) {
-  return AFTER[step]?.includes(next) ? [...done, { what: step, ms: now - since, voices }] : done
+function doneOf({ step, since, done, voices }, next, now, reply) {
+  // An answer that is handed over a second time came earlier, and nobody measured when.
+  const ms = step === 'reading' && reply.repeated ? null : now - since
+  return AFTER[step]?.includes(next) ? [...done, { what: step, ms, voices }] : done
 }
 
 /** The rounds before this one, as one. */
 function joined(earlier, last, ms) {
   const sum = (key) => (earlier?.[key] ?? 0) + last[key]
+  const silent = last.silent && earlier?.silent && last.silent !== earlier.silent ? 'a reviewer' : last.silent || earlier?.silent || ''
   return {
     from: earlier?.from ?? last.round, to: last.round, ms: (earlier?.ms ?? 0) + ms, found: sum('found'), fixed: sum('fixed'), rejected: sum('rejected'), postponed: sum('postponed'),
-    silent: last.silent || earlier?.silent || '', silences: (earlier?.silences ?? 0) + (last.silent ? 1 : 0), isMute: Boolean(last.silent && !last.spoke) && (earlier?.isMute ?? true),
+    silent, silences: (earlier?.silences ?? 0) + (last.silent ? 1 : 0), isMute: Boolean(last.silent && !last.spoke) && (earlier?.isMute ?? true),
   }
 }
 
 function ended(review, reply, progress, now) {
   const end = OUTCOMES.includes(progress.outcome) ? progress.outcome : reply.status === 'converged' ? 'agreed' : 'unclear'
   const voices = voicesOf(progress), { silent } = voices
-  return { ...review, end, done: review.end ? review.done : doneOf(review.step === 'reading' ? { ...review, voices } : review, 'ended', now), open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
+  // A run can end before anybody is asked. Then the voices are none, or those of the round before.
+  const isAnswered = (voices.spoke || silent) && !(count(progress.round) && progress.round < review.round)
+  const done = review.end || (review.step === 'reading' && !isAnswered) ? review.done : doneOf(review.step === 'reading' ? { ...review, voices } : review, 'ended', now, reply)
+  return { ...review, end, done, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
 }
 
 /** A call of another run than the one on the screen. */
@@ -76,7 +84,7 @@ const isOther = (review, call) => !review || (call.sessionId !== undefined && re
 
 /** When a call begins: only the wait for the reviewer changes what the person sees. */
 export function begin(review, call, now) {
-  if (isOther(review, call) || !['dispatch_peers', 'dispatch_fresh'].includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
+  if (isOther(review, call) || !ASKS.includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
   // The round has landed or still runs: a second call asks nobody.
   if (['reading', 'checking'].includes(review.step) && !review.end) return review
   // After a call that was broken off the reviewer still reads, so the time goes on from the first call.
@@ -105,13 +113,15 @@ export function finish(review, call, reply, now) {
   if (!step) return { ...review, step: 'unknown' }
   const { end, askedAt, ...rest } = known
   const voices = step === 'checking' ? voicesOf(progress) : known.voices, isNew = known.round > review.round
+  // Without the rulings of a round nothing is said about it, nor about those before it.
+  const isFollowed = review.last?.round === review.round
   return {
     ...rest, step, since: step === review.step && !isNew ? review.since : now, voices,
-    ...(isNew ? { done: [], roundAt: now, earlier: review.last?.round === review.round ? joined(review.earlier, review.last, now - review.roundAt) : review.earlier } : { done: doneOf({ ...review, voices }, step, now) }),
+    ...(isNew ? { done: [], roundAt: now, earlier: isFollowed ? joined(review.earlier, review.last, now - review.roundAt) : null } : { done: doneOf({ ...review, voices }, step, now, reply) }),
     fixes: step === 'fixing' ? count(progress.ruled?.fixed) + count(progress.ruled?.own) : known.fixes,
     absent: step === 'checking' ? '' : named(list(progress.absent)) || known.absent,
     isMute: typeof progress.isMute === 'boolean' ? progress.isMute : known.isMute ?? true,
-    last: step === 'fixing' ? ruled(progress) : known.last,
+    last: step === 'fixing' ? ruled(progress) : isNew && !isFollowed ? null : known.last,
   }
 }
 
@@ -119,4 +129,4 @@ export function finish(review, call, reply, now) {
 export const answered = (review) => (review?.end === 'yourTurn' ? { ...review, end: 'decided' } : review)
 
 /** A call that was broken off tells nothing about the review, except that nobody reads any more. */
-export const brokenOff = (review, call, now) => (!isOther(review, call) && !review.end && review.step === 'reading' ? { ...review, end: 'brokenOff', since: now, askedAt: review.since } : review)
+export const brokenOff = (review, call, now) => (!isOther(review, call) && ASKS.includes(call.action) && !review.end && review.step === 'reading' ? { ...review, end: 'brokenOff', since: now, askedAt: review.since } : review)

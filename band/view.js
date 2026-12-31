@@ -2,8 +2,6 @@
 
 import { banner, NO_BANNER } from './banners.js'
 
-/** Below this many cells the words get their short form. */
-export const NARROW = 58
 const SIGN = { done: '✓', running: '→', yourTurn: '!', failed: '×', unclear: '?', notStarted: '·' }
 // Names of the theme, so that they can be read on a light terminal too. The banners have their own colours.
 const COLOUR = { done: 'success', running: 'suggestion', yourTurn: 'claude', failed: 'error', unclear: 'warning', notStarted: 'inactive' }
@@ -15,7 +13,7 @@ const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Needs your input', 
  * @param {any} elements what the surface can draw @param {string} surface @param {any} band
  * @param {{ isMinimal?: boolean, onFold?: () => unknown }} [how] minimal: signs in place of banners and nothing that moves
  */
-export function viewOf({ Box, Text, Svg, Button }, surface, { box, line }, { isMinimal = false, onFold } = {}) {
+export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen }, { isMinimal = false, onFold } = {}) {
   const isTerminal = surface === 'terminal', isPlain = isMinimal || (!isTerminal && !Svg)
   const gap = isTerminal ? 1 : 'sm'
   const signOf = ({ sign, isDim }, size) => {
@@ -33,7 +31,7 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line }, { isM
     h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, cut, h(Text, styleOf(item), item.text), ...(item.more ? [h(Text, null, ` · ${item.more}`)] : []))),
     ...(item.time ? [quiet(item.time)] : []), ...last)
   const fold = (label) => (Button && onFold ? [h(Button, { key: 'fold', label, plain: true, dimColor: true, onPress: onFold })] : [])
-  if (line) return row({ ...line, isNow: true }, {}, ...(line.right ? [quiet(line.right)] : []), ...fold('›'))
+  if (line) return row({ ...line, isNow: true }, {}, ...(line.right ? [quiet(line.right)] : []), ...(canOpen ? fold('›') : []))
   const airy = isTerminal ? {} : { paddingY: 0.2 }
   const step = (item) => [
     row(item, { ...airy, ...(item.isNow && !isTerminal && !isPlain ? { backgroundColor: TINT[item.sign] } : {}) }),

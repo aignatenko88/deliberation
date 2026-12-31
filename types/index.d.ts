@@ -19,7 +19,7 @@ export type Review = {
   startedAt: number
   roundAt: number
   /** The steps of this round that are over. */
-  done: { what: 'verdict' | 'reading' | 'checking'; ms: number; voices: Voices | null }[]
+  done: { what: 'verdict' | 'reading' | 'checking'; /** Null when nobody measured it. */ ms: number | null; voices: Voices | null }[]
   /** All rounds before this one, together. */
   earlier: { from: number; to: number; ms: number; found: number; fixed: number; rejected: number; postponed: number; silent: string; silences: number; /** Nobody has answered in any of them. */ isMute: boolean } | null
   /** The start of a wait that was broken off. */

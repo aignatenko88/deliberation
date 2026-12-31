@@ -72,7 +72,7 @@ test('the minimal look has signs, no pictures and no own colours, on every surfa
 
 const FILE = '/home/me/.config/plugin-look/look.json'
 /** A person's computer: one file, one list of commands, and what the engine said. */
-function desk(on: any, { file = '', commands = [] as { name: string; plugin?: string }[], isWritable = true } = {}) {
+function desk(on: any, { file = '', commands = [] as { name: string; plugin?: string }[], isWritable = true, tool = (_: any): unknown => reply(STARTED) } = {}) {
   const seen = { file, toasts: [] as string[], registered: 0, passed: 0 }
   mock.clock(on)
   on('env.get', (_: unknown, e: { name?: string; key?: string }) => ({ value: (e.name ?? e.key) === 'HOME' ? '/home/me' : undefined }))
@@ -84,7 +84,7 @@ function desk(on: any, { file = '', commands = [] as { name: string; plugin?: st
   on('ui.toast', (_: unknown, e: any) => { seen.toasts.push(String(e.text ?? e.message ?? e)); return { value: undefined } })
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('prompt.submit', (_: unknown, e: any) => ({ text: e.text }))
-  on('tool.call', () => reply(STARTED))
+  on('tool.call', (_: unknown, e: any) => tool(e))
   on('ui.render', ($: any, e: any) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
   return seen
 }
@@ -178,4 +178,35 @@ test('the button folds the steps to one line and opens them again, and a result 
   await ui.press({ key: 'fold' })
   expect(await shows(ui, /^Review$/)).toBe(true)
   await ui.unmount()
+})
+
+test('a real result takes a sample away, and a broken call of another kind changes nothing', async ($, on) => {
+  let answer: unknown = STARTED, isBroken = false, release = () => {}
+  desk(on, { tool: async (e) => {
+    if (isBroken) throw new Error('stopped by the person')
+    if (e.action === 'dispatch_peers') await new Promise<void>((done) => { release = done })
+    return reply(answer)
+  } })
+  await begin($)
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  const reading = $.tool.call({ tool: TOOL, action: 'dispatch_peers', sessionId: 's' } as never)
+  await say($, 'sample agreed')
+  expect(!!(await find($, { type: 'Text', text: /^Agreed$/ }))).toBe(true)
+  isBroken = true
+  await $.tool.call({ tool: TOOL, action: 'init' } as never).catch(() => {})
+  isBroken = false
+  expect(!!(await find($, { type: 'Text', text: /broken off/ }))).toBe(false)
+  await say($, 'sample agreed')
+  answer = { status: 'unresolved', progress: { outcome: 'yourTurn', openProblems: 2 } }
+  release()
+  await reading
+  expect(!!(await find($, { type: 'Text', text: /^Needs your input$/ }))).toBe(true)
+})
+
+test('a choice made in another session counts from the next review on', async ($, on) => {
+  const seen = desk(on)
+  await begin($)
+  seen.file = '{"look":"minimal"}'
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(!!(await find($, { type: 'Svg' }))).toBe(false)
 })

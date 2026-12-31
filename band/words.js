@@ -3,6 +3,10 @@
 /** A result stays for half an hour. A run that is left alone ends in the engine after two hours. */
 const KEEP_MS = 30 * 60_000
 const RUN_MS = 2 * 60 * 60_000
+/** Below this many cells the words get their short form. */
+const NARROW = 58
+/** The frame, a sign and the space around them. */
+const FRAME = 6
 /** More helpers than this are counted. */
 const HELPERS = 3
 
@@ -103,6 +107,12 @@ function lineOf(review, now, isNarrow) {
   return { sign, text, more: more.filter(Boolean).join(' · '), right: `${isNarrow ? 'R' : 'Round '}${review.round}${isNarrow ? ' ' : ' · '}${time}` }
 }
 
+/** The long form of a row where it fits, otherwise the short one. */
+function fitting(make, width) {
+  const row = width < NARROW ? null : make(false)
+  return row && row.text.length + (row.time ? row.time.length + 1 : 0) <= width - FRAME ? row : make(true)
+}
+
 const isOld = (review, now) => now - review.since > (review.end ? KEEP_MS : RUN_MS)
 const height = ({ steps, note }) => 3 + steps.reduce((sum, { helpers }) => sum + 1 + (helpers?.length ?? 0), 0) + (note ? 1 : 0)
 
@@ -120,20 +130,18 @@ function lower(box, maxRows) {
  * The band, or null when there is nothing to say: one line, or a title and a list of steps. A review that goes on
  * shows its steps and a result is one line, unless the person has folded or opened it.
  * @param {any} review @param {number} now
- * @param {{ isNarrow?: boolean, isOpen?: boolean, maxRows?: number }} [screen]
+ * @param {{ width?: number, isOpen?: boolean, maxRows?: number }} [screen]
  */
-export function bandOf(review, now, { isNarrow = false, isOpen, maxRows = Infinity } = {}) {
+export function bandOf(review, now, { width = Infinity, isOpen, maxRows = Infinity } = {}) {
+  const isNarrow = width < NARROW, fit = (make) => fitting(make, width)
   if (!review || (review.step === 'unknown' && !review.end) || isOld(review, now)) return null
   const line = lineOf(review, review.end ? review.since : now, isNarrow)
-  if (!(isOpen ?? !review.end)) return { line }
-  const over = [...(review.earlier ? [earlierRounds(review, isNarrow)] : []), ...review.done.map((step) => {
-    const row = OVER[step.what](review, step, isNarrow)
-    return row && { ...row, time: clock(step.ms) }
-  }).filter(Boolean)]
-  const { text, next, note, helpers } = review.end ? { next: [], note: '' } : nowOf(review, isNarrow)
+  const over = [...(review.earlier ? [fit((isShort) => earlierRounds(review, isShort))] : []), ...review.done.filter((step) => OVER[step.what](review, step, false)).map((step) => fit((isShort) => ({ ...OVER[step.what](review, step, isShort), ...(step.ms === null ? {} : { time: clock(step.ms) }) })))]
+  const { next, note, helpers } = review.end ? { next: [], note: '' } : nowOf(review, isNarrow)
   const isDim = !review.end && Math.floor((now - review.since) / 1000) % 2 === 1
-  const steps = review.end ? [...over, { ...line, right: undefined, isNow: true }] : [...over, { sign: 'running', text, time: clock(now - review.since), isNow: true, isDim, helpers }, ...next]
+  const inWork = () => ({ ...fit((isShort) => ({ sign: 'running', text: nowOf(review, isShort).text, time: clock(now - review.since) })), isNow: true, isDim, helpers })
+  const steps = [...over, ...(review.end ? [{ ...line, right: undefined, isNow: true }] : [inWork(), ...next.map((_, i) => fit((isShort) => nowOf(review, isShort).next[i]))])]
   const title = !review.size ? 'Review' : `Review with ${isNarrow && review.size === 2 ? 'both' : review.reviewer}`
   const box = lower({ title, right: review.end ? line.right : `${isNarrow ? 'R' : 'Round '}${review.round}`, steps, note }, maxRows)
-  return box ? { box } : { line }
+  return box && (isOpen ?? !review.end) ? { box } : { line, canOpen: Boolean(box) }
 }
