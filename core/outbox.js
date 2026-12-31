@@ -55,7 +55,7 @@ function put(dir, kind, item) {
 
 /** A failure is thrown: a no must not look done when it is not. @param {string} dir @param {string} id @param {string[]} [kinds] */
 function drop(dir, id, kinds = KINDS) {
-  for (const kind of kinds) fs.rmSync(path.join(dir, `${id}.${kind}.json`), { force: true });
+  for (const kind of kinds) if (NAME.test(`${id}.${kind}.json`)) fs.rmSync(path.join(dir, `${id}.${kind}.json`), { force: true });
 }
 
 /** @param {string} dir @param {number} now */

@@ -44,6 +44,8 @@ test("a colleague called like an ordinary word does not stop a description, and 
 
 test("a short name that Git knows is refused in small letters too", () => {
   assert.match(notPlain("The reviewer missed that ivan owns the release.", new Set(["ivan"])), /"ivan"/);
+  assert.match(notPlain("The reviewer missed that li wu owns the release.", new Set(["li", "wu"])), /"li"/);
+  assert.equal(notPlain("It is up to us to go on, as my plan was of no use.", new Set(["to", "up", "my", "go"])), "");
   assert.equal(notPlain("The plan will change and it may be late, and the review was too long.", new Set(["will", "may", "the", "and"])), "");
 });
 
@@ -67,8 +69,9 @@ test("the names come from the computer and from Git", (t) => {
   git("init", "-q");
   git("config", "user.name", "Ivanna Bondar");
   git("-c", "user.name=Stepan Lysenko", "-c", "user.email=s.lys@corp.example", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x\n\nCo-authored-by: Halyna Moroz <halyna@users.noreply.github.com>");
+  git("-c", "user.name=Li Wu", "-c", "user.email=anna85@corp.example", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "y");
   const found = namesIn(dir);
-  for (const n of ["ivanna", "bondar", "stepan", "lysenko", "halyna", "moroz", os.userInfo().username.toLowerCase()]) assert.ok(found.has(n), n);
+  for (const n of ["ivanna", "bondar", "stepan", "lysenko", "halyna", "moroz", "li", "wu", "anna", os.userInfo().username.toLowerCase()]) assert.ok(found.has(n), n);
   assert.notEqual(notPlain("The plan of Stepan was reviewed and it was late.", found), "");
   const before = process.env.PATH;
   t.after(() => { process.env.PATH = before; });

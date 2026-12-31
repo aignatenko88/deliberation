@@ -1686,7 +1686,7 @@ text), kept for 90 days, and the reply holds `askReview`. `hide` replaces words 
 
 What may be passed on lies in `stats/outbox/` (`core/outbox.js`), one JSON file for each thing: `<run>.rating.json`, and after a yes `<run>.words.json` and
 `<run>.review.json`. Each holds `{schema, to, tool, id, week, version}` and its own part: `rating`, `reason`, `also` and `summary`, or `words`, or `review` as the
-file stood at the yes. A no deletes the file before anything else in the call is checked, and a call while nobody collects, or with `DELIBERATION_STATS_SEND` off,
+file stood at the yes. A no deletes the file before anything in the call can be refused, also when the records are off; it counts for each request whose last look at the file comes after it. A call while nobody collects, or with `DELIBERATION_STATS_SEND` off,
 deletes all files of that run. A run belongs to the collector its first answer was given for (`to` in the log); a run that was first rated for nobody never gets there.
 A collector reads only this folder, takes only files with its own name in `to`, and deletes what it has sent. It must not read `ratings.jsonl` or `reviews`, which are
 the user's own log. `sessionId` is that `run` here, so the answer also counts after a reconnect.

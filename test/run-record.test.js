@@ -332,6 +332,35 @@ test("RR12b: a no counts at once, whatever else stands in the call, and a torn l
     assert.equal(box(dir).includes("words"), false, JSON.stringify(more));
   }
   await rate({ words, share: true });
+  const cfg = config({ enabled: true, askRating: true });
+  const other = await rated(cfg, file);
+  await other.step({ action: "rate", sessionId: readRecords(file).at(-1).run, rating: "bad", reason: "other", words });
+  await other.step({ action: "rate", sessionId: readRecords(file).at(-1).run, rating: "bad", reason: "other", words, share: true });
+  assert.equal(box(dir).filter((k) => k === "words").length, 2);
+  cfg.stats.enabled = false;
+  assert.equal((await other.step({ action: "rate", sessionId: readRecords(file).at(-1).run, rating: "bad", words, share: false })).error, "rating-not-expected");
+  assert.equal(box(dir).filter((k) => k === "words").length, 1, "a no counts also after the records are switched off");
+  const outside = path.join(dir, "x.words.json");
+  fs.writeFileSync(outside, "mine");
+  for (const strange of ["../x", "", "x"]) assert.equal((await step({ action: "rate", sessionId: strange, rating: "bad", share: false })).error, "rating-not-expected");
+  assert.ok(fs.existsSync(outside), "a strange number reaches nothing outside the outbox");
+  const log = path.join(dir, "ratings.jsonl");
+  if (process.getuid?.()) {
+    fs.renameSync(log, `${log}.old`);
+    fs.chmodSync(`${log}.old`, 0);
+    assert.ok((await rate({ summary: `The reviewer was right that ${words.toLowerCase()} in it.` })).error, "nobody can tell what the user said before");
+    assert.equal(box(dir).includes("rating") && item(dir, "rating").summary, null);
+    fs.chmodSync(`${log}.old`, 0o600);
+    fs.renameSync(`${log}.old`, log);
+    fs.chmodSync(log, 0);
+    assert.ok((await rate({ words, share: false })).error);
+    assert.equal(box(dir).includes("words"), false, "and when the log cannot be read");
+    assert.ok((await rate({ words, share: true })).error, "but then nothing new is taken");
+    fs.chmodSync(log, 0o600);
+    assert.deepEqual(box(dir).filter((k) => k === "words"), []);
+  }
+  await rate({ words });
+  await rate({ words, share: true });
   fs.appendFileSync(path.join(dir, "ratings.jsonl"), '{"schema":1,"ru');
   await rate({ words, share: false });
   assert.equal(readRecords(path.join(dir, "ratings.jsonl")).at(-1).share, false);

@@ -229,7 +229,7 @@ function consensusStepInputSchema() {
     required: ["action"],
     properties: {
       action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check", "rate"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
-      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. It stays on this machine. The reply can ask for a reason." },
+      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. Deliberation sends it nowhere; a plugin of the user's company may collect it, as PRIVACY.md says. The reply can ask for a reason." },
       reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Use other when they write something else." },
       words: { type: "string", description: "rate only: what the user wrote in their own words, unchanged, never yours, at most 1000 characters. It stays on this machine unless they say yes to askShare." },
       shareReview: { type: "boolean", description: "rate only: the answer of the user to askReview, true or false." },
@@ -892,23 +892,27 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const { RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, appendRecord, readRecords, collector, week } = require("../../core/run-record.js");
     const outbox = require("../../core/outbox.js");
     const { notPlain, namesIn, repeats } = require("../../core/plain-words.js");
-    const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved" };
-    if (!statsFile || getConfig()?.stats?.enabled !== true) return refused;
+    const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved. After a no, nothing of it waits to be passed on" };
+    if (!statsFile) return refused;
     const entry = recordedRuns.get(id) ?? [...recordedRuns.values()].find((e) => e.run === id);
+    const run = entry ? entry.run : id;
+    const box = path.join(path.dirname(statsFile), "outbox");
+    // A no counts before anything that can refuse the call or fail.
+    const no = (/** @type {unknown} */ v) => v !== undefined && v !== true;
+    outbox.drop(box, run, [...(no(args.share) ? ["words"] : []), ...(no(args.shareReview) ? ["review"] : [])]);
+    if (getConfig()?.stats?.enabled !== true) return refused;
     // The answer can come after a reconnect. Then the run is known only from its record.
     const answered = entry ? entry.answered : readRecords(statsFile).some((r) => r.run === id && r.answered === true);
     if (!answered) return refused;
-    const run = entry ? entry.run : id;
     const file = path.join(path.dirname(statsFile), "ratings.jsonl");
-    const all = readRecords(file).filter((r) => r.run === run);
+    // Without the whole log nobody knows what was said before.
+    const all = readRecords(file, true).filter((r) => r.run === run);
     const last = all.at(-1);
     // An answer belongs to the one it was first given for. Given for nobody, it stays with the user.
     const now = collector(path.dirname(statsFile));
     const who = last && (last.to || "") !== now ? "" : now;
-    const box = path.join(path.dirname(statsFile), "outbox");
-    // A no counts before anything else is looked at.
-    const no = (/** @type {unknown} */ v) => v !== undefined && v !== true;
-    outbox.drop(box, run, who ? [...(no(args.share) ? ["words"] : []), ...(no(args.shareReview) || args.rating === "good" ? ["review"] : [])] : undefined);
+    if (!who) outbox.drop(box, run);
+    if (args.rating === "good") outbox.drop(box, run, ["review"]);
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
     if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
     for (const field of ["share", "shareReview"]) if (args[field] !== undefined && typeof args[field] !== "boolean") return { error: "argument-invalid", field, note: `${field} is the JSON boolean true or false` };
@@ -943,18 +947,21 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     }
     // A file that the user deleted is gone for everybody.
     if (review && !require("node:fs").existsSync(reviewFile)) review = "";
+    const { TEXT_MAX } = require("../../core/review-file.js");
+    const reviewText = review && args.shareReview === true ? outbox.visible(require("node:fs").readFileSync(reviewFile, "utf8")) : "";
+    if (review && args.shareReview === true && (!reviewText.trim() || reviewText.length > TEXT_MAX + 100)) return { error: "review-refused", note: `nothing was changed: the file is empty or longer than ${TEXT_MAX} characters` };
     const whole = consent(review ? { asked: shown.askedReview, share: shown.shareReview } : {}, review && who, args.shareReview);
     if (!text || !whole) return { error: "share-not-expected", note: "a yes counts only for exactly the text that was shown, and for the one who was named; nothing was changed" };
     const record = ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked, to: who });
-    appendRecord(file, record);
     const source = who && readRecords(statsFile).find((r) => r.run === run);
     if (source) {
       const from = { to: who, tool: "deliberation", id: run, week: week(Date.parse(source.day)), version: source.plugin };
       outbox.put(box, "rating", { ...from, rating: record.rating, reason: record.reason, also: [], summary: summary || null });
       if (args.share === true) outbox.put(box, "words", { ...from, words: outbox.visible(words).trim() });
       else if (args.words !== undefined && words !== before.words) outbox.drop(box, run, ["words"]);
-      if (args.shareReview === true) outbox.put(box, "review", { ...from, review: outbox.visible(require("node:fs").readFileSync(reviewFile, "utf8")) });
+      if (args.shareReview === true) outbox.put(box, "review", { ...from, review: reviewText });
     }
+    appendRecord(file, record);
     if (args.rating === "good") require("node:fs").rmSync(reviewFile, { force: true });
     const describe = who && args.rating !== "good" && reason && !summary && !askedSummary.has(run) ? { askSummary: askSummaryText(run, args.rating) } : {};
     if (describe.askSummary) askedSummary.add(run);

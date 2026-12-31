@@ -125,10 +125,10 @@ function appendRecord(file, record) {
   fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
-/** The saved records, oldest first. A line that is no record is skipped. @param {string} file @returns {any[]} */
-function readRecords(file) {
+/** The saved records, oldest first. A line that is no record is skipped. `strict` takes only a missing file for an empty one. @param {string} file @param {boolean} [strict] @returns {any[]} */
+function readRecords(file, strict = false) {
   // The newer part first: when it moves to ".old" in between, it is read twice and not missed.
-  const read = (/** @type {string} */ f) => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
+  const read = (/** @type {string} */ f) => { try { return fs.readFileSync(f, "utf8"); } catch (/** @type {any} */ e) { if (strict && e.code !== "ENOENT") throw e; return ""; } };
   const newer = read(file);
   return [read(file + ".old"), newer].flatMap((text) => {
     return text.split("\n").flatMap((line) => { try { const r = JSON.parse(line); return r && typeof r === "object" && !Array.isArray(r) ? [r] : []; } catch { return []; } });

@@ -66,6 +66,13 @@ test("a bad review is written down in full, and passed on only after a yes to th
   fs.writeFileSync(file, "# Review\n\nI took a name out\u200b.\n");
   await r.rate({ shareReview: true });
   assert.equal(r.outbox("review").review, "# Review\n\nI took a name out.\n", "what the user left in the file goes, and nothing invisible");
+  await r.rate({ shareReview: false });
+  for (const strange of ["x".repeat(TEXT_MAX + 101), " \u200b\n"]) {
+    fs.writeFileSync(file, strange);
+    assert.equal((await r.rate({ shareReview: true })).error, "review-refused");
+    assert.equal(r.outbox("review"), null);
+  }
+  fs.writeFileSync(file, text);
   fs.writeFileSync(path.join(r.statsDir, "collector.json"), JSON.stringify({ who: "another team" }));
   assert.equal((await r.rate({ shareReview: true })).error, "share-not-expected");
   assert.equal("askReview" in await r.rate({}), false, "the review was offered for the first team");

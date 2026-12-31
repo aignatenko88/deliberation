@@ -22,7 +22,7 @@ const STARTS = new Set(("A An The This That These Those It Its There They Their 
   + "Review Reviews Reviewer Reviewers Plan Plans Design Change Changes Code Finding Findings Question User Rounds Answers Decisions Rulings Small Large Long Short Old New Same Too Very").split(" "));
 
 // People can be called so, and in small letters these are ordinary words.
-const COMMON = new Set("will may mark max test main user root team info mail data long rich small brown black white green young grace grant chase frank price power major field stone baker cooper deploy release service system admin build support owner tester first second third north south summer winter light short stark sharp quick swift".split(" ").concat([...STARTS].map((w) => w.toLowerCase())));
+const COMMON = new Set("to of is as be do go my up us me or am ok no will may mark max test main user root team info mail data long rich small brown black white green young grace grant chase frank price power major field stone baker cooper deploy release service system admin build support owner tester first second third north south summer winter light short stark sharp quick swift".split(" ").concat([...STARTS].map((w) => w.toLowerCase())));
 
 /** @param {unknown} text @param {Set<string>} names  lower case @returns {string} what is wrong, or "" */
 function notPlain(text, names) {
@@ -60,7 +60,7 @@ function namesIn(cwd) {
   for (const line of all.split("\n")) {
     for (const who of /^(.*?)\s*<([^<>]*)>\s*$/.exec(line)?.slice(1) ?? [line]) {
       if (/\bbot\b|noreply@|semantic|renovate|^(?:github|gitlab)/i.test(who)) continue;
-      for (const p of who.replace(/@.*/, "").toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (p.length > 2) names.add(p);
+      for (const p of who.replace(/@.*/, "").toLowerCase().split(/[^\p{L}]+/u)) if (p.length > 1) names.add(p);
     }
   }
   return names;

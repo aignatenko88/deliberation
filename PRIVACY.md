@@ -169,14 +169,14 @@ What each one holds:
   question after a run, and your own words if you write any, up to 1,000 characters. Words that hold a password or a
   key in one of the usual forms are refused. Deliberation sends it nowhere. If your company's own plugin collects ratings, it says so in
   `collector.json` next to this file. Then you are asked whether it may have your words, and `share` and `asked` keep your answer and whom it was for. Claude then also writes a `summary` of a review that
-  you rated fine or bad: one or two sentences in plain words, without digits, code, paths, the names that Git knows, or your own words. `/deliberation:stats` shows it. `to` in an answer says for whom you gave it.
+  you rated fine or bad: one or two sentences in plain words, without digits, code, paths, your own words, or the names that Git knows, except a few that are also ordinary words. `/deliberation:stats` shows it. `to` in an answer says for whom you gave it.
   With `DELIBERATION_STATS_SEND` set to `off`, for example under `env` in `~/.claude/settings.json`, Deliberation names nobody and your answers stay yours.
 - **A review as a file**: only in that case, the question, what blocks, the findings and the decisions with their reasons, never the plan, attached
   files or an answer in free text. You are asked whether your company may read it. Open the file first: you can change it, and what stands in it when you say yes
   is what goes. Words that look like passwords are hidden, as far as Deliberation sees them. That is best effort, and names can stay. If you change the rating to good, the file is
   deleted, and in any case after 90 days. Deliberation sends it nowhere.
 - **Outbox**: the folder `outbox` next to these files holds exactly what your company's plugin may take: your rating with the reason and the `summary`, your own words
-  after a yes to them, and a review after a yes to it, each in a file of its own. A no deletes the file at once. An answer that you gave while nobody collected, or while
+  after a yes to them, and a review after a yes to it, each in a file of its own. A no deletes the file at once, and counts for each request that the plugin has not begun yet. An answer that you gave while nobody collected, or while
   `DELIBERATION_STATS_SEND` was `off`, never lies there, also not when you change it later. What the plugin has already taken, a no cannot bring back. Files are deleted after 90 days at the latest.
 - **Debug log**: latency, token counts, reasoning effort and verdict outcomes. It never
   holds prompt or response text.
