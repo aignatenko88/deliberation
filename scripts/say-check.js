@@ -40,7 +40,7 @@ const partsOf = (content) => (Array.isArray(content) ? content : []);
 function resultOfTurn(lines, turn) {
   const calls = new Set(), inputs = new Map();
   const advisory = new Set(), questions = new Set();
-  let say = "", next = "", isChosen = false, saidIn, last = turn;
+  let say = "", next = "", isChosen = false, wasChosen = false, saidIn, last = turn;
   for (const line of lines) {
     if (!line.startsWith("{")) continue;
     let entry;
@@ -50,13 +50,14 @@ function resultOfTurn(lines, turn) {
     for (const part of partsOf(entry?.message?.content)) {
       if (part?.type === "tool_use" && /deliberation.*__consensus-step$/.test(String(part.name))) { calls.add(part.id); inputs.set(part.id, part.input); }
       if (part?.type === "tool_use" && part.name === "AskUserQuestion") questions.add(part.id);
-      if (part?.type === "tool_result" && questions.has(part.tool_use_id) && !part.is_error) isChosen = true;
+      if (part?.type === "tool_result" && questions.has(part.tool_use_id) && !part.is_error) [wasChosen, isChosen] = [isChosen, true];
       if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
       const text = typeof part.content === "string" ? part.content : partsOf(part.content).map((p) => p?.text ?? "").join("");
       try {
         const reply = JSON.parse(text);
         const { action, sessionId } = inputs.get(part.tool_use_id) ?? {}, id = reply.sessionId ?? sessionId;
-        if (action === "rate") continue;
+        // The question before this call was the one for the rating, not a choice about the result.
+        if (action === "rate") { isChosen = wasChosen; continue; }
         // A new run begins: the result of the one before is no longer what the user waits for.
         if (action === "init") [say, next, isChosen] = ["", "", false];
         if (HARMLESS.includes(reply.error)) continue;

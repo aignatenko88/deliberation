@@ -40,7 +40,7 @@ function raisedBy(state, points, otherwise) {
 /** Words of a model as one harmless line of Markdown, without the proof behind them. @param {unknown} text */
 function line(text, max = 200) {
   const all = String(text ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
-  const words = /^(.+?)\s*\bInput:\s.*\bResult:\s.*\bExpected:\s/.exec(all)?.[1] ?? all, letters = Array.from(words);
+  const words = /^(.*?[\p{L}\p{N}].*?)\s*\bInput:\s.*\bResult:\s.*\bExpected:\s/u.exec(all)?.[1] ?? all, letters = Array.from(words);
   const cut = letters.length <= max ? words : letters.slice(0, max - 1).join("").replace(/\s+\S*$/, "") + "…";
   return cut.replace(/`/g, "'").replace(/[\\*_<>[\]~|]/g, "\\$&").replace(/^(\d+)([.)])/, "$1\\$2").replace(/^([#+\-=])(?=[#+\-=]*(?:\s|$))/, "\\$1");
 }
@@ -124,9 +124,9 @@ const WHY = {
 
 /** Did those who failed say nothing at all? Otherwise they sent answers without a verdict. @param {any} state */
 function isMuteOf(state) {
-  const sources = trippedProviders(state.errorStreak);
-  const last = [...(state.history || []).map((/** @type {any} */ h) => h.results || []), state.results || []].flat().filter((v) => sources.includes(v.source)).slice(-2 * sources.length);
-  return last.every((v) => v.isError && !v.invalidReply);
+  const sources = trippedProviders(state.errorStreak), rounds = new Map((state.history || []).map((/** @type {any} */ h) => [h.round, h.results]));
+  if (state.results?.length) rounds.set(state.round, state.results);
+  return [...rounds.values()].slice(-2).flat().every((v) => !sources.includes(v.source) || (v.isError && !v.invalidReply));
 }
 
 /** What was found and what happened to it. Only rounds with an answer are counted. @param {any} state @param {Progress} p @param {Point[]} ledger */

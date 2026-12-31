@@ -88,6 +88,9 @@ test("CHECK7: what GPT found in its review of this check", (t) => {
   assert.ok(ask(transcript(t, done), "**⚑→ GPT is reviewing this now.**"));
   const open = [user("x"), call("a"), result("a", { ...ended, status: "unresolved", say: "**⚑! 1 point is still open.**", progress: { outcome: "yourTurn" } })];
   assert.ok(ask(transcript(t, open), "**⚐✓ GPT and I agree.**"), "nobody has chosen anything");
+  const rated = [call("r", "AskUserQuestion"), result("r", "Good"), made("b", { action: "rate", sessionId: "s", rating: "good" }), result("b", { status: "rated" })];
+  assert.ok(ask(transcript(t, [...open, ...rated]), "**⚐✓ GPT and I agree.**"), "a rating is no choice");
+  assert.equal(ask(transcript(t, [...open, call("q", "AskUserQuestion"), result("q", "Fix it"), ...rated]), "**⚐✓ I fixed the lost rows.**"), null);
   assert.equal(ask(transcript(t, [...open, call("q", "AskUserQuestion"), result("q", "Fix it")]), "**⚐✓ I fixed the lost rows.**"), null, "the user has chosen, and Claude says what it did");
   assert.equal(ask(transcript(t, [...done, made("b", { action: "init" }), result("b", { error: "review-file-invalid" })]), "Sign-off failed."), null, "a new run that did not start");
   const landed = (/** @type {any} */ reply) => [user("x"), made("a", { action: "dispatch_peers", sessionId: "s" }), result("a", { status: "await_adjudication", say: "**⚑→ x**", progress: {}, ...reply })];

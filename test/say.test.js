@@ -200,7 +200,9 @@ test("SAY16: what GPT found in its review of these texts", () => {
   assert.match(kept("Use the new Input: abc Result: blocked before release."), /Input: abc Result: blocked before release\./);
   assert.match(kept("> 5 replicas must survive."), /\n- \\> 5 replicas must survive\./);
   assert.match(kept("- 3 retries, not 5"), /\n- \\- 3 retries, not 5/);
-  const mixed = { ...gemini, status: "unresolved", stopReason: "quorum-lost", errorStreak: { codex: 2 }, history: [{ round: 1, results: [said(null, [], { structured: undefined })] }], results: [lost("codex")] };
+  const mixed = { ...gemini, status: "unresolved", stopReason: "quorum-lost", errorStreak: { codex: 2 }, history: [{ round: 1, results: [said(null, [], { structured: undefined })] }], round: 2, results: [lost("codex")] };
+  mixed.history.push({ round: 2, results: mixed.results });
+  assert.match(kept("- Input: 0 retries. Result: retries forever. Expected: disable retries."), /Expected: disable retries\.$/, "nothing stands before the proof");
   assert.match(String(say(mixed)), /\n- GPT gave no usable answer two times in a row\./, "one answer without a verdict, one failure");
   const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => ruling(1, "condition", { description: `Condition ${n}.` }));
   assert.match(String(say({ status: "converged", results: [said("APPROVE")], ledger: seven })), /Condition 7\.$/, "every condition is listed");
