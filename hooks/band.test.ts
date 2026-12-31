@@ -1,0 +1,57 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const TOOL = 'mcp__plugin_deliberation_deliberation__consensus-step'
+const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
+const BAND = { plugin: 'deliberation', component: 'AbovePrompt', requestId: 'above', props: PROPS } as const
+const reply = (value: unknown) => ({ result: { content: [{ type: 'text', text: JSON.stringify(value) }] } })
+const STARTED = { status: 'await_blind', sessionId: 's', estimate: { roundMs: { low: 38_000, high: 294_000 } } }
+
+test('the band shows a review on every surface, and nothing when there is none', async ($, on) => {
+  const clock = mock.clock(on)
+  let answer: unknown = STARTED
+  on('tool.call', () => reply(answer))
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
+
+  const before = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await before.find({ type: 'Text' }))?.text).toBe('engine')
+  await before.unmount()
+
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: /Claude is writing its verdict/ }))?.text).toMatch(/Claude is writing its verdict/)
+    const banner = await ui.find({ type: 'Svg' })
+    expect(!!banner).toBe(surface !== 'terminal')
+    await ui.unmount()
+  }
+  answer = { status: 'converged', progress: { rulings: { conditions: 1 } } }
+  await $.tool.call({ tool: TOOL, action: 'submit_adjudication' } as never)
+  const done = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await done.find({ type: 'Text', text: /Agreed/ }))?.text).toMatch(/Agreed · 1 condition/)
+  await done.unmount()
+  void clock
+})
+
+test('a survey has the band for itself, and other tools are left alone', async ($, on) => {
+  mock.clock(on)
+  on('tool.call', (_, e) => (e.tool === TOOL ? reply(STARTED) : { result: { stdout: 'untouched' } }))
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return h(Text, null, 'engine') })
+  const other = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(JSON.stringify(other)).toMatch(/untouched/)
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  const ui = await $.ui.mount({ ...BAND, props: { ...PROPS, hasSurvey: true }, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+test('an error of the call reaches Claude, and the band says that it was broken off', async ($, on) => {
+  mock.clock(on)
+  let isBroken = false
+  on('tool.call', () => { if (isBroken) throw new Error('stopped by the person'); return reply(STARTED) })
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  isBroken = true
+  await expect($.tool.call({ tool: TOOL, action: 'dispatch_peers' } as never)).rejects.toThrow()
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /broken off/ }))?.text).toMatch(/The review was broken off/)
+  await ui.unmount()
+})
