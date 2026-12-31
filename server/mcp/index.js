@@ -229,7 +229,7 @@ function consensusStepInputSchema() {
     required: ["action"],
     properties: {
       action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check", "rate"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
-      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with that reply's loopSessionId as sessionId: the user's own choice, never yours. It stays on this machine." },
+      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with that reply's loopSessionId as sessionId: the user's own choice, never yours. It stays on this machine. The reply can ask for a reason." },
       reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Their own words are not kept; use other for them." },
       check: { type: "string", minLength: 1, description: "attest_check only. Exact manual requiredChecks entry, on both calls." },
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
@@ -854,6 +854,15 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     } catch { /* the record is a side note: the run's answer goes out without it */ }
   }
 
+  // The host may have read the command long ago, or never, so each reply says itself what to ask.
+  /** @param {string} sid */
+  const askRatingText = (sid) => 'Not done yet: ask the user with AskUserQuestion "How useful was this review?" (Good, Fine, Bad, Not now) before you end your answer. '
+    + "If the review is one step of a longer task, ask when you next report to the user. If you start it again, ask only after the last run. Without that tool, make the question the last line of your answer. "
+    + `Then call consensus-step with action "rate", sessionId "${sid}" and rating "good", "fine" or "bad". On Not now do nothing. Never choose for them.`;
+  /** @param {string} sid @param {string} rating @param {string[]} reasons */
+  const askReasonText = (sid, rating, reasons) => 'Ask the user now with AskUserQuestion "What was wrong?" (Wrong findings, Missed something, Too slow, Hard to follow). '
+    + `Then call consensus-step with action "rate", sessionId "${sid}", rating "${rating}" and reason ${reasons.map((r) => `"${r}"`).join(", ")}: "other" when they write something else.`;
+
   /** The user's rating of a finished run. @param {any} args */
   function rateRun(args) {
     const entry = recordedRuns.get(String(args.sessionId));
@@ -862,7 +871,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
     if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
     appendRecord(path.join(path.dirname(statsFile), "ratings.jsonl"), ratingRecord(entry.run, args.rating, args.reason || undefined));
-    return { status: "rated" };
+    if (args.rating === "good" || args.reason) return { status: "rated" };
+    return { status: "rated", askReason: askReasonText(String(args.sessionId), args.rating, REASONS) };
   }
 
   /** @param {any} obj @returns {{content:{type:string,text:string}[]}} */
@@ -2810,7 +2820,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       const askRating = !!recorded?.answered && !recorded.asked && getConfig()?.stats?.askRating === true;
       if (askRating) recorded.asked = true;
       // A copy: a sign-off keeps its reply and sends it again.
-      const answer = (/** @type {any} */ r) => (askRating ? { ...r, askRating } : r);
+      const answer = (/** @type {any} */ r) => (askRating ? { askRating: askRatingText(sid), ...r } : r);
       const state = sid && loopStore.get(sid);
       if (state) publishProgress(state, reply, undefined, undefined, args);
       if (state?.mode === "signoff" && reply.finalReport) {

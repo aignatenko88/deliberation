@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { jsonServer: buildServer } = require("./_helpers.js");
-const { STOP_REASONS, EXPERTS, FILE_MAX, runRecord, ratingRecord, appendRecord, readRecords } = require("../core/run-record.js");
+const { STOP_REASONS, EXPERTS, FILE_MAX, REASONS, runRecord, ratingRecord, appendRecord, readRecords } = require("../core/run-record.js");
 const { resolveStatsPath } = require("../core/paths.js");
 const { validateConfig } = require("../server/openrouter/config.js");
 const stats = require("../server/mcp/stats.js");
@@ -171,15 +171,18 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   const ratings = path.join(path.dirname(file), "ratings.jsonl");
   const cfg = config({ enabled: true, askRating: true });
   const { step, end } = await rated(cfg, file);
-  assert.equal(end.askRating, true);
   const sessionId = end.loopSessionId;
+  assert.equal(Object.keys(end)[0], "askRating", "a long reply shows it first");
+  for (const part of ["AskUserQuestion", "How useful was this review?", "Good, Fine, Bad, Not now", sessionId]) assert.ok(end.askRating.includes(part), part);
   for (const [bad, error] of /** @type {[any, string][]} */ ([[{ rating: "great" }, "argument-invalid"], [{ rating: "bad", reason: SECRET }, "argument-invalid"], [{ rating: "good", sessionId: "11111111-2222-4333-8444-555555555555" }, "rating-not-expected"]])) {
     assert.equal((await step({ action: "rate", sessionId, ...bad })).error, error);
   }
   assert.equal(fs.existsSync(ratings), false);
   assert.deepEqual(await step({ action: "rate", sessionId, rating: "bad", reason: "too-slow", comment: SECRET }), { status: "rated" });
-  await step({ action: "rate", sessionId, rating: "fine", reason: "" });
-  await step({ action: "rate", sessionId, rating: "good", reason: "too-slow" });
+  const { status, askReason } = await step({ action: "rate", sessionId, rating: "fine", reason: "" });
+  assert.equal(status, "rated");
+  for (const part of ["What was wrong?", "Wrong findings, Missed something, Too slow, Hard to follow", sessionId, '"fine"', ...REASONS]) assert.ok(askReason.includes(part), part);
+  assert.deepEqual(await step({ action: "rate", sessionId, rating: "good", reason: "too-slow" }), { status: "rated" });
   const { run } = readRecords(file)[0];
   assert.deepEqual(readRecords(ratings), [{ schema: 1, run, rating: "bad", reason: "too-slow" }, { schema: 1, run, rating: "fine", reason: null }, { schema: 1, run, rating: "good", reason: null }]);
   assert.doesNotMatch(fs.readFileSync(ratings, "utf8"), /SECRET|acme/);
