@@ -55,6 +55,10 @@ const RUNNING = {
     { parts: [plain(`Before seeing ${isNarrow && isMany(review) ? 'their' : possessive(review)} verdict${isMany(review) ? 's' : ''}`)] },
     review.last ? lastRound(review, isNarrow) : { sign: 'notStarted', parts: [quiet(`Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the plan`)] },
   ],
+  asking: (review, now, isNarrow) => review.absent ? closing(review, isNarrow) : [
+    { sign: 'running', parts: [strong(`Claude ${isNarrow ? 'asks' : 'is asking'} ${review.size === 2 && isNarrow ? 'both' : review.reviewer}`)] },
+    { sign: 'done', parts: [quiet('Claude recorded its own verdict')] },
+  ],
   reading: (review, now, isNarrow) => [
     { sign: 'running', parts: [strong(`${who(review, isNarrow)} ${isMany(review) ? isNarrow ? 'read' : 'are reading' : isNarrow ? 'reads' : 'is reading'} the ${review.round === 1 ? 'plan' : review.last?.fixed ? 'fixes' : 'plan again'}`)] },
     { parts: [number(clock(now - review.since)), plain(' elapsed'), ...usual(review, isNarrow)] },

@@ -1597,7 +1597,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
     const progress = runCost.progressOf({ ...state, spent, budgetMs: wallBudgetMs(state.config) });
     const progressLines = runCost.formatProgressLines(progress);
-    const { say, ...facts } = describe(state, progress, open, getConfig()?.look === "minimal");
+    const { say, ...facts } = describe(state, progress, open, state.config?.look === "minimal");
     return { progress: { ...progress, ...facts }, progressLines, progressLine: progressLines.join(" "), ...(say ? { say } : {}), ...(includeSpent ? { spent } : {}) };
   }
 
@@ -1914,7 +1914,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const results = (Array.isArray(state.results) && state.results.length)
       ? state.results
       : (last && Array.isArray(last.results) ? last.results : []);
-    const status = state.status === "stopped" ? "stopped" : "unresolved";
+    const status = state.status === "stopped" ? "stopped" : "unresolved", before = state.status;
     state = loop.withHostFindings(state);
     let terminal = {
       ...state,
@@ -1941,7 +1941,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       ...(dropped.length ? { droppedProviders: dropped } : {}),
       ...(unmetNeeds.length ? { unmetNeeds: unmetNeeds.map((/** @type {any} */ x) => ({ source: x.source, text: x.text })) } : {}),
       ...(carry ? { carry } : {}),
-      ...stepMetrics({ ...terminal, openProblems: report.openBlockers.length, stopReason }, true, report.openBlockers),
+      ...stepMetrics({ ...terminal, openProblems: report.openBlockers.length, stopReason, isRevisedSince: ["await_blind", "await_peers"].includes(before) }, true, report.openBlockers),
     };
     if (taken && state.mode === "signoff") loopStore.put(sid, { ...terminal, terminalReply: reply });
     return reply;
@@ -2919,7 +2919,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       // A copy: a sign-off keeps its reply and sends it again.
       // What the user sees stands first, so that a reader of a cut reply still finds it.
       const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, r.progress?.sentence ?? "") } : {}),
-        ...(getConfig()?.look === "minimal" && args.action === "init" && !r.error ? { look: "minimal" } : {}),
+        ...(args.action === "init" && state && state.mode !== "signoff" ? { reviewers: runCost.progressOf({ ...state, spent: { rounds: 0, reviewerMs: 0, hostMs: 0 }, budgetMs: null, roundMs: null }).panel, ...(state.config?.look === "minimal" ? { look: "minimal" } : {}) } : {}),
         ...(r.say ? { status: r.status, say: r.say, progress: r.progress } : {}), ...r });
       const state = sid && loopStore.get(sid);
       if (state) publishProgress(state, reply, undefined, undefined, args);

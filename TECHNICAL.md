@@ -777,7 +777,7 @@ can change it.
   the host model's own tokens, which the server never sees.
 - **Progress.** `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication` return `progress`,
   `say` and `progressLines`, including on terminal replies. `say` is Markdown for the user: one or
-  two sentences about the current step, and at the end one bold sentence with two to four points. It
+  two sentences about the current step, and at the end one bold sentence with a few points: every condition, or up to five open points. It
   starts with a flag: `⚑→` runs, `⚑!` needs the user, `⚐✓` agreed, `⚐×` no answer or no result and
   `⚐?` not agreed. With [`look`](#look) `minimal` the sign stands without the flag. A sign-off has none, because its signatures and checks need the full report. `progressLines`
   gives only the current step and, when available, the timing. For older hosts,

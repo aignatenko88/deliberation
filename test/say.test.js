@@ -147,7 +147,7 @@ test("SAY10: only those who raised a point are named with it", () => {
 
 test("SAY11: a point is never cut in a way that hides the rest", () => {
   const point = (/** @type {string} */ description) => String(say({ status: "unresolved" }, [{ description, action: null }])).split("\n- ")[1];
-  assert.equal(point("The migration is safe to repeat. It deletes rows when the table is locked. Input: a. Result: b."), "The migration is safe to repeat. It deletes rows when the table is locked.");
+  assert.equal(point("The migration is safe to repeat. It deletes rows when the table is locked. Input: a. Result: b. Expected: c."), "The migration is safe to repeat. It deletes rows when the table is locked.");
   assert.equal(point("Use e.g. Redis for the lock."), "Use e.g. Redis for the lock.");
   assert.match(point("word ".repeat(80)), /word…$/);
   assert.equal(point("The form field Input: name is not checked."), "The form field Input: name is not checked.");
@@ -189,4 +189,20 @@ test("SAY15: two models of one maker have two names", () => {
   assert.equal(sentenceOf(say({ ...pair, status: "unresolved", stopReason: "quorum-lost", errorStreak: { "codex:sol": 2 }, results: [said("APPROVE"), lost("codex:sol")] })), "The review stopped without an answer from GPT sol.");
   assert.equal(sentenceOf(say({ ...pair, status: "unresolved" }, [{ description: "Old.", action: "dismiss", source: "codex:sol", fromPeer: true }])), "GPT sol and I disagree on 1 point.");
   assert.match(String(say({ pinnedProviders: [{ name: "codex:sol" }] })), /GPT is reviewing/, "alone it is just GPT");
+});
+
+test("SAY16: what GPT found in its review of these texts", () => {
+  const last = (/** @type {any} */ over, /** @type {any[]} */ open = []) => run({ status: "unresolved", stopReason: "closing-round", ...over }, open);
+  const loose = { ...said("APPROVE"), structured: undefined };
+  assert.doesNotMatch(String(last({ results: [loose] }).say), /GPT agreed/, "an approval without the fixed form is no agreement");
+  const kept = (/** @type {string} */ description) => String(say({ status: "converged", results: [said("APPROVE")], ledger: [ruling(1, "condition", { description })] }));
+  assert.match(kept("-1 must disable retries before rollout."), /\n- -1 must disable retries/);
+  assert.match(kept("Use the new Input: abc Result: blocked before release."), /Input: abc Result: blocked before release\./);
+  const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => ruling(1, "condition", { description: `Condition ${n}.` }));
+  assert.match(String(say({ status: "converged", results: [said("APPROVE")], ledger: seven })), /Condition 7\.$/, "every condition is listed");
+  const words = run({ ...gemini, status: "unresolved", stopReason: "quorum-lost", errorStreak: { codex: 2 }, results: [said(null, [], { structured: false }), other("REJECT")] });
+  assert.equal(sentenceOf(words.say), "The review stopped without an answer that counts from GPT.");
+  const earlier = String(last({ stopReason: "ended-by-host", isRevisedSince: true, results: [said("APPROVE")] }).say);
+  assert.match(earlier, /\n- GPT agreed\.\n- This answer is about the version before my last changes\.$/);
+  assert.match(String(last({}, [{ description: "Old.", action: "accept", change: "x", closedRound: 2 }]).say), /I changed this, but it was raised again\./);
 });

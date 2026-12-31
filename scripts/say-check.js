@@ -5,8 +5,18 @@
 const fs = require("fs");
 
 const TAIL = 4 * 1024 * 1024;
-/** The sentence with the result begins with a flag, or with the sign alone in the minimal look. */
-const FLAG = /[⚐⚑]|^\s*\*\*[→!✓×?] /m;
+/** The sentence with the result: bold, with a flag and a sign, or the sign alone in the minimal look. */
+const SIGNS = /\*\*[⚐⚑]?([→!✓×?]) /gu;
+const signsOf = (/** @type {unknown} */ text) => [...String(text ?? "").matchAll(SIGNS)].map((m) => m[1]);
+/** Is the result told? After a choice of the user Claude may say what it did instead. @param {string} say @param {unknown} answer */
+function isTold(say, answer) {
+  const [mine] = signsOf(say), theirs = signsOf(answer);
+  return theirs.includes(mine) || (mine === "!" && theirs.some((sign) => sign !== "→"));
+}
+/** Errors after which a run goes on as before. */
+const HARMLESS = ["argument-invalid", "blind-outdated", "revision-unchanged", "review-file-invalid", "config-invalid", "step-failed", "dispatch-in-flight"];
+/** A reviewer that cannot answer, or that changed the folder: Claude reports it and stops. @param {any} reply */
+const isStop = (reply) => reply.workspaceMutated?.length > 0 || (Array.isArray(reply.opinions) && reply.opinions.some((/** @type {any} */ o) => ["auth", "not-found", "missing-cli", "config", "disabled"].includes(o?.errorKind)));
 
 /** The end of a file as whole lines. @param {string} file */
 function lastLines(file) {
@@ -32,6 +42,7 @@ function resultOfTurn(lines, turn) {
   const advisory = new Set();
   let say = "", next = "", saidIn, last = turn;
   for (const line of lines) {
+    if (!line.startsWith("{")) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
     if (entry?.isSidechain) continue;
@@ -42,10 +53,13 @@ function resultOfTurn(lines, turn) {
       const text = typeof part.content === "string" ? part.content : partsOf(part.content).map((p) => p?.text ?? "").join("");
       try {
         const reply = JSON.parse(text);
-        const id = reply.sessionId ?? inputs.get(part.tool_use_id)?.sessionId;
-        if (typeof reply.say === "string" || (inputs.get(part.tool_use_id)?.action === "init" && reply.mode !== "signoff")) advisory.add(id);
-        if (!advisory.has(id) || !reply.status) continue;
-        [say, next, saidIn] = [reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "", NEXT[reply.status] ?? "", entry.promptId];
+        const { action, sessionId } = inputs.get(part.tool_use_id) ?? {}, id = reply.sessionId ?? sessionId;
+        if (action === "rate" || HARMLESS.includes(reply.error)) continue;
+        if (typeof reply.say === "string" || (action === "init" && reply.status && reply.mode !== "signoff")) advisory.add(id);
+        const isShown = advisory.has(id);
+        say = isShown && reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "";
+        next = isShown && !reply.error && !isStop(reply) ? NEXT[reply.status] ?? "" : "";
+        saidIn = entry.promptId;
       } catch { /* an error or a cut reply says nothing */ }
     }
   }
@@ -56,8 +70,9 @@ function resultOfTurn(lines, turn) {
 function reminder(input) {
   if (input?.stop_hook_active || !input?.transcript_path) return null;
   const { say, next } = resultOfTurn(lastLines(input.transcript_path), input.prompt_id);
-  if (next) return `The review has not ended. Its next step is \`${next}\`. Go on now, unless you wait for an answer of the user or they stopped the review.`;
-  if (!say || FLAG.test(String(input.last_assistant_message ?? ""))) return null;
+  const answer = String(input.last_assistant_message ?? "").trim();
+  if (next && !answer.endsWith("?")) return `The review has not ended. Its next step is \`${next}\`. Go on now, unless you wait for an answer of the user or they stopped the review.`;
+  if (!say || isTold(say, answer)) return null;
   return "The user has not read how the review ended: text before a tool call reaches them only as a short note. "
     + "If they already decided what to do with the result, tell them in one sentence what you did. "
     + `Otherwise answer now with this text, word for word:\n\n${say}`;

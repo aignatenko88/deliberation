@@ -10,7 +10,7 @@ const FLAG = { running: "⚑→", yourTurn: "⚑!", agreed: "⚐✓", failed: "�
 /** The minimal look has the sign without the flag. */
 const SIGN = { running: "→", yourTurn: "!", agreed: "✓", failed: "×", unclear: "?" };
 
-/** @typedef {{id?:string, description:string, action?:string|null, change?:string, round?:number, source?:string, fromPeer?:boolean}} Point */
+/** @typedef {{id?:string, description:string, action?:string|null, change?:string, closedRound?:number, round?:number, source?:string, fromPeer?:boolean}} Point */
 /** @typedef {import("./run-cost.js").Progress} Progress */
 /** What a reviewer said in the last round: nothing, free text, an answer that does not count, a yes (with conditions when count is not 0) or a no. */
 /** `verdict` is what its words come to, also when they do not count. */
@@ -39,8 +39,8 @@ function raisedBy(state, points, otherwise) {
 
 /** Words of a model as one harmless line of Markdown, without the proof behind them. @param {unknown} text */
 function line(text, max = 200) {
-  const all = String(text ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").replace(/^[\s#>*+\-|=]+/, "").trim();
-  const words = /^(.+?)\s*\bInput:\s.*\bResult:\s/.exec(all)?.[1] ?? all, letters = Array.from(words);
+  const all = String(text ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").replace(/^(?:[#>*+\-|=]+\s+)+/, "").trim();
+  const words = /^(.+?)\s*\bInput:\s.*\bResult:\s.*\bExpected:\s/.exec(all)?.[1] ?? all, letters = Array.from(words);
   const cut = letters.length <= max ? words : letters.slice(0, max - 1).join("").replace(/\s+\S*$/, "") + "…";
   return cut.replace(/`/g, "'").replace(/[\\*_<>[\]~|]/g, "\\$&").replace(/^(\d+)([.)])/, "$1\\$2");
 }
@@ -49,7 +49,7 @@ function line(text, max = 200) {
 function voicesOf({ opinions }) {
   return opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => ({
     name, count, verdict,
-    said: disqualified || (invalidReply && structured !== false) ? "invalid" : structured === false ? "text" : verdict === null ? "silent" : verdict === "APPROVE" ? "agrees" : "objects",
+    said: disqualified || (invalidReply && structured !== false) ? "invalid" : structured === undefined && verdict === null ? "silent" : structured !== true ? "text" : verdict === null ? "silent" : verdict === "APPROVE" ? "agrees" : "objects",
   }));
 }
 /** @param {Voice[]} voices @param {...Voice["said"]} said */
@@ -136,7 +136,8 @@ function settled(state, p, ledger) {
 }
 
 /** Where I stand on an open point, or on several with the same answer. @param {Point} point @param {number} [n] */
-function position({ action, change, source }, n = 1) {
+function position({ action, change, source, closedRound }, n = 1) {
+  if (action === "accept" && change && closedRound) return n === 1 ? "I changed this, but it was raised again." : `I changed ${allOf(n)}, but they were raised again.`;
   if (action === "accept" && change) return n === 1 ? "I changed this, and nobody has checked the change yet." : `I changed ${allOf(n)}, and nobody has checked the changes yet.`;
   if (action === "accept" && source === "host") return n === 1 ? "I found this myself, and it is not fixed yet." : `I found ${allOf(n)} myself, and nothing is fixed yet.`;
   if (action === "accept") return n === 1 ? "I agree, and it is not fixed yet." : `I agree with ${allOf(n)}, and nothing is fixed yet.`;
@@ -145,10 +146,10 @@ function position({ action, change, source }, n = 1) {
 }
 
 /** Points as a list. The same answer to all of them stands once, at the end. @param {Point[]} points @param {(point:Point, n?:number)=>string} [after] */
-function listed(points, after = () => "") {
+function listed(points, after = () => "", most = LISTED) {
   const isSame = points.length > 1 && new Set(points.map((e) => after(e))).size === 1;
-  return [...points.slice(0, LISTED).map((e) => [line(e.description), isSame ? "" : after(e)].filter(Boolean).join("  \n  ")),
-    points.length > LISTED ? `Ask me for the other ${points.length - LISTED}.` : "", isSame ? after(points[0], points.length) : ""];
+  return [...points.slice(0, most).map((e) => [line(e.description), isSame ? "" : after(e)].filter(Boolean).join("  \n  ")),
+    points.length > most ? `Ask me for the other ${points.length - most}.` : "", isSame ? after(points[0], points.length) : ""];
 }
 
 /** How a run ended. @param {any} state @param {Progress} p @param {Voice[]} voices @param {Point[]} open @returns {Ending} */
@@ -158,11 +159,12 @@ function ending(state, p, voices, open) {
   if (p.step === "converged") {
     const conditions = ledger.filter((e) => e.action === "condition" && e.round === p.round);
     return { outcome: "agreed", sentence: `${andI(p.panel)} agree${conditions.length ? `, on ${many(conditions.length, "condition")}` : ""}.`,
-      points: conditions.length ? listed(conditions) : [asked, settled(state, p, ledger)] };
+      points: conditions.length ? listed(conditions, undefined, conditions.length) : [asked, settled(state, p, ledger)] };
   }
   const isCut = NO_ANSWER.includes(reason), dropped = absentOf(state), silent = who(voices, "silent"), text = who(voices, "text", "invalid");
   const absent = !isCut ? [] : dropped.length ? dropped : silent.length ? silent : p.panel;
-  const cause = isCut ? `${start(names(absent))} ${reason === "no-providers" ? "could not answer" : "did not answer two times in a row"}.` : WHY[reason]?.[0] ?? "";
+  const isMute = !voices.some((v) => absent.includes(v.name) && v.said !== "silent");
+  const cause = isCut ? `${start(names(absent))} ${reason === "no-providers" ? "could not answer" : isMute ? "did not answer two times in a row" : "gave no answer that counts two times in a row"}.` : WHY[reason]?.[0] ?? "";
   const others = voices.filter((v) => !absent.includes(v.name));
   if (open.length || p.openProblems) {
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
@@ -172,7 +174,7 @@ function ending(state, p, voices, open) {
   }
   if (WHY[reason]) return { outcome: "failed", sentence: WHY[reason][0], points: [WHY[reason][1]] };
   if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked, ...told(voices)] };
-  if (isCut) return { outcome: "failed", sentence: `The review stopped without an answer from ${names(absent)}.`, points: [cause, ...told(others)] };
+  if (isCut) return { outcome: "failed", sentence: `The review stopped without an answer ${isMute ? "" : "that counts "}from ${names(absent)}.`, points: [cause, ...told(others)] };
   if (!voices.length) return { outcome: "failed", sentence: "The review ended without a result.", points: [asked] };
   const all = [asked, ...told(voices)];
   if (text.length) return { outcome: "yourTurn", sentence: `${text.length === 1 ? `${text[0]}'s answer does` : `The answers of ${names(text)} do`} not count, so the decision is yours.`, points: [...all, "Ask me for the whole answer."] };
@@ -197,8 +199,9 @@ function describe(state, progress, open = [], isMinimal = false) {
       return { voices, ...(progress.step === "await_revision" ? { ruled: ruledOf(state, progress) } : {}), ...(absent.length ? { absent } : {}),
         ...(step ? { say: `**${mark[step.state]} ${step.sentence}**${step.more ? " " + step.more : ""}` } : {}) };
     }
-    const { outcome, sentence, points } = ending(state, progress, voices, open);
-    return { voices, outcome, sentence, say: [`**${mark[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
+    const { outcome, sentence, points } = ending(state, progress, voices, open), absent = absentOf(state);
+    if (state.isRevisedSince && voices.some((v) => v.said !== "silent")) points.push(`${voices.length > 1 ? "These answers are" : "This answer is"} about the version before my last changes.`);
+    return { voices, outcome, sentence, ...(absent.length ? { absent } : {}), say: [`**${mark[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
   } catch {
     return {};
   }

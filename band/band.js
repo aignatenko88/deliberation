@@ -31,6 +31,9 @@ async function change($, how) {
   await update($, current, (review) => (after = how(review, now)))
   follow($, after)
 }
+/** One change after the other. The call itself starts at once and never waits for the first of them. */
+let changes = Promise.resolve()
+const inTurn = (work) => (changes = changes.then(() => quietly(work())))
 /** A fault of the band must never reach the review. */
 const quietly = async (work) => { try { await work } catch { /* the band stays as it was */ } }
 
@@ -43,15 +46,15 @@ export const register = (on) => {
     }
     // What a subagent does is not in this chat, and nobody can choose there.
     if (!TOOL.test(e.tool) || e.agentId !== undefined) return next(e)
-    await quietly(change($, (review, now) => begin(review, e, now)))
+    void inTurn(() => change($, (review, now) => begin(review, e, now)))
     let reply
     try {
       reply = await next(e)
     } catch (error) {
-      await quietly(change($, (review, now) => brokenOff(review, e, now)))
+      await inTurn(() => change($, (review, now) => brokenOff(review, e, now)))
       throw error
     }
-    await quietly(change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
+    await inTurn(() => change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
     return reply
   })
 

@@ -77,3 +77,22 @@ test("CHECK6: a review that was left halfway is named once, with its next step",
   assert.match(String(ask(transcript(t, [...start({}), call("b"), result("b", { status: "await_peers", say: "**⚑→ x**", progress: {} })]), "**⚑→ x**")), /`dispatch_peers`/);
   assert.equal(ask(transcript(t, [...start({}), call("b"), result("b", ended)]), SAY), null, "ended and told");
 });
+
+test("CHECK7: what GPT found in its review of this check", (t) => {
+  const made = (/** @type {string} */ id, /** @type {any} */ input) => { const c = call(id); /** @type {any} */ (c.message.content[0]).input = input; return c; };
+  const done = [user("get consensus"), made("a", { action: "submit_adjudication", sessionId: "s" }), result("a", ended)];
+  const signoff = [...done, made("b", { action: "init" }), result("b", { mode: "signoff", sessionId: "z", status: "await_blind" })];
+  assert.equal(ask(transcript(t, signoff), "Please sign."), null, "an earlier approval stays away from a sign-off");
+  assert.ok(String(ask(transcript(t, [...done, made("b", { action: "rate", sessionId: "s", rating: "good" }), result("b", { status: "rated" })]))).endsWith(SAY), "the rating does not take the result away");
+  assert.ok(ask(transcript(t, done), "**⚐? GPT did not agree.**"), "another result is not this one");
+  assert.ok(ask(transcript(t, done), "**⚑→ GPT is reviewing this now.**"));
+  const open = [user("x"), call("a"), result("a", { ...ended, status: "unresolved", say: "**⚑! 1 point is still open.**", progress: { outcome: "yourTurn" } })];
+  assert.equal(ask(transcript(t, open), "**⚐✓ I fixed the lost rows.**"), null, "the user has chosen, and Claude says what it did");
+  const landed = (/** @type {any} */ reply) => [user("x"), made("a", { action: "dispatch_peers", sessionId: "s" }), result("a", { status: "await_adjudication", say: "**⚑→ x**", progress: {}, ...reply })];
+  assert.match(String(ask(transcript(t, landed({})))), /`submit_adjudication`/);
+  assert.equal(ask(transcript(t, landed({ workspaceMutated: ["codex"] }))), null);
+  assert.equal(ask(transcript(t, landed({ opinions: [{ isError: true, errorKind: "config" }] }))), null);
+  assert.equal(ask(transcript(t, [...landed({}), made("b", { action: "dispatch_peers", sessionId: "s" }), result("b", { error: "session-expired" })])), null);
+  assert.equal(ask(transcript(t, landed({})), "Which file should I review?"), null, "Claude waits for an answer");
+  assert.ok(ask(transcript(t, done, "\n".repeat(4 * 1024 * 1024 - 5000))), "empty lines cost no time");
+});

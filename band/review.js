@@ -3,8 +3,7 @@
 const SILENT = ['all-providers-circuit-broken', 'no-providers', 'quorum-lost', 'objector-dropped']
 const OUTCOMES = ['agreed', 'yourTurn', 'failed', 'unclear']
 const ENDS = ['converged', 'stopped', 'unresolved']
-const STEPS = { await_blind: 'verdict', await_peers: 'verdict', await_adjudication: 'checking', await_revision: 'fixing' }
-const NAMES = { codex: 'GPT', gemini: 'Gemini', grok: 'Grok' }
+const STEPS = { await_blind: 'verdict', await_peers: 'asking', await_adjudication: 'checking', await_revision: 'fixing' }
 
 const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0)
 const list = (value) => (Array.isArray(value) ? value : [])
@@ -12,15 +11,6 @@ const short = (name) => String(name || '').replace(/[^\p{L}\p{N} .+-]/gu, '').tr
 const minutes = (ms) => Math.max(1, Math.ceil(ms / 60_000))
 /** Two names, or how many there are. */
 const named = (names) => (names.length > 2 ? `${names.length} reviewers` : names.map(short).join(' and '))
-
-/** Two voices of one maker keep the part that tells them apart. */
-function labelsOf(sources) {
-  const makers = sources.map((source) => source.split(':')[0])
-  return sources.map((source, i) => {
-    const [maker, id] = source.split(':'), name = NAMES[maker]
-    return !name ? source : id && makers.filter((m) => m === maker).length > 1 ? `${name} ${id}` : name
-  })
-}
 
 /** The reviewers of the run: their name for a line, and how many they are. */
 const panelOf = (names) => ({ reviewer: named(names) || 'The reviewer', size: names.length })
@@ -61,7 +51,7 @@ function ruled(progress) {
 function ended(review, reply, progress, now) {
   const end = OUTCOMES.includes(progress.outcome) ? progress.outcome : reply.status === 'converged' ? 'agreed' : 'unclear'
   const silent = voicesOf(progress).silent
-  return { ...review, end, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), silent: silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
+  return { ...review, end, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
 }
 
 /** A call of another run than the one on the screen. */
@@ -70,7 +60,8 @@ const isOther = (review, call) => !review || (call.sessionId !== undefined && re
 /** When a call begins: only the wait for the reviewer changes what the person sees. */
 export function begin(review, call, now) {
   if (isOther(review, call) || !['dispatch_peers', 'dispatch_fresh'].includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
-  if (review.step === 'reading' && !review.end) return review
+  // The round has landed or still runs: a second call asks nobody.
+  if (['reading', 'checking'].includes(review.step) && !review.end) return review
   const { end, ...rest } = review
   return { ...rest, step: 'reading', since: now }
 }
@@ -83,8 +74,7 @@ export function finish(review, call, reply, now) {
     if (reply.status !== 'await_blind') return review
     // A sign-off shows its steps, signatures and checks in the chat.
     if (reply.mode === 'signoff') return null
-    const voices = labelsOf(list(reply.estimate?.voices).map((voice) => String(voice?.source)))
-    return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(voices), usual: usualOf(reply.estimate?.roundMs), since: now, last: null, voices: null, fixes: 0 }
+    return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)), usual: usualOf(reply.estimate?.roundMs), since: now, last: null, voices: null, fixes: 0 }
   }
   if (isOther(review, call) || call.action === 'rate') return review
   const progress = reply?.progress ?? {}

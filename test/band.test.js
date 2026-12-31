@@ -68,7 +68,7 @@ test("BAND2: open points are the person's turn, and the band folds when they hav
 
 test("BAND3: errors, strange replies and calls that were broken off change nothing for the worse", async () => {
   const { begin, finish, brokenOff, answered, replyOf, rowsOf } = await load();
-  const init = { action: "init" }, ok = { status: "await_blind", estimate: { voices: [{ source: "codex:sol" }, { source: "gemini" }], roundMs: { low: 38_000, high: 294_000 } }, sessionId: "a" };
+  const init = { action: "init" }, ok = { status: "await_blind", reviewers: ["GPT", "Gemini"], estimate: { roundMs: { low: 38_000, high: 294_000 } }, sessionId: "a" };
   assert.equal(finish(null, init, { error: "voices-unavailable" }, 1), null);
   for (const strange of [null, undefined, {}, { status: "new-status" }, { progress: 5 }, { status: "await_adjudication", progress: { rulings: "x" } }]) assert.doesNotThrow(() => rowsOf(finish(finish(null, init, ok, 1), { action: "dispatch_peers" }, strange, 2), 3));
   const reading = begin(finish(null, init, ok, 1), { action: "dispatch_peers" }, 5000);
@@ -129,7 +129,7 @@ test("BAND6: a reviewer that did not answer is never shown as one that did, and 
 test("BAND7: several reviewers have a readable name, and conditions are called conditions", async () => {
   const { finish, rowsOf } = await load();
   const opinion = (/** @type {string} */ name, /** @type {string} */ said, count = 0) => ({ name, said, count });
-  const start = finish(null, { action: "init" }, { status: "await_blind", estimate: { voices: ["codex", "gemini", "grok"].map((source) => ({ source })) } }, 1);
+  const start = finish(null, { action: "init" }, { status: "await_blind", reviewers: ["GPT", "Gemini", "Grok"] }, 1);
   assert.deepEqual(text(rowsOf(start, 2)).slice(1), ["│ | Before seeing the 3 reviewers' verdicts", "notStarted | Next · 3 reviewers review the plan"]);
   const checking = (/** @type {any[]} */ opinions, /** @type {number} */ raised) => text(rowsOf(finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", round: 1, progress: { panel: opinions.map((o) => o.name), voices: opinions, rulings: { raised } } }, 3), 4)).slice(1);
   assert.deepEqual(checking([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], 1), ["│ | 1 problem to check", "done | GPT answered, Gemini did not"]);
@@ -144,7 +144,7 @@ test("BAND7: several reviewers have a readable name, and conditions are called c
 
 test("BAND8: the band follows the newest run only, and a run that was broken off goes on", async () => {
   const { begin, finish, brokenOff, rowsOf } = await load();
-  const init = (/** @type {string} */ id) => finish(null, { action: "init" }, { status: "await_blind", sessionId: id, estimate: { voices: [{ source: "codex" }] } }, 1);
+  const init = (/** @type {string} */ id) => finish(null, { action: "init" }, { status: "await_blind", sessionId: id, reviewers: ["GPT"] }, 1);
   const b = begin(init("b"), { action: "dispatch_peers", sessionId: "b" }, 2);
   const other = { action: "submit_adjudication", sessionId: "a" };
   assert.equal(finish(b, other, { status: "converged", progress: { outcome: "agreed" } }, 3), b, "the end of another run is not the end of this one");
@@ -152,7 +152,7 @@ test("BAND8: the band follows the newest run only, and a run that was broken off
   const again = begin(brokenOff(b, { sessionId: "b" }, 3), { action: "dispatch_peers", sessionId: "b" }, 4);
   assert.equal(text(rowsOf(again, 5))[0], "running | GPT is reading the plan | Round 1");
   const next = finish(brokenOff(b, { sessionId: "b" }, 3), { action: "record_blind", sessionId: "b" }, { status: "await_peers", progress: {} }, 4);
-  assert.equal(text(rowsOf(next, 5))[0], "running | Claude is writing its verdict | Round 1");
+  assert.equal(text(rowsOf(next, 5))[0], "running | Claude is asking GPT | Round 1");
 });
 
 test("BAND9: a sign-off has no band, and an old state goes away", async () => {
@@ -170,7 +170,7 @@ test("BAND10: a new run that cannot be read takes the old result away, and the c
   const agreed = { id: "a", step: "checking", end: "agreed", conditions: 0, since: 1 };
   assert.equal(finish(agreed, { action: "init" }, null, 2), null);
   assert.equal(finish(agreed, { action: "init" }, { error: "voices-unavailable" }, 2), agreed);
-  const run = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", estimate: { voices: [{ source: "codex" }] } }, 1);
+  const run = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT"] }, 1);
   const call = { action: "dispatch_peers", sessionId: "s" }, reading = begin(run, call, 1000);
   assert.equal(begin(reading, call, 240_000), reading, "a second call does not start the time again");
   assert.equal(finish({ ...run, step: "checking" }, { action: "submit_adjudication", sessionId: "s" }, { error: "session-expired" }, 2), null);
@@ -186,10 +186,13 @@ test("BAND11: the minimal look is one setting for the texts and the band", async
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const codex = { name: "codex", structuredReplies: true, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: JSON.stringify(yes) }; } };
   for (const look of ["full", "minimal"]) {
-    const srv = buildServer({ providers: [codex], getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, look }) });
+    let chosen = look; // changed after the start: the run keeps its look
+    const srv = buildServer({ providers: [codex], getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, look: chosen }) });
     const call = async (/** @type {any} */ args) => replyOf(/** @type {any} */ (await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result);
     const init = await call({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd });
     assert.equal(finish(null, { action: "init" }, init, 1).isMinimal, look === "minimal");
+    assert.deepEqual(init.reviewers, ["GPT"], "the names come from the server");
+    chosen = look === "minimal" ? "full" : "minimal";
     const next = await call({ action: "record_blind", sessionId: init.sessionId, blindVerdict: "VERDICT: APPROVE" });
     assert.match(next.say, look === "minimal" ? /^\*\*→ GPT is reviewing/ : /^\*\*⚑→ GPT is reviewing/);
   }
@@ -197,12 +200,19 @@ test("BAND11: the minimal look is one setting for the texts and the band", async
 
 test("BAND12: nothing on the band is found in a text: a name may hold any words", async () => {
   const { finish, rowsOf } = await load();
-  const start = (/** @type {string[]} */ names) => finish(null, { action: "init" }, { status: "await_blind", estimate: { voices: names.map((source) => ({ source })) } }, 1);
+  const start = (/** @type {string[]} */ names) => finish(null, { action: "init" }, { status: "await_blind", reviewers: names }, 1);
   assert.deepEqual(text(rowsOf(start(["rock and roll"]), 2)).slice(1), ["│ | Before seeing rock and roll's verdict", "notStarted | Next · rock and roll reviews the plan"]);
   assert.equal(text(rowsOf(start(["my reviewers"]), 2))[1], "│ | Before seeing my reviewers's verdict");
-  assert.equal(text(rowsOf(start(["codex", "codex:sol"]), 2))[2], "notStarted | Next · GPT and GPT sol review the plan");
-  assert.equal(text(rowsOf(start(["codex:sol"]), 2))[2], "notStarted | Next · GPT reviews the plan");
-  assert.equal(text(rowsOf(start(["codex", "gemini"]), 2, true))[1], "│ | Before seeing their verdicts");
-  const review = finish(start(["codex"]), { action: "dispatch_peers" }, { status: "await_adjudication", say: "**⚐✓ GPT and I agree.**", progress: { voices: [{ name: "GPT", said: "objects", count: 2 }] } }, 3);
+  assert.equal(text(rowsOf(start(["GPT", "Gemini"]), 2, true))[1], "│ | Before seeing their verdicts");
+  const review = finish(start(["GPT"]), { action: "dispatch_peers" }, { status: "await_adjudication", say: "**⚐✓ GPT and I agree.**", progress: { voices: [{ name: "GPT", said: "objects", count: 2 }] } }, 3);
   assert.equal(text(rowsOf(review, 4))[1], "│ | 2 problems to check", "the text of a reply is not read");
+});
+
+test("BAND13: the band names who failed, and a repeated call starts no new wait", async () => {
+  const { begin, finish, rowsOf } = await load();
+  const start = finish(null, { action: "init" }, { status: "await_blind", reviewers: ["GPT", "Gemini"] }, 1);
+  const end = finish(start, { action: "dispatch_peers" }, { status: "unresolved", progress: { outcome: "failed", stopReason: "quorum-lost", absent: ["GPT"], voices: [{ name: "GPT", said: "text", count: 0 }, { name: "Gemini", said: "objects", count: 0 }] } }, 2);
+  assert.deepEqual(text(rowsOf(end, 3)), ["failed | No answer from GPT"]);
+  const checking = finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", progress: { voices: [] } }, 2);
+  assert.equal(begin(checking, { action: "dispatch_peers" }, 9), checking);
 });

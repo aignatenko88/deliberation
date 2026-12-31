@@ -244,7 +244,7 @@ and their enrolled `principal`.
 
 **After each `record_blind`, `dispatch_peers`, `dispatch_fresh` and `submit_adjudication`, write `say`
 word for word as your only text before the next call.** It is one or two sentences: add no report,
-table or box to it. On a terminal reply `say` holds the result: keep it for the end of your answer
+table or box to it, only the warnings that this text asks for by name. On a terminal reply `say` holds the result: keep it for the end of your answer
 (see Final output). Without a `say`, as in a sign-off, print every entry of `progressLines` word for
 word, one per line. Never rebuild either text.
 
@@ -262,7 +262,7 @@ step 4 and retry `init` once.
 
 | Status | Next action |
 |---|---|
-| `await_blind` | Publish your verdict and call `record_blind`. |
+| `await_blind` | Judge the plan and call `record_blind`. |
 | `await_peers` | Call `dispatch_peers`. |
 | `await_adjudication` | Rule on outstanding findings with `submit_adjudication`. |
 | `await_fresh` | Print the progress line and call `dispatch_fresh` with `sessionId` and `cwd`. |

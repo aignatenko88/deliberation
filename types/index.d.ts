@@ -3,7 +3,7 @@ export type Review = {
   id?: string
   /** Signs in place of banners, and nothing moves. */
   isMinimal?: boolean
-  step: 'verdict' | 'reading' | 'checking' | 'fixing' | 'unknown'
+  step: 'verdict' | 'asking' | 'reading' | 'checking' | 'fixing' | 'unknown'
   round: number
   reviewer: string
   size: number
