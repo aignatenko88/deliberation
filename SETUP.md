@@ -454,7 +454,7 @@ and restart the server. Keep any other providers you already use.
   "providers": {
     "claude": {
       "enabled": true,
-      "model": "claude-fable-5-2",
+      "model": "claude-opus-5-6",
       "effort": "high",
       "timeoutMs": 900000,
       "bin": "claude"
@@ -464,7 +464,8 @@ and restart the server. Keep any other providers you already use.
 ```
 
 Only `providers.claude.enabled` needs to change. The example shows the defaults for
-the other fields. Set `providers.claude.bin` to the trusted executable's full path
+the other fields. If your file already names another `model`, such as `claude-fable-5-2`,
+which setup wrote before version 4.16.0, that one is used: change it or delete the line. Set `providers.claude.bin` to the trusted executable's full path
 if it is outside PATH. Check `doctor` and `panel` for the model or a missing CLI.
 
 Claude is a read-only, file-blind reviewer. Each call starts in a new empty
@@ -936,10 +937,9 @@ left concerns correctness or security. The rule does not apply to a first verdic
 condition, earlier blocker id reference or text reply.
 `0` turns the rule off. Implementation tasks always route to Gemini - GPT, Grok, and OpenRouter are advisory-only.
 
-Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.5
-reader checks the plan or diff before round 1, in about 1–3 minutes; ask for Fable to use
-Claude Fable 5.2 instead (5–10 minutes). It uses the host model if the requested one is
-unavailable. A follow-up skips it if the earlier run already had one.
+Ask `/consensus` for a fresh reader ("with a fresh reader") and a fresh Claude Opus 5.6
+reader with high effort checks the plan or diff before round 1, in a few minutes. It uses
+the host model if Opus is unavailable. A follow-up skips it if the earlier run already had one.
 
 After `init`, the command names the models and prints the estimated review time and cost.
 Sign-off includes framing and, when available, the fresh pass. The upper estimate

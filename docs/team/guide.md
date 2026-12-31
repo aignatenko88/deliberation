@@ -118,7 +118,7 @@ Time: 9m 40s in all (Gemini 3m 10s, Claude 6m 30s).
 - Before round 1, Claude prints how long the run should take. After each step, a small card shows the rounds so far, the current step and the time left.
 - Each round: Claude writes its own verdict first, the reviewer reviews, Claude rules on every blocker and fixes what it accepts.
 - GPT and Gemini answer in a fixed JSON form, so their reply cannot be misread as an approval. A failed call, a reply that does not fit the form and an answer in plain text all count as an objection. The next round asks again. Two failed calls in a row end the run.
-- For an extra check, say "get consensus with a pre-review". A fresh Claude reader, with none of your conversation, checks the change before the reviewer is called. It usually adds 1 to 3 minutes with Opus, or 5 to 10 if you ask for Fable.
+- For an extra check, say "get consensus with a pre-review". A fresh Claude reader, with none of your conversation, checks the change before the reviewer is called. It is Claude Opus 5.6 with high effort and adds a few minutes.
 - The reviewer only reads. It never changes your files.
 
 ## What it is made of
@@ -217,7 +217,7 @@ Those six changes were all to the plugin's own code. GPT missed all three bugs i
 
 A "real problem" is one the team fixed later or that we confirmed in the code. Both reviewers missed the same two bugs: a role that any pod in the account could assume, and an alert check that fires wrongly on a negative value. GPT finds far more than Claude alone, but about half of what it raises cannot be confirmed from the code, so treat each blocker as a claim to check, not a fact.
 
-Gemini 4 Carbon costs $4 per million input tokens and $20 per million output tokens (17 December 2026), billed to the company key. GPT calls count against a ChatGPT plan. Claude's part is your normal Claude usage (`/cost` shows it). Claude Opus is enough for most runs; Claude Fable costs about twice as much and is worth it for designs and risky calls.
+Gemini 4 Carbon costs $4 per million input tokens and $20 per million output tokens (17 December 2026), billed to the company key. GPT calls count against a ChatGPT plan. Claude's part is your normal Claude usage (`/cost` shows it). Claude Opus 5.6 is the right choice for a run; Claude Fable costs about twice as much.
 
 ## Reference
 

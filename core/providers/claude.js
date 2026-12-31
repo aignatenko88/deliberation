@@ -20,7 +20,7 @@ const { scopeFiles } = require("../file-roots.js");
 function claudeConfig(opts = {}) {
   return {
     enabled: opts.enabled === true,
-    model: typeof opts.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(opts.model.trim()) ? opts.model.trim() : "claude-fable-5-2",
+    model: typeof opts.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(opts.model.trim()) ? opts.model.trim() : "claude-opus-5-6",
     effort: typeof opts.effort === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts.effort.trim()) ? opts.effort.trim() : "high",
     timeoutMs: opts.timeoutMs && Number.isInteger(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 900000,
     bin: typeof opts.bin === "string" && opts.bin.trim() ? opts.bin.trim() : "claude",

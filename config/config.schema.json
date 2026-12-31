@@ -448,7 +448,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": false },
-        "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$", "default": "claude-fable-5-2" },
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$", "default": "claude-opus-5-6" },
         "effort": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$", "default": "high" },
         "timeoutMs": { "type": "integer", "minimum": 1, "default": 900000 },
         "bin": { "type": "string", "minLength": 1, "default": "claude", "description": "Trusted Claude Code executable name or path. Read when the server starts." }
