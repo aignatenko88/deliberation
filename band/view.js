@@ -1,4 +1,4 @@
-// How the rows of the band look: signs in a terminal, field banners everywhere else.
+// How the band looks: signs in a terminal, field banners everywhere else.
 
 import { banner, NO_BANNER } from './banners.js'
 
@@ -7,26 +7,40 @@ export const NARROW = 58
 const SIGN = { done: '✓', running: '→', yourTurn: '!', failed: '×', unclear: '?', notStarted: '·' }
 // Names of the theme, so that they can be read on a light terminal too. The banners have their own colours.
 const COLOUR = { done: 'success', running: 'suggestion', yourTurn: 'claude', failed: 'error', unclear: 'warning', notStarted: 'inactive' }
-const NUMBER = 'warning'
-const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Your turn', failed: 'Failed', unclear: 'Open', notStarted: 'Not started' }
+/** Behind the step in work. Thin enough for a dark and a light program. */
+const TINT = { done: '#93bd6a26', running: '#74a7e626', yourTurn: '#ec8a5e26', failed: '#f0706a26', unclear: '#e0ac4a26' }
+const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Needs your input', failed: 'Failed', unclear: 'Open', notStarted: 'Not started' }
 
 /**
- * @param {any} elements what the surface can draw @param {string} surface @param {any[]} rows
- * @param {boolean} [isMinimal] signs in place of banners and nothing that moves; also where no banner can be drawn
+ * @param {any} elements what the surface can draw @param {string} surface @param {any} band
+ * @param {{ isMinimal?: boolean, onFold?: () => unknown }} [how] minimal: signs in place of banners and nothing that moves
  */
-export function viewOf({ Box, Text, Svg }, surface, rows, isMinimal = false) {
+export function viewOf({ Box, Text, Svg, Button }, surface, { box, line }, { isMinimal = false, onFold } = {}) {
   const isTerminal = surface === 'terminal', isPlain = isMinimal || (!isTerminal && !Svg)
-  const sign = ({ sign: state, isDim }) => {
-    if (!isTerminal && !isPlain) return h(Svg, { source: state ? banner(state) : NO_BANNER, alt: state ? MEANS[state] : ' ', width: 18, height: 18 })
-    if (!state) return h(Text, { dimColor: true }, isPlain ? ' ' : '│')
-    return h(Text, { color: COLOUR[state], ...(isDim && !isPlain ? { dimColor: true } : { bold: true }) }, SIGN[state])
+  const gap = isTerminal ? 1 : 'sm'
+  const signOf = ({ sign, isDim }, size) => {
+    if (!isTerminal && !isPlain) return h(Svg, { source: sign ? banner(sign) : NO_BANNER, alt: sign ? MEANS[sign] : ' ', width: size, height: size })
+    if (!sign) return h(Text, null, ' ')
+    return h(Text, { color: COLOUR[sign], ...(isDim && !isPlain ? { dimColor: true } : { bold: true }) }, SIGN[sign])
   }
-  const part = ({ text, bold, dim, gold }) => h(Text, { ...(bold ? { bold: true } : {}), ...(dim ? { dimColor: true } : {}), ...(gold && isTerminal && !isPlain ? { color: NUMBER } : {}) }, text)
+  const styleOf = ({ sign, isNow }) => (!isNow && sign !== 'failed' ? { dimColor: true } : { ...(isNow ? { bold: true } : {}), ...(isPlain ? {} : { color: COLOUR[sign] }) })
+  const cut = isTerminal ? { wrap: 'truncate-end' } : {}
+  const quiet = (text) => h(Box, { flexShrink: 0 }, h(Text, { dimColor: true }, text))
   // The sign keeps its place at the left. In a very narrow panel the words go on below themselves; in a terminal they are cut.
   // The width counts letters, so plain signs of different widths still stand above each other.
-  const line = (row) => h(Box, { gap: isTerminal ? 1 : 'sm', flexWrap: 'nowrap', alignItems: 'flex-start' },
-    h(Box, { flexShrink: 0, ...(isPlain && !isTerminal ? { width: 2 } : {}) }, sign(row)),
-    h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, isTerminal ? { wrap: 'truncate-end' } : {}, ...row.parts.map(part))),
-    ...(row.right ? [h(Box, { flexShrink: 0 }, h(Text, { dimColor: true }, row.right))] : []))
-  return h(Box, { flexDirection: 'column' }, ...rows.map(line))
+  const row = (item, { size = 18, ...props } = {}, ...last) => h(Box, { gap, flexWrap: 'nowrap', alignItems: isTerminal ? 'flex-start' : 'center', ...props },
+    h(Box, { flexShrink: 0, ...(isPlain && !isTerminal ? { width: 2 } : {}) }, signOf(item, size)),
+    h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, cut, h(Text, styleOf(item), item.text), ...(item.more ? [h(Text, null, ` · ${item.more}`)] : []))),
+    ...(item.time ? [quiet(item.time)] : []), ...last)
+  const fold = (label) => (Button && onFold ? [h(Button, { key: 'fold', label, plain: true, dimColor: true, onPress: onFold })] : [])
+  if (line) return row({ ...line, isNow: true }, {}, ...(line.right ? [quiet(line.right)] : []), ...fold('›'))
+  const airy = isTerminal ? {} : { paddingY: 0.2 }
+  const step = (item) => [
+    row(item, { ...airy, ...(item.isNow && !isTerminal && !isPlain ? { backgroundColor: TINT[item.sign] } : {}) }),
+    ...(item.helpers ?? []).map((helper) => row({ ...helper, isDim: item.isDim }, { size: 12, paddingLeft: isTerminal ? 2 : 'lg' })),
+  ]
+  return h(Box, { flexDirection: 'column' },
+    h(Box, { gap, flexWrap: 'nowrap', alignItems: isTerminal ? 'flex-start' : 'center' }, h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { bold: true, ...cut }, box.title)), quiet(box.right), ...fold('⌄')),
+    h(Box, { flexDirection: 'column', borderStyle: 'round', borderColor: 'promptBorder', paddingX: isTerminal ? 1 : 'sm', ...(isTerminal ? {} : { paddingY: 0.2 }) }, ...box.steps.flatMap(step)),
+    ...(box.note ? [h(Text, { dimColor: true, ...cut }, box.note)] : []))
 }

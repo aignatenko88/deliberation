@@ -19,7 +19,7 @@ test('the band shows a review on every surface, and nothing when there is none',
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /Claude is writing its verdict/ }))?.text).toMatch(/Claude is writing its verdict/)
+    expect((await ui.find({ type: 'Text', text: /Claude writes its own verdict/ }))?.text).toMatch(/Claude writes its own verdict/)
     const banner = await ui.find({ type: 'Svg' })
     expect(!!banner).toBe(surface !== 'terminal')
     await ui.unmount()
@@ -28,6 +28,7 @@ test('the band shows a review on every surface, and nothing when there is none',
   await $.tool.call({ tool: TOOL, action: 'submit_adjudication' } as never)
   const done = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await done.find({ type: 'Text', text: /Agreed/ }))?.text).toMatch(/Agreed · 1 condition/)
+  expect((await done.find({ type: 'Text', text: /^Round 1 · / }))?.text).toMatch(/^Round 1 · \d+:\d\d$/)
   await done.unmount()
   void clock
 })
@@ -64,7 +65,7 @@ test('the minimal look has signs, no pictures and no own colours, on every surfa
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(!!(await ui.find({ type: 'Svg' }))).toBe(false)
     expect((await ui.find({ type: 'Text', text: /^→$/ }))?.text).toBe('→')
-    expect((await ui.find({ type: 'Text', text: /Claude is writing its verdict/ }))?.text).toMatch(/Claude is writing its verdict/)
+    expect((await ui.find({ type: 'Text', text: /Claude writes its own verdict/ }))?.text).toMatch(/Claude writes its own verdict/)
     await ui.unmount()
   }
 })
@@ -151,5 +152,30 @@ test('a sample shows a state, the same word takes it away, and a real review win
   expect(!!(await find($, { type: 'Text', text: /Agreed/ }))).toBe(false)
   await say($, 'sample turn')
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
-  expect(!!(await find($, { type: 'Text', text: /Claude is writing its verdict/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Text', text: /Claude writes its own verdict/ }))).toBe(true)
+})
+
+test('the button folds the steps to one line and opens them again, and a result starts as one line', async ($, on) => {
+  mock.clock(on)
+  let answer: unknown = STARTED
+  on('tool.call', () => reply(answer))
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  const shows = async (ui: any, text: RegExp) => !!(await ui.find({ type: 'Text', text }))
+  for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await shows(ui, /reads the plan/)).toBe(true)
+    await ui.press({ key: 'fold' })
+    expect(await shows(ui, /reads the plan/)).toBe(false)
+    expect(await shows(ui, /Claude writes its own verdict/)).toBe(true)
+    await ui.press({ key: 'fold' })
+    expect(await shows(ui, /reads the plan/)).toBe(true)
+    await ui.unmount()
+  }
+  answer = { status: 'converged', progress: {} }
+  await $.tool.call({ tool: TOOL, action: 'submit_adjudication' } as never)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await shows(ui, /^Review$/)).toBe(false)
+  await ui.press({ key: 'fold' })
+  expect(await shows(ui, /^Review$/)).toBe(true)
+  await ui.unmount()
 })

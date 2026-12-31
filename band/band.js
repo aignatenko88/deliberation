@@ -5,7 +5,7 @@ import { atom, read, update } from 'claude-code'
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
 import { answered, begin, brokenOff, finish, replyOf } from './review.js'
 import { NARROW, viewOf } from './view.js'
-import { rowsOf } from './words.js'
+import { bandOf } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 const current = atom({ plugin: 'deliberation', key: 'review' }, null)
@@ -13,18 +13,20 @@ const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
 const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
 const redrawn = atom({ plugin: 'deliberation', key: 'redrawn' }, 0)
+/** What the person folded or opened: one review, and either its steps or its result. */
+const folded = atom({ plugin: 'deliberation', key: 'folded' }, null)
 
-/** Every second while a reviewer reads, for the clock. Every minute otherwise, so that an old state goes away. */
+/** Every second while a step runs, for its clock. Every minute afterwards, so that an old result goes away. */
 const beat = { timer: null, ms: 0 }
 function follow($, review) {
-  const ms = !review ? 0 : review.step === 'reading' && !review.end ? 1000 : 60_000
+  const ms = !review ? 0 : review.end ? 60_000 : 1000
   if (beat.ms === ms) return
   beat.timer?.cancel()
   beat.ms = ms
   beat.timer = ms ? $.clock.every(ms, async () => {
     const now = await $.clock.now()
     await update($, tick, () => now)
-    if (!rowsOf(await read($, current), now).length) follow($, null)
+    if (!bandOf((await read($, sample)) ?? (await read($, current)), now)) follow($, null)
   }) : null
 }
 
@@ -40,6 +42,10 @@ let changes = Promise.resolve()
 const inTurn = (work) => (changes = changes.then(() => quietly(work())))
 /** A fault of the band must never reach the review. */
 const quietly = async (work) => { try { await work } catch { /* the band stays as it was */ } }
+
+const stageOf = ({ id, name, end }) => `${name ?? id}/${end ? 'over' : 'runs'}`
+/** Undefined until the person has pressed the button of this stage. */
+const isOpenNow = async ($, review) => { const choice = await read($, folded); return choice?.stage === stageOf(review) ? choice.isOpen : undefined }
 
 const COMMAND = 'look', PLUGIN = 'deliberation'
 const FILE = '/.config/plugin-look/look.json'
@@ -153,9 +159,12 @@ export const register = (on) => {
     const review = (await read($, sample)) ?? (await read($, current))
     await read($, redrawn)
     const look = live.setting.look ?? (review?.isMinimal ? 'minimal' : 'full')
-    const state = e.props.hasSurvey ? [] : rowsOf(review, await read($, tick), e.props.bodyColumns < NARROW)
-    const rows = !state.length && !e.props.hasSurvey && (await read($, isHinted)) ? [{ sign: 'notStarted', parts: [{ text: lineOf(look), dim: true }] }] : state
-    if (!rows.length) return next(e)
-    return viewOf($.ui.resolve(e), e.surface, rows, look === 'minimal')
+    if (e.props.hasSurvey) return next(e)
+    const isOpen = review ? await isOpenNow($, review) : undefined
+    const band = bandOf(review, await read($, tick), { isNarrow: e.props.bodyColumns < NARROW, isOpen, maxRows: e.props.maxRows })
+    const elements = $.ui.resolve(e), isMinimal = look === 'minimal'
+    if (band) return viewOf(elements, e.surface, band, { isMinimal, onFold: () => update($, folded, () => ({ stage: stageOf(review), isOpen: !band.box })) })
+    if (await read($, isHinted)) return viewOf(elements, e.surface, { line: { sign: 'notStarted', text: lineOf(look) } }, { isMinimal })
+    return next(e)
   })
 }
