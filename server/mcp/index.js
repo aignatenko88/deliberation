@@ -29,7 +29,7 @@ const { PROMPTS } = require("../../core/prompts/index.js");
 const analyzeCore = require("../../core/analyze.js");
 const { fitToHostBudget } = require("../../core/host-budget.js");
 const runCost = require("../../core/run-cost.js");
-const { describe, sentenceOf } = require("../../core/say.js");
+const { describe } = require("../../core/say.js");
 const { createJournal, NULL_JOURNAL, isSafeId } = require("../../core/journal.js");
 const { resolveSurface, isToolVisible, hiddenToolMessage } = require("../../core/surface.js");
 
@@ -1597,7 +1597,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now: Date.now(), pricing: state.config?.pricing });
     const progress = runCost.progressOf({ ...state, spent, budgetMs: wallBudgetMs(state.config) });
     const progressLines = runCost.formatProgressLines(progress);
-    const { say, ...facts } = describe(state, progress, open);
+    const { say, ...facts } = describe(state, progress, open, getConfig()?.look === "minimal");
     return { progress: { ...progress, ...facts }, progressLines, progressLine: progressLines.join(" "), ...(say ? { say } : {}), ...(includeSpent ? { spent } : {}) };
   }
 
@@ -2918,7 +2918,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       if (askRating) recorded.asked = true;
       // A copy: a sign-off keeps its reply and sends it again.
       // What the user sees stands first, so that a reader of a cut reply still finds it.
-      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, sentenceOf(r.say)) } : {}),
+      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, r.progress?.sentence ?? "") } : {}),
+        ...(getConfig()?.look === "minimal" && args.action === "init" && !r.error ? { look: "minimal" } : {}),
         ...(r.say ? { status: r.status, say: r.say, progress: r.progress } : {}), ...r });
       const state = sid && loopStore.get(sid);
       if (state) publishProgress(state, reply, undefined, undefined, args);

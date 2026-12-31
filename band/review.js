@@ -8,23 +8,18 @@ const NAMES = { codex: 'GPT', gemini: 'Gemini', grok: 'Grok' }
 
 const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0)
 const list = (value) => (Array.isArray(value) ? value : [])
-const short = (name) => String(name || '').replace(/[^\p{L}\p{N} .+-]/gu, '').trim().slice(0, 24) || 'The reviewer'
+const short = (name) => String(name || '').replace(/[^\p{L}\p{N} .+-]/gu, '').trim().slice(0, 24) || 'A reviewer'
 const minutes = (ms) => Math.max(1, Math.ceil(ms / 60_000))
 /** Two names, or how many there are. */
 const named = (names) => (names.length > 2 ? `${names.length} reviewers` : names.map(short).join(' and '))
+
+/** The reviewers of the run: their name for a line, and how many they are. */
+const panelOf = (names) => ({ reviewer: named(names) || 'The reviewer', size: names.length })
 
 /** The measured time of a round in minutes, or null when none is known. */
 function usualOf(range) {
   if (!(range?.low > 0) || !(range?.high >= range.low)) return null
   return { low: minutes(range.low), high: minutes(range.high) }
-}
-
-/** What stands at the start of a reply that was too long: how the run ended is among the first fields. */
-function cutReply(text) {
-  const field = (name) => { try { return JSON.parse(new RegExp(`"${name}":("(?:[^"\\\\]|\\\\.)*"|\\d+)`).exec(text)[1]) } catch { return undefined } }
-  const status = field('status')
-  if (!status) return null
-  return { status, round: field('round'), progress: { outcome: field('outcome'), openProblems: field('openProblems'), stopReason: field('stopReason'), rulings: { conditions: field('conditions') } } }
 }
 
 /** The reply as an object. An MCP reply holds JSON in a text part; anything else says nothing new. */
@@ -33,7 +28,7 @@ export function replyOf(result) {
   for (const part of parts) {
     const text = typeof part === 'string' ? part : part?.text
     if (typeof text !== 'string' || !text.startsWith('{')) continue
-    try { return JSON.parse(text) } catch { return cutReply(text) }
+    try { return JSON.parse(text) } catch { /* not a reply of the engine */ }
   }
   return null
 }
@@ -80,11 +75,11 @@ export function finish(review, call, reply, now) {
     // A sign-off shows its steps, signatures and checks in the chat.
     if (reply.mode === 'signoff') return null
     const voices = list(reply.estimate?.voices).map((voice) => NAMES[String(voice?.source).split(':')[0]] ?? voice?.source)
-    return { id: reply.sessionId, step: 'verdict', round: 1, reviewer: named(voices) || 'The reviewer', usual: usualOf(reply.estimate?.roundMs), since: now, last: null, voices: null, fixes: 0 }
+    return { id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(voices), usual: usualOf(reply.estimate?.roundMs), since: now, last: null, voices: null, fixes: 0 }
   }
   if (isOther(review, call) || call.action === 'rate') return review
   const progress = reply?.progress ?? {}
-  const known = { ...review, round: count(reply?.round) || review.round, reviewer: list(progress.panel).length ? named(progress.panel) : review.reviewer, usual: usualOf(progress.roundMs) ?? review.usual }
+  const known = { ...review, round: count(reply?.round) || review.round, ...(list(progress.panel).length ? panelOf(progress.panel) : {}), usual: usualOf(progress.roundMs) ?? review.usual }
   if (reply && ENDS.includes(reply.status)) return ended(known, reply, progress, now)
   if (review.end && review.end !== 'brokenOff') return review
   if (reply?.error === 'session-expired') return null

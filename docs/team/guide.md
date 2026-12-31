@@ -83,6 +83,8 @@ An example of the end:
 
 The flag shows the result at a glance: `⚐✓` agreed, `⚑!` you decide, `⚐?` not agreed, `⚐×` no result. Ask for the full report to see each point with its ruling, the time and the cost.
 
+If you prefer it plain, say "use the minimal look for Deliberation", or set `"look": "minimal"` in the config. The words stay the same, without flags, banners and movement.
+
 ## Useful features
 
 | You want to | Say or run |
@@ -246,6 +248,7 @@ Edit `~/.config/deliberation/config.json`, then run `/mcp` and pick Reconnect on
 | `providers.codex.model` | gpt-6.3-astra | The main GPT reviewer, if you use GPT |
 | `pricing` | empty | Prices per model, so a run reports its cost |
 | `sessions.persist` | false | Keeps a record of each run |
+| `look` | full | `minimal` takes away flags, banners and movement: the same words with one plain sign, in the colours of your program |
 | `stats.enabled` | true | Keeps counts, times and model names of each run on your machine, never text or paths. Nothing is sent |
 | `stats.askRating` | true | Asks once after a review how useful it was. Deliberation sends your answer nowhere. A plugin of your company can collect ratings: it gets your choice, the reason and a short description in plain words, and your own words or the findings and decisions of a review only after your yes |
 | `dashboard.enabled` | false | Records runs for the dashboard |

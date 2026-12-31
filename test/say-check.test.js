@@ -19,7 +19,10 @@ function transcript(/** @type {import("node:test").TestContext} */ t, /** @type 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "say-check-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "t.jsonl");
-  fs.writeFileSync(file, before + entries.map((e) => JSON.stringify(e)).join("\n") + "\n{cut");
+  let turn = 0;
+  // As Claude Code writes it: each entry of the user carries the number of its turn, a result the one it belongs to.
+  const numbered = entries.map((e) => (e.type !== "user" ? e : { ...e, promptId: e.message.content[0]?.type === "tool_result" || e.isInside ? `p${turn}` : `p${++turn}` }));
+  fs.writeFileSync(file, before + numbered.map((e) => JSON.stringify(e)).join("\n") + "\n{cut");
   return file;
 }
 const ask = (/** @type {string} */ file, last = "Done.", extra = {}) => reminder({ transcript_path: file, last_assistant_message: last, ...extra });
@@ -28,8 +31,12 @@ test("CHECK1: Claude is told the result when its last answer leaves it out, and 
   const file = transcript(t, [user("get consensus"), call("a"), result("a", ended)]);
   assert.ok(String(ask(file)).endsWith(SAY));
   assert.equal(ask(file, "Text.\n\n" + SAY), null);
+  assert.equal(ask(file, "Text.\n\n" + SAY.replace("⚐", "")), null, "the minimal look has no flag");
+  assert.ok(ask(file, "I ran 3 tests ✓ and **all** passed."), "a sign inside a sentence is not the result");
   assert.equal(ask(file, "Done.", { stop_hook_active: true }), null, "once is enough");
   assert.equal(ask(""), null);
+  assert.ok(ask(file, "Done.", { prompt_id: "p1" }), "the host names the turn");
+  assert.equal(ask(file, "Done.", { prompt_id: "p2" }), null, "a result of another turn");
 });
 
 test("CHECK2: an earlier turn, a running review, another tool and an unreadable reply say nothing", (t) => {
@@ -42,13 +49,13 @@ test("CHECK2: an earlier turn, a running review, another tool and an unreadable 
 });
 
 test("CHECK5: after an answer that the user broke off, the next one is left alone", (t) => {
-  const stop = user("[Request interrupted by user]");
+  const stop = user("[Request interrupted by user]", { isInside: true });
   assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), stop, user("something else")])), null);
 });
 
 test("CHECK3: answers to a question and notes of the host do not start a new turn, and the last run counts", (t) => {
   const second = { ...ended, say: "**⚐? GPT did not agree.**" };
-  const file = transcript(t, [user("x"), call("a"), result("a", ended), call("q", "AskUserQuestion"), result("q", "Good"), user("note", { isMeta: true }), call("b"), result("b", second), user("and hurry"), answer("Done.")]);
+  const file = transcript(t, [user("x"), call("a"), result("a", ended), call("q", "AskUserQuestion"), result("q", "Good"), user("note", { isMeta: true, isInside: true }), call("b"), result("b", second), user("and hurry", { isInside: true }), answer("Done.")]);
   assert.ok(String(ask(file)).endsWith(second.say));
 });
 

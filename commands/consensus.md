@@ -524,7 +524,7 @@ Return to `await_blind` with the new round and closing flag.
 **An advisory run ends in this order.** Text before a tool call reaches the user only as a short
 note, so ask first and write last.
 
-1. When `say` starts with `⚑!`, the user has to decide. Ask one question with `AskUserQuestion`. Name
+1. When `progress.outcome` is `yourTurn`, the user has to decide. Ask one question with `AskUserQuestion`. Name
    the open points in the question itself, in plain words. Offer two or three choices, your
    recommendation first, and say under each what you do next. Then do what they chose.
    Skip this when the user asked only for the review.
@@ -535,7 +535,7 @@ note, so ask first and write last.
    the mode, times, round history, dismissed points and notes, and give them when the user asks.
 4. End with `say`, word for word, with nothing after it. When the user already chose what to do, end
    with one bold sentence of the same form about what you did, such as
-   `**⚐✓ I fixed the lost rows, and the tests pass.**`
+   `**⚐✓ I fixed the lost rows, and the tests pass.**` Leave the flag out when `say` has none.
 
 Without `AskUserQuestion`, put the question after `say` as the last line.
 

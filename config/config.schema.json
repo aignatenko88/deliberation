@@ -436,6 +436,11 @@
         }
       }
     },
+    "look": {
+      "enum": ["full", "minimal"],
+      "default": "full",
+      "description": "How a review looks to the user. `full`: flags in the text and field banners in the band of Claude Code. `minimal`: the same words with one plain sign for each state, in the font and the colours of the program."
+    },
     "surface": {
       "enum": ["all", "consensus"],
       "description": "Which MCP tools the servers list and answer. `all`: every tool. `consensus`: the consensus loop and its helpers only (consensus, consensus-step, panel, codex-login, analyze, doctor, ping-models, session-*); the Gemini, Grok and OpenRouter bridges list no tools. Wins over the DELIBERATION_SURFACE environment variable, which the Claude Code plugin manifest sets to `consensus`. With neither set the surface is `all`. The host reads the tool list at start, so restart the MCP servers after a change."

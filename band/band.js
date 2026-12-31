@@ -61,8 +61,9 @@ export const register = (on) => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const rows = e.props.hasSurvey ? [] : rowsOf(await read($, current), await read($, tick), e.props.bodyColumns < NARROW)
+    const review = await read($, current)
+    const rows = e.props.hasSurvey ? [] : rowsOf(review, await read($, tick), e.props.bodyColumns < NARROW)
     if (!rows.length) return next(e)
-    return viewOf($.ui.resolve(e), e.surface, rows)
+    return viewOf($.ui.resolve(e), e.surface, rows, review.isMinimal)
   })
 }

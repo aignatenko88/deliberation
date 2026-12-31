@@ -81,8 +81,6 @@ test("BAND3: errors, strange replies and calls that were broken off change nothi
   assert.deepEqual(text(rowsOf(finish(hidden, { action: "record_blind" }, { status: "converged" }, 11), 12)), ["done | Agreed"]);
   for (const nothing of [null, undefined, "", "text", {}, { content: [] }, { content: [{ type: "text", text: "{cut" }] }]) assert.equal(replyOf(nothing), null);
   assert.deepEqual(replyOf([{ type: "text", text: "{\"a\":1}" }]), { a: 1 });
-  const long = JSON.stringify({ status: "unresolved", say: "**⚑! 2 points are \"still\" open.**", progress: { round: 1, openProblems: 2, outcome: "yourTurn" }, finalReport: "x".repeat(99) }).slice(0, 200);
-  assert.deepEqual(text(rowsOf(finish(reading, { action: "submit_adjudication" }, replyOf(long), 9), 10)), ["yourTurn | Your turn · Choose in the chat", "unclear | 2 points still open"]);
   assert.equal(begin(null, { action: "dispatch_peers" }, 1), null);
   assert.equal(answered(null), null);
   const none = finish(reading, { action: "dispatch_peers" }, { status: "unresolved", progress: { outcome: "failed", stopReason: "all-providers-circuit-broken", reviewer: "GPT", openProblems: 0 } }, 9);
@@ -180,4 +178,29 @@ test("BAND10: a new run that cannot be read takes the old result away, and the c
   assert.deepEqual(text(rowsOf(closing, 3)), ["running | Claude is closing the review | Round 2", "failed | GPT did not answer twice"]);
   const third = finish(closing, { action: "submit_revision", sessionId: "s" }, { status: "await_blind", round: 3 }, 4);
   assert.deepEqual(text(rowsOf(third, 5)), ["running | Claude is closing the review | Round 3", "failed | GPT did not answer twice"]);
+});
+
+test("BAND11: the minimal look is one setting for the texts and the band", async (t) => {
+  const { finish, replyOf } = await load();
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "band-look-")));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const codex = { name: "codex", structuredReplies: true, capabilities: { canImplement: false, fileUpload: false, multiTurn: false, walksFilesystem: true }, async health() { return { ok: true }; }, async ask() { return { provider: "codex", model: "m", isError: false, ms: 1, text: JSON.stringify(yes) }; } };
+  for (const look of ["full", "minimal"]) {
+    const srv = buildServer({ providers: [codex], getConfig: () => ({ providers: {}, openrouter: { maxFanout: 3, models: [] }, look }) });
+    const call = async (/** @type {any} */ args) => replyOf(/** @type {any} */ (await srv.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "consensus-step", arguments: args } })).result);
+    const init = await call({ action: "init", prompt: "plan", decision: "Safe?", bar: "harm", cwd });
+    assert.equal(finish(null, { action: "init" }, init, 1).isMinimal, look === "minimal");
+    const next = await call({ action: "record_blind", sessionId: init.sessionId, blindVerdict: "VERDICT: APPROVE" });
+    assert.match(next.say, look === "minimal" ? /^\*\*→ GPT is reviewing/ : /^\*\*⚑→ GPT is reviewing/);
+  }
+});
+
+test("BAND12: nothing on the band is found in a text: a name may hold any words", async () => {
+  const { finish, rowsOf } = await load();
+  const start = (/** @type {string[]} */ names) => finish(null, { action: "init" }, { status: "await_blind", estimate: { voices: names.map((source) => ({ source })) } }, 1);
+  assert.deepEqual(text(rowsOf(start(["rock and roll"]), 2)).slice(1), ["│ | Before seeing rock and roll's verdict", "notStarted | Next · rock and roll reviews the plan"]);
+  assert.equal(text(rowsOf(start(["my reviewers"]), 2))[1], "│ | Before seeing my reviewers's verdict");
+  assert.equal(text(rowsOf(start(["codex", "gemini"]), 2, true))[1], "│ | Before seeing their verdicts");
+  const review = finish(start(["codex"]), { action: "dispatch_peers" }, { status: "await_adjudication", say: "**⚐✓ GPT and I agree.**", progress: { voices: [{ name: "GPT", said: "objects", count: 2 }] } }, 3);
+  assert.equal(text(rowsOf(review, 4))[1], "│ | 2 problems to check", "the text of a reply is not read");
 });

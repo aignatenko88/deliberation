@@ -6,6 +6,9 @@ const { trippedProviders } = require("./consensus-loop.js");
 const LISTED = 5;
 const NO_ANSWER = ["all-providers-circuit-broken", "no-providers", "quorum-lost", "objector-dropped", "voices-unavailable"];
 const FLAG = { running: "⚑→", yourTurn: "⚑!", agreed: "⚐✓", failed: "⚐×", unclear: "⚐?" };
+/** @typedef {{state:keyof typeof FLAG, sentence:string, more?:string}} Step */
+/** The minimal look has the sign without the flag. */
+const SIGN = { running: "→", yourTurn: "!", agreed: "✓", failed: "×", unclear: "?" };
 
 /** @typedef {{id?:string, description:string, action?:string|null, change?:string, round?:number, source?:string, fromPeer?:boolean}} Point */
 /** @typedef {import("./run-cost.js").Progress} Progress */
@@ -61,10 +64,10 @@ function told(voices) {
 /** Who failed so often that the run ends. @param {any} state */
 const absentOf = (state) => trippedProviders(state.errorStreak).map(voiceLabel);
 
-/** One or two sentences for a step of a run that goes on. @param {any} state @param {Progress} p @param {Voice[]} voices */
+/** One or two sentences for a step of a run that goes on. @param {any} state @param {Progress} p @param {Voice[]} voices @returns {Step|null} */
 function running(state, p, voices) {
   const panel = names(p.panel), isMany = p.panel.length > 1;
-  const say = (/** @type {string} */ sentence, more = "", flag = FLAG.running) => `**${flag} ${sentence}**${more ? " " + more : ""}`;
+  const say = (/** @type {string} */ sentence, more = "", /** @type {keyof typeof FLAG} */ now = "running") => ({ state: now, sentence, more });
   const absent = absentOf(state);
   if (absent.length && p.step !== "await_adjudication") return say(`I'm closing the review, because ${names(absent)} did not answer twice.`);
   if (p.step === "await_peers") {
@@ -76,7 +79,7 @@ function running(state, p, voices) {
   if (p.step === "await_adjudication" && voices.length) {
     const silent = who(voices, "silent"), found = voices.filter((v) => v.count > 0), count = found.reduce((sum, v) => sum + v.count, 0);
     if (silent.length === voices.length) {
-      return say(`${start(names(silent))} did not answer in round ${p.round}.`, absent.length ? "This was the second time in a row, so the review ends." : p.closing ? "" : "I ask again in the next round.", FLAG.failed);
+      return say(`${start(names(silent))} did not answer in round ${p.round}.`, absent.length ? "This was the second time in a row, so the review ends." : p.closing ? "" : "I ask again in the next round.", "failed");
     }
     const missing = silent.length ? `${start(names(silent))} did not answer.` : "";
     if (count) {
@@ -95,7 +98,7 @@ function running(state, p, voices) {
     const rest = [dismissed && `rejected ${dismissed}`, deferred && `postponed ${deferred}`].filter(Boolean);
     return say(`I'm fixing ${which}, and ${panel} ${isMany ? "check" : "checks"} the result next.`, rest.length ? `I ${rest.join(" and ")}.` : "");
   }
-  return "";
+  return null;
 }
 
 /** @type {Record<string, [string, string]>} */
@@ -171,25 +174,23 @@ function ending(state, p, voices, open) {
  * What the user reads about an advisory run, and the facts behind it for the band. `say` is a sentence
  * while the run goes on, and a sentence with a few points at its end. Empty for a sign-off, whose
  * signatures and checks need the full report, and when the progress cannot be shown.
- * @param {any} state @param {Progress} progress @param {Point[]} [open]
- * @returns {{say?:string, outcome?:Ending["outcome"], voices?:Voice[], absent?:string[]}}
+ * @param {any} state @param {Progress} progress @param {Point[]} [open] @param {boolean} [isMinimal]
+ * @returns {{say?:string, outcome?:Ending["outcome"], sentence?:string, voices?:Voice[], absent?:string[]}}
  */
-function describe(state, progress, open = []) {
+function describe(state, progress, open = [], isMinimal = false) {
   if (state.mode === "signoff") return {};
   try {
-    const voices = voicesOf(progress);
+    const voices = voicesOf(progress), mark = isMinimal ? SIGN : FLAG;
     if (!["converged", "stopped", "unresolved"].includes(progress.step)) {
-      const say = running(state, progress, voices), absent = absentOf(state);
-      return { voices, ...(absent.length ? { absent } : {}), ...(say ? { say } : {}) };
+      const step = running(state, progress, voices), absent = absentOf(state);
+      return { voices, ...(absent.length ? { absent } : {}),
+        ...(step ? { say: `**${mark[step.state]} ${step.sentence}**${step.more ? " " + step.more : ""}` } : {}) };
     }
     const { outcome, sentence, points } = ending(state, progress, voices, open);
-    return { voices, outcome, say: [`**${FLAG[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
+    return { voices, outcome, sentence, say: [`**${mark[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
   } catch {
     return {};
   }
 }
 
-/** The bold sentence of a text without its flag. @param {unknown} say */
-const sentenceOf = (say) => /^\*\*\S+ (.+?)\*\*/.exec(String(say ?? ""))?.[1] ?? "";
-
-module.exports = { describe, sentenceOf };
+module.exports = { describe };

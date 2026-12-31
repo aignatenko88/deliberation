@@ -1,7 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { describe, sentenceOf } = require("../core/say.js");
+const { describe } = require("../core/say.js");
+const sentenceOf = (/** @type {unknown} */ say) => /^\*\*\S+ (.+?)\*\*/.exec(String(say ?? ""))?.[1] ?? "";
 const { progressOf } = require("../core/run-cost.js");
 
 const MIN = 60_000;
@@ -16,7 +17,8 @@ function run(/** @type {any} */ over = {}, /** @type {any[]} */ open = []) {
     pinnedProviders: [{ name: "codex" }], frame: { decision: "Is the CSV export safe to merge?" }, stopReason: null, openProblems: open.length, ...over,
   };
   const progress = progressOf({ ...state, spent: { rounds: 1, reviewerMs: 4 * MIN, hostMs: 2 * MIN }, budgetMs: 30 * MIN, roundMs: { low: 38_000, high: 294_000 } });
-  const { say = null, outcome = null } = describe(state, /** @type {any} */ (progress), open);
+  const { say = null, outcome = null, sentence } = describe(state, /** @type {any} */ (progress), open, over.isMinimal);
+  if (outcome) assert.equal(sentence, sentenceOf(say), "the sentence is a field of its own");
   return { say, outcome };
 }
 const say = (/** @type {any} */ over, /** @type {any[]} */ open = []) => run(over, open).say;
@@ -166,4 +168,14 @@ test("SAY13: after the second failure nothing promises another round", () => {
   const state = { status: "await_revision", round: 2, errorStreak: { codex: 2 }, results: [lost("codex")] };
   assert.equal(say(state), "**⚑→ I'm closing the review, because GPT did not answer twice.**");
   assert.equal(say({ ...state, status: "await_peers", round: 3 }), say(state));
+});
+
+test("SAY14: the minimal look has the same words with one sign and no flag", () => {
+  const states = [{}, { status: "converged", results: [said("APPROVE")] }, { status: "unresolved", stopReason: "all-providers-circuit-broken", errorStreak: { codex: 2 } }, { status: "unresolved", stopReason: "ended-by-host" }];
+  for (const state of [...states, { status: "unresolved", openProblems: 1 }]) {
+    const full = String(say(state)), plain = String(say({ ...state, isMinimal: true }));
+    assert.match(plain, /^\*\*[→!✓×?] /);
+    assert.equal(plain, full.replace(/^\*\*[⚐⚑]/, "**"));
+    assert.equal(sentenceOf(plain), sentenceOf(full));
+  }
 });

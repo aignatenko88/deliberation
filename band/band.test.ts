@@ -55,3 +55,16 @@ test('an error of the call reaches Claude, and the band says that it was broken 
   expect((await ui.find({ type: 'Text', text: /broken off/ }))?.text).toMatch(/The review was broken off/)
   await ui.unmount()
 })
+
+test('the minimal look has signs, no pictures and no own colours, on every surface', async ($, on) => {
+  mock.clock(on)
+  on('tool.call', () => reply({ ...STARTED, look: 'minimal' }))
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(!!(await ui.find({ type: 'Svg' }))).toBe(false)
+    expect((await ui.find({ type: 'Text', text: /^→$/ }))?.text).toBe('→')
+    expect((await ui.find({ type: 'Text', text: /Claude is writing its verdict/ }))?.text).toMatch(/Claude is writing its verdict/)
+    await ui.unmount()
+  }
+})

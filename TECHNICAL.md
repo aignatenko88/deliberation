@@ -779,7 +779,7 @@ can change it.
   `say` and `progressLines`, including on terminal replies. `say` is Markdown for the user: one or
   two sentences about the current step, and at the end one bold sentence with two to four points. It
   starts with a flag: `⚑→` runs, `⚑!` needs the user, `⚐✓` agreed, `⚐×` no answer or no result and
-  `⚐?` not agreed. A sign-off has none, because its signatures and checks need the full report. `progressLines`
+  `⚐?` not agreed. With [`look`](#look) `minimal` the sign stands without the flag. A sign-off has none, because its signatures and checks need the full report. `progressLines`
   gives only the current step and, when available, the timing. For older hosts,
   `estimateLine` and `progressLine` join each array with a single space.
   `progress` gives `round`, `maxRounds`, `closing`, `reviewerMs`, `hostMs`, `budgetMs`,
@@ -2182,6 +2182,15 @@ The Claude Code files follow the surface. `rules/` (one short file) and `command
 prints `rules/consensus.md`, and `scripts/commands/setup.sh` removes installed rule files and the
 short names of the commands that are turned off. Under `all` the hook prints nothing and setup
 installs `extras/rules/`, so run setup again after an update (see `extras/README.md`).
+
+### Look
+
+`"look": "minimal"` in the config takes away everything that is only decoration. The words, points and
+questions stay the same. The text begins with one plain sign (`→` runs, `!` needs the user, `✓` agreed,
+`×` no answer or no result, `?` not agreed) in place of the flag. The band shows the same signs in the
+font and the colours of the program, without banners, coloured numbers or movement. The band also looks
+like this by itself where a program cannot draw the banners. The default is `full`. A change counts from
+the next run.
 
 ### Built-in panel (key only)
 

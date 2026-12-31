@@ -1,9 +1,12 @@
 /** What the band knows about a review. */
 export type Review = {
   id?: string
+  /** Signs in place of banners, and nothing moves. */
+  isMinimal?: boolean
   step: 'verdict' | 'reading' | 'checking' | 'fixing' | 'unknown'
   round: number
   reviewer: string
+  size: number
   usual: { low: number; high: number } | null
   since: number
   last: { round: number; found: number; fixed: number; rejected: number; postponed: number; spoke: string; silent: string } | null
