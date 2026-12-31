@@ -51,7 +51,7 @@ function ruled(progress) {
 function ended(review, reply, progress, now) {
   const end = OUTCOMES.includes(progress.outcome) ? progress.outcome : reply.status === 'converged' ? 'agreed' : 'unclear'
   const silent = voicesOf(progress).silent
-  return { ...review, end, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
+  return { ...review, end, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) ? review.reviewer : ''), since: now }
 }
 
 /** A call of another run than the one on the screen. */
@@ -91,6 +91,7 @@ export function finish(review, call, reply, now) {
     voices: step === 'checking' ? voicesOf(progress) : known.voices,
     fixes: step === 'fixing' ? count(progress.ruled?.fixed) + count(progress.ruled?.own) : known.fixes,
     absent: step === 'checking' ? '' : named(list(progress.absent)) || known.absent,
+    isMute: typeof progress.isMute === 'boolean' ? progress.isMute : known.isMute ?? true,
     last: step === 'fixing' ? ruled(progress) : known.last,
   }
 }

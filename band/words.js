@@ -44,9 +44,9 @@ function voices({ voices, reviewer }) {
 }
 
 /** A reviewer failed so often that no other round comes. */
-const closing = ({ absent }, isNarrow) => [
+const closing = ({ absent, isMute }, isNarrow) => [
   { sign: 'running', parts: [strong(isNarrow ? 'Claude ends the review' : 'Claude is closing the review')] },
-  { sign: 'failed', parts: [quiet(`${absent} did not answer twice`)] },
+  { sign: 'failed', parts: [quiet(`${absent} ${isMute ? 'did not answer' : 'gave no usable answer'} twice`)] },
 ]
 
 const RUNNING = {
@@ -87,7 +87,7 @@ const ENDED = {
   ],
   decided: ({ open }) => [{ sign: 'unclear', parts: [strong('Not agreed'), ...(open ? [plain(' · '), number(open), plain(` ${many(open, 'point')} open`)] : [])] }],
   unclear: () => [{ sign: 'unclear', parts: [strong('Not agreed')] }],
-  failed: ({ silent }) => [{ sign: 'failed', parts: [strong(silent ? `No answer from ${silent}` : 'The review ended without a result')] }],
+  failed: ({ silent, isMute }) => [{ sign: 'failed', parts: [strong(silent ? `${isMute ? 'No' : 'No usable'} answer from ${silent}` : 'The review ended without a result')] }],
   brokenOff: () => [{ sign: 'failed', parts: [strong('The review was broken off')] }],
 }
 

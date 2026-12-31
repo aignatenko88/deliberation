@@ -427,6 +427,7 @@ function progressOf(state) {
     ...(r.disqualified ? { disqualified: true } : {}),
     ...(r.structured !== undefined && !r.isError ? { structured: r.structured } : {}),
     ...(r.invalidReply ? { invalidReply: true } : {}),
+    ...(r.isError ? { isError: true } : {}),
     name: labelOf(r.source), verdict: r.isError ? null : effectiveVerdict(r), count: r.criticalIssues?.length ?? 0,
   }));
   const dropped = trippedProviders(state.errorStreak);

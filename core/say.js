@@ -39,19 +39,21 @@ function raisedBy(state, points, otherwise) {
 
 /** Words of a model as one harmless line of Markdown, without the proof behind them. @param {unknown} text */
 function line(text, max = 200) {
-  const all = String(text ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").replace(/^(?:[#>*+\-|=]+\s+)+/, "").trim();
+  const all = String(text ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
   const words = /^(.+?)\s*\bInput:\s.*\bResult:\s.*\bExpected:\s/.exec(all)?.[1] ?? all, letters = Array.from(words);
   const cut = letters.length <= max ? words : letters.slice(0, max - 1).join("").replace(/\s+\S*$/, "") + "…";
-  return cut.replace(/`/g, "'").replace(/[\\*_<>[\]~|]/g, "\\$&").replace(/^(\d+)([.)])/, "$1\\$2");
+  return cut.replace(/`/g, "'").replace(/[\\*_<>[\]~|]/g, "\\$&").replace(/^(\d+)([.)])/, "$1\\$2").replace(/^([#+\-=])(?=[#+\-=]*(?:\s|$))/, "\\$1");
 }
 
-/** @param {Progress} progress @returns {Voice[]} */
-function voicesOf({ opinions }) {
-  return opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => ({
-    name, count, verdict,
-    said: disqualified || (invalidReply && structured !== false) ? "invalid" : structured === undefined && verdict === null ? "silent" : structured !== true ? "text" : verdict === null ? "silent" : verdict === "APPROVE" ? "agrees" : "objects",
-  }));
+/** @param {Progress["opinions"][number]} opinion @returns {Voice["said"]} */
+function saidOf({ verdict, structured, isError, invalidReply, disqualified }) {
+  if (disqualified || invalidReply) return "invalid";
+  if (isError) return "silent";
+  if (structured !== true) return "text";
+  return verdict === "APPROVE" ? "agrees" : "objects";
 }
+/** @param {Progress} progress @returns {Voice[]} */
+const voicesOf = ({ opinions }) => opinions.map((o) => ({ name: o.name, count: o.count, verdict: o.verdict, said: saidOf(o) }));
 /** @param {Voice[]} voices @param {...Voice["said"]} said */
 const who = (voices, ...said) => voices.filter((v) => said.includes(v.said)).map((v) => v.name);
 const VERDICT = /** @type {Record<string, string>} */ ({ APPROVE: "approved", REQUEST_CHANGES: "asked for changes", REJECT: "rejected it" });
@@ -81,7 +83,7 @@ function running(state, p, voices) {
   const panel = names(p.panel), isMany = p.panel.length > 1;
   const say = (/** @type {string} */ sentence, more = "", /** @type {keyof typeof FLAG} */ now = "running") => ({ state: now, sentence, more });
   const absent = absentOf(state);
-  if (absent.length && p.step !== "await_adjudication") return say(`I'm closing the review, because ${names(absent)} did not answer twice.`);
+  if (absent.length && p.step !== "await_adjudication") return say(`I'm closing the review, because ${names(absent)} ${isMuteOf(state) ? "did not answer" : "gave no usable answer"} twice.`);
   if (p.step === "await_peers") {
     const range = p.roundMs && [minutes(p.roundMs.low), minutes(p.roundMs.high)];
     const time = range ? `This usually takes ${range[0] === range[1] ? many(range[0], "minute") : `${range[0]}–${range[1]} minutes`}.` : "";
@@ -119,6 +121,13 @@ const WHY = {
   "idle-expired": ["The review waited too long and ended.", "Nothing happened in it for two hours."],
   "ledger-too-large": ["The open points no longer fit in one review.", "A smaller question would help."],
 };
+
+/** Did those who failed say nothing at all? Otherwise they sent answers without a verdict. @param {any} state */
+function isMuteOf(state) {
+  const sources = trippedProviders(state.errorStreak);
+  const last = [...(state.history || []).map((/** @type {any} */ h) => h.results || []), state.results || []].flat().filter((v) => sources.includes(v.source)).slice(-2 * sources.length);
+  return last.every((v) => v.isError && !v.invalidReply);
+}
 
 /** What was found and what happened to it. Only rounds with an answer are counted. @param {any} state @param {Progress} p @param {Point[]} ledger */
 function settled(state, p, ledger) {
@@ -163,8 +172,8 @@ function ending(state, p, voices, open) {
   }
   const isCut = NO_ANSWER.includes(reason), dropped = absentOf(state), silent = who(voices, "silent"), text = who(voices, "text", "invalid");
   const absent = !isCut ? [] : dropped.length ? dropped : silent.length ? silent : p.panel;
-  const isMute = !voices.some((v) => absent.includes(v.name) && v.said !== "silent");
-  const cause = isCut ? `${start(names(absent))} ${reason === "no-providers" ? "could not answer" : isMute ? "did not answer two times in a row" : "gave no answer that counts two times in a row"}.` : WHY[reason]?.[0] ?? "";
+  const isMute = isMuteOf(state);
+  const cause = isCut ? `${start(names(absent))} ${reason === "no-providers" ? "could not answer" : isMute ? "did not answer two times in a row" : "gave no usable answer two times in a row"}.` : WHY[reason]?.[0] ?? "";
   const others = voices.filter((v) => !absent.includes(v.name));
   if (open.length || p.openProblems) {
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
@@ -174,7 +183,7 @@ function ending(state, p, voices, open) {
   }
   if (WHY[reason]) return { outcome: "failed", sentence: WHY[reason][0], points: [WHY[reason][1]] };
   if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked, ...told(voices)] };
-  if (isCut) return { outcome: "failed", sentence: `The review stopped without an answer ${isMute ? "" : "that counts "}from ${names(absent)}.`, points: [cause, ...told(others)] };
+  if (isCut) return { outcome: "failed", sentence: `The review stopped without ${isMute ? "an" : "a usable"} answer from ${names(absent)}.`, points: [cause, ...told(others)] };
   if (!voices.length) return { outcome: "failed", sentence: "The review ended without a result.", points: [asked] };
   const all = [asked, ...told(voices)];
   if (text.length) return { outcome: "yourTurn", sentence: `${text.length === 1 ? `${text[0]}'s answer does` : `The answers of ${names(text)} do`} not count, so the decision is yours.`, points: [...all, "Ask me for the whole answer."] };
@@ -188,7 +197,7 @@ function ending(state, p, voices, open) {
  * while the run goes on, and a sentence with a few points at its end. Empty for a sign-off, whose
  * signatures and checks need the full report, and when the progress cannot be shown.
  * @param {any} state @param {Progress} progress @param {Point[]} [open] @param {boolean} [isMinimal]
- * @returns {{say?:string, outcome?:Ending["outcome"], sentence?:string, voices?:Voice[], absent?:string[], ruled?:ReturnType<typeof ruledOf>}}
+ * @returns {{say?:string, outcome?:Ending["outcome"], sentence?:string, voices?:Voice[], absent?:string[], isMute?:boolean, ruled?:ReturnType<typeof ruledOf>}}
  */
 function describe(state, progress, open = [], isMinimal = false) {
   if (state.mode === "signoff") return {};
@@ -196,12 +205,12 @@ function describe(state, progress, open = [], isMinimal = false) {
     const voices = voicesOf(progress), mark = isMinimal ? SIGN : FLAG;
     if (!["converged", "stopped", "unresolved"].includes(progress.step)) {
       const step = running(state, progress, voices), absent = absentOf(state);
-      return { voices, ...(progress.step === "await_revision" ? { ruled: ruledOf(state, progress) } : {}), ...(absent.length ? { absent } : {}),
+      return { voices, ...(progress.step === "await_revision" ? { ruled: ruledOf(state, progress) } : {}), ...(absent.length ? { absent, isMute: isMuteOf(state) } : {}),
         ...(step ? { say: `**${mark[step.state]} ${step.sentence}**${step.more ? " " + step.more : ""}` } : {}) };
     }
     const { outcome, sentence, points } = ending(state, progress, voices, open), absent = absentOf(state);
-    if (state.isRevisedSince && voices.some((v) => v.said !== "silent")) points.push(`${voices.length > 1 ? "These answers are" : "This answer is"} about the version before my last changes.`);
-    return { voices, outcome, sentence, ...(absent.length ? { absent } : {}), say: [`**${mark[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
+    if (state.isRevisedSince && voices.some((v) => v.said !== "silent")) points.push(`Nobody has reviewed the plan again since round ${progress.round}.`);
+    return { voices, outcome, sentence, ...(absent.length ? { absent, isMute: isMuteOf(state) } : {}), say: [`**${mark[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
   } catch {
     return {};
   }

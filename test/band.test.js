@@ -211,8 +211,8 @@ test("BAND12: nothing on the band is found in a text: a name may hold any words"
 test("BAND13: the band names who failed, and a repeated call starts no new wait", async () => {
   const { begin, finish, rowsOf } = await load();
   const start = finish(null, { action: "init" }, { status: "await_blind", reviewers: ["GPT", "Gemini"] }, 1);
-  const end = finish(start, { action: "dispatch_peers" }, { status: "unresolved", progress: { outcome: "failed", stopReason: "quorum-lost", absent: ["GPT"], voices: [{ name: "GPT", said: "text", count: 0 }, { name: "Gemini", said: "objects", count: 0 }] } }, 2);
-  assert.deepEqual(text(rowsOf(end, 3)), ["failed | No answer from GPT"]);
+  const end = finish(start, { action: "dispatch_peers" }, { status: "unresolved", progress: { outcome: "failed", stopReason: "quorum-lost", absent: ["GPT"], isMute: false, voices: [{ name: "GPT", said: "text", count: 0 }, { name: "Gemini", said: "objects", count: 0 }] } }, 2);
+  assert.deepEqual(text(rowsOf(end, 3)), ["failed | No usable answer from GPT"]);
   const checking = finish(start, { action: "dispatch_peers" }, { status: "await_adjudication", progress: { voices: [] } }, 2);
   assert.equal(begin(checking, { action: "dispatch_peers" }, 9), checking);
 });

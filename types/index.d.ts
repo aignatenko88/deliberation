@@ -15,6 +15,8 @@ export type Review = {
   fixes: number
   /** Who failed so often that the run ends. */
   absent?: string
+  /** They said nothing at all. */
+  isMute?: boolean
   end?: 'agreed' | 'yourTurn' | 'decided' | 'failed' | 'unclear' | 'brokenOff'
   open?: number
   conditions?: number

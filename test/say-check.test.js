@@ -87,11 +87,14 @@ test("CHECK7: what GPT found in its review of this check", (t) => {
   assert.ok(ask(transcript(t, done), "**⚐? GPT did not agree.**"), "another result is not this one");
   assert.ok(ask(transcript(t, done), "**⚑→ GPT is reviewing this now.**"));
   const open = [user("x"), call("a"), result("a", { ...ended, status: "unresolved", say: "**⚑! 1 point is still open.**", progress: { outcome: "yourTurn" } })];
-  assert.equal(ask(transcript(t, open), "**⚐✓ I fixed the lost rows.**"), null, "the user has chosen, and Claude says what it did");
+  assert.ok(ask(transcript(t, open), "**⚐✓ GPT and I agree.**"), "nobody has chosen anything");
+  assert.equal(ask(transcript(t, [...open, call("q", "AskUserQuestion"), result("q", "Fix it")]), "**⚐✓ I fixed the lost rows.**"), null, "the user has chosen, and Claude says what it did");
+  assert.equal(ask(transcript(t, [...done, made("b", { action: "init" }), result("b", { error: "review-file-invalid" })]), "Sign-off failed."), null, "a new run that did not start");
   const landed = (/** @type {any} */ reply) => [user("x"), made("a", { action: "dispatch_peers", sessionId: "s" }), result("a", { status: "await_adjudication", say: "**⚑→ x**", progress: {}, ...reply })];
   assert.match(String(ask(transcript(t, landed({})))), /`submit_adjudication`/);
   assert.equal(ask(transcript(t, landed({ workspaceMutated: ["codex"] }))), null);
   assert.equal(ask(transcript(t, landed({ opinions: [{ isError: true, errorKind: "config" }] }))), null);
+  assert.match(String(ask(transcript(t, landed({ opinions: [{ isError: true, errorKind: "config" }, { verdict: "REQUEST_CHANGES" }] })))), /`submit_adjudication`/, "one of two still answered");
   assert.equal(ask(transcript(t, [...landed({}), made("b", { action: "dispatch_peers", sessionId: "s" }), result("b", { error: "session-expired" })])), null);
   assert.equal(ask(transcript(t, landed({})), "Which file should I review?"), null, "Claude waits for an answer");
   assert.ok(ask(transcript(t, done, "\n".repeat(4 * 1024 * 1024 - 5000))), "empty lines cost no time");

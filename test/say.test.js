@@ -198,11 +198,15 @@ test("SAY16: what GPT found in its review of these texts", () => {
   const kept = (/** @type {string} */ description) => String(say({ status: "converged", results: [said("APPROVE")], ledger: [ruling(1, "condition", { description })] }));
   assert.match(kept("-1 must disable retries before rollout."), /\n- -1 must disable retries/);
   assert.match(kept("Use the new Input: abc Result: blocked before release."), /Input: abc Result: blocked before release\./);
+  assert.match(kept("> 5 replicas must survive."), /\n- \\> 5 replicas must survive\./);
+  assert.match(kept("- 3 retries, not 5"), /\n- \\- 3 retries, not 5/);
+  const mixed = { ...gemini, status: "unresolved", stopReason: "quorum-lost", errorStreak: { codex: 2 }, history: [{ round: 1, results: [said(null, [], { structured: undefined })] }], results: [lost("codex")] };
+  assert.match(String(say(mixed)), /\n- GPT gave no usable answer two times in a row\./, "one answer without a verdict, one failure");
   const seven = [1, 2, 3, 4, 5, 6, 7].map((n) => ruling(1, "condition", { description: `Condition ${n}.` }));
   assert.match(String(say({ status: "converged", results: [said("APPROVE")], ledger: seven })), /Condition 7\.$/, "every condition is listed");
   const words = run({ ...gemini, status: "unresolved", stopReason: "quorum-lost", errorStreak: { codex: 2 }, results: [said(null, [], { structured: false }), other("REJECT")] });
-  assert.equal(sentenceOf(words.say), "The review stopped without an answer that counts from GPT.");
+  assert.equal(sentenceOf(words.say), "The review stopped without a usable answer from GPT.");
   const earlier = String(last({ stopReason: "ended-by-host", isRevisedSince: true, results: [said("APPROVE")] }).say);
-  assert.match(earlier, /\n- GPT agreed\.\n- This answer is about the version before my last changes\.$/);
+  assert.match(earlier, /\n- GPT agreed\.\n- Nobody has reviewed the plan again since round 1\.$/);
   assert.match(String(last({}, [{ description: "Old.", action: "accept", change: "x", closedRound: 2 }]).say), /I changed this, but it was raised again\./);
 });
