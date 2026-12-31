@@ -66,6 +66,7 @@ const isOther = (review, call) => !review || (call.sessionId !== undefined && re
 /** When a call begins: only the wait for the reviewer changes what the person sees. */
 export function begin(review, call, now) {
   if (isOther(review, call) || !['dispatch_peers', 'dispatch_fresh'].includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
+  if (review.step === 'reading' && !review.end) return review
   const { end, ...rest } = review
   return { ...rest, step: 'reading', since: now }
 }
@@ -73,7 +74,9 @@ export function begin(review, call, now) {
 /** When a call has ended: the reply says where the review stands. What cannot be known is not shown until the next reply. */
 export function finish(review, call, reply, now) {
   if (call.action === 'init') {
-    if (!reply || reply.status !== 'await_blind') return review
+    // A new run whose reply cannot be read: the old result must not stand for it.
+    if (!reply) return null
+    if (reply.status !== 'await_blind') return review
     // A sign-off shows its steps, signatures and checks in the chat.
     if (reply.mode === 'signoff') return null
     const voices = list(reply.estimate?.voices).map((voice) => NAMES[String(voice?.source).split(':')[0]] ?? voice?.source)
@@ -84,6 +87,7 @@ export function finish(review, call, reply, now) {
   const known = { ...review, round: count(reply?.round) || review.round, reviewer: list(progress.panel).length ? named(progress.panel) : review.reviewer, usual: usualOf(progress.roundMs) ?? review.usual }
   if (reply && ENDS.includes(reply.status)) return ended(known, reply, progress, now)
   if (review.end && review.end !== 'brokenOff') return review
+  if (reply?.error === 'session-expired') return null
   if (reply?.error) return review.step === 'reading' && reply.error !== 'dispatch-in-flight' ? { ...review, step: 'unknown' } : review
   const step = STEPS[reply?.status]
   if (!step) return { ...review, step: 'unknown' }
@@ -92,6 +96,7 @@ export function finish(review, call, reply, now) {
     ...rest, step, since: now,
     voices: step === 'checking' ? voicesOf(progress) : known.voices,
     fixes: step === 'fixing' ? count(progress.rulings?.accepted) : known.fixes,
+    absent: named(list(progress.absent)),
     last: step === 'fixing' ? ruled(progress) : known.last,
   }
 }

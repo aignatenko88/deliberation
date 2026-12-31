@@ -62,7 +62,10 @@ const RUNNING = {
     { sign: 'running', parts: [strong(review.voices?.isYes ? isNarrow ? 'Claude ends the round' : 'Claude is finishing the round' : isNarrow ? 'Claude reads the answer' : 'Claude is reading the answer')] },
     voices(review),
   ],
-  fixing: (review, now, isNarrow) => [
+  fixing: (review, now, isNarrow) => review.absent ? [
+    { sign: 'running', parts: [strong(isNarrow ? 'Claude ends the review' : 'Claude is closing the review')] },
+    { sign: 'failed', parts: [quiet(`${review.absent} did not answer twice`)] },
+  ] : [
     { sign: 'running', parts: [strong(review.fixes ? 'Claude is making fixes' : isNarrow ? 'Claude prepares a round' : 'Claude is preparing the next round')] },
     { parts: review.fixes ? [number(review.fixes), plain(` ${many(review.fixes, 'problem')} to fix`)] : [plain('Nothing to fix')] },
     { sign: 'notStarted', parts: [quiet(isNarrow || !review.fixes ? `Next · Round ${review.round + 1} with ${who(review, isNarrow).toLowerCase() === 'both' ? 'both' : review.reviewer}` : `Next · ${review.reviewer} ${isMany(review) ? 'review' : 'reviews'} the fixes in round ${review.round + 1}`)] },

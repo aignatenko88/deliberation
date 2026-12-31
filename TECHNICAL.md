@@ -786,7 +786,8 @@ can change it.
   `blockers`, `leftMs`, `roundMs`, `step` (the resulting status), `host`, `reviewer`
   (display name), `panel` (individual names), `opinions` (name, effective verdict and count), this round's
   `rulings`, `openProblems` and `stopReason`. An advisory run adds `voices`: for each reviewer of the
-  last round `said` (`silent`, `text`, `invalid`, `agrees` or `objects`) and `count`. A terminal reply adds `outcome`: `agreed`, `yourTurn`,
+  last round `said` (`silent`, `text`, `invalid`, `agrees` or `objects`), `verdict` and `count`, and `absent` when a
+  reviewer failed so often that the run ends. A terminal reply adds `outcome`: `agreed`, `yourTurn`,
   `failed` or `unclear`.
 - **The band in Claude Code.** The plugin ships a hooks module (`band/`) that shows a running review
   above the message box: what happens now, the time that has passed and the last result. It reads

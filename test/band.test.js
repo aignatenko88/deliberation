@@ -160,3 +160,16 @@ test("BAND9: a sign-off has no band, and an old state goes away", async () => {
   const idle = finish(init(), { action: "dispatch_peers", sessionId: "s" }, { error: "session-expired", status: "unresolved", progress: { outcome: "failed", stopReason: "idle-expired" } }, 2);
   assert.deepEqual(text(rowsOf(idle, 3)), ["failed | The review ended without a result"]);
 });
+
+test("BAND10: a new run that cannot be read takes the old result away, and the clock runs from the first call", async () => {
+  const { begin, finish, rowsOf } = await load();
+  const agreed = { id: "a", step: "checking", end: "agreed", conditions: 0, since: 1 };
+  assert.equal(finish(agreed, { action: "init" }, null, 2), null);
+  assert.equal(finish(agreed, { action: "init" }, { error: "voices-unavailable" }, 2), agreed);
+  const run = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", estimate: { voices: [{ source: "codex" }] } }, 1);
+  const call = { action: "dispatch_peers", sessionId: "s" }, reading = begin(run, call, 1000);
+  assert.equal(begin(reading, call, 240_000), reading, "a second call does not start the time again");
+  assert.equal(finish({ ...run, step: "checking" }, { action: "submit_adjudication", sessionId: "s" }, { error: "session-expired" }, 2), null);
+  const closing = finish(run, { action: "submit_adjudication", sessionId: "s" }, { status: "await_revision", round: 2, progress: { round: 2, panel: ["GPT"], absent: ["GPT"], rulings: {} } }, 2);
+  assert.deepEqual(text(rowsOf(closing, 3)), ["running | Claude is closing the review | Round 2", "failed | GPT did not answer twice"]);
+});

@@ -41,6 +41,11 @@ test("CHECK2: an earlier turn, a running review, another tool and an unreadable 
   assert.equal(ask(transcript(t, [user("x")])), null);
 });
 
+test("CHECK5: after an answer that the user broke off, the next one is left alone", (t) => {
+  const stop = user("[Request interrupted by user]");
+  assert.equal(ask(transcript(t, [user("get consensus"), call("a"), result("a", ended), stop, user("something else")])), null);
+});
+
 test("CHECK3: answers to a question and notes of the host do not start a new turn, and the last run counts", (t) => {
   const second = { ...ended, say: "**⚐? GPT did not agree.**" };
   const file = transcript(t, [user("x"), call("a"), result("a", ended), call("q", "AskUserQuestion"), result("q", "Good"), user("note", { isMeta: true }), call("b"), result("b", second), user("and hurry"), answer("Done.")]);

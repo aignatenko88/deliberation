@@ -10,6 +10,8 @@ export type Review = {
   /** Who answered in the last round, and what they found. */
   voices: { spoke: string; silent: string; found: number; isConditional: boolean; isYes: boolean } | null
   fixes: number
+  /** Who failed so often that the run ends. */
+  absent?: string
   end?: 'agreed' | 'yourTurn' | 'decided' | 'failed' | 'unclear' | 'brokenOff'
   open?: number
   conditions?: number

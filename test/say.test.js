@@ -52,10 +52,12 @@ test("SAY2: an answer that does not count is never called an agreement", () => {
 
 test("SAY3: an agreement names the question, what was found and every condition up to three", () => {
   const ledger = [ruling(1, "accept"), ruling(1, "accept"), ruling(1, "accept"), ruling(1, "dismiss"), ruling(1, "accept", { fromPeer: false })];
-  assert.deepEqual(run({ status: "converged", round: 2, ledger, results: [said("APPROVE")] }), { outcome: "agreed", say: [
+  const history = [{ round: 1, results: [said("REQUEST_CHANGES")] }];
+  assert.deepEqual(run({ status: "converged", round: 2, history, ledger, results: [said("APPROVE")] }), { outcome: "agreed", say: [
     "**⚐✓ GPT and I agree.**", "", "- The question was, “Is the CSV export safe to merge?”", "- GPT raised 4 points in 2 rounds. I fixed 3 and rejected 1."].join("\n") });
   assert.match(String(say({ status: "converged", results: [said("APPROVE")] })), /\n- GPT found no problems\.$/);
-  assert.match(String(say({ status: "converged", round: 2, ledger: [ruling(1, "accept")], results: [said("APPROVE")] })), /GPT raised 1 point in 2 rounds\. I fixed it\.$/);
+  assert.match(String(say({ status: "converged", round: 2, history, ledger: [ruling(1, "accept")], results: [said("APPROVE")] })), /GPT raised 1 point in 2 rounds\. I fixed it\.$/);
+  assert.match(String(say({ status: "converged", round: 2, history: [{ round: 1, results: [lost("codex")] }], results: [said("APPROVE")] })), /\n- GPT found no problems\.$/, "a round without an answer is not counted");
   assert.match(String(say({ status: "converged", ...gemini, results: [said("APPROVE"), { ...said("APPROVE"), source: "gemini" }] })), /^\*\*⚐✓ GPT, Gemini and I agree\.\*\*/);
   const conditions = ["Run the full tests once more before the merge.", "Keep old files for 90 days."].map((description) => ruling(2, "condition", { description }));
   assert.equal(say({ status: "converged", round: 2, ledger: [...ledger, ...conditions], results: [said("APPROVE")] }), [
@@ -74,9 +76,10 @@ test("SAY4: open points are the user's turn, each with my position", () => {
   assert.match(five, /5 points are still open[^]*- Point 5\.$/);
   assert.match(String(say({ status: "stopped" }, [1, 2, 3, 4, 5, 6, 7].map((n) => ({ description: `Point ${n}.`, action: "dismiss" })))), /- Point 5\.\n- Ask me for the other 2\.\n- I'd leave all 7 as they are\.$/);
   assert.match(String(say({ status: "unresolved", stopReason: "all-providers-circuit-broken" }, [{ ...old, action: "accept", change: "x" }])), /\n- GPT did not answer two times in a row\.\n- Old files/);
-  assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said("APPROVE", [], { structured: false })] })), /answered in free text/);
-  assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said(null, [], { invalidReply: true })] })), /answered in free text/);
-  assert.match(String(say({ status: "stopped", stopReason: "text-only-review", results: [said("APPROVE", [], { structured: false })] })), /^\*\*⚑! GPT answered in free text, so the decision is yours\.\*\*/);
+  assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said("APPROVE", [], { structured: false })] })), /^\*\*⚑! GPT's answer does not count, so the decision is yours\.\*\*[^]*\n- GPT approved in free text, which does not count as agreement\./);
+  assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said("REJECT", [], { structured: false })] })), /\n- GPT rejected it in free text/);
+  assert.match(String(say({ status: "unresolved", stopReason: "closing-round", results: [said(null, [], { invalidReply: true })] })), /\n- GPT sent an answer that does not count\./);
+  assert.match(String(say({ status: "stopped", stopReason: "text-only-review", results: [said("APPROVE", [], { structured: false })] })), /^\*\*⚑! GPT's answer does not count/);
 });
 
 test("SAY5: a run without a result says why", () => {
@@ -103,7 +106,6 @@ test("SAY7: words of a model stay one harmless line, and the flag is the only on
   assert.equal(text.split("\n").length, 5);
   assert.doesNotMatch(text, /(?<!\\)<|(?<!\\)\[|`|‮|\u0007|(?<!^)\*\*b/);
   for (const row of text.split("\n")) assert.ok(row.length <= 235, row);
-  assert.doesNotMatch(text, /:\/\//, "no address of a model becomes a link");
   assert.equal(text.match(/[⚐⚑]/g)?.length, 1);
   assert.equal(sentenceOf(text), "2 points are still open.");
   assert.equal(sentenceOf(null), "");
@@ -135,7 +137,7 @@ test("SAY10: only those who raised a point are named with it", () => {
   assert.equal(sentenceOf(say({ ...gemini, status: "unresolved" }, open)), "GPT and I disagree on 1 point.");
   const free = run({ ...gemini, status: "stopped", stopReason: "text-only-review", results: [said("REJECT", [issue("a")], { structured: false }), other("APPROVE")] }, open);
   assert.equal(free.outcome, "yourTurn");
-  assert.match(String(free.say), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*\n\n- GPT did not answer in the fixed form, so it does not count as agreement\.\n- Old files stay\./);
+  assert.match(String(free.say), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*\n\n- GPT rejected it in free text, which does not count as agreement\.\n- Old files stay\./);
 });
 
 test("SAY11: a point is never cut in a way that hides the rest", () => {
@@ -143,4 +145,21 @@ test("SAY11: a point is never cut in a way that hides the rest", () => {
   assert.equal(point("The migration is safe to repeat. It deletes rows when the table is locked. Input: a. Result: b."), "The migration is safe to repeat. It deletes rows when the table is locked.");
   assert.equal(point("Use e.g. Redis for the lock."), "Use e.g. Redis for the lock.");
   assert.match(point("word ".repeat(80)), /word…$/);
+  assert.equal(point("The form field Input: name is not checked."), "The form field Input: name is not checked.");
+  assert.equal(point("Use https:// for every link, never http://."), "Use https:// for every link, never http://.");
+});
+
+test("SAY12: at the end nobody is left out", () => {
+  const last = (/** @type {any[]} */ results, open = /** @type {any[]} */ ([]), extra = {}) => String(say({ ...gemini, status: "unresolved", stopReason: "closing-round", results, ...extra }, open));
+  const lines = (/** @type {string} */ text) => text.split("\n").filter(Boolean);
+  assert.deepEqual(lines(last([said("REJECT"), lost("gemini")])), ["**⚐? GPT did not agree.**", "- The question was, “Is the CSV export safe to merge?”", "- No single point is left open.", "- Gemini did not answer."]);
+  assert.match(last([said("REJECT"), other("APPROVE", [], { structured: false })]), /^\*\*⚑! Gemini's answer does not count[^]*\n- GPT did not agree\.\n- Gemini approved in free text/);
+  const open = [{ description: "Old files stay.", action: "dismiss", source: "codex", fromPeer: true }];
+  assert.deepEqual(lines(last([said("REQUEST_CHANGES", [issue("a")]), lost("gemini")], open)).slice(0, 2), ["**⚑! GPT and I disagree on 1 point.**", "- Gemini did not answer."]);
+  assert.match(last([lost("codex")], [{ ...open[0], action: "accept" }], { pinnedProviders: [{ name: "codex" }] }), /1 point is still open\.\*\*\n\n- GPT did not answer\./);
+});
+
+test("SAY13: after the second failure nothing promises another round", () => {
+  const state = { status: "await_revision", round: 2, errorStreak: { codex: 2 }, results: [lost("codex")] };
+  assert.equal(say(state), "**⚑→ I'm closing the review, because GPT did not answer twice.**");
 });

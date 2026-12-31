@@ -173,7 +173,7 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   const { step, end } = await rated(cfg, file);
   const sessionId = readRecords(file)[0].run;
   assert.equal(Object.keys(end)[0], "askRating", "a long reply shows it first");
-  for (const part of ["AskUserQuestion", "How useful was this review?", "Good, Fine, Bad, Not now", sessionId]) assert.ok(end.askRating.includes(part), part);
+  for (const part of ["AskUserQuestion", "How useful was this review?", "Good: It helped.", "Not now: Skip the question.", sessionId]) assert.ok(end.askRating.includes(part), part);
   for (const [bad, error] of /** @type {[any, string][]} */ ([[{ rating: "great" }, "argument-invalid"], [{ rating: "bad", reason: SECRET }, "argument-invalid"], [{ rating: "good", sessionId: "11111111-2222-4333-8444-555555555555" }, "rating-not-expected"]])) {
     assert.equal((await step({ action: "rate", sessionId, ...bad })).error, error);
   }
