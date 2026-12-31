@@ -1676,8 +1676,20 @@ holds `askReason` in the same way, and the host sends the rating again with one 
 `{schema, run, rating, reason}`; the last line of a run counts. `run` is a random number in the run record. Only these replies and `ratings.jsonl`
 use it. The user's own words can follow as `words`, refused above 1,000 characters or when `scrubSecrets` would change them. A
 company's plugin that collects ratings writes `stats/collector.json` with `{"who": "..."}`. Then the reply holds `askShare` with
-exactly the saved words, and only the same words with `share: true`, for the same `who`, are stored as shared. A call that brings only the reason keeps the words and the yes. A collector may send
-`words` only from the last line of a run, with `share: true` and its own name in `asked`. `sessionId` is that `run` here, so the answer also counts after a reconnect.
+exactly the saved words, and only the same words with `share: true`, for the same `who`, are stored as shared. A call that brings only the reason keeps the words and the yes. While a
+collector is there, a fine or bad rating also asks the host, not the user, for `summary`: what was reviewed and what went wrong, in 20 to 300
+characters. `core/plain-words.js` lets through only plain English words: no digits, quotes, code or paths, no names of people from Git
+(except a few that are also ordinary words) or with a capital letter, and nothing that repeats four of the user's own words in a row. A product name in small letters can pass. Such a rating also writes the review to
+`stats/reviews/<run>.md` (`core/review-file.js`: the question, what blocks, the findings and the decisions; never the plan, attached files or an answer in free
+text), kept for 90 days, and the reply holds `askReview`. `hide` replaces words that look like passwords: a second net, best effort. One rule, `consent` in
+`core/run-record.js`, decides both questions, and a yes to words has to bring exactly these words.
+
+What may be passed on lies in `stats/outbox/` (`core/outbox.js`), one JSON file for each thing: `<run>.rating.json`, and after a yes `<run>.words.json` and
+`<run>.review.json`. Each holds `{schema, to, tool, id, week, version}` and its own part: `rating`, `reason`, `also` and `summary`, or `words`, or `review` as the
+file stood at the yes. A no deletes the file before anything in the call can be refused, also when the records are off; it counts for each request whose last look at the file comes after it. A call while nobody collects, or with `DELIBERATION_STATS_SEND` off,
+deletes all files of that run. A run belongs to the collector its first answer was given for (`to` in the log); a run that was first rated for nobody never gets there.
+A collector reads only this folder, takes only files with its own name in `to`, and deletes what it has sent. It must not read `ratings.jsonl` or `reviews`, which are
+the user's own log. `sessionId` is that `run` here, so the answer also counts after a reconnect.
 
 ### In-session result cache
 

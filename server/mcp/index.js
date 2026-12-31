@@ -229,9 +229,11 @@ function consensusStepInputSchema() {
     required: ["action"],
     properties: {
       action: { type: "string", enum: ["init", "record_blind", "dispatch_peers", "submit_adjudication", "submit_revision", "dispatch_fresh", "confirm_scope", "accept_unverified", "run_checks", "attest_check", "rate"], description: "Follow the returned status. On await_fresh call dispatch_fresh with sessionId and cwd for the final sign-off review. Print scope.command after signoff init and whenever the scope changes. Print unverifiedAcceptance.command after convergence when needed. Never run the signing command or see the passphrase. After signoff convergence run_checks requests authorization for each check:<id> from consensus.policyRemote. Show the user the command and tree. Print each signing command for the user. For each manual check use attest_check to request a signature and print command. After the user signs, call confirm_scope, accept_unverified, run_checks or attest_check with the original loop id, signaturePath and principal." },
-      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. It stays on this machine. The reply can ask for a reason." },
+      rating: { type: "string", enum: ["good", "fine", "bad"], description: "rate only, for a finished run whose reply had askRating, with the sessionId that askRating names: the user's own choice, never yours. Deliberation sends it nowhere; a plugin of the user's company may collect it, as PRIVACY.md says. The reply can ask for a reason." },
       reason: { type: "string", enum: ["wrong-findings", "missed-something", "too-slow", "hard-to-follow", "other"], description: "rate only, after fine or bad: what the user says was wrong. Use other when they write something else." },
       words: { type: "string", description: "rate only: what the user wrote in their own words, unchanged, never yours, at most 1000 characters. It stays on this machine unless they say yes to askShare." },
+      shareReview: { type: "boolean", description: "rate only: the answer of the user to askReview, true or false." },
+      summary: { type: "string", description: "rate only, after askSummary: your own description in plain English words, 20 to 300 characters, without names, digits, quotes, code or paths." },
       share: { type: "boolean", description: "rate only: the answer of the user to askShare, true or false, with the same words." },
       check: { type: "string", minLength: 1, description: "attest_check only. Exact manual requiredChecks entry, on both calls." },
       evidence: { type: "string", minLength: 1, maxLength: 8000, description: "attest_check only. User-supplied completion evidence for the signing request. Verification uses the pending evidence." },
@@ -839,20 +841,25 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     return !!sessionsDir && sessionsCfg().persist;
   }
 
-  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean}>} */
+  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean, dir:string, text:string, day:string, plugin:string}>} */
   const recordedRuns = new Map();
   /** Every finished consensus-step run comes through here. A failure never reaches the run. @param {any} state @param {string} loopSid @param {any} report */
   function recordStats(state, loopSid, report) {
     if (!statsFile || getConfig()?.stats?.enabled !== true || recordedRuns.has(loopSid)) return;
-    const entry = { run: require("node:crypto").randomUUID(), answered: false, asked: false };
+    const entry = { run: require("node:crypto").randomUUID(), answered: false, asked: false, dir: state.reviewRoot || state.projectDir || "", text: "", day: "", plugin: "" };
     recordedRuns.set(loopSid, entry);
     try {
       const now = Date.now();
       const spent = runCost.summarizeSpent(state.spent, { startedAt: state.startedAt, now });
       const { runRecord, appendRecord } = require("../../core/run-record.js");
       const record = runRecord(state, report, spent, { version: require("../../version.json").version, now, run: entry.run });
+      Object.assign(entry, { day: record.day, plugin: record.plugin });
       appendRecord(statsFile, record);
       entry.answered = record.answered;
+      const { collector, week } = require("../../core/run-record.js");
+      if (entry.answered && collector(path.dirname(statsFile))) {
+        entry.text = require("../../core/review-file.js").renderReview(state, { version: record.plugin, week: week(now) });
+      }
     } catch { /* the record is a side note: the run's answer goes out without it */ }
   }
 
@@ -868,24 +875,49 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Show the user exactly the text below and ask with AskUserQuestion "May ${who} read these words, to improve the plugin?" (Yes, No). `
     + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
 
+  /** @param {string} run @param {string} rating @param {string} who @param {string} file */
+  const askReviewText = (run, rating, who, file) => `This review is saved on this computer only, in ${file}. Tell the user in one line that it holds the question, what blocks, the findings and the decisions, neither the plan nor attached files, `
+    + "that words that look like passwords are hidden as far as the plugin sees them, and that they should open it first, look for passwords and names, and may change it: what stands in it at a yes is what goes. "
+    + `Then ask with AskUserQuestion "May ${who} read this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
+    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and shareReview true or false. Never answer for them.`;
+  /** Runs whose description was asked for: once is enough, Claude may leave it out. @type {Set<string>} */
+  const askedSummary = new Set();
+  /** @param {string} run @param {string} rating */
+  const askSummaryText = (run, rating) => "Write one or two English sentences in plain words, 20 to 300 characters: what kind of thing was reviewed, and what went wrong with the review. "
+    + "No names of people, products or projects, no digits, quotes, code, paths or values. Do not repeat or retell what the user wrote in their own words. Do not ask the user about it. "
+    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and that text as summary.`;
+
   /** The user's rating of a finished run. @param {any} args */
   function rateRun(args) {
     const id = String(args.sessionId);
-    const { RATINGS, REASONS, WORDS_MAX, ratingRecord, appendRecord, readRecords, collector } = require("../../core/run-record.js");
-    const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved" };
-    if (!statsFile || getConfig()?.stats?.enabled !== true) return refused;
+    const { RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, appendRecord, readRecords, collector, week } = require("../../core/run-record.js");
+    const outbox = require("../../core/outbox.js");
+    const { notPlain, namesIn, repeats } = require("../../core/plain-words.js");
+    const refused = { error: "rating-not-expected", note: "there is no finished run with that id to rate; nothing was saved. Use the number that the question for the rating names" };
+    if (!statsFile) return refused;
     const entry = recordedRuns.get(id) ?? [...recordedRuns.values()].find((e) => e.run === id);
+    const run = entry ? entry.run : id;
+    const box = path.join(path.dirname(statsFile), "outbox");
+    // A no counts before anything that can refuse the call or fail.
+    const no = (/** @type {unknown} */ v) => v !== undefined && v !== true;
+    outbox.drop(box, run, [...(no(args.share) ? ["words"] : []), ...(no(args.shareReview) ? ["review"] : [])]);
+    if (getConfig()?.stats?.enabled !== true) return refused;
     // The answer can come after a reconnect. Then the run is known only from its record.
     const answered = entry ? entry.answered : readRecords(statsFile).some((r) => r.run === id && r.answered === true);
     if (!answered) return refused;
-    const run = entry ? entry.run : id;
+    const file = path.join(path.dirname(statsFile), "ratings.jsonl");
+    // Without the whole log nobody knows what was said before.
+    const all = readRecords(file, true).filter((r) => r.run === run);
+    const last = all.at(-1);
+    // An answer belongs to the one it was first given for. Given for nobody, it stays with the user.
+    const now = collector(path.dirname(statsFile));
+    const who = last && (last.to || "") !== now ? "" : now;
+    if (!who) outbox.drop(box, run);
+    if (args.rating === "good") outbox.drop(box, run, ["review"]);
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
     if (args.reason && !REASONS.includes(args.reason)) return { error: "argument-invalid", field: "reason", note: `reason is one of ${REASONS.join(", ")}` };
-    if (args.share !== undefined && typeof args.share !== "boolean") return { error: "argument-invalid", field: "share", note: "share is the JSON boolean true or false" };
-    const file = path.join(path.dirname(statsFile), "ratings.jsonl");
-    const who = collector(path.dirname(statsFile));
+    for (const field of ["share", "shareReview"]) if (args[field] !== undefined && typeof args[field] !== "boolean") return { error: "argument-invalid", field, note: `${field} is the JSON boolean true or false` };
     // A call can bring only the reason or only the yes. What the same rating already has stays.
-    const last = readRecords(file).filter((r) => r.run === run).at(-1);
     const before = last?.rating === args.rating ? last : {};
     const given = args.words ?? before.words ?? "";
     const words = typeof given === "string" ? given.trim() : null;
@@ -893,15 +925,50 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       return { error: "words-refused", note: `nothing was saved: the words are longer than ${WORDS_MAX} characters or look like they hold a password or a key. Ask the user to write them again without it, or send the rating without words` };
     }
     const reason = args.reason || before.reason || undefined;
-    // What was asked and answered about exactly these words. Other words start anew.
-    const known = words !== "" && before.words === words ? before : {};
-    const named = who !== "" && known.asked === who;
-    if (args.share === true && !named) return { error: "share-not-expected", note: "a yes counts only for the exact words that were shown, and for the one who was named; nothing was changed" };
-    const ask = args.share === undefined && words !== "" && who !== "" && !named;
-    const share = args.share ?? (known.share === true && !ask);
-    appendRecord(file, ratingRecord(run, args.rating, reason, words, share, ask || named ? who : known.asked));
-    if (ask) return { status: "rated", askShare: askShareText(run, args.rating, reason || "", words, who) };
-    if (args.rating === "good" || reason) return { status: "rated" };
+    const said = [...all.map((r) => r.words || ""), words];
+    if (args.summary !== undefined) {
+      if (!who || args.rating === "good") return { error: "summary-not-expected", note: "nobody collects descriptions here; nothing was saved" };
+      let wrong;
+      try { wrong = notPlain(args.summary, namesIn(entry?.dir || process.cwd())); } catch { wrong = "Git did not answer, so names cannot be checked"; }
+      if (!wrong && said.some((w) => repeats(args.summary, w))) wrong = "it repeats what the user wrote in their own words";
+      if (wrong) return { error: "summary-refused", note: `nothing was saved: ${wrong}. Write it again once in plain words, or leave it out` };
+    }
+    const kept = args.summary ?? before.summary ?? "";
+    const summary = said.some((w) => repeats(kept, w)) ? "" : kept;
+    const unnamed = args.share === true && args.words === undefined;
+    const text = unnamed ? null : consent(words !== "" && before.words === words ? before : {}, words && who, args.share);
+    // Fine or bad makes no difference for the file. Good deletes it.
+    const shown = last && last.rating !== "good" && args.rating !== "good" ? last : {};
+    if (args.shareReview === true && !shown.review) return { error: "share-not-expected", note: "there is no review file that the user was asked about; nothing was changed" };
+    let review = shown.review || "", reviewFile = path.join(path.dirname(statsFile), "reviews", `${run}.md`);
+    // Offered once: a file that the user deleted does not come back.
+    const offered = all.some((r) => r.review);
+    if (!review && !offered && entry?.text && who && reason && args.rating !== "good") {
+      try { ({ sha: review, file: reviewFile } = require("../../core/review-file.js").saveReview(path.dirname(reviewFile), run, entry.text)); } catch { /* without the file there is nothing to ask about */ }
+    }
+    // A file that the user deleted is gone for everybody.
+    if (review && !require("node:fs").existsSync(reviewFile)) review = "";
+    const { TEXT_MAX } = require("../../core/review-file.js");
+    const reviewText = review && args.shareReview === true ? outbox.visible(require("node:fs").readFileSync(reviewFile, "utf8")) : "";
+    if (review && args.shareReview === true && (!reviewText.trim() || reviewText.length > TEXT_MAX + 100)) return { error: "review-refused", note: `nothing was changed: the file is empty or longer than ${TEXT_MAX} characters` };
+    const whole = consent(review ? { asked: shown.askedReview, share: shown.shareReview } : {}, review && who, args.shareReview);
+    if (!text || !whole) return { error: "share-not-expected", note: "a yes counts only for exactly the text that was shown, and for the one who was named; nothing was changed" };
+    const record = ratingRecord(run, args.rating, reason, { summary, words, share: text.share, asked: text.asked, review, shareReview: whole.share, askedReview: whole.asked, to: who });
+    const source = who && (entry?.day ? entry : readRecords(statsFile, true).find((r) => r.run === run));
+    if (source) {
+      const from = { to: who, tool: "deliberation", id: run, week: week(Date.parse(source.day)), version: source.plugin };
+      outbox.put(box, "rating", { ...from, rating: record.rating, reason: record.reason, also: [], summary: summary || null });
+      if (args.share === true) outbox.put(box, "words", { ...from, words: outbox.visible(words).trim() });
+      else if (args.words !== undefined && words !== before.words) outbox.drop(box, run, ["words"]);
+      if (args.shareReview === true) outbox.put(box, "review", { ...from, review: reviewText });
+    }
+    appendRecord(file, record);
+    if (args.rating === "good") require("node:fs").rmSync(reviewFile, { force: true });
+    const describe = who && args.rating !== "good" && reason && !summary && !askedSummary.has(run) ? { askSummary: askSummaryText(run, args.rating) } : {};
+    if (describe.askSummary) askedSummary.add(run);
+    const questions = { ...(text.ask ? { askShare: askShareText(run, args.rating, reason || "", words, who) } : {}), ...(whole.ask ? { askReview: askReviewText(run, args.rating, who, reviewFile) } : {}) };
+    if (text.ask || whole.ask) return { status: "rated", ...questions, ...describe };
+    if (args.rating === "good" || reason) return { status: "rated", ...describe };
     return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };
   }
 
@@ -2069,7 +2136,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
         const estimate = { ...estimateFor(allCandidates, entered.state.maxRounds, cfg.pricing, mode === "signoff", entered.state.freshProvider), budgetMs: wallBudgetMs(cfg) };
         const host = runCost.hostLabel(args.host);
         const estimateLines = runCost.formatEstimateLines(estimate, host);
-        loopStore.put(sid, { ...entered.state, host, roundMs: estimate.roundMs, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt, journaled, journalId: sid, progressClock: entered.state.progressClock ?? {}, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
+        loopStore.put(sid, { ...entered.state, host, ...(typeof args.cwd === "string" && args.cwd ? { projectDir: args.cwd } : {}), roundMs: estimate.roundMs, originalPrompt, ...(review ? { reviewFiles: review.paths, reviewRoot: review.root } : {}), startedAt, journaled, journalId: sid, progressClock: entered.state.progressClock ?? {}, config:cfg, pinnedProviders:allCandidates, ...(voices ? { voices } : {}), provenance:{...require('../../core/config-history.js').safeProvenance(runContext.getStore()),runId:sid} });
         if (journaled) {
           // The panel as config sees it (no health probe): dispatch_peers re-selects each round.
           /** @type {string[]} */ let names = [];
@@ -3238,6 +3305,10 @@ function startStdio() {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
   const write = (/** @type {any} */ m) => process.stdout.write(JSON.stringify(m) + "\n");
   const statsFile = require("../../core/paths.js").resolveStatsPath();
+  try {
+    require("../../core/review-file.js").pruneReviews(path.join(path.dirname(statsFile), "reviews"), Date.now());
+    require("../../core/outbox.js").pruneOutbox(path.join(path.dirname(statsFile), "outbox"), Date.now());
+  } catch { /* tried again at the next start */ }
   srv = buildServer({ providers, getConfig, getConfigError, sessionsDir, statsFile, historyDir, notify, write, journal });
 
   if (typeof globalThis.fetch !== "function") {

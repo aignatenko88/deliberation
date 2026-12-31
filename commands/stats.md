@@ -22,4 +22,4 @@ Print the output as it is. If there is no record yet, say that the next finished
 It also shows how the user rated the runs. `"stats": { "askRating": false }` stops the question.
 To stop recording, the user sets `"stats": { "enabled": false }` in the Deliberation config. To
 delete the records, they delete the file that the output names, and the one with `.old` after its
-name, and the two `ratings.jsonl` files next to them. Do neither for them unless they ask.
+name, the two `ratings.jsonl` files next to them, and the folders `reviews` and `outbox`. Do neither for them unless they ask.

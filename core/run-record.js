@@ -59,6 +59,14 @@ function reviewer(v) {
   return { provider, model, calls: count(v.calls), errors: count(v.errors), seconds: seconds(v.ms), tokens: number(v.tokens?.total) };
 }
 
+/** ISO week, for example 2026-W53. @param {number} at */
+function week(at) {
+  const d = new Date(at);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  return `${d.getUTCFullYear()}-W${String(Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7)).padStart(2, "0")}`;
+}
+
 /** Did a reviewer review in one of the rounds? Framing the question alone is no review. @param {any} state */
 const hasAnswer = (state) => [...(state.history || []), state].some((/** @type {any} */ r) => (r.results || []).some((/** @type {any} */ o) => o && !o.isError));
 
@@ -112,14 +120,17 @@ function runRecord(state, report, spent, at) {
 function appendRecord(file, record) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > FILE_MAX) fs.renameSync(file, file + ".old");
-  fs.appendFileSync(file, JSON.stringify(record) + "\n", { mode: 0o600 });
+  // A line that broke off in a crash must not swallow this one.
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  fs.appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
-/** The saved records, oldest first. A line that is no record is skipped. @param {string} file @returns {any[]} */
-function readRecords(file) {
-  return [file + ".old", file].flatMap((f) => {
-    let text;
-    try { text = fs.readFileSync(f, "utf8"); } catch { return []; }
+/** The saved records, oldest first. A line that is no record is skipped. `strict` takes only a missing file for an empty one. @param {string} file @param {boolean} [strict] @returns {any[]} */
+function readRecords(file, strict = false) {
+  // The newer part first: when it moves to ".old" in between, it is read twice and not missed.
+  const read = (/** @type {string} */ f) => { try { return fs.readFileSync(f, "utf8"); } catch (/** @type {any} */ e) { if (strict && e.code !== "ENOENT") throw e; return ""; } };
+  const newer = read(file);
+  return [read(file + ".old"), newer].flatMap((text) => {
     return text.split("\n").flatMap((line) => { try { const r = JSON.parse(line); return r && typeof r === "object" && !Array.isArray(r) ? [r] : []; } catch { return []; } });
   });
 }
@@ -127,20 +138,43 @@ function readRecords(file) {
 const WORDS_MAX = 1000;
 
 /**
- * The user's rating of a run, in words of the lists above, and their own words if they wrote any.
- * `share` is true only after they said yes to passing on exactly this text to `asked`.
- * @param {string} run @param {unknown} rating @param {unknown} reason @param {string} [words] @param {boolean} [share] @param {string} [asked]
+ * The user's rating of a run, in words of the lists above. `extra` holds what else belongs to it:
+ * `summary` (Claude's description, core/plain-words.js), the user's own `words` with `share` and `asked`,
+ * and the review as a hash of its file, `review`, with `shareReview` and `askedReview`.
+ * `to` is the collector that the answer was given for; an answer without it is for nobody but the user.
+ * This log is for the user. What may be passed on lies in core/outbox.js.
+ * @param {string} run @param {unknown} rating @param {unknown} reason
+ * @param {{summary?:string, words?:string, share?:boolean, asked?:string, review?:string, shareReview?:boolean, askedReview?:string, to?:string}} [extra]
  */
-function ratingRecord(run, rating, reason, words, share = false, asked = "") {
-  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}) };
+function ratingRecord(run, rating, reason, { summary, words, share = false, asked, review, shareReview = false, askedReview, to } = {}) {
+  return { schema: SCHEMA, run, rating: word(RATINGS, rating), reason: rating === "good" ? null : word(REASONS, reason), ...(summary ? { summary } : {}),
+    ...(words ? { words, share, ...(asked ? { asked } : {}) } : {}), ...(review ? { review, shareReview, ...(askedReview ? { askedReview } : {}) } : {}), ...(to ? { to } : {}) };
 }
 
-/** Who collects ratings here, as a company's own plugin says in this file, or "". @param {string} dir */
-function collector(dir) {
+/**
+ * The rule for passing something on. Only a question that was shown names the collector; a yes counts for that
+ * name and exactly that content, a later no takes it back, and each name is asked about once.
+ * @param {{asked?:string, share?:boolean}} known  what was asked and answered about exactly this content
+ * @param {string} who @param {boolean|undefined} answer
+ * @returns {{ask:boolean, share:boolean, asked:string}|null} null when a yes answers no question
+ */
+function consent(known, who, answer) {
+  const named = who !== "" && known.asked === who;
+  if (answer === true && !named) return null;
+  const ask = answer === undefined && who !== "" && !named;
+  return { ask, share: answer ?? (known.share === true && !ask), asked: ask || named ? who : known.asked || "" };
+}
+
+/**
+ * Who collects ratings here, as a company's own plugin says in this file, or "" when nobody does or the user
+ * switched passing on off with DELIBERATION_STATS_SEND. @param {string} dir @param {NodeJS.ProcessEnv} [env]
+ */
+function collector(dir, env = process.env) {
+  if (!["", "on", "true", "yes", "1"].includes(String(env.DELIBERATION_STATS_SEND || "").trim().toLowerCase())) return "";
   try {
     const { who } = JSON.parse(fs.readFileSync(path.join(dir, "collector.json"), "utf8"));
     return typeof who === "string" && /^(?=.*\p{L})[\p{L}\p{N} .,'’&-]{1,60}$/u.test(who) ? who : "";
   } catch { return ""; }
 }
 
-module.exports = { SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, collector, runRecord, appendRecord, readRecords };
+module.exports = { PROVIDERS, SCHEMA, FILE_MAX, STOP_REASONS, EXPERTS, RATINGS, REASONS, WORDS_MAX, ratingRecord, consent, week, collector, runRecord, appendRecord, readRecords };

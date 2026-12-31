@@ -389,7 +389,7 @@
     },
     "stats": {
       "type": "object",
-      "description": "Numbers-only record of each finished consensus run, kept on this machine and never sent. Default ON. Holds counts, times, tokens, model names and your rating; never prompts, replies, paths or names. See it with /deliberation:stats.",
+      "description": "Numbers-only record of each finished consensus run, kept on this machine and never sent. Default ON. Holds counts, times, tokens, model names and your rating. While a plugin of your company collects ratings, a review that you rate fine or bad is also described in plain words and written to a file, so that you can say whether they may read it. See it with /deliberation:stats.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
