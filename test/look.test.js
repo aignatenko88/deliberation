@@ -26,13 +26,14 @@ test("LOOK1: it writes the shared file, keeps the fields of others, and answers 
 });
 
 test("LOOK2: a missing or broken file is no choice, and a wrong word changes nothing", (t) => {
-  for (const content of [null, "{oops", "[]"]) {
+  for (const content of [null, "{oops", "[]", "null", "7"]) {
     const s = setup(t, content, { look: "minimal" });
     assert.match(s.run().out, /^Look: minimal/, "the key of our config is the start");
     for (const args of [["tiny"], ["minimal", "full"], ["--help"]]) assert.equal(s.run(...args).code, 1);
     assert.equal(content === null ? fs.existsSync(s.file) : fs.readFileSync(s.file, "utf8"), content === null ? false : content);
     s.run("full");
     assert.equal(lookOf(s.file, { look: "minimal" }), "full", "the choice wins over the key");
+    assert.equal(lookOf(path.join(s.home, "nothing"), undefined), "full", "without any choice the full look");
   }
 });
 

@@ -409,3 +409,43 @@ test("BAND25: what the replies do not tell is not on the band", async () => {
   assert.deepEqual(text(bandOf(nobody, 6)), ["failed | The review ended without a result | Round 1 · 0:00"]);
   assert.doesNotMatch(text(bandOf(finish(start(undefined), { action: "record_blind", ...S }, { status: "await_peers", round: 1, progress: {} }, 7), 7)).join(), / The /);
 });
+
+test("BAND26: the edges of numbers, names and windows", async () => {
+  const { begin, finish, bandOf } = await load(), { sampleOf, settingOf, isWord, lineOf, allOf } = await import("../band/look.js");
+  const S = { sessionId: "s" }, call = { action: "dispatch_peers", ...S };
+  const start = (/** @type {string[]} */ names, /** @type {any} */ roundMs) => finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: names, estimate: { roundMs } }, 0);
+  const lines = (/** @type {any} */ review, screen = {}, later = 0) => text(bandOf(review, review.since + later, screen));
+
+  const note = (/** @type {any} */ roundMs) => lines(begin(start(["GPT"], roundMs), call, 1)).at(-1);
+  assert.equal(note({ low: 1, high: 1 }), "Usually about 1 min");
+  assert.equal(note({ low: 60_000, high: 60_001 }), "Usually 1–2 min");
+  for (const none of [undefined, null, {}, { low: 0, high: 5 }, { low: 9, high: 5 }]) assert.equal(note(none), "notStarted | Claude checks the answer");
+
+  assert.equal(lines(start(["GPT", "Gemini"])).at(-1), "Before seeing GPT and Gemini's verdicts");
+  assert.equal(lines(start(["GPT", "Gemini"]), { width: 41 })[0], "Review with both | R1");
+  assert.equal(lines(start(["GPT"]), { width: 41 })[0], "Review with GPT | R1");
+  assert.deepEqual(lines(begin(start(["A", "B", "C"]), call, 1)).filter((x) => x.startsWith("  ")), ["  running | A", "  running | B", "  running | C"], "three are not counted");
+
+  const said = (/** @type {any[]} */ ...voices) => finish(begin(start(["GPT", "Gemini"]), call, 1), call, { status: "await_adjudication", round: 1, progress: { voices: voices.map(([name, how, count]) => ({ name, said: how, count })) } }, 2);
+  assert.equal(lines(said(["GPT", "objects", 4], ["Gemini", "agrees", 0]), { width: 41 })[1], "done | GPT found 4 problems | 0:00");
+  assert.equal(lines(said(["GPT", "objects", 4], ["Gemini", "objects", 1]), { width: 41 })[1], "done | They found 5 problems | 0:00");
+
+  const ends = (/** @type {any} */ review, /** @type {any} */ progress) => lines(finish(review, call, { status: "converged", round: 1, progress: { round: 1, outcome: "agreed", ...progress } }, 3), { isOpen: true }).slice(1, -1);
+  assert.deepEqual(ends(begin(start(["GPT"]), call, 1), { voices: [{ name: "GPT", said: "agrees", count: 0 }] }), ["done | GPT agrees | 0:00"], "a run that ends with the answer shows it");
+  assert.deepEqual(ends(begin(start(["GPT"]), call, 1), { voices: [{ name: "GPT", said: "silent", count: 0 }] }), ["failed | GPT did not answer | 0:00"]);
+  assert.deepEqual(ends(said(["GPT", "objects", 4]), {}), ["done | GPT found 4 problems | 0:00", "done | Claude checked 4 problems | 0:00"]);
+
+  const dims = [0, 999, 1000, 2000].map((later) => /** @type {any} */ (bandOf(start(["GPT"]), later)).box.steps[0].isDim);
+  assert.deepEqual(dims, [false, false, true, false], "the sign in a terminal changes each second");
+
+  const rows = (/** @type {string} */ name, /** @type {number} */ maxRows) => lines({ ...sampleOf(name, 1e6), since: 1e6 }, { maxRows }).length;
+  assert.equal(rows("two", 9), 7, "a title, three steps, two helpers and a note need nine rows with the frame");
+  assert.equal(rows("two", 8), 5, "one row less: what comes next and the note go");
+  assert.equal(lines({ ...sampleOf("reading", 1e6), since: 1e6 }, { maxRows: 6 }).some((x) => /1 done/.test(x)), false, "one step is not joined to one");
+
+  for (const [width, long] of /** @type {[number, boolean][]} */ ([[57, false], [58, true]])) assert.equal(lines(start(["GPT"]), { width })[1].includes("writes"), long, `${width}`);
+
+  assert.deepEqual(settingOf({ look: "minimal", isKnown: true }), { look: "minimal", isKnown: true });
+  assert.deepEqual(["minimal", "dark", "tiny"].map(isWord), [true, true, false]);
+  assert.deepEqual([lineOf("minimal"), lineOf("full"), allOf("minimal"), allOf("full")].map((x) => /^Look: minimal/.test(x)), [true, false, true, false]);
+});
