@@ -1680,7 +1680,7 @@ exactly the saved words, and only the same words with `share: true`, for the sam
 collector is there, a fine or bad rating also asks the host, not the user, for `summary`: what was reviewed and what went wrong, in 20 to 300
 characters. `core/plain-words.js` lets through only plain English words: no digits, quotes, code or paths, and no names of people from Git
 or with a capital letter. A product name in small letters can pass. Such a rating also writes the review to
-`stats/reviews/<run>.md` (`core/review-file.js`: the question, the findings and the decisions; never the plan, attached files or an answer in free
+`stats/reviews/<run>.md` (`core/review-file.js`: the question, what blocks, the findings and the decisions; never the plan, attached files or an answer in free
 text), kept for 90 days, and the reply holds `askReview`. The answer is stored as `shareReview` with the hash of the file in `review` and
 the name in `askedReview`. `hide` replaces words that look like passwords: a second net, best effort. One rule, `consent` in `core/run-record.js`, decides both questions. A collector may send
 a review only when the hash fits the file, with `shareReview: true` and its own name in `askedReview`, and
