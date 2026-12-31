@@ -1,6 +1,8 @@
 /** What the band knows about a review. */
 export type Review = {
   id?: string
+  /** Of a sample. */
+  name?: string
   /** Signs in place of banners, and nothing moves. */
   isMinimal?: boolean
   step: 'verdict' | 'asking' | 'reading' | 'checking' | 'fixing' | 'unknown'
@@ -25,6 +27,6 @@ export type Review = {
 
 declare module 'claude-code' {
   interface PluginState {
-    deliberation: { review: Review | null; now: number; hint: boolean }
+    deliberation: { review: Review | null; now: number; hint: boolean; sample: Review | null; redrawn: number }
   }
 }

@@ -6,43 +6,40 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { main } = require("../server/mcp/look.js");
+const { lookFile, lookOf } = require("../core/look.js");
 
-function setup(/** @type {import("node:test").TestContext} */ t, /** @type {string|null} */ content) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "look-")), file = path.join(dir, "config.json");
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  if (content !== null) fs.writeFileSync(file, content);
-  const run = (/** @type {string[]} */ ...args) => { /** @type {string[]} */ const lines = []; return { code: main(args, { env: { DELIBERATION_CONFIG: file }, print: (l) => lines.push(l) }), out: lines.join("\n") }; };
-  return { file, run, read: () => fs.readFileSync(file, "utf8") };
+function setup(/** @type {import("node:test").TestContext} */ t, /** @type {string|null} */ content = null, config = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "look-")), file = lookFile({ home }), own = path.join(home, "config.json");
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.writeFileSync(own, JSON.stringify({ version: 1, ...config }));
+  if (content !== null) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); }
+  const run = (/** @type {string[]} */ ...args) => { /** @type {string[]} */ const lines = []; return { code: main(args, { env: { DELIBERATION_CONFIG: own }, home, print: (l) => lines.push(l) }), out: lines.join("\n") }; };
+  return { home, file, own, run, fields: () => JSON.parse(fs.readFileSync(file, "utf8")) };
 }
 
-test("LOOK1: it shows the look, changes only that key, and says how to go back", (t) => {
-  const config = { $schema: "x", version: 1, providers: { codex: { enabled: true } }, sessions: { persist: false } };
-  const s = setup(t, JSON.stringify(config));
-  assert.match(s.run().out, /^Reviews use the full look:[^]*Change it with \/deliberation:look minimal$/);
-  const { code, out } = s.run("minimal");
-  assert.equal(code, 0);
-  assert.match(out, /now use the minimal look[^]*Back with \/deliberation:look full$/);
-  assert.deepEqual(JSON.parse(s.read()), { ...config, look: "minimal" });
-  assert.match(s.run().out, /^Reviews use the minimal look:/);
-  s.run("full");
-  assert.deepEqual(JSON.parse(s.read()), { ...config, look: "full" });
+test("LOOK1: it writes the shared file, keeps the fields of others, and answers in one line", (t) => {
+  const s = setup(t, '{"mode":"auto","theirs":1}');
+  assert.deepEqual(s.run(), { code: 0, out: "Look: Quiet · plain: /deliberation:change-look minimal" });
+  assert.deepEqual(s.run("minimal"), { code: 0, out: "Look: minimal · with design: /deliberation:change-look full" });
+  assert.deepEqual(s.fields(), { mode: "auto", theirs: 1, look: "minimal", isKnown: true });
+  assert.equal(fs.readFileSync(s.own, "utf8"), '{"version":1}', "our own config is never written");
 });
 
-test("LOOK2: a wrong word, a broken file and a missing file change nothing", (t) => {
-  const s = setup(t, '{"version":1}');
-  for (const args of [["tiny"], ["minimal", "full"], ["--help"]]) assert.equal(s.run(...args).code, 1);
-  assert.equal(s.read(), '{"version":1}');
-  const broken = setup(t, "{oops");
-  assert.equal(broken.run("minimal").code, 1);
-  assert.equal(broken.read(), "{oops");
-  const none = setup(t, null);
-  assert.match(none.run("minimal").out, /setup first/);
-  assert.equal(fs.existsSync(none.file), false);
+test("LOOK2: a missing or broken file is no choice, and a wrong word changes nothing", (t) => {
+  for (const content of [null, "{oops", "[]"]) {
+    const s = setup(t, content, { look: "minimal" });
+    assert.match(s.run().out, /^Look: minimal/, "the key of our config is the start");
+    for (const args of [["tiny"], ["minimal", "full"], ["--help"]]) assert.equal(s.run(...args).code, 1);
+    assert.equal(content === null ? fs.existsSync(s.file) : fs.readFileSync(s.file, "utf8"), content === null ? false : content);
+    s.run("full");
+    assert.equal(lookOf(s.file, { look: "minimal" }), "full", "the choice wins over the key");
+  }
 });
 
 test("LOOK3: as a command of the server it answers and ends", (t) => {
-  const s = setup(t, '{"version":1}');
-  const r = spawnSync(process.execPath, [path.join(__dirname, "../server/mcp/index.js"), "look", "minimal"], { env: { ...process.env, DELIBERATION_CONFIG: s.file }, encoding: "utf8", timeout: 20_000 });
+  const s = setup(t);
+  const r = spawnSync(process.execPath, [path.join(__dirname, "../server/mcp/index.js"), "look", "minimal"], { env: { ...process.env, HOME: s.home, USERPROFILE: s.home, DELIBERATION_CONFIG: s.own }, encoding: "utf8", timeout: 20_000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /minimal look/);
+  assert.match(r.stdout, /^Look: minimal/);
+  assert.equal(s.fields().look, "minimal");
 });

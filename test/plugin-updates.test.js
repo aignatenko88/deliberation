@@ -111,3 +111,8 @@ test("PU6: release:version moves every version field together and refuses a numb
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("PU7: no command file is called look, because it would take the quick /look from the band and from other plugins", () => {
+  assert.equal(fs.existsSync(path.join(root, "commands/look.md")), false);
+  assert.match(read("commands/change-look.md"), /^name: change-look$/m);
+});
