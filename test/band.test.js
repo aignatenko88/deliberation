@@ -505,8 +505,8 @@ test("BAND28: an end is told with its own round and answer, and nothing that com
   const open = { ...S, status: "unresolved", round: 1, progress: { round: 1, outcome: "yourTurn", openProblems: 2, voices } };
 
   const reading = begin(asking, call, 2000), broken = brokenOff(reading, call, 5000), late = landed(broken, open, 62_000);
-  assert.deepEqual(rows(late), ["Review with GPT | Round 1 · Total 1:02", "done | Claude assessed the plan | 0:01", "done | GPT found 2 problems | 1:00", "[yourTurn] | 2 points open"], "as if the call had not been broken off");
-  assert.deepEqual(rows(landed(broken, { ...open, status: "await_adjudication", progress: { round: 1, voices } }, 62_000))[2], "done | GPT found 2 problems | 1:00");
+  assert.deepEqual(rows(late), ["Review with GPT | Round 1 · Total 1:02", "done | Claude assessed the plan | 0:01", "done | GPT found 2 problems", "[yourTurn] | 2 points open"], "the answer, without a time that nobody measured");
+  assert.deepEqual(rows(landed(broken, { ...open, status: "await_adjudication", progress: { round: 1, voices } }, 62_000))[2], "done | GPT found 2 problems");
   for (const later of [{ status: "unresolved", error: "session-expired", progress: { outcome: "failed", voices: [] } }, { status: "converged", round: 2, progress: { round: 2, outcome: "agreed", voices } }]) assert.equal(finish(late, { action: "submit_revision", ...S }, later, 90_000), late);
 
   let second = finish(reading, call, { status: "await_adjudication", round: 1, progress: { round: 1, voices: silent } }, 60_000);
@@ -517,4 +517,5 @@ test("BAND28: an end is told with its own round and answer, and nothing that com
   assert.equal(text(bandOf(timeless, 60_000))[0], "[unclear] | No agreement | Round 1 · Total 1:00", "round 2 was never asked");
   const failed = finish(second, call, { status: "unresolved", round: 2, progress: { round: 1, outcome: "failed", stopReason: "budget-exhausted", voices: silent } }, 60_000);
   assert.equal(text(bandOf(failed, 60_000))[0], "[failed] | The review ended without a result | Round 1 · Total 1:00", "nobody was silent there");
+  assert.deepEqual(rows(failed), ["Review with GPT | Round 1 · Total 1:00", "failed | Round 1 · GPT did not reply | 1:00", "[failed] | The review ended without a result"], "no step of a round that was never asked");
 });

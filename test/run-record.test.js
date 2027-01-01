@@ -252,6 +252,12 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
   assert.doesNotMatch(fs.readFileSync(file, "utf8"), /lock|praised/);
 });
 
+test("RR9b: after bad each answer stands beside the reason that means it", async (t) => {
+  const file = tmp(t), { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { askReason } = await step({ action: "rate", sessionId: readRecords(file)[0].run, rating: "bad" });
+  for (const part of ["What was the main problem?", '"wrong-findings" for False alarm', '"missed-something" for Missed problem', '"too-slow" for Too slow', '"hard-to-follow" for Unclear advice']) assert.ok(askReason.includes(part), part);
+});
+
 test("RR11a: the question names who gets the rating, and nobody else gets it", async (t) => {
   for (const [later, kinds] of /** @type {[string, string[]][]} */ ([["team one", ["rating"]], ["team two", []]])) {
     const file = tmp(t), dir = path.dirname(file), collect = (/** @type {string} */ who) => fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));

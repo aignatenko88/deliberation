@@ -62,9 +62,9 @@ function ruled(progress) {
 /** What comes after a step that has ended well. */
 const AFTER = { verdict: ['asking'], reading: ['checking', 'ended'], checking: ['fixing', 'ended'] }
 /** The steps of this round that are over, each with its time. A step that nobody could follow is not in the list. */
-function doneOf({ step, since, askedAt, done }, next, now, reply) {
-  // An answer that is handed over a second time came earlier, and nobody measured when.
-  const ms = step === 'reading' && reply.repeated ? null : now - (askedAt ?? since)
+function doneOf({ step, since, end, done }, next, now, reply) {
+  // An answer that is handed over a second time, or after a broken call, came earlier, and nobody measured when.
+  const ms = step === 'reading' && (reply.repeated || end) ? null : now - since
   return AFTER[step]?.includes(next) ? [...done, { what: step, ms }] : done
 }
 
@@ -82,11 +82,11 @@ function joined(earlier, last, ms) {
 
 function ended(review, reply, progress, now) {
   const end = OUTCOMES.includes(progress.outcome) ? progress.outcome : reply.status === 'converged' ? 'agreed' : 'unclear'
-  const voices = voicesOf(progress), { silent } = voices
-  // A run can end before anybody is asked. Then the voices are none, or those of the round before.
-  const isAnswered = (voices.spoke || silent) && !(count(progress.round) && progress.round < review.round)
-  const isReading = review.step === 'reading', done = isReading && !isAnswered ? review.done : doneOf(review, 'ended', now, reply)
-  return { ...review, round: count(progress.round) || review.round, end, done, voices: isReading ? voices : review.voices, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || (isAnswered && silent) || (SILENT.includes(progress.stopReason) && review.size ? review.reviewer : ''), since: now }
+  const voices = voicesOf(progress), { silent } = voices, round = count(progress.round) || review.round
+  // A run can end before anybody is asked. Then the voices are none, or those of the round before, and this round was none.
+  const isEarlier = round < review.round, isAnswered = !isEarlier && (voices.spoke || silent)
+  const isReading = review.step === 'reading', done = isEarlier ? [] : isReading && !isAnswered ? review.done : doneOf(review, 'ended', now, reply)
+  return { ...review, round, end, done, voices: isReading ? voices : review.voices, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || (isAnswered && silent) || (SILENT.includes(progress.stopReason) && review.size ? review.reviewer : ''), since: now }
 }
 
 /** A call of another run than the one on the screen. */

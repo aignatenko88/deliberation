@@ -12,7 +12,7 @@ const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 const current = atom({ plugin: 'deliberation', key: 'run' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
-const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
+const sample = atom({ plugin: 'deliberation', key: 'example' }, null)
 const redrawn = atom({ plugin: 'deliberation', key: 'redrawn' }, 0)
 /** What the person folded or opened: one review, and either its steps or its result. */
 const folded = atom({ plugin: 'deliberation', key: 'folded' }, null)
