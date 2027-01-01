@@ -223,3 +223,34 @@ test('a fault of the band never reaches the review, neither now nor later', asyn
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   expect(!!(await find($, { type: 'Text', text: /Claude writes its own verdict/ }))).toBe(true)
 })
+
+test('the owl stands before the title in the full look, tells the state, and is the only thing that moves', async ($, on) => {
+  mock.clock(on)
+  let answer: unknown = STARTED
+  on('tool.call', () => reply(answer))
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  const moving = async (ui: any) => (await ui.findAll({ type: 'Svg' })).map((x: any) => String(x.props.source)).filter((x: string) => x.includes('@keyframes'))
+  const isOwl = (source: string) => source.includes("viewBox='0 0 44 44'")
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const open = await moving(ui)
+    expect(open.length).toBe(1)
+    expect(isOwl(open[0])).toBe(true)
+    if (surface !== 'mobile') {
+      await ui.press({ key: 'fold' })
+      const line = await moving(ui)
+      expect(line.length).toBe(1)
+      expect(isOwl(line[0])).toBe(false)
+      await ui.press({ key: 'fold' })
+    }
+    await ui.unmount()
+  }
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await moving(terminal)).length).toBe(0)
+  await terminal.unmount()
+  answer = { ...STARTED, look: 'minimal' }
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  const plain = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect((await moving(plain)).length).toBe(0)
+  await plain.unmount()
+})

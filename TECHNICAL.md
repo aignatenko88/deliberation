@@ -793,7 +793,8 @@ can change it.
   above the message box as a list of steps: earlier rounds in one row, the steps of this round with their
   times, the step in work, and what surely comes next. Two or more reviewers stand under the step in which
   they read, with one sign, because the engine tells of them when all have ended. A result is one line. A
-  button folds and opens the list, and a low window gets fewer rows. It reads
+  button folds and opens the list, and a low window gets fewer rows. In the full look a small owl stands before
+  the title, where the program can draw it, and tells the state of the whole review. It reads
   only the calls and replies of `consensus-step`, keeps the state in the session, sends nothing and
   never stops a call. It follows the newest advisory run of the session, not a sign-off and not a run
   inside a subagent. The result stays for 30 minutes or until the next run. It needs Claude Code

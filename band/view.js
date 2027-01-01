@@ -1,6 +1,7 @@
 // How the band looks: signs in a terminal, field banners everywhere else.
 
-import { banner, NO_BANNER } from './banners.js'
+import { banner, NO_BANNER, stillBanner } from './banners.js'
+import { owl } from './owl.js'
 
 const SIGN = { done: '✓', running: '→', yourTurn: '!', failed: '×', unclear: '?', notStarted: '·' }
 // Names of the theme, so that they can be read on a light terminal too. The banners have their own colours.
@@ -17,8 +18,10 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
   const isTerminal = surface === 'terminal', isPlain = isMinimal || (!isTerminal && !Svg)
   const gap = isTerminal ? 1 : 'sm'
   const horizontal = { gap, flexWrap: 'nowrap', alignItems: isTerminal ? 'flex-start' : 'center' }
+  // Only one thing moves: the owl over the list, or the banner of a single line.
+  const hasPictures = !isTerminal && !isPlain, hasOwl = hasPictures && !line, bannerOf = hasOwl ? stillBanner : banner
   const signOf = ({ sign, isDim }, size) => {
-    if (!isTerminal && !isPlain) return h(Svg, { source: sign ? banner(sign) : NO_BANNER, alt: sign ? MEANS[sign] : ' ', width: size, height: size })
+    if (hasPictures) return h(Svg, { source: sign ? bannerOf(sign) : NO_BANNER, alt: sign ? MEANS[sign] : ' ', width: size, height: size })
     if (!sign) return h(Text, null, ' ')
     return h(Text, { color: COLOUR[sign], ...(isDim && !isPlain ? { dimColor: true } : { bold: true }) }, SIGN[sign])
   }
@@ -35,11 +38,11 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
   if (line) return row({ ...line, isNow: true }, {}, ...(line.right ? [quiet(line.right)] : []), ...(canOpen ? fold('›') : []))
   const airy = isTerminal ? {} : { paddingY: 0.2 }
   const step = (item) => [
-    row(item, { ...airy, ...(item.isNow && !isTerminal && !isPlain ? { backgroundColor: TINT[item.sign] } : {}) }),
+    row(item, { ...airy, ...(item.isNow && hasPictures ? { backgroundColor: TINT[item.sign] } : {}) }),
     ...(item.helpers ?? []).map((helper) => row(helper, { size: 12, paddingLeft: isTerminal ? 2 : 'lg' })),
   ]
   return h(Box, { flexDirection: 'column' },
-    h(Box, horizontal, h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { bold: true, ...cut }, box.title)), quiet(box.right), ...fold('⌄')),
+    h(Box, horizontal, ...(hasOwl ? [h(Svg, { source: owl(box.state), alt: ' ', width: 44, height: 44 })] : []), h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { bold: true, ...cut }, box.title)), quiet(box.right), ...fold('⌄')),
     h(Box, { flexDirection: 'column', borderStyle: 'round', borderColor: 'promptBorder', paddingX: gap, ...airy }, ...box.steps.flatMap(step)),
     ...(box.note ? [h(Text, { dimColor: true, ...cut }, box.note)] : []))
 }

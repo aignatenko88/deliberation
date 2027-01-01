@@ -12,8 +12,12 @@ const DRAWING = {
 // Only the arrow of the running state moves, slowly, and not for people who asked their system for less movement.
 const MOVE = '<style>@media (prefers-reduced-motion:no-preference){.m{animation:m 2.4s ease-in-out infinite}}@keyframes m{0%,100%{transform:translateX(-1.6px)}50%{transform:translateX(1.6px)}}</style>'
 
-/** The banner as an SVG document. @param {keyof typeof DRAWING} state */
-export const banner = (state) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'>${state === 'running' ? MOVE : ''}${DRAWING[state]}</svg>`
+const drawn = (state, motion) => `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'>${motion}${DRAWING[state]}</svg>`
+
+/** The banner as an SVG document. The running one moves. @param {keyof typeof DRAWING} state */
+export const banner = (state) => drawn(state, state === 'running' ? MOVE : '')
+/** The same banner beside something else that moves. @param {keyof typeof DRAWING} state */
+export const stillBanner = (state) => drawn(state, '')
 
 /** Keeps the place of a banner. A Box cannot: its width counts letters. */
 export const NO_BANNER = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>"
