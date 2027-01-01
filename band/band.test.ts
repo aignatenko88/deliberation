@@ -210,3 +210,16 @@ test('a choice made in another session counts from the next review on', async ($
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   expect(!!(await find($, { type: 'Svg' }))).toBe(false)
 })
+
+test('a fault of the band never reaches the review, neither now nor later', async ($, on) => {
+  let isBroken = false
+  mock.clock(on)
+  on('state.set', (_: unknown, e: any, next: any) => { if (isBroken) throw new Error('no state today'); return next(e) })
+  on('tool.call', () => reply(STARTED))
+  isBroken = true
+  const first = await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(JSON.stringify(first)).toMatch(/await_blind/)
+  isBroken = false
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(!!(await find($, { type: 'Text', text: /Claude writes its own verdict/ }))).toBe(true)
+})

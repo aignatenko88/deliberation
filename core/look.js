@@ -13,8 +13,9 @@ const lookFile = ({ home = os.homedir() } = {}) => path.join(home, ".config", "p
 
 /** The fields of the file, or {} when it is missing or broken. @param {string|undefined} file @returns {Record<string, any>} */
 function readFields(file) {
+  if (file === undefined) return {};
   try {
-    const fields = JSON.parse(fs.readFileSync(/** @type {string} */ (file), "utf8"));
+    const fields = JSON.parse(fs.readFileSync(file, "utf8"));
     return fields && typeof fields === "object" && !Array.isArray(fields) ? fields : {};
   } catch {
     return {};

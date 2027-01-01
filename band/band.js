@@ -5,10 +5,11 @@ import { atom, read, update } from 'claude-code'
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
 import { answered, begin, brokenOff, finish, replyOf } from './review.js'
 import { viewOf } from './view.js'
-import { bandOf } from './words.js'
+import { bandOf, isVisible } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
-const current = atom({ plugin: 'deliberation', key: 'review' }, null)
+/** The key changes with the shape of its value: a session from before an update must not show a review that no longer fits. */
+const current = atom({ plugin: 'deliberation', key: 'steps' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
 const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
@@ -26,7 +27,7 @@ function follow($, review) {
   beat.timer = ms ? $.clock.every(ms, async () => {
     const now = await $.clock.now()
     await update($, tick, () => now)
-    if (!bandOf((await read($, sample)) ?? (await read($, current)), now)) follow($, null)
+    if (!isVisible((await read($, sample)) ?? (await read($, current)), now)) follow($, null)
   }) : null
 }
 
@@ -39,9 +40,9 @@ async function change($, how) {
 }
 /** One change after the other. The call itself starts at once and never waits for the first of them. */
 let changes = Promise.resolve()
-const inTurn = (work) => (changes = changes.then(() => quietly(work())))
-/** A fault of the band must never reach the review. */
-const quietly = async (work) => { try { await work } catch { /* the band stays as it was */ } }
+const inTurn = (work) => (changes = changes.then(() => quietly(work)))
+/** A fault of the band must never reach the review, also not one before the first await. */
+const quietly = async (work) => { try { await work() } catch { /* the band stays as it was */ } }
 
 const stageOf = ({ id, name, end }) => `${name ?? id}/${end ? 'over' : 'runs'}`
 /** Undefined until the person has pressed the button of this stage. */
@@ -50,18 +51,20 @@ const isOpenNow = async ($, review) => { const choice = await read($, folded); r
 const COMMAND = 'look', PLUGIN = 'deliberation'
 const FILE = '/.config/plugin-look/look.json'
 /** The choice stands in the module, so that /clear does not lose it. */
-const live = { setting: settingOf(''), isOurs: false }
+const live = { setting: settingOf({}), isOurs: false }
 
 /** The file for all plugins with a band. Read again before each change, because another plugin can write it too. */
 async function readLook($) {
   const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
   const path = home ? home + FILE : null
-  return { path, text: path ? await $.fs.read(path).catch(() => '') : '' }
+  const text = path ? await $.fs.read(path).catch(() => '') : ''
+  return { path, fields: fieldsOf(text) }
 }
-async function follows($, setting) {
-  live.setting = setting
+async function applyLook($, fields) {
+  live.setting = settingOf(fields)
   await update($, redrawn, (n) => n + 1)
 }
+const reloadLook = async ($) => applyLook($, (await readLook($)).fields)
 /** What the person sees now: their choice for all plugins, or the key `look` of our own config. */
 const lookNow = async ($) => live.setting.look ?? ((await read($, current))?.isMinimal ? 'minimal' : 'full')
 
@@ -87,8 +90,8 @@ async function runLook($, args) {
   const [word, name] = String(args ?? '').trim().toLowerCase().split(/\s+/)
   if (word === 'sample') return showSample($, name)
   if (word && !isWord(word)) return $.ui.toast(HELP)
-  const { path, text } = await readLook($), fields = changed(fieldsOf(text), word)
-  await follows($, settingOf(JSON.stringify(fields)))
+  const { path, fields: previous } = await readLook($), fields = changed(previous, word)
+  await applyLook($, fields)
   await update($, isHinted, () => false)
   $.ui.toast((word ? lineOf : allOf)(await lookNow($)))
   try {
@@ -102,45 +105,45 @@ async function runLook($, args) {
 export const register = (on) => {
   on('session.start', async ($, e, next) => {
     // Not in the queue of the review: a slow disk must never hold its replies.
-    await quietly((async () => {
-      await follows($, settingOf((await readLook($)).text))
+    await quietly(async () => {
+      await reloadLook($)
       // Not only when `isInteractive`: VS Code and the desktop app say false there, though a person sits in front of them.
       await registerLook($)
       // Only the plugin that answers `/look` names it, so that one hint stands there and not one for each plugin.
       await update($, isHinted, () => live.isOurs && !live.setting.isKnown)
-    })())
+    })
     return next(e)
   })
 
   on('command.run', { command: COMMAND }, async ($, e, next) => {
     if (!live.isOurs) return next(e)
-    await quietly(runLook($, e.args))
+    await quietly(() => runLook($, e.args))
     return {}
   })
 
   // Whichever plugin answers `/look`: the choice counts here as soon as it stands in the shared file.
   on('fs.write', async ($, e, next) => {
     const done = await next(e)
-    if (String(e.path).replaceAll('\\', '/').endsWith(FILE)) await quietly((async () => {
-      await follows($, settingOf((await readLook($)).text))
+    if (String(e.path).replaceAll('\\', '/').endsWith(FILE)) await quietly(async () => {
+      await reloadLook($)
       if (live.setting.isKnown) await update($, isHinted, () => false)
-    })())
+    })
     return done
   })
 
   on('tool.call', async ($, e, next) => {
     if (e.tool === 'AskUserQuestion') {
       const reply = await next(e)
-      await quietly(change($, answered))
+      await quietly(() => change($, answered))
       return reply
     }
     // What a subagent does is not in this chat, and nobody can choose there.
     if (!TOOL.test(e.tool) || e.agentId !== undefined) return next(e)
-    const isReal = () => update($, sample, () => null)
-    void inTurn(isReal)
+    const clearSample = () => update($, sample, () => null)
+    void inTurn(clearSample)
     void inTurn(() => change($, (review, now) => begin(review, e, now)))
     // Another session may have changed the look.
-    if (e.action === 'init') void quietly((async () => follows($, settingOf((await readLook($)).text)))())
+    if (e.action === 'init') void quietly(() => reloadLook($))
     let reply
     try {
       reply = await next(e)
@@ -148,15 +151,15 @@ export const register = (on) => {
       await inTurn(() => change($, (review, now) => brokenOff(review, e, now)))
       throw error
     }
-    await inTurn(isReal)
+    await inTurn(clearSample)
     await inTurn(() => change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
     return reply
   })
 
   on('prompt.submit', async ($, e, next) => {
-    await quietly(update($, isHinted, () => false))
-    await quietly(update($, sample, () => null))
-    await quietly(change($, answered))
+    await quietly(() => update($, isHinted, () => false))
+    await quietly(() => update($, sample, () => null))
+    await quietly(() => change($, answered))
     return next(e)
   })
 
