@@ -37,11 +37,52 @@ const SIGNATURES = {
 const RULINGS = { accept: "accepted", dismiss: "rejected", defer: "postponed", condition: "condition" };
 const ENDED = new Set(["converged", "unresolved", "stopped"]);
 
+const peersOf = (run) => Object.values(run.calls || {}).filter((c) => c.role === "peer");
+/** A name for everybody who found something or was asked. */
+const namesOf = (run, findings) => voiceLabels([...findings.map((f) => f.source), ...peersOf(run).map((c) => c.provider)].filter((id) => id && id !== "host").map(String));
+
 /** Who failed in the last round that was asked. A later try that worked counts. */
-function missing(run, names) {
-  const peers = Object.values(run.calls || {}).filter((c) => c.role === "peer"), round = Math.max(0, ...peers.map((c) => c.round || 1));
+function missingOf(run, names) {
+  const peers = peersOf(run), round = Math.max(0, ...peers.map((c) => c.round || 1));
   const last = new Map(peers.filter((c) => (c.round || 1) === round).map((c) => [c.provider, c]));
-  return [...last.values()].filter((c) => c.isError).map((c) => `${names.get(c.provider) || c.provider} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`);
+  return [...last.values()].filter((c) => c.isError).map((c) => `${names.get(c.provider)} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`);
+}
+
+/** What happens now, or how it ended, as one sentence. */
+function stepOf(p, findings, host) {
+  if (!Object.hasOwn(STEPS, p.step)) return String(p.step || "");
+  const count = (is) => findings.filter(is).length;
+  return STEPS[p.step]({
+    who: p.reviewer ? start(p.reviewer) : "The reviewer", verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings,
+    open: count((f) => f.open), conditions: count((f) => f.action === "condition"), unruled: count((f) => !f.action), fixes: count((f) => f.open && f.action === "accept"),
+  });
+}
+
+/** Since when something runs, or how long it took. Null when nobody knows. */
+const since = (from, to) => (num(from) === null ? null : Math.max(0, to - from));
+
+function timesOf(run, p, now, isOver) {
+  const step = isOver ? null : since(p.stepStartedAt, now), total = since(run.startedAt, isOver ? num(run.endedAt) ?? num(run.lastAt) ?? now : now);
+  return [`Round ${num(p.round) ?? 1}${p.mode === "signoff" ? ", sign-off" : ""}`, step !== null && `Step ${fmtMs(step)}`, total !== null && `Total ${fmtMs(total)}`].filter(Boolean).join(" · ");
+}
+
+/** Only a step that takes much longer than before is worth a word. */
+function slowOf(p, now, isOver) {
+  const { low, high } = p.usualMs || {};
+  if (isOver || !(num(high) > 0) || !(since(p.stepStartedAt, now) > high * 1.5)) return null;
+  return `Slower than usual (${low === high ? "" : `${fmtMs(low)} to `}${fmtMs(high)})`;
+}
+
+/** Open points first, then what became of the others. */
+function countsOf(findings) {
+  if (!findings.length) return null;
+  const settled = Object.entries(RULINGS).map(([action, word]) => [findings.filter((f) => !f.open && f.action === action).length, word]).filter(([n]) => n);
+  return [`${findings.filter((f) => f.open).length} open`, ...settled.map(([n, word]) => (word === "condition" ? many(n, word) : `${n} ${word}`))].join(" · ");
+}
+
+function rulingOf(f, host, ended) {
+  if (!f.action) return ended ? "No decision" : `Waits for ${host}`;
+  return start(RULINGS[f.action] || f.action) + (f.unconfirmed ? ", reviewer has not confirmed" : f.open && ended ? ", still open" : "");
 }
 
 /**
@@ -55,29 +96,16 @@ export function reviewFacts(run, now) {
   const ended = ENDED.has(p.step);
   // A run whose server is gone has no current step and can take no signature. run_end does not
   // say so: an agreed sign-off still waits for signatures, and a late finding can reopen it.
-  const gone = run.live === false || run.status === "abandoned";
-  const raw = list(p.findings), round = num(p.round) ?? 1, host = p.host || "Claude", isOver = ended || gone;
-  const names = voiceLabels([...raw.map((f) => String(f.source || "")), ...Object.values(run.calls || {}).map((c) => String(c.provider || ""))].filter((id) => id && id !== "host"));
-  const count = (action) => raw.filter((f) => !f.open && f.action === action).length, open = raw.filter((f) => f.open).length;
-  const words = { who: p.reviewer ? start(p.reviewer) : "The reviewer", host, round, findings: raw, open, conditions: raw.filter((f) => f.action === "condition").length,
-    verb: (word) => (p.reviewers > 1 ? word : `${word}s`), unruled: raw.filter((f) => !f.action).length, fixes: raw.filter((f) => f.open && f.action === "accept").length };
-  const step = Object.hasOwn(STEPS, p.step) ? STEPS[p.step](words) : String(p.step || "");
-  const started = num(p.stepStartedAt), elapsed = isOver || started === null ? null : Math.max(0, now - started);
-  const begun = num(run.startedAt), total = begun === null ? null : Math.max(0, (isOver ? num(run.endedAt) ?? num(run.lastAt) ?? now : now) - begun);
-  const usual = p.usualMs && num(p.usualMs.low) !== null && num(p.usualMs.high) > 0 ? p.usualMs : null;
-  const slow = elapsed !== null && !!usual && elapsed > usual.high * 1.5;
-  const findings = raw.map((f) => ({
-    ...f, who: f.source === "host" ? host : names.get(f.source) || "A reviewer",
-    ruling: !f.action ? (ended ? "No decision" : `Waits for ${host}`)
-      : start(RULINGS[f.action] || f.action) + (f.unconfirmed ? ", reviewer has not confirmed" : f.open && ended ? ", still open" : ""),
-  }));
+  const gone = run.live === false || run.status === "abandoned", isOver = ended || gone;
+  const raw = list(p.findings), names = namesOf(run, raw), host = p.host || "Claude";
+  const findings = raw.map((f) => ({ ...f, who: f.source === "host" ? host : names.get(f.source) || "A reviewer", ruling: rulingOf(f, host, ended) }));
   return {
-    isOver, step: gone && !ended ? "The review was interrupted" : step,
-    times: [`Round ${round}${p.mode === "signoff" ? ", sign-off" : ""}`, elapsed === null ? null : `Step ${fmtMs(elapsed)}`, total === null ? null : `Total ${fmtMs(total)}`].filter(Boolean).join(" · "),
-    slow: slow ? `Slower than usual (${usual.low === usual.high ? "" : `${fmtMs(usual.low)} to `}${fmtMs(usual.high)})` : null,
-    missing: missing(run, names),
+    step: gone && !ended ? "The review was interrupted" : stepOf(p, raw, host),
+    times: timesOf(run, p, now, isOver),
+    slow: slowOf(p, now, isOver),
+    missing: missingOf(run, names),
     waiting: gone ? [] : list(p.waiting).map((w) => ({ label: SIGNATURES[w.kind] || w.kind, command: w.signCommand || null })),
-    counts: raw.length ? [`${open} open`, ...Object.entries(RULINGS).map(([action, word]) => [count(action), word]).filter(([n]) => n).map(([n, word]) => (word === "condition" ? many(n, word) : `${n} ${word}`))].join(" · ") : null,
+    counts: countsOf(raw),
     findings: [...findings.filter((f) => f.open), ...findings.filter((f) => !f.open)],
     reasons: list(p.reasons),
   };
