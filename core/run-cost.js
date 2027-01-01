@@ -455,7 +455,7 @@ function progressOf(state) {
 /** @param {Progress} p @param {string} reviewer */
 function opinionText({ opinions, host }, reviewer) {
   if (!opinions.length) return "";
-  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified && o.structured !== false)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified && o.structured !== false)) return `${reviewer} did not reply this round.`;
   if (opinions.every(o => o.verdict === "APPROVE" && !o.count && o.structured !== false)) return `${reviewer} approved.`;
   const mixed = opinions.length > 1;
   const reports = opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => {
@@ -463,7 +463,7 @@ function opinionText({ opinions, host }, reviewer) {
     if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
     const suffix = structured === false ? " (text)" : "";
     if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} answered in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
-    if (!verdict) return `${name} did not answer this round.`;
+    if (!verdict) return `${name} did not reply this round.`;
     if (verdict === "APPROVE") return count ? `${name} approves${suffix} if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved${suffix}.`;
     const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";
     const detail = !mixed && verdict === "REQUEST_CHANGES" ? " that must be fixed before it says yes" : "";

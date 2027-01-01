@@ -418,6 +418,7 @@ retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs 
 - `accept` only when the bar is met and proceeding without a fix would be wrong or unsafe.
 - `dismiss` false, already handled, theoretical or out-of-frame points. Explain why.
 - `defer` real points that belong later. Name the step in the reason.
+  The user reads the reason of an open `dismiss` or `defer` below the point, so write one plain sentence.
 - `condition` keeps a reviewer's closing condition as part of the outcome (below).
 
 **Check a blocker before you rule on it.** A reviewer's blocker is a claim. Before you
@@ -542,9 +543,10 @@ note, so ask first and write last.
    is done, such as "Reject large files", and say under it what you do next. Then do what they chose.
    Skip this when the user asked only for the review.
 2. Ask for the rating when the reply has `askRating` (see Rating).
-3. Write your answer. Use short, plain sentences: for each condition and open point what it means,
-   what the reviewer wants and what you would do. Use no table, no heading and no code block for text.
-   Preserve the advisory notice in one sentence. Name the total price when `spent` has one. Leave out
+3. Write your answer, in the language of the chat and in short, plain sentences. Tell only what `say` does
+   not: what you changed, what a condition or an open point means for the next step when its own words do
+   not say it, and the total price when `spent` has one. Do not list the points a second time. Use no table,
+   no heading and no code block for text. Leave out
    the mode, times, round history, dismissed points and notes, and give them when the user asks.
 4. End with `say`, word for word, with nothing after it. When the user already chose what to do, end
    with one bold sentence of the same form about what you did, such as

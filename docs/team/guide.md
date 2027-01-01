@@ -84,6 +84,7 @@ An example of the end:
 >
 > - The question was, “Is this diff safe to merge?”
 > - Gemini raised 3 points in 2 rounds. I fixed 2 and postponed 1.
+> - This review is for guidance only.
 
 The flag shows the result at a glance: `⚐✓` agreed, `⚑!` you decide, `⚐?` not agreed, `⚐×` no result. Ask for the full report to see each point with its ruling, the time and the cost.
 

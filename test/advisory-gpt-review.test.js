@@ -698,7 +698,7 @@ test("G53: a cut free-text answer is asked again and named in the report, and a 
   for (const others of [[], [voice("codex", APPROVE)]]) {
     const down = server([...others, voice("grok", null, { provider: { structuredReplies: false } })], { consensus: { quorumFloor: 1 } });
     await down.init();
-    assert.match((await down.round()).progressLines[0], /Grok did not answer this round/);
+    assert.match((await down.round()).progressLines[0], /Grok did not reply this round/);
   }
 });
 
