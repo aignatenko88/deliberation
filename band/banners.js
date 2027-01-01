@@ -18,6 +18,3 @@ const drawn = (state, motion) => `<svg xmlns='http://www.w3.org/2000/svg' viewBo
 export const banner = (state) => drawn(state, state === 'running' ? MOVE : '')
 /** The same banner beside something else that moves. @param {keyof typeof DRAWING} state */
 export const stillBanner = (state) => drawn(state, '')
-
-/** Keeps the place of a banner. A Box cannot: its width counts letters. */
-export const NO_BANNER = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'/>"

@@ -10,17 +10,11 @@ const STEPS = { await_blind: 'verdict', await_peers: 'asking', await_adjudicatio
 const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0)
 const list = (value) => (Array.isArray(value) ? value : [])
 const short = (name) => (typeof name === 'string' ? name : '').replace(/[^\p{L}\p{N} .+-]/gu, '').trim().slice(0, 24) || 'A reviewer'
-const minutes = (ms) => Math.ceil(ms / 60_000)
 /** Two names, or how many there are. */
 const named = (names) => (names.length > 2 ? `${names.length} reviewers` : names.map(short).join(' and '))
 
 /** The reviewers of the run: their name for a line, and how many they are. */
-const panelOf = (names) => ({ reviewer: named(names) || 'the reviewer', size: names.length, names: names.map(short) })
-
-/** The measured time of a round in minutes, or null when none is known. */
-function usualOf(range) {
-  return range?.low > 0 && range.high >= range.low ? { low: minutes(range.low), high: minutes(range.high) } : null
-}
+const panelOf = (names) => ({ reviewer: named(names) || 'the reviewer', size: names.length })
 
 /** The blocks of an MCP reply, which come alone or in a record. */
 const partsOf = (result) => (Array.isArray(result) ? result : Array.isArray(result?.content) ? result.content : null)
@@ -47,9 +41,6 @@ export function reportOf(text) {
   return from < 0 || to < from ? null : replyOf(text.slice(from + 8, to).trim())
 }
 
-/** Did a person write this, and not a program or another chat? */
-export const isPerson = (origin) => !origin || ['composer', 'bridge', 'sdk'].includes(origin.kind) || origin.asUser === true
-
 /** Who answered in this round and who did not. */
 function voicesOf(progress) {
   const voices = list(progress.voices).filter(Boolean), spoke = voices.filter((v) => v.said !== 'silent')
@@ -57,7 +48,7 @@ function voicesOf(progress) {
   return {
     spoke: named(spoke.map((v) => v.name)), silent: named(voices.filter((v) => v.said === 'silent').map((v) => v.name)), finders: named(finders.map((v) => v.name)),
     found: finders.reduce((sum, v) => sum + v.count, 0), isConditional: finders.every((v) => v.said === 'agrees'),
-    isYes: spoke.length > 0 && spoke.every((v) => v.said === 'agrees'), isOne: spoke.length === 1, isOneFinder: finders.length === 1,
+    isYes: spoke.length > 0 && spoke.every((v) => v.said === 'agrees'), size: spoke.length, isOneFinder: finders.length === 1,
   }
 }
 
@@ -113,7 +104,7 @@ export function begin(review, call, now) {
 
 /** A new run, as its first reply tells it. */
 const started = (reply, now) => ({
-  id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)), usual: usualOf(reply.estimate?.roundMs),
+  id: reply.sessionId, isMinimal: reply.look === 'minimal', step: 'verdict', round: 1, ...panelOf(list(reply.reviewers)),
   since: now, startedAt: now, roundAt: now, done: [], earlier: null, last: null, voices: null,
 })
 
@@ -133,7 +124,6 @@ function moved(review, known, reply, now) {
     ...(known.round > review.round ? newRound(review, known.round, now) : { since: step === review.step ? review.since : now, done: doneOf({ ...review, voices }, step, now, reply) }),
     ...(step === 'fixing' ? { last: ruled(progress) } : {}),
     absent: step === 'checking' ? '' : named(list(progress.absent)) || review.absent,
-    isMute: typeof progress.isMute === 'boolean' ? progress.isMute : review.isMute ?? true,
   }
 }
 
@@ -146,9 +136,9 @@ function opened(review, reply, now) {
   return reply.mode === 'signoff' ? null : started(reply, now)
 }
 
-/** What any reply may bring up to date: the round, the reviewers and the usual time. */
+/** What any reply may bring up to date: the round and the reviewers. */
 const updated = (review, reply, progress) => ({
-  ...review, round: count(reply?.round) || review.round, ...(list(progress.panel).length ? panelOf(progress.panel) : {}), usual: usualOf(progress.roundMs) ?? review.usual,
+  ...review, round: count(reply?.round) || review.round, ...(list(progress.panel).length ? panelOf(progress.panel) : {}),
 })
 
 /** A call that the engine refused. */
@@ -179,9 +169,6 @@ export function landed(review, reply, now) {
   const isNews = ENDS.includes(reply.status) || reply.error || isForward(review, reply)
   return isNews ? finish(review, { action: 'dispatch_peers', sessionId: id }, reply, now) : review
 }
-
-/** The person wrote or chose something, so it is no longer their turn. */
-export const answered = (review) => (review?.end === 'yourTurn' ? { ...review, end: 'decided' } : review)
 
 /** A call that was broken off tells nothing about the review, except that nobody reads any more. */
 export const brokenOff = (review, call, now) => (!isOther(review, call) && ASKS.includes(call.action) && !review.end && review.step === 'reading' ? { ...review, end: 'brokenOff', since: now, askedAt: review.since } : review)

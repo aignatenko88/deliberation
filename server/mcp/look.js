@@ -5,7 +5,7 @@ const { resolveConfigPath } = require("../../core/paths.js");
 const { LOOKS, lookFile, readFields, lookOf } = require("../../core/look.js");
 const { readExisting, writeConfig } = require("./init.js");
 
-const LINE = { full: "Look: Quiet · plain: /deliberation:change-look minimal", minimal: "Look: minimal · with design: /deliberation:change-look full" };
+const LINE = { full: "Look: full · text only: /deliberation:change-look minimal", minimal: "Look: minimal · with icons: /deliberation:change-look full" };
 
 /** @param {string[]} args @param {{env?:Record<string, string|undefined>, home?:string, print?:(line:string)=>void}} [o] @returns {number} exit code */
 function main(args, { env = process.env, home, print = console.log } = {}) {

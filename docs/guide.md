@@ -70,13 +70,10 @@ During the run, a small band above the message box shows the steps, the earlier 
 
 ```text
 Review with GPT                                          Round 2 ⌄
-╭────────────────────────────────────────────────────────────────╮
-│ ✓ Round 1 · 4 found, 3 fixed, 1 rejected                  8:07 │
-│ ✓ Claude wrote its own verdict                            0:20 │
-│ → GPT reads the fixes                                     0:40 │
-│ · Claude checks the answer                                     │
-╰────────────────────────────────────────────────────────────────╯
-Usually 3–6 min
+✓ Round 1 · 4 found, 3 fixed, 1 rejected                      8:07
+✓ Claude assessed the plan                                    0:20
+→ GPT checks the changes                                      0:40
+· Next · Claude checks the reply
 ```
 
 In VS Code and the desktop app a small owl stands before the title: it reads while the review runs, and shows at the end how it went. The arrow folds the list to one line. When the review has ended, one line stays with the result, and the arrow opens its steps again.

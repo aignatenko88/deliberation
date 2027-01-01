@@ -866,21 +866,30 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   }
 
   // The host may have read the command long ago, or never, so each reply says itself what to ask.
-  /** @param {string} run @param {string} ended how the review ended, in one sentence */
-  const askRatingText = (run, ended) => `Not done yet: ask the user with AskUserQuestion "${ended ? ended + " " : ""}How useful was this review?" (Good: It helped. Fine: It helped, but something was off. Bad: It did not help. Not now: Skip the question.) before you write your last answer. `
+  const ASK = "AskUserQuestion, in the language of the chat,";
+  /** @param {string} run @param {string} ended how the review ended, in one sentence @param {string} who gets the rating, or nobody */
+  const askRatingText = (run, ended, who) => `Not done yet: ask the user with ${ASK} header "Usefulness", "${ended ? ended + " " : ""}How useful was the review? `
+    + `${who ? `Your rating, any reason you pick and possibly a short summary go to ${who}. Sharing your own words is a separate question.` : "The rating stays on this computer."}" `
+    + "(Good: It helped me decide. Fine: It helped in part. Bad: It did not help. Skip: No rating.) before you write your last answer. "
     + "If the review is one step of a longer task, ask when you next report to the user. If you start it again, ask only after the last run. Without that tool, make the question the last line of your answer. "
-    + `Then call consensus-step with action "rate", sessionId "${run}" and rating "good", "fine" or "bad". On Not now do nothing. Never choose for them.`;
+    + `Then call consensus-step with action "rate", sessionId "${run}" and rating "good", "fine" or "bad". On Skip do nothing. Never choose for them.`;
+  /** The options stand in the order of the reasons. @type {Record<string, [string, string]>} */
+  const REASON_QUESTION = {
+    fine: ["What would have helped most?", "Fewer false alarms: It named problems that were not real. Better coverage: It missed a real problem. Faster reply: I waited too long. Clearer advice: I could not tell what to change."],
+    bad: ["What was the main problem?", "False alarm: It named problems that were not real. Missed problem: It overlooked a real risk. Too slow: The answer came too late. Unclear advice: I could not follow the explanation."],
+  };
   /** @param {string} run @param {string} rating @param {string[]} reasons */
-  const askReasonText = (run, rating, reasons) => 'Ask the user now with AskUserQuestion "What was wrong?" (Wrong findings, Missed something, Too slow, Hard to follow). '
-    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and reason ${reasons.map((r) => `"${r}"`).join(", ")}: "other" when they write something else. If they write their own words, also send them unchanged as \`words\`.`;
+  const askReasonText = (run, rating, reasons) => `Ask the user now with ${ASK} header "Reason", "${REASON_QUESTION[rating][0]}" (${REASON_QUESTION[rating][1]}) `
+    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and as reason the one in the same place: ${reasons.map((r) => `"${r}"`).join(", ")}. "other" is for when they write something else. If they write their own words, also send them unchanged as \`words\`.`;
   /** @param {string} run @param {string} rating @param {string} reason @param {string} words @param {string} who */
-  const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Show the user exactly the text below and ask with AskUserQuestion "May ${who} read these words, to improve the plugin?" (Yes, No). `
-    + `On Yes call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On No send share false.\n\n${words}`;
+  const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Ask with ${ASK} header "Your words", "May I send these exact words to ${who} to improve the plugin?" and below it, in the question, exactly the text at the end of this note `
+    + `(Keep them here: They stay on this computer. Send my words: ${who} gets the text above.). `
+    + `On Send call consensus-step with action "rate", sessionId "${run}", rating "${rating}", ${reason ? `reason "${reason}", ` : ""}the same \`words\` and share true. On Keep send share false.\n\n${words}`;
 
   /** @param {string} run @param {string} rating @param {string} who @param {string} file */
-  const askReviewText = (run, rating, who, file) => `This review is saved on this computer only, in ${file}. Tell the user in one line that it holds the question, what blocks, the findings and the decisions, neither the plan nor attached files, `
-    + "that words that look like passwords are hidden as far as the plugin sees them, and that they should open it first, look for passwords and names, and may change it: what stands in it at a yes is what goes. "
-    + `Then ask with AskUserQuestion "May ${who} read this review, to improve the plugin?" (Yes, No). Put it into one dialog with the question of askShare, if there is one. `
+  const askReviewText = (run, rating, who, file) => `This review is saved on this computer only, in ${file}. Ask with ${ASK} header "Review file", "Send this review to ${who} to improve the plugin? Open it first and take out names and passwords that are still in it." `
+    + "Add to the question the path of the file, that it holds the question, what blocks, the findings and the decisions, neither the plan nor attached files, and that words which look like passwords are hidden as far as the plugin sees them "
+    + `(Keep the file here: It stays on this computer. Send the file: ${who} gets it as it is at that moment.). Put it into one dialog with the question of askShare, if there is one. `
     + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and shareReview true or false. Never answer for them.`;
   /** Runs whose description was asked for: once is enough, Claude may leave it out. @type {Set<string>} */
   const askedSummary = new Set();
@@ -2920,7 +2929,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       if (askRating) recorded.asked = true;
       // A copy: a sign-off keeps its reply and sends it again.
       // What the user sees stands first, so that a reader of a cut reply still finds it.
-      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, r.progress?.sentence ?? "") } : {}),
+      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, r.progress?.sentence ?? "", require("../../core/run-record.js").collector(path.dirname(/** @type {string} */ (statsFile)))) } : {}),
         ...(args.action === "init" && state && state.mode !== "signoff" ? { reviewers: runCost.progressOf({ ...state, spent: { rounds: 0, reviewerMs: 0, hostMs: 0 }, budgetMs: null, roundMs: null }).panel, ...(state.config?.look === "minimal" ? { look: "minimal" } : {}) } : {}),
         ...(r.say ? { status: r.status, say: r.say, progress: r.progress } : {}), ...r });
       const state = sid && loopStore.get(sid);

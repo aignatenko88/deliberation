@@ -2,14 +2,14 @@
 
 import { atom, read, update } from 'claude-code'
 
-import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
-import { answered, begin, brokenOff, finish, isHandedOver, isPerson, landed, replyOf, reportOf } from './review.js'
+import { allOf, changed, fieldsOf, HELP, hintOf, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
+import { begin, brokenOff, finish, isHandedOver, landed, replyOf, reportOf } from './review.js'
 import { viewOf } from './view.js'
 import { bandOf, isVisible } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 /** The key changes with the shape of its value: a session from before an update must not show a review that no longer fits. */
-const current = atom({ plugin: 'deliberation', key: 'steps' }, null)
+const current = atom({ plugin: 'deliberation', key: 'run' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
 const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
@@ -132,12 +132,7 @@ export const register = (on) => {
   })
 
   on('tool.call', async ($, e, next) => {
-    if (e.tool === 'AskUserQuestion') {
-      const reply = await next(e)
-      await quietly(() => change($, answered))
-      return reply
-    }
-    // What a subagent does is not in this chat, and nobody can choose there.
+    // What a subagent does is not in this chat.
     if (!TOOL.test(e.tool) || e.agentId !== undefined) return next(e)
     const clearSample = () => update($, sample, () => null)
     void inTurn(clearSample)
@@ -161,7 +156,6 @@ export const register = (on) => {
     await quietly(() => update($, isHinted, () => false))
     await quietly(() => update($, sample, () => null))
     if (e.origin?.kind === 'task-notification') await inTurn(() => change($, (review, now) => landed(review, reportOf(e.text), now)))
-    else if (isPerson(e.origin)) await inTurn(() => change($, answered))
     return next(e)
   })
 
@@ -174,7 +168,7 @@ export const register = (on) => {
     const band = bandOf(review, await read($, tick), { width: e.props.bodyColumns, isOpen, maxRows: e.props.maxRows })
     const elements = $.ui.resolve(e), isMinimal = look === 'minimal'
     if (band) return viewOf(elements, e.surface, band, { isMinimal, onFold: () => update($, folded, () => ({ stage: stageOf(review), isOpen: !band.box })) })
-    if (await read($, isHinted)) return viewOf(elements, e.surface, { line: { sign: 'notStarted', text: lineOf(look) } }, { isMinimal })
+    if (await read($, isHinted)) return viewOf(elements, e.surface, { line: { sign: 'notStarted', text: hintOf(look) } }, { isMinimal })
     return next(e)
   })
 }

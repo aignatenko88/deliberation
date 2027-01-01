@@ -19,7 +19,7 @@ test('the band shows a review on every surface, and nothing when there is none',
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /Claude writes its own verdict/ }))?.text).toMatch(/Claude writes its own verdict/)
+    expect((await ui.find({ type: 'Text', text: /Claude writes its own assessment/ }))?.text).toMatch(/Claude writes its own assessment/)
     const banner = await ui.find({ type: 'Svg' })
     expect(!!banner).toBe(surface !== 'terminal')
     await ui.unmount()
@@ -27,8 +27,8 @@ test('the band shows a review on every surface, and nothing when there is none',
   answer = { status: 'converged', progress: { rulings: { conditions: 1 } } }
   await $.tool.call({ tool: TOOL, action: 'submit_adjudication' } as never)
   const done = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await done.find({ type: 'Text', text: /Agreed/ }))?.text).toMatch(/Agreed · 1 condition/)
-  expect((await done.find({ type: 'Text', text: /^Round 1 · / }))?.text).toMatch(/^Round 1 · \d+:\d\d$/)
+  expect((await done.find({ type: 'Text', text: /Agreed/ }))?.text).toMatch(/^Agreed with 1 condition$/)
+  expect((await done.find({ type: 'Text', text: /^Round 1 · / }))?.text).toMatch(/^Round 1 · Total \d+:\d\d$/)
   await done.unmount()
   void clock
 })
@@ -53,7 +53,7 @@ test('an error of the call reaches Claude, and the band says that it was broken 
   isBroken = true
   await expect($.tool.call({ tool: TOOL, action: 'dispatch_peers' } as never)).rejects.toThrow()
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /broken off/ }))?.text).toMatch(/The review was broken off/)
+  expect((await ui.find({ type: 'Text', text: /interrupted/ }))?.text).toBe('Review interrupted')
   await ui.unmount()
 })
 
@@ -65,7 +65,7 @@ test('the minimal look has signs, no pictures and no own colours, on every surfa
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(!!(await ui.find({ type: 'Svg' }))).toBe(false)
     expect((await ui.find({ type: 'Text', text: /^→$/ }))?.text).toBe('→')
-    expect((await ui.find({ type: 'Text', text: /Claude writes its own verdict/ }))?.text).toMatch(/Claude writes its own verdict/)
+    expect((await ui.find({ type: 'Text', text: /Claude writes its own assessment/ }))?.text).toMatch(/Claude writes its own assessment/)
     await ui.unmount()
   }
 })
@@ -100,7 +100,7 @@ test('/look changes the band that stands there, says one line and keeps the choi
   expect(!!(await find($, { type: 'Svg' }))).toBe(true)
   await say($, 'minimal')
   expect(!!(await find($, { type: 'Svg' }))).toBe(false)
-  expect(seen.toasts.at(-1)).toBe('Look: minimal · with design: /look full')
+  expect(seen.toasts.at(-1)).toBe('Look: minimal · with icons: /look full')
   expect(JSON.parse(seen.file)).toEqual({ mode: 'light', theirs: 1, look: 'minimal', isKnown: true })
   await say($, 'dark')
   expect(!!(await find($, { type: 'Svg' }))).toBe(true)
@@ -113,7 +113,7 @@ test('where another plugin has /look, ours lets the command pass', async ($, on)
   const seen = desk(on, { commands: [{ name: 'look', plugin: 'other' }] })
   await begin($)
   expect(seen.registered).toBe(0)
-  expect(!!(await find($, { type: 'Text', text: /Look:/ }))).toBe(false)
+  expect(!!(await find($, { type: 'Text', text: /\/look/ }))).toBe(false)
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   await say($, 'minimal')
   expect(seen.passed).toBe(1)
@@ -124,13 +124,13 @@ test('the hint is one line until the first message, and gone for good once the c
   const seen = desk(on)
   await begin($, false) // as VS Code and the desktop app say it
   expect(seen.registered).toBe(1)
-  expect(!!(await find($, { type: 'Text', text: /Look: Quiet · plain: \/look minimal/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Text', text: /^Review · text only with \/look minimal$/ }))).toBe(true)
   await $.prompt.submit({ text: 'hello' } as never)
-  expect(!!(await find($, { type: 'Text', text: /Look:/ }))).toBe(false)
+  expect(!!(await find($, { type: 'Text', text: /\/look/ }))).toBe(false)
   await say($, '')
   expect(JSON.parse(seen.file)).toEqual({ isKnown: true })
   await begin($)
-  expect(!!(await find($, { type: 'Text', text: /Look:/ }))).toBe(false)
+  expect(!!(await find($, { type: 'Text', text: /\/look/ }))).toBe(false)
 })
 
 test('a file that cannot be written: the look counts for this chat, and one line says so', async ($, on) => {
@@ -152,7 +152,7 @@ test('a sample shows a state, the same word takes it away, and a real review win
   expect(!!(await find($, { type: 'Text', text: /Agreed/ }))).toBe(false)
   await say($, 'sample turn')
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
-  expect(!!(await find($, { type: 'Text', text: /Claude writes its own verdict/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Text', text: /Claude writes its own assessment/ }))).toBe(true)
 })
 
 test('the button folds the steps to one line and opens them again, and a result starts as one line', async ($, on) => {
@@ -166,7 +166,7 @@ test('the button folds the steps to one line and opens them again, and a result 
     expect(await shows(ui, /reads the plan/)).toBe(true)
     await ui.press({ key: 'fold' })
     expect(await shows(ui, /reads the plan/)).toBe(false)
-    expect(await shows(ui, /Claude writes its own verdict/)).toBe(true)
+    expect(await shows(ui, /Claude writes its own assessment/)).toBe(true)
     await ui.press({ key: 'fold' })
     expect(await shows(ui, /reads the plan/)).toBe(true)
     await ui.unmount()
@@ -191,16 +191,16 @@ test('a real result takes a sample away, and a broken call of another kind chang
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   const reading = $.tool.call({ tool: TOOL, action: 'dispatch_peers', sessionId: 's' } as never)
   await say($, 'sample agreed')
-  expect(!!(await find($, { type: 'Text', text: /^Agreed$/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Text', text: /^Agreed with/ }))).toBe(true)
   isBroken = true
   await $.tool.call({ tool: TOOL, action: 'init' } as never).catch(() => {})
   isBroken = false
-  expect(!!(await find($, { type: 'Text', text: /broken off/ }))).toBe(false)
+  expect(!!(await find($, { type: 'Text', text: /interrupted/ }))).toBe(false)
   await say($, 'sample agreed')
   answer = { status: 'unresolved', progress: { outcome: 'yourTurn', openProblems: 2 } }
   release()
   await reading
-  expect(!!(await find($, { type: 'Text', text: /^Needs your input$/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Text', text: /^2 points open$/ }))).toBe(true)
 })
 
 test('a choice made in another session counts from the next review on', async ($, on) => {
@@ -221,7 +221,7 @@ test('a fault of the band never reaches the review, neither now nor later', asyn
   expect(JSON.stringify(first)).toMatch(/await_blind/)
   isBroken = false
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
-  expect(!!(await find($, { type: 'Text', text: /Claude writes its own verdict/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Text', text: /Claude writes its own assessment/ }))).toBe(true)
 })
 
 test('the owl stands before the title in the full look, tells the state, and is the only thing that moves', async ($, on) => {
@@ -275,4 +275,20 @@ test('a new review that starts in the background takes the old result away', asy
   isAway = true
   await $.tool.call({ tool: TOOL, action: 'init' } as never)
   expect(!!(await find($, { type: 'Text', text: /^Agreed$/ }))).toBe(false)
+})
+
+test('a result stays what it was, whatever the person answers or writes, until the next review', async ($, on) => {
+  let answer: unknown = STARTED
+  desk(on, { tool: (e) => (e.tool === TOOL ? reply(answer) : { result: { answers: {} } }) })
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  answer = { status: 'unresolved', sessionId: 's', progress: { outcome: 'yourTurn', openProblems: 2 } }
+  await $.tool.call({ tool: TOOL, action: 'submit_adjudication', sessionId: 's' } as never)
+  const isOpen = async () => !!(await find($, { type: 'Text', text: /^2 points open$/ }))
+  expect(await isOpen()).toBe(true)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  await $.prompt.submit({ text: 'later' } as never)
+  expect(await isOpen()).toBe(true)
+  answer = STARTED
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(await isOpen()).toBe(false)
 })

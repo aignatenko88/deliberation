@@ -1,5 +1,5 @@
 /** Who answered in a round, and what they found. */
-export type Voices = { spoke: string; silent: string; finders: string; found: number; isConditional: boolean; isYes: boolean; isOne: boolean; isOneFinder: boolean }
+export type Voices = { spoke: string; silent: string; finders: string; found: number; isConditional: boolean; isYes: boolean; /** How many of them answered. */ size: number; isOneFinder: boolean }
 
 /** What the band knows about a review. */
 export type Review = {
@@ -12,8 +12,6 @@ export type Review = {
   round: number
   reviewer: string
   size: number
-  names: string[]
-  usual: { low: number; high: number } | null
   /** When the step in work began, or when the review ended. */
   since: number
   startedAt: number
@@ -28,9 +26,9 @@ export type Review = {
   voices: Voices | null
   /** Who failed so often that the run ends. */
   absent?: string
-  /** They said nothing at all. */
+  end?: 'agreed' | 'yourTurn' | 'failed' | 'unclear' | 'brokenOff'
+  /** Of an end without a result: they said nothing at all. */
   isMute?: boolean
-  end?: 'agreed' | 'yourTurn' | 'decided' | 'failed' | 'unclear' | 'brokenOff'
   open?: number
   conditions?: number
   silent?: string
@@ -38,6 +36,6 @@ export type Review = {
 
 declare module 'claude-code' {
   interface PluginState {
-    deliberation: { steps: Review | null; now: number; hint: boolean; sample: Review | null; redrawn: number; folded: { stage: string; isOpen: boolean } | null }
+    deliberation: { run: Review | null; now: number; hint: boolean; sample: Review | null; redrawn: number; folded: { stage: string; isOpen: boolean } | null }
   }
 }
