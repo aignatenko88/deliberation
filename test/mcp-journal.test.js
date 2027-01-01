@@ -459,6 +459,7 @@ test("MJ31b: a point of an earlier run that a follow-up leaves open is journaled
   assert.equal(last.step, "unresolved");
   assert.deepEqual(last.findings.map((/** @type {any} */ f) => [f.id, f.source, f.action, f.open]), [["R1-1", "earlier run", null, true]]);
   assert.deepEqual([all.some((e) => e.step === "await_revision" && e.round === 1 && e.hasDropped), all.some((e) => e.step === "await_revision" && e.round === 2 && e.hasDropped)], [false, true], "only after the second failure");
+  assert.ok(all.filter((e) => e.round === 3 && e.step.startsWith("await_")).every((e) => e.hasDropped), "and it stays so");
 });
 
 test("MJ32: identical facts are journaled once", async () => {

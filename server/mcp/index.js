@@ -1682,7 +1682,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     // Points of an earlier run that this one left open stand in no ledger of its own.
     const carried = ended && !full ? (left || []).filter((/** @type {any} */ b) => b.round === 0) : [];
     const fields = {
-      step: now.step, hasDropped: (reply?.progress?.absent?.length ?? 0) > 0, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
+      step: now.step, hasDropped: loop.trippedProviders(state.errorStreak).length > 0, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
       mode: full ? "signoff" : "advisory", round: state.round, maxRounds: state.maxRounds,
       stepStartedAt: Date.parse(state.progressClock.started),
       // An accepted finding stays open until the next round has seen the fix.

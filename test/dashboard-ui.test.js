@@ -622,6 +622,11 @@ test("UI20e: a change, a condition and a round are told only when there is one",
   assert.equal(replied({ provider: "codex", verdict: "APPROVE", structured: true }, { provider: "gemini", verdict: null }), "Claude ends this round", "nothing is left to check");
   assert.equal(replied({ provider: "codex", verdict: "APPROVE", structured: false }), "Claude checks the replies");
   assert.equal(replied({ provider: "codex", verdict: null, invalidReply: true }), "Claude checks the replies");
+  const timedOut = { status: "running", startedAt: 0, calls: { a: { role: "peer", provider: "grok", round: 3, isError: true, errorKind: "timeout" } }, states: [{ round: 3, state: "peers", verdicts: [{ provider: "grok", verdict: null, structured: false }] }] };
+  const silent = /** @type {any} */ (reviewFacts({ ...timedOut, progress: { step: "await_adjudication", reviewer: "Grok", host: "Claude", round: 3 } }, 1000));
+  assert.deepEqual([silent.step, silent.notes], ["Claude ends this round", ["Grok did not reply in round 3 (timeout)."]], "a silent reviewer sent no free text");
+  const signoff = /** @type {any} */ (reviewFacts({ status: "running", startedAt: 0, calls: {}, states: [{ round: 1, state: "peers", verdicts: [{ provider: "codex", verdict: "APPROVE", structured: true }] }], progress: { step: "await_adjudication", mode: "signoff", reviewer: "GPT", host: "Claude", round: 1 } }, 1000));
+  assert.equal(signoff.step, "Claude checks the replies", "a risk or a request can still wait, and the journal does not tell");
   for (const step of ["await_revision", "await_blind", "await_peers"]) assert.equal(at({ step, hasDropped: true }).step, "Claude closes the review", step);
   assert.equal(at({ round: undefined }).times, "Step unknown · Total 1s".replace("Step unknown · ", ""));
   assert.equal(at({ findings: [f({ source: "fresh:codex" })] }).findings[0].who, "GPT, fresh review");

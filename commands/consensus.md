@@ -545,8 +545,7 @@ note, so ask first and write last.
 2. Ask for the rating when the reply has `askRating` (see Rating).
 3. Write your answer, in the language of the chat and in short, plain sentences. Tell only what `say` does
    not: what you changed, what a condition or an open point means for the next step when its own words do
-   not say it, and the total price when `spent` has one. Do not list the points a second time, except those that `say` leaves out
-   ("Ask me for the other 2"). Use no table,
+   not say it, and the total price when `spent` has one. Do not list the points a second time. Use no table,
    no heading and no code block for text. Leave out
    the mode, times, round history, dismissed points and notes, and give them when the user asks.
 4. End with `say`, word for word, with nothing after it. When the user already chose what to do, end

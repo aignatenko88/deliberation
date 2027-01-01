@@ -13,10 +13,11 @@ const start = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const reading = ({ round, findings }) => findings.some((f) => f.action === "accept" && f.round === round - 1) ? ["check", "the changes"] : ["read", `the plan${round > 1 ? " again" : ""}`];
 
 /** What the host still has to do with the replies of this round. */
-function deciding({ host, findings, failed, votes }) {
+function deciding({ host, findings, failed, votes, isSignoff }) {
   const left = findings.filter((f) => !f.action), conditions = left.filter((f) => f.condition).length;
   if (left.length) return `${host} checks ${many(left.length, conditions === left.length ? "condition" : conditions ? "point" : "problem")}`;
-  const isSettled = votes.length + failed.length > 0 && votes.every((v) => !isUncounted(v) && (!v.verdict || v.verdict === "APPROVE"));
+  // In a sign-off a risk or a request can still wait, and the journal does not tell.
+  const isSettled = !isSignoff && votes.length + failed.length > 0 && votes.every((v) => !isUncounted(v) && (!v.verdict || v.verdict === "APPROVE"));
   return isSettled ? `${host} ends this round` : `${host} checks the replies`;
 }
 const isUncounted = (vote) => Boolean(vote.invalidReply) || vote.structured === false;
@@ -50,7 +51,8 @@ const ENDED = new Set(["converged", "unresolved", "stopped"]);
 function lastRoundOf(run) {
   const peers = Object.values(run.calls || {}).filter((c) => c.role === "peer"), round = Math.max(0, ...peers.map((c) => c.round || 1)) || run.progress.round;
   const last = new Map(peers.filter((c) => (c.round || 1) === round).map((c) => [c.provider, c]));
-  return { round, failed: [...last.values()].filter((c) => c.isError), votes: list(list(run.states).filter((s) => s.verdicts && s.round === round).at(-1)?.verdicts) };
+  const failed = [...last.values()].filter((c) => c.isError), votes = list(list(run.states).filter((s) => s.verdicts && s.round === round).at(-1)?.verdicts);
+  return { round, failed, votes: votes.filter((v) => !failed.some((c) => c.provider === v.provider)) };
 }
 
 /** A name for everybody who found something or was asked. */
@@ -78,7 +80,7 @@ function stepOf(p, findings, host, lastRound) {
   if (p.hasDropped && ["await_revision", "await_blind", "await_peers"].includes(p.step)) return `${host} closes the review`;
   const count = (is) => findings.filter(is).length;
   return STEPS[p.step]({
-    who: readerOf(p), verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings, ...lastRound,
+    who: readerOf(p), verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings, ...lastRound, isSignoff: p.mode === "signoff",
     open: count((f) => f.open), conditions: count((f) => f.action === "condition"), fixes: count((f) => f.open && f.action === "accept"),
   });
 }

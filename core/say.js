@@ -1,7 +1,7 @@
 "use strict";
 
 const { panelLabel, quantity: many } = require("./run-cost.js");
-const { trippedProviders } = require("./consensus-loop.js");
+const { samePlan, trippedProviders } = require("./consensus-loop.js");
 const { CUT_SHORT, voiceLabels } = require("./display.js");
 
 const LISTED = 5;
@@ -133,8 +133,10 @@ function answeredRounds(state, p) {
 
 /** Did I change something that no reviewer has replied to since? @param {any} state @param {Progress} p */
 function hasUnchecked(state, p) {
-  const last = Math.max(0, ...answeredRounds(state, p));
-  return Boolean(state.isRevisedSince) && last > 0 && (state.ledger || []).some((/** @type {any} */ e) => e.action === "accept" && e.round >= last);
+  const last = Math.max(0, ...answeredRounds(state, p)), seen = (state.history || []).find((/** @type {any} */ h) => h.round === last)?.plan;
+  if (!state.isRevisedSince || !last) return false;
+  // Without another plan an accepted point means that a reviewed file changed.
+  return (typeof seen === "string" && !samePlan(seen, state.currentPlan)) || (state.ledger || []).some((/** @type {any} */ e) => e.action === "accept" && e.round >= last);
 }
 
 /** What was found and what happened to it. Only rounds with a reply are counted. @param {any} state @param {Progress} p @param {Point[]} ledger */

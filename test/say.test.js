@@ -232,6 +232,10 @@ test("SAY18: an unchecked change is named only when there is one", () => {
   assert.doesNotMatch(end({ history: [round(1, said("REQUEST_CHANGES")), round(2, said("APPROVE"), lost("gemini"))], ledger: [ruling(1, "accept")], ...gemini }), unchecked, "GPT saw the change in round 2");
   assert.match(end({ history: [round(1, said("REQUEST_CHANGES")), round(2, said("REQUEST_CHANGES"))], ledger: [ruling(1, "accept"), ruling(2, "accept")] }), unchecked);
   assert.match(end({ history: [round(1, said("REQUEST_CHANGES")), round(2, lost("codex"))], ledger: [ruling(1, "accept")] }), unchecked, "nobody replied in round 2");
+  const planned = (/** @type {string} */ currentPlan, /** @type {any[]} */ ledger = []) => end({ round: 2, currentPlan, ledger, history: [{ ...round(1, said("REQUEST_CHANGES")), plan: "split the file" }] });
+  assert.match(planned("limit the file", [ruling(1, "dismiss")]), unchecked, "another plan, though I accepted nothing");
+  assert.match(planned("limit the file"), unchecked);
+  assert.doesNotMatch(planned("split the file\n", [ruling(1, "dismiss")]), unchecked);
 });
 
 test("SAY19: my reason stays as I wrote it, apart from its first and last letter", () => {
