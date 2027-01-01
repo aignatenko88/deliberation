@@ -34,16 +34,16 @@ export const allOf = (look) => (look === 'minimal' ? 'Look: minimal · /look ful
 export const HELP = 'Say /look, or /look with minimal, full or sample.'
 
 const answered = { spoke: 'GPT', silent: '', finders: 'GPT', found: 4, isConditional: false, isYes: false, size: 1, isOneFinder: true }
-const VERDICT = { what: 'verdict', ms: 42_000, voices: null }, READ = { what: 'reading', ms: 238_000, voices: answered }, CHECKED = { what: 'checking', ms: 72_000, voices: answered }
+const VERDICT = { what: 'verdict', ms: 42_000 }, READ = { what: 'reading', ms: 238_000 }, CHECKED = { what: 'checking', ms: 72_000 }
 const base = { round: 1, reviewer: 'GPT', size: 1, done: [VERDICT], earlier: null, last: null, voices: null }
 const second = { ...base, round: 2, earlier: { from: 1, to: 1, ms: 487_000, found: 4, fixed: 3, rejected: 1, postponed: 0, silent: '', silences: 0, isMute: false }, last: { round: 1, totalFixes: 3 } }
 const STATES = {
   reading: { ...base, step: 'reading' },
   two: { ...base, step: 'reading', reviewer: 'GPT and Gemini', size: 2 },
   checking: { ...base, step: 'checking', done: [VERDICT, READ], voices: answered },
-  fixing: { ...base, step: 'fixing', done: [VERDICT, READ, CHECKED], last: { totalFixes: 3 } },
+  fixing: { ...base, step: 'fixing', done: [VERDICT, READ, CHECKED], voices: answered, last: { totalFixes: 3 } },
   again: { ...second, step: 'reading' },
-  turn: { ...second, step: 'checking', done: [VERDICT, READ, CHECKED], end: 'yourTurn', open: 2 },
+  turn: { ...base, step: 'checking', done: [VERDICT, READ, CHECKED], voices: answered, end: 'yourTurn', open: 2 },
   agreed: { ...second, step: 'checking', end: 'agreed', conditions: 1 },
   failed: { ...base, step: 'reading', end: 'failed', silent: 'GPT', isMute: true },
 }

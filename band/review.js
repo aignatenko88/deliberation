@@ -62,10 +62,10 @@ function ruled(progress) {
 /** What comes after a step that has ended well. */
 const AFTER = { verdict: ['asking'], reading: ['checking', 'ended'], checking: ['fixing', 'ended'] }
 /** The steps of this round that are over, each with its time. A step that nobody could follow is not in the list. */
-function doneOf({ step, since, done, voices }, next, now, reply) {
+function doneOf({ step, since, askedAt, done }, next, now, reply) {
   // An answer that is handed over a second time came earlier, and nobody measured when.
-  const ms = step === 'reading' && reply.repeated ? null : now - since
-  return AFTER[step]?.includes(next) ? [...done, { what: step, ms, voices }] : done
+  const ms = step === 'reading' && reply.repeated ? null : now - (askedAt ?? since)
+  return AFTER[step]?.includes(next) ? [...done, { what: step, ms }] : done
 }
 
 const NO_ROUND = { ms: 0, found: 0, fixed: 0, rejected: 0, postponed: 0, silent: '', silences: 0, isMute: true }
@@ -85,16 +85,19 @@ function ended(review, reply, progress, now) {
   const voices = voicesOf(progress), { silent } = voices
   // A run can end before anybody is asked. Then the voices are none, or those of the round before.
   const isAnswered = (voices.spoke || silent) && !(count(progress.round) && progress.round < review.round)
-  const done = review.end || (review.step === 'reading' && !isAnswered) ? review.done : doneOf(review.step === 'reading' ? { ...review, voices } : review, 'ended', now, reply)
-  return { ...review, end, done, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || silent || (SILENT.includes(progress.stopReason) && review.size ? review.reviewer : ''), since: now }
+  const isReading = review.step === 'reading', done = isReading && !isAnswered ? review.done : doneOf(review, 'ended', now, reply)
+  return { ...review, round: count(progress.round) || review.round, end, done, voices: isReading ? voices : review.voices, open: count(progress.openProblems), conditions: count(progress.rulings?.conditions), isMute: progress.isMute !== false, silent: named(list(progress.absent)) || (isAnswered && silent) || (SILENT.includes(progress.stopReason) && review.size ? review.reviewer : ''), since: now }
 }
 
 /** A call of another run than the one on the screen. */
 const isOther = (review, call) => !review || (call.sessionId !== undefined && review.id !== undefined && call.sessionId !== review.id)
 
+/** After its end nothing changes a review any more. One whose call was broken off can still go on. */
+const isOver = ({ end }) => Boolean(end) && end !== 'brokenOff'
+
 /** When a call begins: only the wait for the reviewer changes what the person sees. */
 export function begin(review, call, now) {
-  if (isOther(review, call) || !ASKS.includes(call.action) || (review.end && review.end !== 'brokenOff')) return review
+  if (isOther(review, call) || !ASKS.includes(call.action) || isOver(review)) return review
   // The round has landed or still runs: a second call asks nobody.
   if (['reading', 'checking'].includes(review.step) && !review.end) return review
   // After a call that was broken off the reviewer still reads, so the time goes on from the first call.
@@ -118,12 +121,12 @@ function newRound(review, round, now) {
 /** The next step of a run that goes on. */
 function moved(review, known, reply, now) {
   const progress = reply.progress ?? {}, step = STEPS[reply.status], { end, askedAt, ...rest } = known
-  const voices = step === 'checking' ? voicesOf(progress) : review.voices
+  const isNew = known.round > review.round
   return {
-    ...rest, step, voices,
-    ...(known.round > review.round ? newRound(review, known.round, now) : { since: step === review.step ? review.since : now, done: doneOf({ ...review, voices }, step, now, reply) }),
+    ...rest, step, voices: step === 'checking' ? voicesOf(progress) : isNew ? null : review.voices,
+    ...(isNew ? newRound(review, known.round, now) : { since: step === review.step ? review.since : now, done: doneOf(review, step, now, reply) }),
     ...(step === 'fixing' ? { last: ruled(progress) } : {}),
-    absent: step === 'checking' ? '' : named(list(progress.absent)) || review.absent,
+    hasDropped: step !== 'checking' && (list(progress.absent).length > 0 || !!review.hasDropped),
   }
 }
 
@@ -150,10 +153,9 @@ function refused(review, error) {
 /** When a call has ended: the reply says where the review stands. What cannot be known is not shown until the next reply. */
 export function finish(review, call, reply, now) {
   if (call.action === 'init') return opened(review, reply, now)
-  if (isOther(review, call) || call.action === 'rate') return review
+  if (isOther(review, call) || call.action === 'rate' || isOver(review)) return review
   const progress = reply?.progress ?? {}, status = reply?.status, known = updated(review, reply, progress)
   if (ENDS.includes(status)) return ended(known, reply, progress, now)
-  if (review.end && review.end !== 'brokenOff') return review
   if (reply?.error) return refused(review, reply.error)
   return typeof status === 'string' && Object.hasOwn(STEPS, status) ? moved(review, known, reply, now) : { ...review, step: 'unknown' }
 }
@@ -165,7 +167,7 @@ const isForward = (review, { status, round }) => count(round) > review.round || 
 /** A call in the background has ended. Its reply counts for its own review, while that one goes on, and only forward. */
 export function landed(review, reply, now) {
   const id = reply?.loopSessionId ?? reply?.sessionId
-  if (!review || !id || id !== review.id || (review.end && review.end !== 'brokenOff')) return review
+  if (!review || !id || id !== review.id) return review
   const isNews = ENDS.includes(reply.status) || reply.error || isForward(review, reply)
   return isNews ? finish(review, { action: 'dispatch_peers', sessionId: id }, reply, now) : review
 }

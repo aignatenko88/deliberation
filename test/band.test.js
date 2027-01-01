@@ -44,7 +44,7 @@ test("BAND1: the band follows a real review from the first verdict to the agreem
   assert.deepEqual(r.seen.at(-1), ["Review with GPT | Round 1", "[running] | Claude writes its own assessment | 0:00", "notStarted | Next · GPT reads the plan", "notStarted | Next · Claude checks the reply"]);
   await r.step({ action: "record_blind", blindVerdict: "VERDICT: APPROVE" });
   const first = await r.step({ action: "dispatch_peers", cwd: r.cwd });
-  assert.match(r.seen.at(-2)?.join("\n") ?? "", /^Review with GPT \| Round 1\ndone \| Claude assessed the plan \| 0:00\n\[running\] \| GPT reads the plan \| 1:24\nnotStarted \| Next · Claude checks the reply$/);
+  assert.deepEqual(r.seen.at(-2), ["Review with GPT | Round 1", "done | Claude assessed the plan | 0:00", "[running] | GPT reads the plan | 1:24", "notStarted | Next · Claude checks the reply"]);
   assert.deepEqual(r.seen.at(-1), ["Review with GPT | Round 1", "done | Claude assessed the plan | 0:00", "done | GPT found 3 problems | 1:24", "[running] | Claude checks 3 problems | 0:00"]);
   await r.step({ action: "submit_adjudication", verdict: "REQUEST_CHANGES", decisions: rule(first, ["accept", "accept", "dismiss"]) });
   assert.deepEqual(r.seen.at(-1), ["Review with GPT | Round 1", "done | Claude assessed the plan | 0:00", "done | GPT found 3 problems | 1:24", "done | Claude checked all 3 | 0:00", "[running] | Claude makes 2 fixes | 0:00"]);
@@ -69,7 +69,7 @@ test("BAND2: open points are counted, and the band asks for nothing", async (t) 
 
 test("BAND3: errors, strange replies and calls that were broken off change nothing for the worse", async () => {
   const { begin, finish, brokenOff, replyOf, bandOf } = await load();
-  const init = { action: "init" }, ok = { status: "await_blind", reviewers: ["GPT", "Gemini"], estimate: { roundMs: { low: 38_000, high: 294_000 } }, sessionId: "a" };
+  const init = { action: "init" }, ok = { status: "await_blind", reviewers: ["GPT", "Gemini"], sessionId: "a" };
   assert.equal(finish(null, init, { error: "voices-unavailable" }, 1), null);
   for (const strange of [null, undefined, {}, { status: "new-status" }, { progress: 5 }, { status: "await_adjudication", progress: { rulings: "x" } }]) assert.doesNotThrow(() => bandOf(finish(finish(null, init, ok, 1), { action: "dispatch_peers" }, strange, 2), 3));
   const reading = begin(finish(null, init, ok, 1), { action: "dispatch_peers" }, 5000);
@@ -97,7 +97,7 @@ function checkSteps(/** @type {any} */ box, /** @type {number} */ width) {
 test("BAND4: no line is too long, also at 41 columns, and a name from outside is shortened and harmless", async () => {
   const { begin, finish, bandOf } = await load();
   let review = finish(null, { action: "init" }, { status: "await_blind" }, 1);
-  review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, panel: ["GPT", "Gemini"], roundMs: { low: 60_000, high: 600_000 }, rulings: { raised: 14, accepted: 11, dismissed: 3 }, ruled: { found: 14, fixed: 11, rejected: 3, postponed: 0, own: 0 } } }, 1);
+  review = finish(review, { action: "submit_adjudication" }, { status: "await_revision", round: 4, progress: { round: 4, panel: ["GPT", "Gemini"], rulings: { raised: 14, accepted: 11, dismissed: 3 }, ruled: { found: 14, fixed: 11, rejected: 3, postponed: 0, own: 0 } } }, 1);
   review = finish(review, { action: "submit_revision" }, { status: "await_blind", round: 5, progress: {} }, 1);
   for (const step of [review, begin(review, { action: "dispatch_peers" }, 1)]) for (const width of [75, 41]) {
     const { box } = /** @type {any} */ (bandOf(step, 700_000, { width }));
@@ -141,15 +141,15 @@ test("BAND7: several reviewers have a readable name, and conditions are called c
   const opinion = (/** @type {string} */ name, /** @type {string} */ said, count = 0) => ({ name, said, count });
   const start = finish(null, { action: "init" }, { status: "await_blind", reviewers: ["GPT", "Gemini", "Grok"] }, 1);
   assert.deepEqual(text(bandOf(start, 2)).slice(2), ["notStarted | Next · 3 reviewers read the plan", "notStarted | Next · Claude checks the replies"]);
-  const checking = (/** @type {any[]} */ opinions, /** @type {number} */ raised) => text(bandOf(finish(begin(start, { action: "dispatch_peers" }, 2), { action: "dispatch_peers" }, { status: "await_adjudication", round: 1, progress: { panel: opinions.map((o) => o.name), voices: opinions, rulings: { raised } } }, 3), 4)).slice(1);
-  assert.deepEqual(checking([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], 1), ["done | GPT found 1 problem, Gemini did not reply | 0:00", "[running] | Claude checks 1 problem | 0:00"]);
+  const checking = (/** @type {any[]} */ opinions) => text(bandOf(finish(begin(start, { action: "dispatch_peers" }, 2), { action: "dispatch_peers" }, { status: "await_adjudication", round: 1, progress: { panel: opinions.map((o) => o.name), voices: opinions } }, 3), 4)).slice(1);
+  assert.deepEqual(checking([opinion("GPT", "objects", 1), opinion("Gemini", "silent")]), ["done | GPT found 1 problem, Gemini did not reply | 0:00", "[running] | Claude checks 1 problem | 0:00"]);
   const after = (/** @type {any[]} */ voices, /** @type {any} */ rulings) => {
     const ruled = finish(start, { action: "submit_adjudication" }, { status: "await_revision", round: 1, progress: { round: 1, voices, ruled: rulings } }, 3);
     return text(bandOf(finish(ruled, { action: "submit_revision" }, { status: "await_blind", round: 2 }, 4), 5))[1];
   };
   assert.equal(after([opinion("GPT", "agrees"), opinion("Gemini", "silent")], {}), "done | Round 1 · nothing found, Gemini silent | 0:00");
   assert.equal(after([opinion("GPT", "objects", 1), opinion("Gemini", "silent")], { found: 1, fixed: 1 }), "done | Round 1 · 1 found, 1 fixed, Gemini silent | 0:00");
-  assert.deepEqual(checking([opinion("GPT", "agrees", 2)], 2), ["done | GPT proposed 2 conditions | 0:00", "[running] | Claude checks 2 conditions | 0:00"]);
+  assert.deepEqual(checking([opinion("GPT", "agrees", 2)]), ["done | GPT proposed 2 conditions | 0:00", "[running] | Claude checks 2 conditions | 0:00"]);
 });
 
 test("BAND8: the band follows the newest run only, and a run that was broken off goes on", async () => {
@@ -300,7 +300,7 @@ test("BAND19: nothing is cut off in a band of 41 columns, whatever the reviewers
   };
   for (const a of said) for (const b of said) {
     const voices = [["GPT", ...a], ["Gemini", ...b]].map(([name, how, count]) => ({ name, said: how, count })), found = Number(a[1]) + Number(b[1]);
-    let review = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT", "Gemini"], estimate: { roundMs: { low: 60_000, high: 600_000 } } }, 0);
+    let review = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT", "Gemini"] }, 0);
     for (const round of [1, 2]) {
       review = finish(review, { action: "record_blind", ...S }, { status: "await_peers", round, progress: {} }, 1000); check(review);
       review = begin(review, { action: "dispatch_peers", ...S }, 2000); check(review);
@@ -355,7 +355,7 @@ test("BAND21: a time that nobody measured and a round that nobody followed are n
 test("BAND22: a row that does not fit takes its short form, at every width", async () => {
   const { begin, finish, bandOf } = await load(), S = { sessionId: "s" }, ruled = { found: 14, fixed: 9, rejected: 3, postponed: 2 };
   const voices = [{ name: "GPT", said: "objects", count: 14 }, { name: "qwen3-max", said: "silent", count: 0 }];
-  let review = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT", "qwen3-max"], estimate: { roundMs: { low: 60_000, high: 600_000 } } }, 0), now = 0;
+  let review = finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT", "qwen3-max"] }, 0), now = 0;
   const all = [review];
   for (const round of [1, 2]) for (const [action, reply] of /** @type {[string, any][]} */ ([["record_blind", { status: "await_peers", progress: {} }], ["dispatch_peers", { status: "await_adjudication", progress: { voices } }], ["submit_adjudication", { status: "await_revision", progress: { round, voices, ruled } }], ["submit_revision", { status: "await_blind", progress: {}, next: 1 }]])) {
     if (action === "dispatch_peers") { review = begin(review, { action, ...S }, now); all.push(review); }
@@ -385,6 +385,8 @@ test("BAND24: a malformed reply never throws and never makes a reviewer up", asy
   const { begin, finish, bandOf } = await load(), call = { action: "dispatch_peers", sessionId: "s" };
   const reading = begin(finish(null, { action: "init" }, { status: "await_blind", sessionId: "s", reviewers: ["GPT"] }, 0), call, 1);
   assert.equal(bandOf(finish(reading, call, { status: "constructor" }, 2), 3), null);
+  const odd = finish(reading, call, { status: "await_adjudication", progress: { voices: [{ name: "GPT", said: "objects", count: 1.5 }] } }, 2);
+  assert.equal(text(bandOf(odd, 3))[1], "done | GPT replied | 0:00");
   const checking = finish(reading, call, { status: "await_adjudication", round: 1, progress: { voices: [null, { name: "GPT", said: "objects", count: 2 }] } }, 2);
   assert.equal(text(bandOf(checking, 3))[1], "done | GPT found 2 problems | 0:00");
 });
@@ -465,6 +467,8 @@ test("BAND27: a review that goes on in the background is followed by what its ow
   for (const raw of [{ result: blocks(host) }, { result: { content: blocks(host) } }]) assert.equal(isHandedOver(raw), true);
   for (const raw of [{ result: blocks(JSON.stringify(found)) }, { result: "Error: too large" }, { result: blocks(host), isError: true }, { result: { content: blocks(host), isError: true } }, { result: blocks('{"cut') }, { result: [] }, { deny: "no" }, undefined]) assert.equal(isHandedOver(raw), false, JSON.stringify(raw));
 
+  assert.deepEqual(reportOf("<result>{}</result>"), {});
+  assert.equal(isHandedOver({ result: "", content: blocks(host) }), false);
   const envelope = (/** @type {any} */ result) => `<task-notification>\n<task-id>k1ab</task-id>\n<status>completed</status>\n<summary>any words</summary>\n<result>\n${typeof result === "string" ? result : JSON.stringify(result)}\n</result>\n</task-notification>`;
   const after = (/** @type {any} */ review, /** @type {any} */ result) => landed(review, reportOf(envelope(result)), 200_000);
   const checking = after(reading, found);
@@ -491,4 +495,26 @@ test("BAND27: a review that goes on in the background is followed by what its ow
   assert.equal(after(broken, found).step, "checking", "a call that was broken off can still report");
   assert.equal(after(null, found), null);
   for (const nothing of [undefined, "", "hello", "<result>{cut", "<result>{}</result>", "<result>7</result>"]) assert.equal(landed(reading, reportOf(nothing), 5), reading);
+});
+
+test("BAND28: an end is told with its own round and answer, and nothing that comes later changes it", async () => {
+  const { begin, finish, brokenOff, landed, bandOf } = await load(), S = { sessionId: "s" }, call = { action: "dispatch_peers", ...S };
+  const rows = (/** @type {any} */ review) => text(bandOf(review, review.since, { isOpen: true }));
+  const voices = [{ name: "GPT", said: "objects", count: 2 }], silent = [{ name: "GPT", said: "silent", count: 0 }];
+  const asking = finish(finish(null, { action: "init" }, { status: "await_blind", ...S, reviewers: ["GPT"] }, 0), { action: "record_blind", ...S }, { status: "await_peers", round: 1, progress: {} }, 1000);
+  const open = { ...S, status: "unresolved", round: 1, progress: { round: 1, outcome: "yourTurn", openProblems: 2, voices } };
+
+  const reading = begin(asking, call, 2000), broken = brokenOff(reading, call, 5000), late = landed(broken, open, 62_000);
+  assert.deepEqual(rows(late), ["Review with GPT | Round 1 · Total 1:02", "done | Claude assessed the plan | 0:01", "done | GPT found 2 problems | 1:00", "[yourTurn] | 2 points open"], "as if the call had not been broken off");
+  assert.deepEqual(rows(landed(broken, { ...open, status: "await_adjudication", progress: { round: 1, voices } }, 62_000))[2], "done | GPT found 2 problems | 1:00");
+  for (const later of [{ status: "unresolved", error: "session-expired", progress: { outcome: "failed", voices: [] } }, { status: "converged", round: 2, progress: { round: 2, outcome: "agreed", voices } }]) assert.equal(finish(late, { action: "submit_revision", ...S }, later, 90_000), late);
+
+  let second = finish(reading, call, { status: "await_adjudication", round: 1, progress: { round: 1, voices: silent } }, 60_000);
+  second = finish(second, { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1, voices: silent, ruled: {} } }, 60_000);
+  second = finish(second, { action: "submit_revision", ...S }, { status: "await_blind", round: 2, progress: { round: 1 } }, 60_000);
+  second = begin(finish(second, { action: "record_blind", ...S }, { status: "await_peers", round: 2, progress: { round: 1 } }, 60_000), call, 60_000);
+  const timeless = finish(second, call, { status: "unresolved", round: 2, progress: { round: 1, outcome: "unclear", stopReason: "budget-exhausted", voices: silent } }, 60_000);
+  assert.equal(text(bandOf(timeless, 60_000))[0], "[unclear] | No agreement | Round 1 · Total 1:00", "round 2 was never asked");
+  const failed = finish(second, call, { status: "unresolved", round: 2, progress: { round: 1, outcome: "failed", stopReason: "budget-exhausted", voices: silent } }, 60_000);
+  assert.equal(text(bandOf(failed, 60_000))[0], "[failed] | The review ended without a result | Round 1 · Total 1:00", "nobody was silent there");
 });

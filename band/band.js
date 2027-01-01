@@ -162,7 +162,7 @@ export const register = (on) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const review = (await read($, sample)) ?? (await read($, current))
     await read($, redrawn)
-    const look = live.setting.look ?? (review?.isMinimal ? 'minimal' : 'full')
+    const look = await lookNow($)
     if (e.props.hasSurvey) return next(e)
     const isOpen = review ? await isOpenNow($, review) : undefined
     const band = bandOf(review, await read($, tick), { width: e.props.bodyColumns, isOpen, maxRows: e.props.maxRows })

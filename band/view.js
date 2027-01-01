@@ -30,15 +30,15 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
   const roomy = isTerminal ? {} : { paddingX: gap, paddingY: 0.25 }
   // The sign keeps its place at the left. In a very narrow panel the words go on below themselves; in a terminal they are cut.
   // The width counts letters, so plain signs of different widths still stand above each other.
-  const row = (item, ...last) => h(Box, { ...horizontal, ...roomy, ...(item.isNow && hasPictures ? { backgroundColor: TINT[item.sign] } : {}) },
+  const row = (item) => h(Box, { ...horizontal, ...roomy, ...(item.isNow && hasPictures ? { backgroundColor: TINT[item.sign] } : {}) },
     h(Box, { flexShrink: 0, ...(isPlain && !isTerminal ? { width: 2 } : {}) }, signOf(item)),
     h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { ...cut, ...styleOf(item) }, item.text)),
-    ...(item.time ? [h(Box, { flexShrink: 0 }, h(Text, styleOf(item), item.time))] : []), ...last)
+    ...(item.time ? [h(Box, { flexShrink: 0 }, h(Text, styleOf(item), item.time))] : []), ...(item.right ? [quiet(item.right)] : []))
   const fold = (label) => (Button && onFold ? [h(Button, { key: 'fold', label, plain: true, dimColor: true, onPress: onFold })] : [])
   // The button stands beside the coloured row: VS Code frames a button on a background.
-  if (line) return h(Box, horizontal, h(Box, { flexDirection: 'column', flexGrow: 1, flexShrink: 1 }, row(line, ...(line.right ? [quiet(line.right)] : []))), ...(canOpen ? fold('›') : []))
+  if (line) return h(Box, horizontal, h(Box, { flexDirection: 'column', flexGrow: 1, flexShrink: 1 }, row(line)), ...(canOpen ? fold('›') : []))
   return h(Box, { flexDirection: 'column' },
     h(Box, horizontal, ...(hasOwl ? [h(Svg, { source: owl(box.state), alt: ' ', width: OWL, height: OWL })] : []),
       h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { ...cut, ...(isTerminal ? {} : { bold: true }) }, box.title)), quiet(box.right), ...fold('⌄')),
-    ...box.steps.map((step) => row(step)))
+    ...box.steps.map(row))
 }

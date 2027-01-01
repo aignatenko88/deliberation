@@ -4,7 +4,7 @@ const TOOL = 'mcp__plugin_deliberation_deliberation__consensus-step'
 const PROPS = { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 const BAND = { plugin: 'deliberation', component: 'AbovePrompt', requestId: 'above', props: PROPS } as const
 const reply = (value: unknown) => ({ result: { content: [{ type: 'text', text: JSON.stringify(value) }] } })
-const STARTED = { status: 'await_blind', sessionId: 's', estimate: { roundMs: { low: 38_000, high: 294_000 } } }
+const STARTED = { status: 'await_blind', sessionId: 's' }
 
 test('the band shows a review on every surface, and nothing when there is none', async ($, on) => {
   const clock = mock.clock(on)
@@ -107,6 +107,15 @@ test('/look changes the band that stands there, says one line and keeps the choi
   expect(JSON.parse(seen.file)).toEqual({ mode: 'dark', theirs: 1, look: 'full', isKnown: true })
   await say($, 'tiny')
   expect(seen.toasts.at(-1)).toMatch(/^Say \/look/)
+})
+
+test('a sample has the look that counts, also when only the config says it', async ($, on) => {
+  desk(on, { tool: () => reply({ ...STARTED, look: 'minimal' }) })
+  await begin($)
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  await say($, 'sample agreed')
+  expect(!!(await find($, { type: 'Text', text: /^Agreed with/ }))).toBe(true)
+  expect(!!(await find($, { type: 'Svg' }))).toBe(false)
 })
 
 test('where another plugin has /look, ours lets the command pass', async ($, on) => {

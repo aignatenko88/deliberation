@@ -27,8 +27,9 @@ function earlierRounds({ earlier }, isNarrow) {
   if (isMute) return { sign: 'failed', text: `${name}${isNarrow ? 'no reply' : `${silent} did not reply`}`, time: clock(ms) }
   const words = !isNarrow ? ['found', 'fixed', 'rejected', 'postponed'] : silent ? ['found'] : ['found', 'fixed']
   const counts = words.filter((word) => earlier[word]).map((word) => `${earlier[word]} ${word}`)
-  const quiet = silent && `${silent} silent${isOne || isNarrow ? '' : ` in ${silences}`}`
-  return { sign: 'done', text: `${name}${[counts.join(', ') || (isNarrow && silent ? '' : 'nothing found'), quiet].filter(Boolean).join(', ')}`, time: clock(ms) }
+  if (!counts.length && !(isNarrow && silent)) counts.push('nothing found')
+  if (silent) counts.push(`${silent} silent${isOne || isNarrow ? '' : ` in ${silences}`}`)
+  return { sign: 'done', text: `${name}${counts.join(', ')}`, time: clock(ms) }
 }
 
 /** The step in which the reviewers read. Two names are long, so a narrow band says both. */
@@ -57,7 +58,7 @@ const checkingNext = ({ size }) => `Claude checks ${replies(size)}`
 const NEXT = { verdict: [readingName, checkingNext], asking: [checkingNext], reading: [checkingNext] }
 
 /** A reviewer failed so often that no other round comes. */
-const isClosing = ({ absent, step }) => Boolean(absent) && step !== 'reading' && step !== 'checking'
+const isClosing = ({ hasDropped, step }) => hasDropped && step !== 'reading'
 const nowOf = (review, isNarrow) => (isClosing(review) ? 'Claude closes the review' : NOW[review.step](review, isNarrow))
 const nextOf = (review) => (isClosing(review) ? [] : NEXT[review.step] ?? [])
 
@@ -105,7 +106,7 @@ function lineOf(review, now, isShort) {
 /** The steps that are over: the earlier rounds as one, then this round. */
 function rowsOver(review, fit) {
   const done = review.done.map((step) => fit((isShort) => {
-    const row = OVER[step.what](step, isShort)
+    const row = OVER[step.what](review, isShort)
     return row && step.ms !== null ? { ...row, time: clock(step.ms) } : row
   }))
   return [review.earlier && fit((isShort) => earlierRounds(review, isShort)), ...done].filter(Boolean)

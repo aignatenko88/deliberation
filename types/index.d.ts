@@ -17,15 +17,14 @@ export type Review = {
   startedAt: number
   roundAt: number
   /** The steps of this round that are over. */
-  done: { what: 'verdict' | 'reading' | 'checking'; /** Null when nobody measured it. */ ms: number | null; voices: Voices | null }[]
+  done: { what: 'verdict' | 'reading' | 'checking'; /** Null when nobody measured it. */ ms: number | null }[]
   /** All rounds before this one, together. */
   earlier: { from: number; to: number; ms: number; found: number; fixed: number; rejected: number; postponed: number; silent: string; silences: number; /** Nobody has answered in any of them. */ isMute: boolean } | null
   /** The start of a wait that was broken off. */
   askedAt?: number
   last: { round: number; found: number; fixed: number; /** Of the reviewers' points and of Claude's own. */ totalFixes: number; rejected: number; postponed: number; spoke: string; silent: string } | null
   voices: Voices | null
-  /** Who failed so often that the run ends. */
-  absent?: string
+  hasDropped?: boolean
   end?: 'agreed' | 'yourTurn' | 'failed' | 'unclear' | 'brokenOff'
   /** Of an end without a result: they said nothing at all. */
   isMute?: boolean
