@@ -53,20 +53,21 @@ function resultOfTurn(lines, turn) {
       if (part?.type === "tool_result" && questions.has(part.tool_use_id) && !part.is_error) [wasChosen, isChosen] = [isChosen, true];
       if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
       const text = typeof part.content === "string" ? part.content : partsOf(part.content).map((p) => p?.text ?? "").join("");
+      const { action, sessionId } = inputs.get(part.tool_use_id) ?? {};
+      // The question before this call was the one for the rating, not a choice about the result.
+      if (action === "rate") { isChosen = wasChosen; continue; }
+      // A new run begins: the result of the one before is no longer what the user waits for.
+      if (action === "init") [say, next, isChosen] = ["", "", false];
       try {
-        const reply = JSON.parse(text);
-        const { action, sessionId } = inputs.get(part.tool_use_id) ?? {}, id = reply.sessionId ?? sessionId;
-        // The question before this call was the one for the rating, not a choice about the result.
-        if (action === "rate") { isChosen = wasChosen; continue; }
-        // A new run begins: the result of the one before is no longer what the user waits for.
-        if (action === "init") [say, next, isChosen] = ["", "", false];
+        const reply = JSON.parse(text), id = reply.sessionId ?? sessionId;
         if (HARMLESS.includes(reply.error)) continue;
         if (typeof reply.say === "string" || (action === "init" && reply.status && reply.mode !== "signoff")) advisory.add(id);
         const isShown = advisory.has(id);
         say = isShown && reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "";
         next = isShown && !reply.error && !isStop(reply) ? NEXT[reply.status] ?? "" : "";
         [saidIn, isChosen] = [entry.promptId, false];
-      } catch { /* an error or a cut reply says nothing */ }
+        // A cut reply, or a call that goes on in the background: what comes next is not known.
+      } catch { if (!part.is_error) [say, next] = ["", ""]; }
     }
   }
   return last && saidIn === last ? { say, next, isChosen } : { say: "", next: "", isChosen };

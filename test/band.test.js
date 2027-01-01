@@ -458,3 +458,51 @@ test("BAND26: the edges of numbers, names and windows", async () => {
   assert.deepEqual(["minimal", "dark", "tiny"].map(isWord), [true, true, false]);
   assert.deepEqual([lineOf("minimal"), lineOf("full"), allOf("minimal"), allOf("full")].map((x) => /^Look: minimal/.test(x)), [true, false, true, false]);
 });
+
+test("BAND27: a review that goes on in the background is followed by what its own reports say, and only forward", async () => {
+  const { answered, begin, finish, isHandedOver, brokenOff, landed, reportOf, bandOf } = await load(), S = { sessionId: "s" }, call = { action: "dispatch_peers", ...S };
+  const step = (/** @type {string} */ status, /** @type {any} */ progress = {}, extra = {}) => ({ ...S, status, round: 1, progress, ...extra });
+  const asking = finish(finish(null, { action: "init" }, { ...step("await_blind"), reviewers: ["GPT"] }, 0), { action: "record_blind", ...S }, step("await_peers"), 1000), reading = begin(asking, call, 2000);
+  const found = step("await_adjudication", { voices: [{ name: "GPT", said: "objects", count: 2 }] }), rows = (/** @type {any} */ review) => text(bandOf(review, 200_000));
+
+  const host = "words of the host about task k1ab", blocks = (/** @type {string} */ text_) => [{ type: "text", text: text_ }];
+  for (const raw of [{ result: blocks(host) }, { result: { content: blocks(host) } }]) assert.equal(isHandedOver(raw), true);
+  for (const raw of [{ result: blocks(JSON.stringify(found)) }, { result: "Error: too large" }, { result: blocks(host), isError: true }, { result: { content: blocks(host), isError: true } }, { result: blocks('{"cut') }, { result: [] }, { deny: "no" }, undefined]) assert.equal(isHandedOver(raw), false, JSON.stringify(raw));
+
+  const envelope = (/** @type {any} */ result) => `<task-notification>\n<task-id>k1ab</task-id>\n<status>completed</status>\n<summary>any words</summary>\n<result>\n${typeof result === "string" ? result : JSON.stringify(result)}\n</result>\n</task-notification>`;
+  const after = (/** @type {any} */ review, /** @type {any} */ result) => landed(review, reportOf(envelope(result)), 200_000);
+  const checking = after(reading, found);
+  assert.deepEqual(rows(checking).slice(2), ["done | GPT found 2 problems | 3:18", "[running] | Claude checks 2 problems | 0:00"]);
+  assert.deepEqual(after(checking, found), checking, "a report that comes twice");
+  const fixing = (/** @type {any} */ ruled) => step("await_revision", { round: 1, ruled });
+  const ruledAgain = after(finish(checking, { action: "submit_adjudication", ...S }, fixing({ found: 2, fixed: 2 }), 3000), fixing({ found: 2, fixed: 0, rejected: 2 }));
+  assert.equal(rows(ruledAgain).at(-1)?.startsWith("[running] | Claude prepares round 2"), true, "a changed ruling counts");
+  assert.equal(after(reading, step("await_peers")), reading, "an older report never leads back");
+  const second = finish(finish(checking, { action: "submit_adjudication", ...S }, step("await_revision", { round: 1, ruled: { found: 2, fixed: 2 } }), 3000), { action: "submit_revision", ...S }, { ...step("await_blind"), round: 2 }, 4000);
+  assert.equal(after(second, found), second, "nor one of the round before");
+  const agreed = { status: "converged", round: 1, progress: { outcome: "agreed", voices: [] } };
+  assert.equal(after(reading, { ...agreed, sessionId: "t" }), reading, "another review");
+  assert.equal(after(reading, { ...agreed, sessionId: "saved", loopSessionId: "t" }), reading);
+  assert.equal(after(reading, { ...agreed, sessionId: "saved", loopSessionId: "s" }).end, "agreed", "a stored review ends under another name");
+  const turn = after(reading, step("unresolved", { outcome: "yourTurn", openProblems: 2, voices: [] }));
+  assert.equal(after(answered(turn), step("unresolved", { outcome: "yourTurn", openProblems: 2, voices: [] })).end, "decided", "the person has answered already");
+  const odd = { ...found, opinions: "<status>ok</status> </result> <task-id>x</task-id>" };
+  assert.deepEqual(reportOf(envelope(odd)), odd, "a finding may hold any words");
+
+  assert.equal(after(reading, step("unresolved", { outcome: "failed", voices: [] }, { error: "session-expired" })).end, "failed", "an end counts, also with an error");
+  assert.equal(bandOf(after(reading, step("await_blind", {}, { error: "blind-outdated" })), 200_000), null, "nobody was asked");
+  assert.equal(after(reading, step("await_adjudication", {}, { error: "dispatch-in-flight" })), reading);
+  assert.equal(after(checking, step("await_adjudication", {}, { error: "step-failed" })), checking);
+  const broken = brokenOff(reading, call, 3000);
+  assert.equal(after(broken, found).step, "checking", "a call that was broken off can still report");
+  assert.equal(after(null, found), null);
+  for (const nothing of [undefined, "", "hello", "<result>{cut", "<result>{}</result>", "<result>7</result>"]) assert.equal(landed(reading, reportOf(nothing), 5), reading);
+});
+
+test("BAND28: only the words of a person are an answer", async () => {
+  const { isPerson } = await load();
+  for (const kind of ["composer", "bridge", "sdk"]) assert.equal(isPerson({ kind }), true, kind);
+  for (const kind of ["task-notification", "peer", "peer-send-message", "scheduled-trigger", "channel", "observer", "plugin"]) assert.equal(isPerson({ kind }), false, kind);
+  assert.equal(isPerson({ kind: "plugin", asUser: true }), true);
+  assert.equal(isPerson(undefined), true, "an older program does not say");
+});

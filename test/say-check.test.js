@@ -102,3 +102,17 @@ test("CHECK7: what GPT found in its review of this check", (t) => {
   assert.equal(ask(transcript(t, landed({})), "Which file should I review?"), null, "Claude waits for an answer");
   assert.ok(ask(transcript(t, done, "\n".repeat(4 * 1024 * 1024 - 5000))), "empty lines cost no time");
 });
+
+test("CHECK8: Claude may wait for a review that goes on in the background", (t) => {
+  const host = "some words of the host", open = [user("get consensus"), call("a"), result("a", { status: "await_peers", say: "**⚑→ GPT is reviewing this now.**" })];
+  assert.match(String(ask(transcript(t, open), "Later.")), /dispatch_peers/);
+  const away = [...open, call("b"), result("b", host)];
+  assert.equal(ask(transcript(t, away), "I wait for GPT."), null);
+  assert.match(String(ask(transcript(t, [...away, call("c"), result("c", { status: "await_revision", say: "**⚑→ I agree with the problem.**" })]), "Later.")), /submit_revision/, "the next reply counts again");
+  const acting = (/** @type {string} */ id, /** @type {string} */ action) => { const c = call(id); c.message.content[0].input = { action }; return c; };
+  for (const action of ["init", "dispatch_peers"]) assert.equal(ask(transcript(t, [user("two reviews"), call("a"), result("a", ended), acting("b", action), result("b", host)]), "Waiting."), null, `${action}: the review before is no longer what the user waits for`);
+  assert.match(String(ask(transcript(t, [...open, acting("r", "rate"), result("r", host)]), "Later.")), /dispatch_peers/, "a rating changes nothing");
+  const failed = result("b", "MCP error: invalid parameters");
+  failed.message.content[0].is_error = true;
+  assert.match(String(ask(transcript(t, [...open, call("b"), failed]), "Later.")), /dispatch_peers/, "an error is no hand-over");
+});

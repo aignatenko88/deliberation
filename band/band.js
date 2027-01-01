@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
-import { answered, begin, brokenOff, finish, replyOf } from './review.js'
+import { answered, begin, brokenOff, finish, isHandedOver, isPerson, landed, replyOf, reportOf } from './review.js'
 import { viewOf } from './view.js'
 import { bandOf, isVisible } from './words.js'
 
@@ -152,14 +152,16 @@ export const register = (on) => {
       throw error
     }
     await inTurn(clearSample)
-    await inTurn(() => change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
+    // A start in the background has no band, and the result before must not stand for it.
+    await inTurn(() => (isHandedOver(reply) && e.action !== 'init' ? null : change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now))))
     return reply
   })
 
   on('prompt.submit', async ($, e, next) => {
     await quietly(() => update($, isHinted, () => false))
     await quietly(() => update($, sample, () => null))
-    await quietly(() => change($, answered))
+    if (e.origin?.kind === 'task-notification') await inTurn(() => change($, (review, now) => landed(review, reportOf(e.text), now)))
+    else if (isPerson(e.origin)) await inTurn(() => change($, answered))
     return next(e)
   })
 

@@ -22,16 +22,33 @@ function usualOf(range) {
   return range?.low > 0 && range.high >= range.low ? { low: minutes(range.low), high: minutes(range.high) } : null
 }
 
+/** The blocks of an MCP reply, which come alone or in a record. */
+const partsOf = (result) => (Array.isArray(result) ? result : Array.isArray(result?.content) ? result.content : null)
+
 /** The reply as an object. An MCP reply holds JSON in a text part; anything else says nothing new. */
 export function replyOf(result) {
-  const parts = Array.isArray(result) ? result : Array.isArray(result?.content) ? result.content : [result]
-  for (const part of parts) {
+  for (const part of partsOf(result) ?? [result]) {
     const text = typeof part === 'string' ? part : part?.text
     if (typeof text !== 'string' || !text.startsWith('{')) continue
     try { return JSON.parse(text) } catch { /* not a reply of the engine */ }
   }
   return null
 }
+
+/** Claude Code lets a long call go on in the background and answers with words of its own. Then nothing is known yet. */
+export function isHandedOver(raw) {
+  const result = raw?.result ?? raw?.content, words = partsOf(result)?.[0]?.text
+  return typeof words === 'string' && !words.startsWith('{') && !raw.isError && !result.isError && !replyOf(result)
+}
+
+/** The reply in the report of a task that has ended in the background. The last end counts, because a finding may hold any words. */
+export function reportOf(text) {
+  const from = String(text).indexOf('<result>'), to = String(text).lastIndexOf('</result>')
+  return from < 0 || to < from ? null : replyOf(text.slice(from + 8, to).trim())
+}
+
+/** Did a person write this, and not a program or another chat? */
+export const isPerson = (origin) => !origin || ['composer', 'bridge', 'sdk'].includes(origin.kind) || origin.asUser === true
 
 /** Who answered in this round and who did not. */
 function voicesOf(progress) {
@@ -149,6 +166,18 @@ export function finish(review, call, reply, now) {
   if (review.end && review.end !== 'brokenOff') return review
   if (reply?.error) return refused(review, reply.error)
   return typeof status === 'string' && Object.hasOwn(STEPS, status) ? moved(review, known, reply, now) : { ...review, step: 'unknown' }
+}
+
+/** How far a review is. A report can be late, and then it must not lead back. */
+const ORDER = ['verdict', 'asking', 'reading', 'checking', 'fixing']
+const isForward = (review, { status, round }) => count(round) > review.round || (count(round) === review.round && ORDER.indexOf(STEPS[status]) >= ORDER.indexOf(review.step))
+
+/** A call in the background has ended. Its reply counts for its own review, while that one goes on, and only forward. */
+export function landed(review, reply, now) {
+  const id = reply?.loopSessionId ?? reply?.sessionId
+  if (!review || !id || id !== review.id || (review.end && review.end !== 'brokenOff')) return review
+  const isNews = ENDS.includes(reply.status) || reply.error || isForward(review, reply)
+  return isNews ? finish(review, { action: 'dispatch_peers', sessionId: id }, reply, now) : review
 }
 
 /** The person wrote or chose something, so it is no longer their turn. */
