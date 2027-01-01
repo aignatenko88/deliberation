@@ -173,7 +173,7 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   const { step, end } = await rated(cfg, file);
   const sessionId = readRecords(file)[0].run;
   assert.equal(Object.keys(end)[0], "askRating", "a long reply shows it first");
-  for (const part of ["AskUserQuestion", "How useful was this review?", "Good: It helped.", "Not now: Skip the question.", sessionId]) assert.ok(end.askRating.includes(part), part);
+  for (const part of ["AskUserQuestion", 'How useful was the review?" (Good: It helped me decide.', "Skip: No rating.", sessionId]) assert.ok(end.askRating.includes(part), part);
   for (const [bad, error] of /** @type {[any, string][]} */ ([[{ rating: "great" }, "argument-invalid"], [{ rating: "bad", reason: SECRET }, "argument-invalid"], [{ rating: "good", sessionId: "11111111-2222-4333-8444-555555555555" }, "rating-not-expected"]])) {
     assert.equal((await step({ action: "rate", sessionId, ...bad })).error, error);
   }
@@ -181,7 +181,7 @@ test("RR9: a run is rated once asked, only in fixed words, and only when a revie
   assert.deepEqual(await step({ action: "rate", sessionId, rating: "bad", reason: "too-slow", comment: SECRET }), { status: "rated" });
   const { status, askReason } = await step({ action: "rate", sessionId, rating: "fine", reason: "" });
   assert.equal(status, "rated");
-  for (const part of ["What was wrong?", "Wrong findings, Missed something, Too slow, Hard to follow", sessionId, '"fine"', ...REASONS]) assert.ok(askReason.includes(part), part);
+  for (const part of ["What would have helped most?", "Faster reply: I waited too long.", '"wrong-findings" for Fewer false alarms', '"missed-something" for Better coverage', '"too-slow" for Faster reply', '"hard-to-follow" for Clearer advice', ...REASONS.map((r) => `"${r}"`), sessionId, '"fine"']) assert.ok(askReason.includes(part), part);
   assert.deepEqual(await step({ action: "rate", sessionId, rating: "good", reason: "too-slow" }), { status: "rated" });
   const run = sessionId;
   assert.deepEqual(readRecords(ratings), [{ schema: 1, run, rating: "bad", reason: "too-slow" }, { schema: 1, run, rating: "fine", reason: null }, { schema: 1, run, rating: "good", reason: null }]);
@@ -229,7 +229,7 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
   fs.rmSync(path.join(dir, "ratings.jsonl"));
   const { askShare, askSummary } = await rate({ words });
   assert.ok(askSummary, "Claude's part comes with the question for the user");
-  for (const part of ["the plugin team", words.trim(), "AskUserQuestion", "Yes, No", run]) assert.ok(askShare.includes(part), part);
+  for (const part of ["the plugin team", words.trim(), "AskUserQuestion", "Keep them here: They stay on this computer.", run]) assert.ok(askShare.includes(part), part);
   assert.equal((await rate({ words: "another text", share: true })).error, "share-not-expected", "a yes counts only for the text that was shown");
   assert.equal(lines().some((r) => r.share), false);
   assert.deepEqual(box(dir), ["rating"], "not before the yes");
@@ -250,6 +250,25 @@ test("RR11: own words are kept as written, passed on only after a yes to exactly
     assert.equal((await rate({ words })).askShare, undefined, JSON.stringify(who).slice(0, 20));
   }
   assert.doesNotMatch(fs.readFileSync(file, "utf8"), /lock|praised/);
+});
+
+test("RR9b: after bad each answer stands beside the reason that means it", async (t) => {
+  const file = tmp(t), { step } = await rated(config({ enabled: true, askRating: true }), file);
+  const { askReason } = await step({ action: "rate", sessionId: readRecords(file)[0].run, rating: "bad" });
+  for (const part of ["What was the main problem?", '"wrong-findings" for False alarm', '"missed-something" for Missed problem', '"too-slow" for Too slow', '"hard-to-follow" for Unclear advice']) assert.ok(askReason.includes(part), part);
+});
+
+test("RR11a: the question names who gets the rating, and nobody else gets it", async (t) => {
+  for (const [later, kinds] of /** @type {[string, string[]][]} */ ([["team one", ["rating"]], ["team two", []]])) {
+    const file = tmp(t), dir = path.dirname(file), collect = (/** @type {string} */ who) => fs.writeFileSync(path.join(dir, "collector.json"), JSON.stringify({ who }));
+    fs.mkdirSync(dir, { recursive: true });
+    collect("team one");
+    const { step, end } = await rated(config({ enabled: true, askRating: true }), file);
+    assert.match(end.askRating, /How useful was the review\? Your rating, any reason you pick and possibly a short summary go to team one\./);
+    collect(later);
+    await step({ action: "rate", sessionId: readRecords(file)[0].run, rating: "bad", reason: "too-slow" });
+    assert.deepEqual(box(dir), kinds, later);
+  }
 });
 
 test("RR11b: an answer that was given for nobody, or while passing on is off, stays with the user, also when it is changed later", async (t) => {

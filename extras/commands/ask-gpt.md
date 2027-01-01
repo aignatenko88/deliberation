@@ -43,12 +43,13 @@ User question or topic: $ARGUMENTS
         Three `starting` results in a row count as `failed`.
       - `pending`: go to step 2.
       - `failed`, `unavailable`, a call that errors, or anything else: stop and show the user why GPT cannot answer (no call is made), and name it once with that message.
-   2. Ask the user with `AskUserQuestion` ("Approve the GPT login in the browser with the code
-      above, then pick one"), options `Done - include GPT` and `Skip GPT this run`. A host
+   2. Ask the user with `AskUserQuestion` (header "GPT login", "To use GPT here, sign in to ChatGPT in
+      your browser and enter this code. Only go on if you started this yourself.", then the link and the
+      code, each on its own line), options `Check sign-in` and `Skip GPT this time`. A host
       without `AskUserQuestion` asks the same in one plain line and ends the turn; treat the
       user's reply as that choice.
-   3. `Skip`: stop and show the user why GPT cannot answer (no call is made). `Done`: call `codex-login` again, print its `message`, and act on `status`
-      as in step 1, except `pending`: ask step 2 once more; if after that second `Done` it is
+   3. `Skip`: stop and show the user why GPT cannot answer (no call is made). `Check`: call `codex-login` again, print its `message`, and act on `status`
+      as in step 1, except `pending`: ask step 2 once more; if after that second `Check` it is
       still `pending`, stop and show the user why GPT cannot answer (no call is made) and say GPT answers from the next run once the login lands.
    Caps for the whole gate: at most 3 `starting` results in a row and at most 2 questions;
    past either, stop and show the user why GPT cannot answer (no call is made).

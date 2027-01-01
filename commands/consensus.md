@@ -52,11 +52,13 @@ $ARGUMENTS
    `message` verbatim on every call, keeping link and code on separate lines.
    - `authenticated` means keep codex. On `starting`, call again. Three consecutive
      `starting` replies count as `failed`.
-   - On `pending`, use `AskUserQuestion` ("Approve the GPT login in the browser with the
-     code above, then pick one", options "Done - include GPT" and "Skip GPT this run").
+   - On `pending`, use `AskUserQuestion` (header "GPT login", "To use GPT here, sign in to ChatGPT in
+     your browser and enter this code. Only go on if you started this yourself.", then the link and the
+     code, each on its own line; options "Check sign-in: GPT takes part if it worked" and "Skip GPT this time:
+     I use another reviewer if there is one").
      Without that tool ask in one line, end the turn and use the reply as the choice.
-   - Skip proceeds without waiting. Done calls `codex-login` again under these rules.
-     Ask at most twice in total. If still pending after the second Done, continue and
+   - Skip proceeds without waiting. Check calls `codex-login` again under these rules.
+     Ask at most twice in total. If still pending after the second Check, continue and
      say GPT can answer from the next run once login completes.
    - On `failed`, `unavailable`, error or unknown status, name GPT once with the message
      and continue. When the user skips GPT, or a needed login did not complete, choose no
@@ -118,8 +120,9 @@ $ARGUMENTS
    frame shown to the owner. They always remain unverified. Use `unknown: <why>` for gaps. Set `decisionClass` to `design`,
    `infrastructure`, `security`, `data` or `other` (default).
    For infrastructure, security and data sign-offs, **before init** use one `AskUserQuestion`
-   showing decision, bar, out of scope and required checks. Ask the owner to confirm
-   that exact frame. Pass `frameConfirmed: true` only for explicit confirmation,
+   (header "Scope") showing decision, bar, out of scope and required checks, with the options "Confirm
+   scope: I start with exactly these limits, and you sign later" and "Change scope: I ask what to change and
+   show it again". Pass `frameConfirmed: true` only for explicit confirmation,
    otherwise false. Ask again if the frame changes.
 
    Print the frame.
@@ -529,9 +532,14 @@ Return to `await_blind` with the new round and closing flag.
 **An advisory run ends in this order.** Text before a tool call reaches the user only as a short
 note, so ask first and write last.
 
-1. When `progress.outcome` is `yourTurn`, the user has to decide. Ask one question with `AskUserQuestion`. Name
-   the open points in the question itself, in plain words. Offer two or three choices, your
-   recommendation first, and say under each what you do next. Then do what they chose.
+1. When `progress.outcome` is `yourTurn`, the user has to decide. Use `AskUserQuestion` with one question for
+   each open point, at most four in one window, those with the worst harm first and the rest in a second one.
+   Without an open point, such as after an answer that does not count, ask one question: what to do without it.
+   They see only that window,
+   so each question stands alone: the risk, what the reviewer wants and what you would do, in two or
+   three short sentences, then "What should I do?". The header names the subject in at most 12 letters, such as
+   "Large files". Offer two or three choices, your recommendation first and marked as yours. Name each by what
+   is done, such as "Reject large files", and say under it what you do next. Then do what they chose.
    Skip this when the user asked only for the review.
 2. Ask for the rating when the reply has `askRating` (see Rating).
 3. Write your answer. Use short, plain sentences: for each condition and open point what it means,

@@ -51,7 +51,7 @@ test("a bad review is written down in full, and passed on only after a yes to th
   const text = fs.readFileSync(file, "utf8");
   for (const part of ["Safe to run?", "harm", "[ops] needs a rollback", "Claude [scope]: the owner of the step is missing: accept, because it is true", "REQUEST_CHANGES", "APPROVE"]) assert.ok(text.includes(part), part);
   assert.doesNotMatch(text, /ATTACHED FILE|PLAN ONE|PLAN TWO|[Tt]he order of the steps/, "no file, no plan, no whole answer");
-  for (const part of ["the plugin team", file, "Yes, No", "neither the plan nor attached files"]) assert.ok(askReview.includes(part), part);
+  for (const part of ["the plugin team", file, "Keep the file here: It stays on this computer.", "neither the plan nor attached files"]) assert.ok(askReview.includes(part), part);
   const sha = createHash("sha256").update(text).digest("hex");
   assert.deepEqual([r.last().review, r.last().shareReview, r.last().askedReview], [sha, false, "the plugin team"]);
   assert.equal("askReview" in await r.rate({}), false, "asked once");

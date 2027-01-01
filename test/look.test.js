@@ -19,8 +19,8 @@ function setup(/** @type {import("node:test").TestContext} */ t, /** @type {stri
 
 test("LOOK1: it writes the shared file, keeps the fields of others, and answers in one line", (t) => {
   const s = setup(t, '{"mode":"auto","theirs":1}');
-  assert.deepEqual(s.run(), { code: 0, out: "Look: Quiet · plain: /deliberation:change-look minimal" });
-  assert.deepEqual(s.run("minimal"), { code: 0, out: "Look: minimal · with design: /deliberation:change-look full" });
+  assert.deepEqual(s.run(), { code: 0, out: "Look: full · text only: /deliberation:change-look minimal" });
+  assert.deepEqual(s.run("minimal"), { code: 0, out: "Look: minimal · with icons: /deliberation:change-look full" });
   assert.deepEqual(s.fields(), { mode: "auto", theirs: 1, look: "minimal", isKnown: true });
   assert.equal(fs.readFileSync(s.own, "utf8"), '{"version":1}', "our own config is never written");
 });
