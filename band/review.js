@@ -42,20 +42,14 @@ export function readBack(raw) {
   return { reply, host: reply || raw?.isError || words.startsWith('{') ? '' : words }
 }
 
-/** What stands between the first `<name>` and the end that follows it. */
-const inside = (text, name) => text.split(`<${name}>`)[1]?.split(`</${name}>`)[0].trim() ?? ''
+/** What stands between `<name>` and the end that follows it, or nothing while one of them is missing. */
+const inside = (text, name) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(text)?.[1].trim() ?? ''
 
-/** The report of a task that has ended in the background. Its head is the program's, its result can hold any words. */
+/** The report of a task that has ended in the background: a reply of the engine, or the name of a task that was stopped. */
 export function reportOf(text) {
-  const [head, ...rest] = String(text ?? '').split('<result>'), result = rest.join('<result>')
-  return { id: inside(head, 'task-id'), isDone: inside(head, 'status') === 'completed', reply: replyOf(result.slice(0, Math.max(0, result.lastIndexOf('</result>'))).trim()) }
+  const [head, ...rest] = String(text ?? '').split('<result>'), result = rest.join('<result>'), status = inside(head, 'status')
+  return { stopped: status && status !== 'completed' ? inside(head, 'task-id') : '', reply: replyOf(result.slice(0, Math.max(0, result.lastIndexOf('</result>'))).trim()) }
 }
-
-/** Is this the report of the call that we wait for? Claude Code named the task when it took the call over. */
-export const isAbout = (report, away) => Boolean(away && report.id && away.host.includes(report.id))
-
-/** Does this reply take the place of the report that we wait for? */
-export const settles = (away, call, reply) => Boolean(reply && !reply.error && (call.action === 'init' || call.sessionId === away.call.sessionId))
 
 /** Did a person write this, and not a program or another chat? */
 export const isPerson = (origin) => !origin || ['composer', 'bridge', 'sdk'].includes(origin.kind) || origin.asUser === true
@@ -163,8 +157,8 @@ const updated = (review, reply, progress) => ({
 
 /** A call that the engine refused. */
 function refused(review, error) {
-  if (error === 'session-expired') return null
-  return review.step === 'reading' && error !== 'dispatch-in-flight' ? { ...review, step: 'unknown' } : review
+  const isGone = error === 'session-expired' || (review.step === 'reading' && error !== 'dispatch-in-flight')
+  return isGone ? { ...review, step: 'unknown' } : review
 }
 
 /** When a call has ended: the reply says where the review stands. What cannot be known is not shown until the next reply. */
@@ -178,9 +172,17 @@ export function finish(review, call, reply, now) {
   return typeof status === 'string' && Object.hasOwn(STEPS, status) ? moved(review, known, reply, now) : { ...review, step: 'unknown' }
 }
 
-/** A call in the background has ended: its reply counts as if it had come at once. */
-export function landed(review, call, { isDone, reply }, now) {
-  return isDone || !ASKS.includes(call.action) ? finish(review, call, isDone ? reply : null, now) : brokenOff(review, call, now)
+/** How far a review is. A report can be late, and then it must not lead back. */
+const ORDER = ['verdict', 'asking', 'reading', 'checking', 'fixing']
+const isForward = (review, { status, round }) => ENDS.includes(status) || review.step === 'unknown' || count(round) > review.round || (count(round) === review.round && ORDER.indexOf(STEPS[status]) > ORDER.indexOf(review.step))
+
+/** A task in the background has ended. `host` holds the words with which Claude Code took our calls over, each with the name of its task. */
+export function landed(review, { stopped, reply }, host, now) {
+  const isOpen = review && (!review.end || review.end === 'brokenOff')
+  if (!isOpen) return Array.isArray(reply?.reviewers) ? opened(review, reply, now) : review
+  const call = { action: 'dispatch_peers', sessionId: reply?.loopSessionId ?? reply?.sessionId }
+  if (reply) return call.sessionId === review.id && !reply.error && isForward(review, reply) ? finish(review, call, reply, now) : review
+  return stopped && host.includes(stopped) ? brokenOff(review, { ...call, sessionId: review.id }, now) : review
 }
 
 /** The person wrote or chose something, so it is no longer their turn. */
