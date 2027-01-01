@@ -618,8 +618,22 @@ test("UI20e: a change, a condition and a round are told only when there is one",
   const condition = f({ action: null, open: true, condition: true });
   assert.equal(at({ step: "await_adjudication", findings: [condition] }).step, "Claude checks 1 condition");
   assert.equal(at({ step: "await_adjudication", findings: [condition, f({ action: null, open: true })] }).step, "Claude checks 2 points");
+  const replied = (/** @type {any[]} */ ...verdicts) => /** @type {any} */ (reviewFacts({ status: "running", startedAt: 0, calls: {}, states: [{ round: 3, state: "peers", verdicts }], progress: { step: "await_adjudication", reviewer: "GPT", host: "Claude", round: 3 } }, 1000)).step;
+  assert.equal(replied({ provider: "codex", verdict: "APPROVE", structured: true }, { provider: "gemini", verdict: null }), "Claude ends this round", "nothing is left to check");
+  assert.equal(replied({ provider: "codex", verdict: "APPROVE", structured: false }), "Claude checks the replies");
+  assert.equal(replied({ provider: "codex", verdict: null, invalidReply: true }), "Claude checks the replies");
+  for (const step of ["await_revision", "await_blind", "await_peers"]) assert.equal(at({ step, hasDropped: true }).step, "Claude closes the review", step);
   assert.equal(at({ round: undefined }).times, "Step unknown · Total 1s".replace("Step unknown · ", ""));
   assert.equal(at({ findings: [f({ source: "fresh:codex" })] }).findings[0].who, "GPT, fresh review");
+});
+
+test("UI20f: a run that was broken off waits for nobody, and the trouble of an earlier round is over", async () => {
+  const { reviewFacts } = await load("review.js");
+  const progress = { step: "reviewing", reviewer: "GPT", reviewers: 1, host: "Claude", round: 2, findings: [{ id: "R1-1", source: "codex", action: null, round: 1, open: true }, { id: "R0-1", source: "earlier run", action: null, round: 0, open: true }] };
+  const facts = (/** @type {any} */ over) => /** @type {any} */ (reviewFacts({ status: "running", startedAt: 0, calls: {}, states: [], progress, ...over }, 1000));
+  assert.deepEqual(facts({ live: false }).findings.map((/** @type {any} */ x) => `${x.who} · ${x.ruling}`), ["GPT · No decision", "Earlier run · No decision"]);
+  const call = (/** @type {number} */ round) => ({ role: "peer", provider: "codex", round, isError: false }), states = [{ round: 1, state: "peers", verdicts: [{ provider: "codex", verdict: null, invalidReply: true }] }];
+  assert.deepEqual([facts({ calls: { a: call(1) }, states }).notes.length, facts({ calls: { a: call(1), b: call(2) }, states }).notes.length], [1, 0]);
 });
 
 test("UI21: an ended run is fetched again when the index knows a later progress event", async () => {

@@ -1679,12 +1679,14 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const ended = ["converged", "unresolved", "stopped"].includes(state.status);
     if (ended && left) state.progressClock.left = left.map((/** @type {any} */ b) => b.id);
     const open = new Set(ended ? state.progressClock.left : []);
+    // Points of an earlier run that this one left open stand in no ledger of its own.
+    const carried = ended && !full ? (left || []).filter((/** @type {any} */ b) => b.round === 0) : [];
     const fields = {
-      step: now.step, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
+      step: now.step, hasDropped: (reply?.progress?.absent?.length ?? 0) > 0, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
       mode: full ? "signoff" : "advisory", round: state.round, maxRounds: state.maxRounds,
       stepStartedAt: Date.parse(state.progressClock.started),
       // An accepted finding stays open until the next round has seen the fix.
-      findings: (state.ledger || []).map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
+      findings: [...carried, ...(state.ledger || [])].map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
         open: !e.action || unconfirmed.has(e.id) || (ended ? open.has(e.id) : e.action === "accept" && e.round === state.round) })),
       waiting: full ? owedSignatures(state, reply, args) : [],
       reasons: reply?.notSignedOff ?? state.terminalReply?.notSignedOff ?? [],
@@ -2526,7 +2528,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
           ...(unavailable.length ? { unavailableProviders: unavailable } : {}),
           // Running totals of the reviewer calls: time, tokens, and price where `pricing` has the model.
           ...(stopped ? await terminateLoop(sid, next, next.stopReason) : stepMetrics(next, true)),
-          note: stopped ? "Stop rule reached. Report the open blockers. No adjudication follows." : next.closing
+          note: stopped ? "Stop rule reached. No adjudication follows." : next.closing
             ? full ? "Closing round. Adjudicate every current blocker and risk. " + KEEP_FILES + " Check signedOff on the terminal reply."
               : "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker of a reviewer the action 'condition' with its id, or the run does not converge. A condition of your own may also be dismissed"
             : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)"

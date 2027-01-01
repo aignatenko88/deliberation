@@ -12,12 +12,14 @@ const start = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 /** What the reviewers look at in this round: the changes that the last one brought, or the plan. */
 const reading = ({ round, findings }) => findings.some((f) => f.action === "accept" && f.round === round - 1) ? ["check", "the changes"] : ["read", `the plan${round > 1 ? " again" : ""}`];
 
-const all = (list, is) => list.length > 0 && list.every(is);
-/** What the host still has to decide. */
-function undecided(findings) {
-  const left = findings.filter((f) => !f.action), word = all(left, (f) => f.condition) ? "condition" : left.some((f) => f.condition) ? "point" : "problem";
-  return left.length ? many(left.length, word) : "the replies";
+/** What the host still has to do with the replies of this round. */
+function deciding({ host, findings, failed, votes }) {
+  const left = findings.filter((f) => !f.action), conditions = left.filter((f) => f.condition).length;
+  if (left.length) return `${host} checks ${many(left.length, conditions === left.length ? "condition" : conditions ? "point" : "problem")}`;
+  const isSettled = votes.length + failed.length > 0 && votes.every((v) => !isUncounted(v) && (!v.verdict || v.verdict === "APPROVE"));
+  return isSettled ? `${host} ends this round` : `${host} checks the replies`;
 }
+const isUncounted = (vote) => Boolean(vote.invalidReply) || vote.structured === false;
 
 /** Each step as one sentence. `who` reads, `host` decides, `verb` gets its ending from how many read. */
 const STEPS = {
@@ -28,7 +30,7 @@ const STEPS = {
   checking: () => "A required check runs",
   await_blind: ({ host }) => `${host} writes its own assessment`,
   await_peers: ({ host, who }) => `${host} sends the plan to ${who}`,
-  await_adjudication: ({ host, findings }) => `${host} checks ${undecided(findings)}`,
+  await_adjudication: deciding,
   await_revision: ({ host, fixes, round }) => (fixes ? `${host} makes ${fixes} fix${fixes === 1 ? "" : "es"}` : `${host} prepares round ${round + 1}`),
   await_fresh: () => "A fresh review comes next",
   converged: ({ conditions }) => (conditions ? `Agreed with ${many(conditions, "condition")}` : "Agreed"),
@@ -44,23 +46,21 @@ const SIGNATURES = {
 const RULINGS = { accept: "accepted", dismiss: "rejected", defer: "postponed", condition: "condition" };
 const ENDED = new Set(["converged", "unresolved", "stopped"]);
 
-const peersOf = (run) => Object.values(run.calls || {}).filter((c) => c.role === "peer");
-/** A name for everybody who found something or was asked. */
-const namesOf = (run, findings) => voiceLabels([...findings.map((f) => f.source), ...peersOf(run).map((c) => c.provider)].filter((id) => id && id !== "host").map(String));
-
-/** Who failed in the last round that was asked. A later try that worked counts. */
-function failedOf(run, names) {
-  const peers = peersOf(run), round = Math.max(0, ...peers.map((c) => c.round || 1));
+/** What the last round that was asked brought: the calls that failed, unless a later try worked, and the verdicts. */
+function lastRoundOf(run) {
+  const peers = Object.values(run.calls || {}).filter((c) => c.role === "peer"), round = Math.max(0, ...peers.map((c) => c.round || 1)) || run.progress.round;
   const last = new Map(peers.filter((c) => (c.round || 1) === round).map((c) => [c.provider, c]));
-  return [...last.values()].filter((c) => c.isError).map((c) => `${names.get(c.provider)} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`);
+  return { round, failed: [...last.values()].filter((c) => c.isError), votes: list(list(run.states).filter((s) => s.verdicts && s.round === round).at(-1)?.verdicts) };
 }
 
-/** Whose reply of the last round counts for nothing. */
-function uncountedOf(run) {
-  const verdicts = list(list(run.states).filter((s) => s.verdicts).at(-1)?.verdicts), names = voiceLabels(verdicts.map((v) => String(v.provider)));
-  return verdicts.filter((v) => v.invalidReply || v.structured === false)
-    .map((v) => `${names.get(v.provider)} ${v.invalidReply ? "sent a reply that does not count" : "replied in free text, which does not count as agreement"}.`);
-}
+/** A name for everybody who found something or was asked. */
+const namesOf = (run, findings) => voiceLabels([...findings.map((f) => f.source), ...Object.values(run.calls || {}).map((c) => c.provider), ...list(run.states).flatMap((s) => list(s.verdicts).map((v) => v.provider))].filter((id) => id && id !== "host").map(String));
+
+/** Whose reply is missing in that round, or counts for nothing. */
+const troublesOf = ({ round, failed, votes }, names) => [
+  ...failed.map((c) => `${names.get(c.provider)} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`),
+  ...votes.filter(isUncounted).map((v) => `${names.get(v.provider)} ${v.invalidReply ? "sent a reply that does not count" : "replied in free text, which does not count as agreement"}.`),
+];
 
 /** Why a run ended before its time. Nothing for an ordinary end. */
 function causeOf(stopReason, who, host) {
@@ -72,11 +72,13 @@ function causeOf(stopReason, who, host) {
 const readerOf = (p) => (p.reviewer ? start(p.reviewer) : "The reviewer");
 
 /** What happens now, or how it ended, as one sentence. */
-function stepOf(p, findings, host) {
+function stepOf(p, findings, host, lastRound) {
   if (!Object.hasOwn(STEPS, p.step)) return String(p.step || "");
+  // A reviewer failed so often that no other round comes.
+  if (p.hasDropped && ["await_revision", "await_blind", "await_peers"].includes(p.step)) return `${host} closes the review`;
   const count = (is) => findings.filter(is).length;
   return STEPS[p.step]({
-    who: readerOf(p), verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings,
+    who: readerOf(p), verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings, ...lastRound,
     open: count((f) => f.open), conditions: count((f) => f.action === "condition"), fixes: count((f) => f.open && f.action === "accept"),
   });
 }
@@ -105,12 +107,12 @@ function countsOf(findings) {
 
 function whoOf({ source }, names, host) {
   if (source === "host") return host;
-  return String(source).startsWith("fresh:") ? `${voiceLabel(source.slice(6))}, fresh review` : names.get(source) || "A reviewer";
+  return String(source).startsWith("fresh:") ? `${voiceLabel(source.slice(6))}, fresh review` : start(names.get(source) || "A reviewer");
 }
 
-function rulingOf(f, host, ended) {
-  if (!f.action) return ended ? "No decision" : `Waits for ${host}`;
-  return start(RULINGS[f.action] || f.action) + (f.unconfirmed ? ", reviewer has not confirmed" : f.open && ended ? ", still open" : "");
+function rulingOf(f, host, isOver) {
+  if (!f.action) return isOver ? "No decision" : `Waits for ${host}`;
+  return start(RULINGS[f.action] || f.action) + (f.unconfirmed ? ", reviewer has not confirmed" : f.open && isOver ? ", still open" : "");
 }
 
 /**
@@ -125,13 +127,13 @@ export function reviewFacts(run, now) {
   // A run whose server is gone has no current step and can take no signature. run_end does not
   // say so: an agreed sign-off still waits for signatures, and a late finding can reopen it.
   const gone = run.live === false || run.status === "abandoned", isOver = ended || gone;
-  const raw = list(p.findings), names = namesOf(run, raw), host = p.host || "Claude";
-  const findings = raw.map((f) => ({ ...f, who: whoOf(f, names, host), ruling: rulingOf(f, host, ended) }));
+  const raw = list(p.findings), names = namesOf(run, raw), host = p.host || "Claude", lastRound = lastRoundOf(run);
+  const findings = raw.map((f) => ({ ...f, who: whoOf(f, names, host), ruling: rulingOf(f, host, isOver) }));
   return {
-    step: gone && !ended ? "The review was interrupted" : stepOf(p, raw, host),
+    step: gone && !ended ? "The review was interrupted" : stepOf(p, raw, host, { failed: lastRound.failed, votes: lastRound.votes }),
     times: timesOf(run, p, now, isOver),
     slow: slowOf(p, now, isOver),
-    notes: [...failedOf(run, names), ...uncountedOf(run), ...(ended ? causeOf(run.stopReason, readerOf(p), host) : [])],
+    notes: [...troublesOf(lastRound, names), ...(ended ? causeOf(run.stopReason, readerOf(p), host) : [])],
     waiting: gone ? [] : list(p.waiting).map((w) => ({ label: SIGNATURES[w.kind] || w.kind, command: w.signCommand || null })),
     counts: countsOf(raw),
     findings: [...findings.filter((f) => f.open), ...findings.filter((f) => !f.open)],
@@ -170,7 +172,7 @@ export function createReview(ctx, { isOneOfMany = false } = {}) {
         h("p", { class: "review-time" }, f.times),
         f.slow ? h("p", { class: "review-time is-slow" }, f.slow) : null,
         isOneOfMany ? h("p", { class: "review-time" }, h("a", { href: `#/runs/${encodeURIComponent(run.runId)}` }, `Run ${midId(run.runId, 22)}`)) : null);
-      const key = JSON.stringify([f.waiting, f.findings, f.reasons, f.notes, f.counts, ctx.captureMode()]);
+      const key = JSON.stringify([f.waiting, f.findings, f.reasons, f.notes, ctx.captureMode()]);
       if (key === shown) return;
       shown = key;
       put(body,

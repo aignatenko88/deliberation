@@ -1,8 +1,8 @@
 "use strict";
 
-const { panelLabel, voiceLabels } = require("./run-cost.js");
+const { panelLabel, quantity: many } = require("./run-cost.js");
 const { trippedProviders } = require("./consensus-loop.js");
-const { CUT_SHORT } = require("./display.js");
+const { CUT_SHORT, voiceLabels } = require("./display.js");
 
 const LISTED = 5;
 /** A reviewer failed in two rounds running. */
@@ -20,11 +20,10 @@ const SIGN = { running: "→", yourTurn: "!", agreed: "✓", failed: "×", uncle
 /** @typedef {{name:string, said:"silent"|"text"|"invalid"|"agrees"|"objects", count:number, verdict:string|null}} Voice */
 /** @typedef {{outcome:"agreed"|"yourTurn"|"failed"|"unclear", sentence:string, points:string[]}} Ending */
 
-const many = (/** @type {number} */ n, /** @type {string} */ word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const minutes = (/** @type {number} */ ms) => Math.max(1, Math.ceil(ms / 60_000));
 const start = (/** @type {string} */ text) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Names for a sentence. @param {string[]} list */
-const names = (list) => (list.length > 2 ? `${list.length} reviewers` : list.length ? panelLabel(list) : "the reviewer");
+const names = (list) => (list.length > 2 ? `${list.length} reviewers` : panelLabel(list));
 /** The same names together with me. @param {string[]} list */
 const andI = (list) => (list.length === 2 ? `${list[0]}, ${list[1]} and I` : `${start(names(list))} and I`);
 /** All of n things: it, both, all 3. */
@@ -157,24 +156,25 @@ function sentenceOf(reason) {
   return !text ? "" : /[.!?…。]["'”»)]*$/.test(text) ? ` ${text}` : ` ${text}.`;
 }
 
-/** Where I stand on an open point, or on several with the same answer. @param {Point} point @param {number} [n] */
+/** Where I stand on an open point, and why, or on several with the same answer. @param {Point} point @param {number} [n] */
 function position({ action, change, source, closedRound, reason }, n = 1) {
-  if (action === "accept") {
-    if (change && closedRound) return n === 1 ? "I changed this, but it was raised again." : `I changed ${allOf(n)}, but they were raised again.`;
-    if (change) return n === 1 ? "I changed this, and nobody has checked the change yet." : `I changed ${allOf(n)}, and nobody has checked the changes yet.`;
-    if (source === "host") return n === 1 ? "I found this myself, and it is not fixed yet." : `I found ${allOf(n)} myself, and nothing is fixed yet.`;
-    return n === 1 ? "I agree, and it is not fixed yet." : `I agree with ${allOf(n)}, and nothing is fixed yet.`;
+  const one = n === 1, why = sentenceOf(reason);
+  if (action === "accept" && change) {
+    if (closedRound) return one ? "I changed this, but it was raised again." : `I changed ${allOf(n)}, but they were raised again.`;
+    return one ? "I changed this, but it is not confirmed yet." : `I changed ${allOf(n)}, but they are not confirmed yet.`;
   }
-  const why = sentenceOf(reason);
-  if (action === "dismiss") return (n === 1 ? "I'd leave this as it is." : `I'd leave ${allOf(n)} as they are.`) + why;
-  return action === "defer" ? (n === 1 ? "I'd do this later." : `I'd do ${allOf(n)} later.`) + why : "";
+  if (action === "accept" && source === "host") return (one ? "I found this myself, and it is not fixed yet." : `I found ${allOf(n)} myself, and nothing is fixed yet.`) + why;
+  if (action === "accept") return (one ? "I agree, and it is not fixed yet." : `I agree with ${allOf(n)}, and nothing is fixed yet.`) + why;
+  if (action === "condition") return (one ? "I'd keep this as a condition." : `I'd keep ${allOf(n)} as conditions.`) + why;
+  if (action === "dismiss") return (one ? "I'd leave this as it is." : `I'd leave ${allOf(n)} as they are.`) + why;
+  return action === "defer" ? (one ? "I'd do this later." : `I'd do ${allOf(n)} later.`) + why : "";
 }
 
-/** Points as a list. The same answer to all of them stands once, at the end. @param {Point[]} points @param {(point:Point, n?:number)=>string} [after] */
-function listed(points, after = () => "", most = LISTED) {
-  const isSame = points.length > 1 && new Set(points.map((e) => after(e))).size === 1;
-  return [...points.slice(0, most).map((e) => [line(e.description), isSame ? "" : after(e)].filter(Boolean).join("  \n  ")),
-    points.length > most ? `Ask me for the other ${points.length - most}.` : "", isSame ? after(points[0], points.length) : ""];
+/** Open points as a list, each with my position. The same position on all of them stands once, at the end. @param {Point[]} points */
+function listed(points) {
+  const isSame = points.length > 1 && new Set(points.map((e) => position(e))).size === 1;
+  return [...points.slice(0, LISTED).map((e) => [line(e.description), isSame ? "" : position(e)].filter(Boolean).join("  \n  ")),
+    points.length > LISTED ? `Ask me for the other ${points.length - LISTED}.` : "", isSame ? position(points[0], points.length) : ""];
 }
 
 /** How a run ended. @param {any} state @param {Progress} p @param {Facts} facts @param {Point[]} open @returns {Ending} */
@@ -184,7 +184,7 @@ function ending(state, p, { voices, absent: dropped = [], isMute = true }, open)
   if (p.step === "converged") {
     const conditions = ledger.filter((e) => e.action === "condition" && e.round === p.round);
     return { outcome: "agreed", sentence: `${andI(p.panel)} agree${conditions.length ? `, with ${many(conditions.length, "condition")}` : ""}.`,
-      points: conditions.length ? listed(conditions, undefined, conditions.length) : [asked, settled(state, p, ledger)] };
+      points: conditions.length ? conditions.map((e) => line(e.description)) : [asked, settled(state, p, ledger)] };
   }
   const isDropped = DROPPED.includes(reason), isCut = isDropped || reason === "no-providers", silent = who(voices, "silent"), text = who(voices, "text", "invalid");
   const absent = !isCut ? [] : dropped.length ? dropped : silent.length ? silent : p.panel;
@@ -194,7 +194,7 @@ function ending(state, p, { voices, absent: dropped = [], isMute = true }, open)
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
     const raisers = raisedBy(state, open, []), rest = others.filter((v) => !raisers.includes(v.name) || ["silent", "text", "invalid"].includes(v.said));
     return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisers.length ? raisers : p.panel)} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
-      points: [[cause, told(rest)].filter(Boolean).join(" "), ...listed(open, position)] };
+      points: [[cause, told(rest)].filter(Boolean).join(" "), ...listed(open)] };
   }
   if (CUT_SHORT[reason]) return { outcome: "failed", sentence: CUT_SHORT[reason][0], points: [CUT_SHORT[reason][1]] };
   if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked, told(voices)] };

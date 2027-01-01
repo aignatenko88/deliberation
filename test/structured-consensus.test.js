@@ -69,7 +69,7 @@ for (const structured of [true, false]) {
     if (structured) return;
     assert.deepEqual([end.status, end.stopReason], ["stopped", "text-only-review"]);
     assert.ok(end.finalReport.includes("**Answers that are no valid review** (not counted as approval):\ngrok:\n" + text.trim()), end.finalReport);
-    assert.match(end.progressLine, /answered in free text, which cannot count as approval/);
+    assert.match(end.progressLine, /replied in free text, which cannot count as approval/);
   });
 }
 
@@ -145,7 +145,7 @@ test("a mixed panel shows each reading path, and a text vote leaves the decision
   const s = server(peers);
   await s.start();
   const d = await s.dispatch();
-  assert.match(d.progressLine, /Grok answered in free text, which does not count as approval/);
+  assert.match(d.progressLine, /Grok replied in free text, which does not count as approval/);
   const end = await s.adjudicate();
   assert.deepEqual([end.converged, end.status, end.stopReason], [false, "stopped", "text-only-review"]);
   const { deriveDebateTrajectory } = await import("../server/dashboard/ui/telemetry.js");

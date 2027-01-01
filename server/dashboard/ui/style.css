@@ -188,7 +188,6 @@ noscript { display: block; padding: 24px; font-family: var(--mono); }
 /* ------------------------------------------------------------------ current review */
 
 .review { margin: 4px 0 20px; max-width: 860px; }
-.review[hidden] { display: none; }
 .review-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; }
 .review-head p { margin: 0; }
 .review-head .review-step { flex: 1 0 100%; margin: 0; font: 650 21px/1.25 var(--sans); letter-spacing: 0; text-transform: none; overflow-wrap: anywhere; }
@@ -341,7 +340,6 @@ noscript { display: block; padding: 24px; font-family: var(--mono); }
 /* ------------------------------------------------------------------ event table */
 
 .run-details > summary { margin: 0 0 14px; cursor: pointer; font: 600 13px/1.4 var(--sans); }
-.run-details > summary[hidden] { display: none; }
 .events-panel { margin-top: 18px; }
 .events-panel summary {
   cursor: pointer;
@@ -599,7 +597,7 @@ input[type="search"] { width: 230px; }
   .topbar { flex-wrap: wrap; height: auto; gap: 8px 12px; padding-block: 8px; }
 }
 @media (max-width: 760px) {
-  .topbar { flex-wrap: wrap; height: auto; gap: 8px 12px; padding: 8px 12px; }
+  .topbar { padding-inline: 12px; }
   .brand { display: none; }
   .status-line { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 8px 10px; }
   .badge { padding: 3px 6px; }

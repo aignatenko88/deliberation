@@ -444,7 +444,7 @@ function opinionText({ opinions, host }, reviewer) {
     if (disqualified) return `${name} cannot approve because the workspace changed during its run.`;
     if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
     const suffix = structured === false ? " (text)" : "";
-    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} answered in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
+    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} replied in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
     if (!verdict) return `${name} did not reply this round.`;
     if (verdict === "APPROVE") return count ? `${name} approves${suffix} if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved${suffix}.`;
     const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";
@@ -482,7 +482,7 @@ function stepText(p, reviewer) {
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
     case "stopped": return stopReason === "text-only-review"
-      ? `Stopped: ${panelLabel(p.opinions.filter(o => o.structured === false).map(o => o.name), reviewer)} answered in free text, which cannot count as approval. Read the answer and decide.`
+      ? `Stopped: ${panelLabel(p.opinions.filter(o => o.structured === false).map(o => o.name), reviewer)} replied in free text, which cannot count as approval. Read the answer and decide.`
       : "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
@@ -649,4 +649,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, stepText, panelLabel, voiceLabel, voiceLabels, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, panelLabel, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };

@@ -55,7 +55,7 @@ test("SAY2: an answer that does not count is never called an agreement", () => {
   assert.doesNotMatch(String(say({ status: "await_adjudication", results: [said("APPROVE", [issue("a")])] })), /agree/);
 });
 
-test("SAY3: an agreement names the question, what was found and every condition up to three", () => {
+test("SAY3: an agreement names the question, what was found and every condition", () => {
   const ledger = [ruling(1, "accept"), ruling(1, "accept"), ruling(1, "accept"), ruling(1, "dismiss"), ruling(1, "accept", { fromPeer: false })];
   const history = [{ round: 1, results: [said("REQUEST_CHANGES")] }];
   assert.deepEqual(run({ status: "converged", round: 2, history, ledger, results: [said("APPROVE")] }), { outcome: "agreed", say: [
@@ -75,7 +75,7 @@ test("SAY4: open points are the user's turn, each with my position", () => {
   assert.deepEqual(run({ status: "unresolved", stopReason: "closing-round" }, [{ ...rows, action: "accept" }, { ...old, action: "dismiss" }]), { outcome: "yourTurn", say: [
     "**⚑! 2 points are still open.**", "", "- Rows can get lost when the file is larger than 10 MB.  ", "  I agree, and it is not fixed yet.", "- Old files stay readable for 90 days.  ", "  I'd leave this as it is.", "- This review is for guidance only."].join("\n") });
   assert.match(String(say({ status: "unresolved" }, [{ ...old, action: "dismiss" }])), /^\*\*⚑! GPT and I disagree on 1 point\.\*\*/);
-  assert.match(String(say({ status: "unresolved" }, [{ ...old, action: "accept", change: "now 30 days" }])), /I changed this, and nobody has checked the change yet\./);
+  assert.match(String(say({ status: "unresolved" }, [{ ...old, action: "accept", change: "now 30 days" }])), /I changed this, but it is not confirmed yet\./);
   assert.match(String(say({ status: "unresolved" }, [{ ...old, action: "accept", source: "host" }])), /I found this myself, and it is not fixed yet\./);
   const five = String(say({ status: "stopped" }, [1, 2, 3, 4, 5].map((n) => ({ description: `Point ${n}.`, action: null }))));
   assert.match(five, /5 points are still open[^]*- Point 5\.\n- This review is for guidance only\.$/);
@@ -218,7 +218,8 @@ test("SAY17: an open point has both positions, and a run without a result needs 
   const files = point("Files above 10 MB can lose rows, so split them.", "dismiss", "a size limit does the same with less code"), old = point("Keep old files for 90 days.", "defer", "The rule for it comes in March.");
   assert.equal(say({ status: "unresolved" }, [files, old]), ["**⚑! GPT and I disagree on 2 points.**", "", "- Files above 10 MB can lose rows, so split them.  ", "  I'd leave this as it is. A size limit does the same with less code.",
     "- Keep old files for 90 days.  ", "  I'd do this later. The rule for it comes in March.", "- This review is for guidance only."].join("\n"));
-  assert.match(String(say({ status: "unresolved" }, [{ ...files, action: "accept" }])), /\n {2}I agree, and it is not fixed yet\.\n/, "a yes needs no reason");
+  assert.match(String(say({ status: "unresolved" }, [{ ...files, action: "accept", reason: "split the file before the export" }])), /\n {2}I agree, and it is not fixed yet\. Split the file before the export\.\n/, "what I propose");
+  assert.match(String(say({ status: "unresolved" }, [{ ...files, action: "condition", reason: "it costs nothing" }])), /\n {2}I'd keep this as a condition\. It costs nothing\.\n/);
   assert.doesNotMatch(String(say({ status: "unresolved" }, [point("a", "dismiss", "**x** <b>" + "y ".repeat(300))])), /(?<!\\)<b>|[^\n]{236}/);
   for (const stopReason of ["all-providers-circuit-broken", "no-providers", "budget-exhausted"]) assert.doesNotMatch(String(say({ status: "unresolved", stopReason })), /guidance/, stopReason);
 });

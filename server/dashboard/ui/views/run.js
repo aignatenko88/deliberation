@@ -228,7 +228,8 @@ export function createCapture(ctx, runId, opts = {}) {
     /** redraw false: advance only the clocks (reduced motion). */
     tick(now, redraw = true) {
       if (!lastRun || lastRun.status !== "running") return;
-      if (redraw) return update(lastRun, now);
+      // Nobody sees the capture while it is closed. It draws itself anew when it opens.
+      if (redraw && details.open) return update(lastRun, now);
       review.update(lastRun, now);
       const el2 = elapsedOf(lastRun, now);
       if (clock && el2 !== null) clock.querySelector("dd").textContent = fmtClock(el2);
