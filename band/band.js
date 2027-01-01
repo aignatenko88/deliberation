@@ -3,15 +3,13 @@
 import { atom, read, update } from 'claude-code'
 
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
-import { answered, begin, brokenOff, finish, isPerson, landed, readBack, reportOf } from './review.js'
+import { answered, begin, brokenOff, finish, isHandedOver, isPerson, landed, replyOf, reportOf } from './review.js'
 import { viewOf } from './view.js'
 import { bandOf, isVisible } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 /** The key changes with the shape of its value: a session from before an update must not show a review that no longer fits. */
 const current = atom({ plugin: 'deliberation', key: 'steps' }, null)
-/** The words with which Claude Code took our calls over into the background. They name the tasks. */
-const away = atom({ plugin: 'deliberation', key: 'away' }, '')
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
 const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
@@ -39,16 +37,6 @@ async function change($, how) {
   await update($, tick, () => now)
   await update($, current, (review) => (after = how(review, now)))
   follow($, (await read($, sample)) ?? after)
-}
-/** A call has come back. One that goes on in the background changes nothing until its report comes. */
-async function settle($, call, raw) {
-  const { reply, host } = readBack(raw)
-  if (host) return update($, away, (words) => `${words}\n${host}`.slice(-4000))
-  await change($, (review, now) => finish(review, call, reply, now))
-}
-async function hear($, text) {
-  const host = await read($, away)
-  await change($, (review, now) => landed(review, reportOf(text), host, now))
 }
 /** One change after the other. The call itself starts at once and never waits for the first of them. */
 let changes = Promise.resolve()
@@ -164,14 +152,14 @@ export const register = (on) => {
       throw error
     }
     await inTurn(clearSample)
-    await inTurn(() => settle($, e, reply))
+    await inTurn(() => (isHandedOver(reply) ? null : change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now))))
     return reply
   })
 
   on('prompt.submit', async ($, e, next) => {
     await quietly(() => update($, isHinted, () => false))
     await quietly(() => update($, sample, () => null))
-    if (e.origin?.kind === 'task-notification') await inTurn(() => hear($, e.text))
+    if (e.origin?.kind === 'task-notification') await inTurn(() => change($, (review, now) => landed(review, reportOf(e.text), now)))
     else if (isPerson(e.origin)) await quietly(() => change($, answered))
     return next(e)
   })

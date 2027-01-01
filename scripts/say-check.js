@@ -36,9 +36,6 @@ const NEXT = { await_blind: "record_blind", await_peers: "dispatch_peers", await
 /** @param {any} content @returns {any[]} */
 const partsOf = (content) => (Array.isArray(content) ? content : []);
 
-/** @param {unknown} text @returns {any} */
-function parsed(text) { try { const value = JSON.parse(String(text)); return value && typeof value === "object" ? value : null; } catch { return null; } }
-
 /** Where the last review of this turn stands: its text when it ended, or the action that comes next. Each entry of the user names its turn. @param {string[]} lines @param {string} [turn] */
 function resultOfTurn(lines, turn) {
   const calls = new Set(), inputs = new Map();
@@ -50,34 +47,27 @@ function resultOfTurn(lines, turn) {
     try { entry = JSON.parse(line); } catch { continue; }
     if (entry?.isSidechain) continue;
     if (!turn && entry?.promptId) last = entry.promptId;
-    /** A reply of the engine, at once or with the report of a call that went on in the background. */
-    const take = (/** @type {any} */ reply, /** @type {any} */ { action, sessionId } = {}) => {
-      if (HARMLESS.includes(reply.error)) return;
-      const id = reply.sessionId ?? sessionId;
-      if (typeof reply.say === "string" || (action === "init" && reply.status && reply.mode !== "signoff")) advisory.add(id);
-      const isShown = advisory.has(id);
-      say = isShown && reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "";
-      next = isShown && !reply.error && !isStop(reply) ? NEXT[reply.status] ?? "" : "";
-      [saidIn, isChosen] = [entry.promptId, false];
-    };
-    if (entry?.origin?.kind === "task-notification") {
-      const reply = parsed(/<result>\s*([^]*)<\/result>/.exec(String(entry.message?.content))?.[1]);
-      if (typeof reply?.say === "string" && typeof reply.status === "string") take(reply);
-      continue;
-    }
     for (const part of partsOf(entry?.message?.content)) {
       if (part?.type === "tool_use" && /deliberation.*__consensus-step$/.test(String(part.name))) { calls.add(part.id); inputs.set(part.id, part.input); }
       if (part?.type === "tool_use" && part.name === "AskUserQuestion") questions.add(part.id);
       if (part?.type === "tool_result" && questions.has(part.tool_use_id) && !part.is_error) [wasChosen, isChosen] = [isChosen, true];
       if (part?.type !== "tool_result" || !calls.has(part.tool_use_id)) continue;
-      const input = inputs.get(part.tool_use_id) ?? {};
+      const text = typeof part.content === "string" ? part.content : partsOf(part.content).map((p) => p?.text ?? "").join("");
+      const { action, sessionId } = inputs.get(part.tool_use_id) ?? {};
       // The question before this call was the one for the rating, not a choice about the result.
-      if (input.action === "rate") { isChosen = wasChosen; continue; }
+      if (action === "rate") { isChosen = wasChosen; continue; }
       // A new run begins: the result of the one before is no longer what the user waits for.
-      if (input.action === "init") [say, next, isChosen] = ["", "", false];
-      const reply = parsed(typeof part.content === "string" ? part.content : partsOf(part.content).map((p) => p?.text ?? "").join(""));
-      // An error, a cut reply, or a call that goes on in the background: what comes next is not known.
-      if (reply) take(reply, input); else [say, next] = ["", ""];
+      if (action === "init") [say, next, isChosen] = ["", "", false];
+      try {
+        const reply = JSON.parse(text), id = reply.sessionId ?? sessionId;
+        if (HARMLESS.includes(reply.error)) continue;
+        if (typeof reply.say === "string" || (action === "init" && reply.status && reply.mode !== "signoff")) advisory.add(id);
+        const isShown = advisory.has(id);
+        say = isShown && reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "";
+        next = isShown && !reply.error && !isStop(reply) ? NEXT[reply.status] ?? "" : "";
+        [saidIn, isChosen] = [entry.promptId, false];
+        // An error, a cut reply, or a call that goes on in the background: what comes next is not known.
+      } catch { [say, next] = ["", ""]; }
     }
   }
   return last && saidIn === last ? { say, next, isChosen } : { say: "", next: "", isChosen };

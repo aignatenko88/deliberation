@@ -35,20 +35,16 @@ export function replyOf(result) {
   return null
 }
 
-/** What came back: the reply of the engine, or the words with which Claude Code lets the call go on in the background. */
-export function readBack(raw) {
-  const result = raw?.result ?? raw?.content, reply = replyOf(result)
-  const words = (partsOf(result) ?? []).map((part) => part?.text).filter((text) => typeof text === 'string').join('\n')
-  return { reply, host: reply || raw?.isError || words.startsWith('{') ? '' : words }
+/** Claude Code lets a long call go on in the background and answers with words of its own. Then nothing is known yet. */
+export function isHandedOver(raw) {
+  const result = raw?.result ?? raw?.content, words = partsOf(result)?.[0]?.text
+  return typeof words === 'string' && !words.startsWith('{') && !raw.isError && !replyOf(result)
 }
 
-/** What stands between `<name>` and the end that follows it, or nothing while one of them is missing. */
-const inside = (text, name) => new RegExp(`<${name}>([^<]*)</${name}>`).exec(text)?.[1].trim() ?? ''
-
-/** The report of a task that has ended in the background: a reply of the engine, or the name of a task that was stopped. */
+/** The reply in the report of a task that has ended in the background. The last end counts, because a finding may hold any words. */
 export function reportOf(text) {
-  const [head, ...rest] = String(text ?? '').split('<result>'), result = rest.join('<result>'), status = inside(head, 'status')
-  return { stopped: status && status !== 'completed' ? inside(head, 'task-id') : '', reply: replyOf(result.slice(0, Math.max(0, result.lastIndexOf('</result>'))).trim()) }
+  const from = String(text).indexOf('<result>'), to = String(text).lastIndexOf('</result>')
+  return from < 0 || to < from ? null : replyOf(text.slice(from + 8, to).trim())
 }
 
 /** Did a person write this, and not a program or another chat? */
@@ -157,8 +153,8 @@ const updated = (review, reply, progress) => ({
 
 /** A call that the engine refused. */
 function refused(review, error) {
-  const isGone = error === 'session-expired' || (review.step === 'reading' && error !== 'dispatch-in-flight')
-  return isGone ? { ...review, step: 'unknown' } : review
+  if (error === 'session-expired') return null
+  return review.step === 'reading' && error !== 'dispatch-in-flight' ? { ...review, step: 'unknown' } : review
 }
 
 /** When a call has ended: the reply says where the review stands. What cannot be known is not shown until the next reply. */
@@ -174,15 +170,14 @@ export function finish(review, call, reply, now) {
 
 /** How far a review is. A report can be late, and then it must not lead back. */
 const ORDER = ['verdict', 'asking', 'reading', 'checking', 'fixing']
-const isForward = (review, { status, round }) => ENDS.includes(status) || review.step === 'unknown' || count(round) > review.round || (count(round) === review.round && ORDER.indexOf(STEPS[status]) > ORDER.indexOf(review.step))
+const isForward = (review, { status, round }) => count(round) > review.round || (count(round) === review.round && ORDER.indexOf(STEPS[status]) > ORDER.indexOf(review.step))
 
-/** A task in the background has ended. `host` holds the words with which Claude Code took our calls over, each with the name of its task. */
-export function landed(review, { stopped, reply }, host, now) {
-  const isOpen = review && (!review.end || review.end === 'brokenOff')
-  if (!isOpen) return Array.isArray(reply?.reviewers) ? opened(review, reply, now) : review
-  const call = { action: 'dispatch_peers', sessionId: reply?.loopSessionId ?? reply?.sessionId }
-  if (reply) return call.sessionId === review.id && !reply.error && isForward(review, reply) ? finish(review, call, reply, now) : review
-  return stopped && host.includes(stopped) ? brokenOff(review, { ...call, sessionId: review.id }, now) : review
+/** A call in the background has ended. Its reply counts for its own review, while that one goes on, and only forward. */
+export function landed(review, reply, now) {
+  const id = reply?.loopSessionId ?? reply?.sessionId
+  if (!review || !id || id !== review.id || (review.end && review.end !== 'brokenOff')) return review
+  const isNews = ENDS.includes(reply.status) || (!reply.error && isForward(review, reply))
+  return isNews ? finish(review, { action: 'dispatch_peers', sessionId: id }, reply, now) : review
 }
 
 /** The person wrote or chose something, so it is no longer their turn. */
