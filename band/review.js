@@ -35,20 +35,27 @@ export function replyOf(result) {
   return null
 }
 
-/** Claude Code answers a long call itself and lets it go on in the background. Only the engine's own reply is an object. */
-export const isHandedOver = (reply) => partsOf(reply?.result)?.length > 0 && !reply.isError && !replyOf(reply.result)
-
-/** What stands in an element of a report. The last end counts, because a finding may hold any words. */
-function inside(text, name) {
-  const from = text.indexOf(`<${name}>`), to = text.lastIndexOf(`</${name}>`)
-  return from < 0 || to < from ? '' : text.slice(from + name.length + 2, to).trim()
+/** What came back: the reply of the engine, or the words with which Claude Code lets the call go on in the background. */
+export function readBack(raw) {
+  const result = raw?.result ?? raw?.content, reply = replyOf(result)
+  const words = (partsOf(result) ?? []).map((part) => part?.text).filter((text) => typeof text === 'string').join('\n')
+  return { reply, host: reply || raw?.isError || words.startsWith('{') ? '' : words }
 }
 
-/** The report of a review call that has ended in the background, or null for anything else. */
+/** What stands between the first `<name>` and the end that follows it. */
+const inside = (text, name) => text.split(`<${name}>`)[1]?.split(`</${name}>`)[0].trim() ?? ''
+
+/** The report of a task that has ended in the background. Its head is the program's, its result can hold any words. */
 export function reportOf(text) {
-  if (typeof text !== 'string' || !inside(text, 'summary').includes('/consensus-step')) return null
-  return { isDone: inside(text, 'status') === 'completed', reply: replyOf(inside(text, 'result')) }
+  const [head, ...rest] = String(text ?? '').split('<result>'), result = rest.join('<result>')
+  return { id: inside(head, 'task-id'), isDone: inside(head, 'status') === 'completed', reply: replyOf(result.slice(0, Math.max(0, result.lastIndexOf('</result>'))).trim()) }
 }
+
+/** Is this the report of the call that we wait for? Claude Code named the task when it took the call over. */
+export const isAbout = (report, away) => Boolean(away && report.id && away.host.includes(report.id))
+
+/** Does this reply take the place of the report that we wait for? */
+export const settles = (away, call, reply) => Boolean(reply && !reply.error && (call.action === 'init' || call.sessionId === away.call.sessionId))
 
 /** Did a person write this, and not a program or another chat? */
 export const isPerson = (origin) => !origin || ['composer', 'bridge', 'sdk'].includes(origin.kind) || origin.asUser === true
@@ -172,10 +179,8 @@ export function finish(review, call, reply, now) {
 }
 
 /** A call in the background has ended: its reply counts as if it had come at once. */
-export function landed(review, report, now) {
-  if (!review || !report) return review
-  const call = { action: 'dispatch_peers', sessionId: report.reply?.sessionId ?? review.id }
-  return report.isDone ? finish(review, call, report.reply, now) : brokenOff(review, call, now)
+export function landed(review, call, { isDone, reply }, now) {
+  return isDone || !ASKS.includes(call.action) ? finish(review, call, isDone ? reply : null, now) : brokenOff(review, call, now)
 }
 
 /** The person wrote or chose something, so it is no longer their turn. */

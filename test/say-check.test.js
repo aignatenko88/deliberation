@@ -109,4 +109,7 @@ test("CHECK8: Claude may wait for a review that goes on in the background", (t) 
   assert.equal(ask(transcript(t, [...open, call("b"), result("b", "some words of the host")]), "I wait for GPT."), null);
   const landed = [...open, call("b"), result("b", "some words of the host"), call("c"), result("c", { status: "await_revision", say: "**⚑→ I agree with the problem.**" })];
   assert.match(String(ask(transcript(t, landed), "Later.")), /submit_revision/, "the next reply counts again");
+  const acting = (/** @type {string} */ id, /** @type {string} */ action) => { const c = call(id); c.message.content[0].input = { action }; return c; };
+  assert.equal(ask(transcript(t, [user("two reviews"), call("a"), result("a", ended), acting("b", "init"), result("b", "some words of the host")]), "Waiting."), null, "the review before is no longer what the user waits for");
+  assert.match(String(ask(transcript(t, [...open, acting("r", "rate"), result("r", "some words of the host")]), "Later.")), /dispatch_peers/, "a rating changes nothing");
 });

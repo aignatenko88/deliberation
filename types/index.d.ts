@@ -38,6 +38,6 @@ export type Review = {
 
 declare module 'claude-code' {
   interface PluginState {
-    deliberation: { steps: Review | null; now: number; hint: boolean; sample: Review | null; redrawn: number; folded: { stage: string; isOpen: boolean } | null }
+    deliberation: { steps: Review | null; away: { call: { action: string; sessionId?: string }; host: string } | null; now: number; hint: boolean; sample: Review | null; redrawn: number; folded: { stage: string; isOpen: boolean } | null }
   }
 }

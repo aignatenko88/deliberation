@@ -3,13 +3,15 @@
 import { atom, read, update } from 'claude-code'
 
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
-import { answered, begin, brokenOff, finish, isHandedOver, isPerson, landed, replyOf, reportOf } from './review.js'
+import { answered, begin, brokenOff, finish, isAbout, isPerson, landed, readBack, reportOf, settles } from './review.js'
 import { viewOf } from './view.js'
 import { bandOf, isVisible } from './words.js'
 
 const TOOL = /^mcp__.*deliberation.*__consensus-step$/
 /** The key changes with the shape of its value: a session from before an update must not show a review that no longer fits. */
 const current = atom({ plugin: 'deliberation', key: 'steps' }, null)
+/** The call that goes on in the background, and the words with which Claude Code took it over. */
+const away = atom({ plugin: 'deliberation', key: 'away' }, null)
 const tick = atom({ plugin: 'deliberation', key: 'now' }, 0)
 const isHinted = atom({ plugin: 'deliberation', key: 'hint' }, false)
 const sample = atom({ plugin: 'deliberation', key: 'sample' }, null)
@@ -37,6 +39,20 @@ async function change($, how) {
   await update($, tick, () => now)
   await update($, current, (review) => (after = how(review, now)))
   follow($, (await read($, sample)) ?? after)
+}
+/** A call has come back. One that goes on in the background is remembered until its report or a later reply comes. */
+async function settle($, call, raw) {
+  const { reply, host } = readBack(raw), waiting = await read($, away)
+  if (host && call.action !== 'rate') return update($, away, () => ({ call: { action: call.action, sessionId: call.sessionId }, host }))
+  if (waiting && settles(waiting, call, reply)) await update($, away, () => null)
+  await change($, (review, now) => finish(review, call, reply, now))
+}
+/** A task in the background has ended. Each report counts once, and only for the call that we wait for. */
+async function hear($, text) {
+  const report = reportOf(text), waiting = await read($, away)
+  if (!isAbout(report, waiting)) return
+  await update($, away, () => null)
+  await change($, (review, now) => landed(review, waiting.call, report, now))
 }
 /** One change after the other. The call itself starts at once and never waits for the first of them. */
 let changes = Promise.resolve()
@@ -152,18 +168,15 @@ export const register = (on) => {
       throw error
     }
     await inTurn(clearSample)
-    // It still runs, and `prompt.submit` tells when it has ended.
-    if (isHandedOver(reply)) return reply
-    await inTurn(() => change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
+    await inTurn(() => settle($, e, reply))
     return reply
   })
 
   on('prompt.submit', async ($, e, next) => {
     await quietly(() => update($, isHinted, () => false))
     await quietly(() => update($, sample, () => null))
-    const report = e.origin?.kind === 'task-notification' ? reportOf(e.text) : null
-    if (report) await inTurn(() => change($, (review, now) => landed(review, report, now)))
-    else if (isPerson(e.origin)) await quietly(() => change($, answered))
+    if (e.origin?.kind === 'task-notification') await inTurn(() => hear($, e.text))
+    if (isPerson(e.origin)) await quietly(() => change($, answered))
     return next(e)
   })
 
