@@ -467,13 +467,16 @@ test("BAND27: a review that goes on in the background is followed by what its ow
 
   const host = "words of the host about task k1ab", blocks = (/** @type {string} */ text_) => [{ type: "text", text: text_ }];
   for (const raw of [{ result: blocks(host) }, { result: { content: blocks(host) } }]) assert.equal(isHandedOver(raw), true);
-  for (const raw of [{ result: blocks(JSON.stringify(found)) }, { result: "Error: too large" }, { result: blocks(host), isError: true }, { result: blocks('{"cut') }, { result: [] }, { deny: "no" }, undefined]) assert.equal(isHandedOver(raw), false, JSON.stringify(raw));
+  for (const raw of [{ result: blocks(JSON.stringify(found)) }, { result: "Error: too large" }, { result: blocks(host), isError: true }, { result: { content: blocks(host), isError: true } }, { result: blocks('{"cut') }, { result: [] }, { deny: "no" }, undefined]) assert.equal(isHandedOver(raw), false, JSON.stringify(raw));
 
   const envelope = (/** @type {any} */ result) => `<task-notification>\n<task-id>k1ab</task-id>\n<status>completed</status>\n<summary>any words</summary>\n<result>\n${typeof result === "string" ? result : JSON.stringify(result)}\n</result>\n</task-notification>`;
   const after = (/** @type {any} */ review, /** @type {any} */ result) => landed(review, reportOf(envelope(result)), 200_000);
   const checking = after(reading, found);
   assert.deepEqual(rows(checking).slice(2), ["done | GPT found 2 problems | 3:18", "[running] | Claude checks 2 problems | 0:00"]);
-  assert.equal(after(checking, found), checking, "a report that comes twice");
+  assert.deepEqual(after(checking, found), checking, "a report that comes twice");
+  const fixing = (/** @type {any} */ ruled) => step("await_revision", { round: 1, ruled });
+  const ruledAgain = after(finish(checking, { action: "submit_adjudication", ...S }, fixing({ found: 2, fixed: 2 }), 3000), fixing({ found: 2, fixed: 0, rejected: 2 }));
+  assert.equal(rows(ruledAgain).at(-1)?.startsWith("[running] | Claude prepares round 2"), true, "a changed ruling counts");
   assert.equal(after(reading, step("await_peers")), reading, "an older report never leads back");
   const second = finish(finish(checking, { action: "submit_adjudication", ...S }, step("await_revision", { round: 1, ruled: { found: 2, fixed: 2 } }), 3000), { action: "submit_revision", ...S }, { ...step("await_blind"), round: 2 }, 4000);
   assert.equal(after(second, found), second, "nor one of the round before");
@@ -487,7 +490,9 @@ test("BAND27: a review that goes on in the background is followed by what its ow
   assert.deepEqual(reportOf(envelope(odd)), odd, "a finding may hold any words");
 
   assert.equal(after(reading, step("unresolved", { outcome: "failed", voices: [] }, { error: "session-expired" })).end, "failed", "an end counts, also with an error");
-  assert.equal(after(reading, step("await_adjudication", {}, { error: "step-failed" })), reading);
+  assert.equal(bandOf(after(reading, step("await_blind", {}, { error: "blind-outdated" })), 200_000), null, "nobody was asked");
+  assert.equal(after(reading, step("await_adjudication", {}, { error: "dispatch-in-flight" })), reading);
+  assert.equal(after(checking, step("await_adjudication", {}, { error: "step-failed" })), checking);
   const broken = brokenOff(reading, call, 3000);
   assert.equal(after(broken, found).step, "checking", "a call that was broken off can still report");
   assert.equal(after(null, found), null);

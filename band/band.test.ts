@@ -265,3 +265,14 @@ test('a call that the program hands to the background leaves the step in work, u
   expect(!!(await find($, { type: 'Text', text: /^Claude makes 1 fix$/ }))).toBe(true)
   void clock
 })
+
+test('a new review that starts in the background takes the old result away', async ($, on) => {
+  mock.clock(on)
+  let isAway = false
+  on('tool.call', (_: unknown, e: any) => (isAway ? { result: [{ type: 'text', text: 'task k2 goes on elsewhere' }] } : reply(e.action === 'init' ? STARTED : { status: 'converged', sessionId: 's', progress: { outcome: 'agreed' } })))
+  for (const action of ['init', 'submit_adjudication']) await $.tool.call({ tool: TOOL, action, sessionId: action === 'init' ? undefined : 's' } as never)
+  expect(!!(await find($, { type: 'Text', text: /^Agreed$/ }))).toBe(true)
+  isAway = true
+  await $.tool.call({ tool: TOOL, action: 'init' } as never)
+  expect(!!(await find($, { type: 'Text', text: /^Agreed$/ }))).toBe(false)
+})

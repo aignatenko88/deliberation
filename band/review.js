@@ -38,7 +38,7 @@ export function replyOf(result) {
 /** Claude Code lets a long call go on in the background and answers with words of its own. Then nothing is known yet. */
 export function isHandedOver(raw) {
   const result = raw?.result ?? raw?.content, words = partsOf(result)?.[0]?.text
-  return typeof words === 'string' && !words.startsWith('{') && !raw.isError && !replyOf(result)
+  return typeof words === 'string' && !words.startsWith('{') && !raw.isError && !result.isError && !replyOf(result)
 }
 
 /** The reply in the report of a task that has ended in the background. The last end counts, because a finding may hold any words. */
@@ -170,13 +170,13 @@ export function finish(review, call, reply, now) {
 
 /** How far a review is. A report can be late, and then it must not lead back. */
 const ORDER = ['verdict', 'asking', 'reading', 'checking', 'fixing']
-const isForward = (review, { status, round }) => count(round) > review.round || (count(round) === review.round && ORDER.indexOf(STEPS[status]) > ORDER.indexOf(review.step))
+const isForward = (review, { status, round }) => count(round) > review.round || (count(round) === review.round && ORDER.indexOf(STEPS[status]) >= ORDER.indexOf(review.step))
 
 /** A call in the background has ended. Its reply counts for its own review, while that one goes on, and only forward. */
 export function landed(review, reply, now) {
   const id = reply?.loopSessionId ?? reply?.sessionId
   if (!review || !id || id !== review.id || (review.end && review.end !== 'brokenOff')) return review
-  const isNews = ENDS.includes(reply.status) || (!reply.error && isForward(review, reply))
+  const isNews = ENDS.includes(reply.status) || reply.error || isForward(review, reply)
   return isNews ? finish(review, { action: 'dispatch_peers', sessionId: id }, reply, now) : review
 }
 

@@ -66,8 +66,8 @@ function resultOfTurn(lines, turn) {
         say = isShown && reply.progress?.outcome && typeof reply.say === "string" ? reply.say : "";
         next = isShown && !reply.error && !isStop(reply) ? NEXT[reply.status] ?? "" : "";
         [saidIn, isChosen] = [entry.promptId, false];
-        // An error, a cut reply, or a call that goes on in the background: what comes next is not known.
-      } catch { [say, next] = ["", ""]; }
+        // A cut reply, or a call that goes on in the background: what comes next is not known.
+      } catch { if (!part.is_error) [say, next] = ["", ""]; }
     }
   }
   return last && saidIn === last ? { say, next, isChosen } : { say: "", next: "", isChosen };

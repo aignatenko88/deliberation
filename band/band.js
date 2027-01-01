@@ -152,7 +152,8 @@ export const register = (on) => {
       throw error
     }
     await inTurn(clearSample)
-    await inTurn(() => (isHandedOver(reply) ? null : change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now))))
+    // A start in the background has no band, and the result before must not stand for it.
+    await inTurn(() => (isHandedOver(reply) && e.action !== 'init' ? null : change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now))))
     return reply
   })
 
@@ -160,7 +161,7 @@ export const register = (on) => {
     await quietly(() => update($, isHinted, () => false))
     await quietly(() => update($, sample, () => null))
     if (e.origin?.kind === 'task-notification') await inTurn(() => change($, (review, now) => landed(review, reportOf(e.text), now)))
-    else if (isPerson(e.origin)) await quietly(() => change($, answered))
+    else if (isPerson(e.origin)) await inTurn(() => change($, answered))
     return next(e)
   })
 
