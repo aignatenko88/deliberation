@@ -236,6 +236,10 @@ test("SAY18: an unchecked change is named only when there is one", () => {
   assert.match(planned("limit the file", [ruling(1, "dismiss")]), unchecked, "another plan, though I accepted nothing");
   assert.match(planned("limit the file"), unchecked);
   assert.doesNotMatch(planned("split the file\n", [ruling(1, "dismiss")]), unchecked);
+  const asked = { stopReason: "closing-round", isRevisedSince: false, round: 2, currentPlan: "limit the file", history: [{ ...round(1, said("REQUEST_CHANGES")), plan: "split the file" }] };
+  assert.match(end({ ...asked, results: [lost("codex")] }), unchecked, "round 2 was asked, and nobody replied");
+  assert.doesNotMatch(end({ ...asked, results: [said("REQUEST_CHANGES")] }), unchecked, "GPT saw it");
+  assert.match(end({ ...asked, history: [{ ...round(1, lost("codex")), plan: "split the file" }], results: [lost("codex")] }), unchecked, "nobody ever replied");
 });
 
 test("SAY19: my reason stays as I wrote it, apart from its first and last letter", () => {

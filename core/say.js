@@ -131,8 +131,8 @@ function answeredRounds(state, p) {
 
 /** Did I change something that no reviewer has replied to since? @param {any} state @param {Progress} p */
 function hasUnchecked(state, p) {
-  const last = Math.max(0, ...answeredRounds(state, p)), seen = (state.history || []).find((/** @type {any} */ h) => h.round === last)?.plan;
-  if (!last) return false;
+  const last = Math.max(0, ...answeredRounds(state, p)), history = state.history || [];
+  const seen = (history.find((/** @type {any} */ h) => h.round === last) ?? (last ? null : history[0]))?.plan;
   if (typeof seen === "string" && !samePlan(seen, state.currentPlan)) return true;
   // With the same plan, a point that I accepted before the last revision means that a reviewed file changed.
   return Boolean(state.isRevisedSince) && (state.ledger || []).some((/** @type {any} */ e) => e.action === "accept" && e.round >= last);
