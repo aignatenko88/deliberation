@@ -458,3 +458,37 @@ test("BAND26: the edges of numbers, names and windows", async () => {
   assert.deepEqual(["minimal", "dark", "tiny"].map(isWord), [true, true, false]);
   assert.deepEqual([lineOf("minimal"), lineOf("full"), allOf("minimal"), allOf("full")].map((x) => /^Look: minimal/.test(x)), [true, false, true, false]);
 });
+
+test("BAND27: a review that goes on in the background is followed to its end", async () => {
+  const { begin, finish, isHandedOver, landed, reportOf, replyOf, bandOf } = await load(), S = { sessionId: "s" }, call = { action: "dispatch_peers", ...S };
+  const start = (/** @type {string} */ id) => finish(finish(null, { action: "init" }, { status: "await_blind", sessionId: id, reviewers: ["GPT"] }, 0), { action: "record_blind", sessionId: id }, { status: "await_peers", round: 1, progress: {} }, 1000);
+  const reading = begin(start("s"), call, 2000), answer = { sessionId: "s", status: "await_adjudication", round: 1, progress: { voices: [{ name: "GPT", said: "objects", count: 2 }] } };
+
+  const early = [{ type: "text", text: "some words of the host" }];
+  assert.equal(isHandedOver({ result: early }), true);
+  assert.equal(isHandedOver({ result: { content: early } }), true);
+  assert.equal(isHandedOver({ result: { content: [] } }), false);
+  for (const other of [{ result: [{ type: "text", text: JSON.stringify(answer) }] }, { result: "Error: too large" }, { result: early, isError: true }, { deny: "no" }, undefined]) assert.equal(isHandedOver(other), false, JSON.stringify(other));
+
+  const envelope = (/** @type {string} */ status, /** @type {string} */ result, tool = "plugin:deliberation:deliberation/consensus-step") => `<task-notification>\n<task-id>k1</task-id>\n<status>${status}</status>\n<summary>MCP task k1 (${tool}) ${status}.</summary>\n<result>\n${result}\n</result>\n</task-notification>`;
+  const after = (/** @type {any} */ review, /** @type {string} */ text_) => landed(review, reportOf(text_), 200_000);
+  assert.deepEqual(text(bandOf(after(reading, envelope("completed", JSON.stringify(answer))), 200_000)).slice(2), ["done | GPT found 2 problems | 3:18", "[running] | Claude checks 2 problems | 0:00"]);
+  assert.deepEqual(reportOf(envelope("completed", JSON.stringify({ ...answer, note: "</result> in a text" })))?.reply.note, "</result> in a text", "a finding may hold any words");
+  assert.equal(after(reading, envelope("completed", "x", "Bash")), reading, "the end of another program");
+  assert.equal(after(reading, envelope("completed", JSON.stringify({ ...answer, sessionId: "other" }))), reading, "the end of another review");
+  assert.equal(bandOf(after(reading, envelope("completed", '{"cut')), 200_000), null, "an answer came, and nobody can read it");
+  assert.deepEqual(text(bandOf(after(reading, envelope("killed", "")), 200_000)), ["failed | The review was broken off | Round 1 · 3:20"]);
+  const ended = finish(reading, call, { ...answer, status: "converged", progress: { outcome: "agreed", voices: [] } }, 3000);
+  assert.equal(after(ended, envelope("killed", "")), ended);
+  for (const nothing of [undefined, "", "hello", "<task-notification>"]) assert.equal(reportOf(nothing), null);
+  assert.equal(landed(null, reportOf(envelope("completed", JSON.stringify(answer))), 1), null);
+  assert.equal(replyOf(null), null);
+});
+
+test("BAND28: only the words of a person are an answer", async () => {
+  const { isPerson } = await load();
+  for (const kind of ["composer", "bridge", "sdk"]) assert.equal(isPerson({ kind }), true, kind);
+  for (const kind of ["task-notification", "peer", "peer-send-message", "scheduled-trigger", "channel", "observer", "plugin"]) assert.equal(isPerson({ kind }), false, kind);
+  assert.equal(isPerson({ kind: "plugin", asUser: true }), true);
+  assert.equal(isPerson(undefined), true, "an older program does not say");
+});

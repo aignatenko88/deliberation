@@ -22,16 +22,36 @@ function usualOf(range) {
   return range?.low > 0 && range.high >= range.low ? { low: minutes(range.low), high: minutes(range.high) } : null
 }
 
+/** The blocks of an MCP reply, which come alone or in a record. */
+const partsOf = (result) => (Array.isArray(result) ? result : Array.isArray(result?.content) ? result.content : null)
+
 /** The reply as an object. An MCP reply holds JSON in a text part; anything else says nothing new. */
 export function replyOf(result) {
-  const parts = Array.isArray(result) ? result : Array.isArray(result?.content) ? result.content : [result]
-  for (const part of parts) {
+  for (const part of partsOf(result) ?? [result]) {
     const text = typeof part === 'string' ? part : part?.text
     if (typeof text !== 'string' || !text.startsWith('{')) continue
     try { return JSON.parse(text) } catch { /* not a reply of the engine */ }
   }
   return null
 }
+
+/** Claude Code answers a long call itself and lets it go on in the background. Only the engine's own reply is an object. */
+export const isHandedOver = (reply) => partsOf(reply?.result)?.length > 0 && !reply.isError && !replyOf(reply.result)
+
+/** What stands in an element of a report. The last end counts, because a finding may hold any words. */
+function inside(text, name) {
+  const from = text.indexOf(`<${name}>`), to = text.lastIndexOf(`</${name}>`)
+  return from < 0 || to < from ? '' : text.slice(from + name.length + 2, to).trim()
+}
+
+/** The report of a review call that has ended in the background, or null for anything else. */
+export function reportOf(text) {
+  if (typeof text !== 'string' || !inside(text, 'summary').includes('/consensus-step')) return null
+  return { isDone: inside(text, 'status') === 'completed', reply: replyOf(inside(text, 'result')) }
+}
+
+/** Did a person write this, and not a program or another chat? */
+export const isPerson = (origin) => !origin || ['composer', 'bridge', 'sdk'].includes(origin.kind) || origin.asUser === true
 
 /** Who answered in this round and who did not. */
 function voicesOf(progress) {
@@ -149,6 +169,13 @@ export function finish(review, call, reply, now) {
   if (review.end && review.end !== 'brokenOff') return review
   if (reply?.error) return refused(review, reply.error)
   return typeof status === 'string' && Object.hasOwn(STEPS, status) ? moved(review, known, reply, now) : { ...review, step: 'unknown' }
+}
+
+/** A call in the background has ended: its reply counts as if it had come at once. */
+export function landed(review, report, now) {
+  if (!review || !report) return review
+  const call = { action: 'dispatch_peers', sessionId: report.reply?.sessionId ?? review.id }
+  return report.isDone ? finish(review, call, report.reply, now) : brokenOff(review, call, now)
 }
 
 /** The person wrote or chose something, so it is no longer their turn. */

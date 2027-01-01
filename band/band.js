@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 
 import { allOf, changed, fieldsOf, HELP, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
-import { answered, begin, brokenOff, finish, replyOf } from './review.js'
+import { answered, begin, brokenOff, finish, isHandedOver, isPerson, landed, replyOf, reportOf } from './review.js'
 import { viewOf } from './view.js'
 import { bandOf, isVisible } from './words.js'
 
@@ -152,6 +152,8 @@ export const register = (on) => {
       throw error
     }
     await inTurn(clearSample)
+    // It still runs, and `prompt.submit` tells when it has ended.
+    if (isHandedOver(reply)) return reply
     await inTurn(() => change($, (review, now) => finish(review, e, replyOf(reply?.result ?? reply?.content), now)))
     return reply
   })
@@ -159,7 +161,9 @@ export const register = (on) => {
   on('prompt.submit', async ($, e, next) => {
     await quietly(() => update($, isHinted, () => false))
     await quietly(() => update($, sample, () => null))
-    await quietly(() => change($, answered))
+    const report = e.origin?.kind === 'task-notification' ? reportOf(e.text) : null
+    if (report) await inTurn(() => change($, (review, now) => landed(review, report, now)))
+    else if (isPerson(e.origin)) await quietly(() => change($, answered))
     return next(e)
   })
 

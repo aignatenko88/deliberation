@@ -102,3 +102,11 @@ test("CHECK7: what GPT found in its review of this check", (t) => {
   assert.equal(ask(transcript(t, landed({})), "Which file should I review?"), null, "Claude waits for an answer");
   assert.ok(ask(transcript(t, done, "\n".repeat(4 * 1024 * 1024 - 5000))), "empty lines cost no time");
 });
+
+test("CHECK8: Claude may wait for a review that goes on in the background", (t) => {
+  const open = [user("get consensus"), call("a"), result("a", { status: "await_peers", say: "**⚑→ GPT is reviewing this now.**" })];
+  assert.match(String(ask(transcript(t, open), "Later.")), /dispatch_peers/);
+  assert.equal(ask(transcript(t, [...open, call("b"), result("b", "some words of the host")]), "I wait for GPT."), null);
+  const landed = [...open, call("b"), result("b", "some words of the host"), call("c"), result("c", { status: "await_revision", say: "**⚑→ I agree with the problem.**" })];
+  assert.match(String(ask(transcript(t, landed), "Later.")), /submit_revision/, "the next reply counts again");
+});

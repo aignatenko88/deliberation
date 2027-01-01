@@ -254,3 +254,14 @@ test('the owl stands before the title in the full look, tells the state, and is 
   expect((await moving(plain)).length).toBe(0)
   await plain.unmount()
 })
+
+test('a call that the program hands to the background leaves the step in work, with its clock', async ($, on) => {
+  const clock = mock.clock(on)
+  on('tool.call', (_: unknown, e: any) => (e.action === 'init' ? reply({ ...STARTED, reviewers: ['GPT'] }) : e.action === 'record_blind' ? reply({ status: 'await_peers', sessionId: 's', round: 1, progress: {} })
+    : e.action === 'dispatch_peers' ? { result: [{ type: 'text', text: 'it goes on elsewhere' }] } : reply({ status: 'await_revision', sessionId: 's', round: 1, progress: { round: 1, ruled: { found: 1, fixed: 1 }, voices: [] } })))
+  for (const action of ['init', 'record_blind', 'dispatch_peers']) await $.tool.call({ tool: TOOL, action, sessionId: 's' } as never)
+  expect((await find($, { type: 'Text', text: /^GPT reads the plan$/ }))?.text).toBe('GPT reads the plan')
+  await $.tool.call({ tool: TOOL, action: 'submit_adjudication', sessionId: 's' } as never)
+  expect(!!(await find($, { type: 'Text', text: /^Claude makes 1 fix$/ }))).toBe(true)
+  void clock
+})
