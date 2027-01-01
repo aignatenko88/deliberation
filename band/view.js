@@ -6,7 +6,8 @@ import { owl } from './owl.js'
 const SIGN = { done: '✓', running: '→', yourTurn: '!', failed: '×', unclear: '?', notStarted: '·' }
 // Names of the theme, so that they can be read on a light terminal too. The banners have their own colours.
 const COLOUR = { done: 'success', running: 'suggestion', yourTurn: 'claude', failed: 'error', unclear: 'warning', notStarted: 'inactive' }
-const OWL = 32
+/** One pixel of the screen for each of the drawing: any other size spoils its face. */
+const OWL = 44
 /** Behind the step in work. Thin enough for a dark and a light program. */
 const TINT = { done: '#93bd6a26', running: '#74a7e626', yourTurn: '#ec8a5e26', failed: '#f0706a26', unclear: '#e0ac4a26' }
 const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Open', failed: 'Failed', unclear: 'Unclear', notStarted: 'Next' }
@@ -34,9 +35,10 @@ export function viewOf({ Box, Text, Svg, Button }, surface, { box, line, canOpen
     h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { ...cut, ...styleOf(item) }, item.text)),
     ...(item.time ? [h(Box, { flexShrink: 0 }, h(Text, styleOf(item), item.time))] : []), ...last)
   const fold = (label) => (Button && onFold ? [h(Button, { key: 'fold', label, plain: true, dimColor: true, onPress: onFold })] : [])
-  if (line) return row(line, ...(line.right ? [quiet(line.right)] : []), ...(canOpen ? fold('›') : []))
+  // The button stands beside the coloured row: VS Code frames a button on a background.
+  if (line) return h(Box, horizontal, h(Box, { flexDirection: 'column', flexGrow: 1, flexShrink: 1 }, row(line, ...(line.right ? [quiet(line.right)] : []))), ...(canOpen ? fold('›') : []))
   return h(Box, { flexDirection: 'column' },
-    h(Box, { ...horizontal, ...roomy }, ...(hasOwl ? [h(Svg, { source: owl(box.state), alt: ' ', width: OWL, height: OWL })] : []),
+    h(Box, horizontal, ...(hasOwl ? [h(Svg, { source: owl(box.state), alt: ' ', width: OWL, height: OWL })] : []),
       h(Box, { flexGrow: 1, flexShrink: 1 }, h(Text, { ...cut, ...(isTerminal ? {} : { bold: true }) }, box.title)), quiet(box.right), ...fold('⌄')),
     ...box.steps.map((step) => row(step)))
 }
