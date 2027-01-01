@@ -552,8 +552,8 @@ note, so ask first and write last.
    with one bold sentence of the same form about what you did, such as
    `**⚐✓ I fixed the lost rows, and the tests pass.**` Leave the flag out when `say` has none.
    Nobody reads `say` then, so your answer before it has to tell what in it still counts: a change that nobody
-   checked, a reviewer that did not reply or whose reply does not count, each condition and point that the
-   user was not asked about, and that the review is for guidance only.
+   checked, what each reviewer said and whose reply is missing or does not count, each condition and point that
+   the user was not asked about, and that the review is for guidance only.
 
 Without `AskUserQuestion`, put the question after `say` as the last line.
 

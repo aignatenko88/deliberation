@@ -2,11 +2,9 @@
 
 const { panelLabel, quantity: many } = require("./run-cost.js");
 const { samePlan, trippedProviders } = require("./consensus-loop.js");
-const { CUT_SHORT, voiceLabels } = require("./display.js");
+const { CUT_SHORT, DROPPED, voiceLabels } = require("./display.js");
 
 const LISTED = 5;
-/** A reviewer failed in two rounds running. */
-const DROPPED = ["all-providers-circuit-broken", "quorum-lost", "objector-dropped"];
 const GUIDANCE = "This review is for guidance only.";
 const FLAG = { running: "⚑→", yourTurn: "⚑!", agreed: "⚐✓", failed: "⚐×", unclear: "⚐?" };
 /** @typedef {{state:keyof typeof FLAG, sentence:string, more?:string}} Step */

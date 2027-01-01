@@ -1679,14 +1679,15 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const ended = ["converged", "unresolved", "stopped"].includes(state.status);
     if (ended && left) state.progressClock.left = left.map((/** @type {any} */ b) => b.id);
     const open = new Set(ended ? state.progressClock.left : []);
-    // Points of an earlier run that this one left open stand in no ledger of its own.
-    const carried = ended && !full ? (left || []).filter((/** @type {any} */ b) => b.round === 0) : [];
+    // Points of an earlier run and the risks of a sign-off can be open, though they stand in no ledger of this run.
+    const own = new Set((state.ledger || []).map((/** @type {any} */ e) => e.id));
+    const others = ended ? (left || []).filter((/** @type {any} */ b) => !own.has(b.id)) : [];
     const fields = {
       step: now.step, hasDropped: loop.trippedProviders(state.errorStreak).length > 0, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
       mode: full ? "signoff" : "advisory", round: state.round, maxRounds: state.maxRounds,
       stepStartedAt: Date.parse(state.progressClock.started),
       // An accepted finding stays open until the next round has seen the fix.
-      findings: [...carried, ...(state.ledger || [])].map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
+      findings: [...others, ...(state.ledger || [])].map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
         open: !e.action || unconfirmed.has(e.id) || (ended ? open.has(e.id) : e.action === "accept" && e.round === state.round) })),
       waiting: full ? owedSignatures(state, reply, args) : [],
       reasons: reply?.notSignedOff ?? state.terminalReply?.notSignedOff ?? [],

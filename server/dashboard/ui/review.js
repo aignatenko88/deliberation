@@ -3,7 +3,7 @@
 // is not signed off. The words are those of the band and the chat. `reviewFacts` is pure, so
 // node tests import it.
 
-import { h, put, num, fmtMs, midId, voiceLabel, voiceLabels, CUT_SHORT } from "./dom.js";
+import { h, put, num, fmtMs, midId, voiceLabel, voiceLabels, CUT_SHORT, DROPPED } from "./dom.js";
 
 const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -58,20 +58,24 @@ function lastRoundOf(run) {
 /** A name for everybody who found something or was asked. */
 const namesOf = (run, findings) => voiceLabels([...findings.map((f) => f.source), ...Object.values(run.calls || {}).map((c) => c.provider), ...list(run.states).flatMap((s) => list(s.verdicts).map((v) => v.provider))].filter((id) => id && id !== "host").map(String));
 
-/** Whose reply is missing in that round, or counts for nothing. */
+/** Whose reply is missing in that round, or counts for nothing. The next round may not have been asked yet, so it has its number. */
 const troublesOf = ({ round, failed, votes }, names) => [
   ...failed.map((c) => `${names.get(c.provider)} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`),
-  ...votes.filter(isUncounted).map((v) => `${names.get(v.provider)} ${v.invalidReply ? "sent a reply that does not count" : "replied in free text, which does not count as agreement"}.`),
+  ...votes.filter(isUncounted).map((v) => `${names.get(v.provider)}'s reply in round ${round} ${v.invalidReply ? "does not count" : "is free text, which does not count as agreement"}.`),
 ];
 
-/** Why a run ended before its time. Nothing for an ordinary end. */
-function causeOf(stopReason, who, host) {
-  if (stopReason === "ended-by-host") return [`${host} ended the review early.`];
-  if (stopReason === "no-providers") return [`${who} could not be asked.`];
-  return Object.hasOwn(CUT_SHORT, stopReason ?? "") ? [CUT_SHORT[stopReason].join(" ")] : [];
-}
-
 const readerOf = (p) => (p.reviewer ? start(p.reviewer) : "The reviewer");
+
+/** Why a run ended as it did, where the open points do not say it. */
+function causeOf(run, { votes }, names, host) {
+  const { stopReason, progress: p } = run, dropped = list(run.dropped).map((id) => names.get(id) || voiceLabel(String(id)));
+  if (stopReason === "ended-by-host") return [`${host} ended the review early.`];
+  if (stopReason === "no-providers") return [`${readerOf(p)} could not be asked.`];
+  if (DROPPED.includes(stopReason)) return [`No usable reply from ${dropped.join(" and ") || readerOf(p)} in two rounds, so the review ended.`];
+  if (Object.hasOwn(CUT_SHORT, stopReason ?? "")) return [CUT_SHORT[stopReason].join(" ")];
+  if (p.step === "converged" || list(p.findings).some((f) => f.open)) return [];
+  return votes.filter((v) => !isUncounted(v) && v.verdict && v.verdict !== "APPROVE").map((v) => `${names.get(v.provider)} did not agree.`);
+}
 
 /** What happens now, or how it ended, as one sentence. */
 function stepOf(p, findings, host, lastRound) {
@@ -135,7 +139,7 @@ export function reviewFacts(run, now) {
     step: gone && !ended ? "The review was interrupted" : stepOf(p, raw, host, { failed: lastRound.failed, votes: lastRound.votes }),
     times: timesOf(run, p, now, isOver),
     slow: slowOf(p, now, isOver),
-    notes: [...troublesOf(lastRound, names), ...(ended ? causeOf(run.stopReason, readerOf(p), host) : [])],
+    notes: [...troublesOf(lastRound, names), ...(ended ? causeOf(run, lastRound, names, host) : [])],
     waiting: gone ? [] : list(p.waiting).map((w) => ({ label: SIGNATURES[w.kind] || w.kind, command: w.signCommand || null })),
     counts: countsOf(raw),
     findings: [...findings.filter((f) => f.open), ...findings.filter((f) => !f.open)],

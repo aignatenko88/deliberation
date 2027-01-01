@@ -604,9 +604,20 @@ test("UI20d: nothing that explains the result waits behind a click", async () =>
   }
   for (const stopReason of [null, "closing-round", "toString"]) assert.deepEqual(at({ stopReason }).notes, [], String(stopReason));
   const verdicts = (/** @type {any[]} */ ...v) => [{ round: 1, state: "peers", verdicts: [{ provider: "codex", verdict: "APPROVE", structured: false }] }, { round: 2, state: "peers", verdicts: v }];
-  assert.deepEqual(at({ states: verdicts({ provider: "codex", verdict: null, invalidReply: true }) }).notes, ["GPT sent a reply that does not count."]);
-  assert.deepEqual(at({ states: verdicts({ provider: "codex", verdict: "APPROVE", structured: false }, { provider: "gemini", verdict: "APPROVE", structured: true }) }).notes, ["GPT replied in free text, which does not count as agreement."]);
+  assert.deepEqual(at({ states: verdicts({ provider: "codex", verdict: null, invalidReply: true }) }).notes, ["GPT's reply in round 2 does not count."]);
+  assert.deepEqual(at({ states: verdicts({ provider: "codex", verdict: "APPROVE", structured: false }, { provider: "gemini", verdict: "APPROVE", structured: true }) }).notes, ["GPT's reply in round 2 is free text, which does not count as agreement."]);
   assert.deepEqual(at({ states: verdicts({ provider: "codex", verdict: "APPROVE", structured: true }) }).notes, [], "the round before is over");
+});
+
+test("UI20g: a run that lost a reviewer says so, and a no without a point is told", async () => {
+  const { reviewFacts } = await load("review.js");
+  const at = (/** @type {any} */ run, findings = []) => /** @type {any} */ (reviewFacts({ status: "unresolved", startedAt: 0, calls: {}, states: [], ...run, progress: { step: "unresolved", reviewer: "GPT and Gemini", reviewers: 2, host: "Claude", round: 2, findings } }, 9000)).notes;
+  for (const stopReason of ["objector-dropped", "quorum-lost", "all-providers-circuit-broken"]) assert.deepEqual(at({ stopReason, dropped: ["codex"] }), ["No usable reply from GPT in two rounds, so the review ended."], stopReason);
+  assert.deepEqual(at({ stopReason: "all-providers-circuit-broken", dropped: ["codex", "gemini"] }), ["No usable reply from GPT and Gemini in two rounds, so the review ended."]);
+  assert.deepEqual(at({ stopReason: "quorum-lost" }), ["No usable reply from GPT and Gemini in two rounds, so the review ended."], "a journal that does not say who");
+  const states = [{ round: 2, state: "peers", verdicts: [{ provider: "codex", verdict: "REJECT", structured: true }, { provider: "gemini", verdict: "APPROVE", structured: true }] }];
+  assert.deepEqual(at({ stopReason: "closing-round", states }), ["GPT did not agree."]);
+  assert.deepEqual(at({ stopReason: "closing-round", states }, /** @type {any} */ ([{ id: "R2-1", source: "codex", action: "dismiss", round: 2, open: true }])), [], "the open point says it");
 });
 
 test("UI20e: a change, a condition and a round are told only when there is one", async () => {

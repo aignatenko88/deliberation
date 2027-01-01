@@ -17,6 +17,8 @@ function voiceLabels(sources) {
     return [source, id && labels.filter((l) => l === labels[i]).length > 1 && !labels[i].includes(id) ? `${labels[i]} ${id}` : labels[i]];
   }));
 }
+/** A reviewer failed in two rounds running, and that ended the run. */
+const DROPPED = ["all-providers-circuit-broken", "quorum-lost", "objector-dropped"];
 /** What ended a run before its time, and what follows from it. @type {Record<string, [string, string]>} */
 const CUT_SHORT = {
   "budget-exhausted": ["The review ran out of time.", "It reached its time limit before an agreement."],
@@ -31,5 +33,5 @@ function formatDuration(ms) {
   const t=Math.round(ms/1000),s=t%60,m=Math.floor(t/60)%60,h=Math.floor(t/3600);
   return h?`${h}h ${String(m).padStart(2,'0')}m ${String(s).padStart(2,'0')}s`:t>=60?`${Math.floor(t/60)}m ${String(s).padStart(2,'0')}s`:`${t}s`;
 }
-if(typeof module!=="undefined")module.exports={providerLabel,voiceLabel,voiceLabels,formatDuration,CUT_SHORT};
-else /** @type {any} */ (globalThis).deliberationDisplay={providerLabel,voiceLabel,voiceLabels,formatDuration,CUT_SHORT};
+if(typeof module!=="undefined")module.exports={providerLabel,voiceLabel,voiceLabels,formatDuration,CUT_SHORT,DROPPED};
+else /** @type {any} */ (globalThis).deliberationDisplay={providerLabel,voiceLabel,voiceLabels,formatDuration,CUT_SHORT,DROPPED};

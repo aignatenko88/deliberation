@@ -42,7 +42,7 @@ and offer a consensus run. `"surface": "all"` in `~/.config/deliberation/config.
 
 ## After the run
 
-End your answer with the `say` text of the last reply, word for word: it gives the result and both positions
-on each open point, so do not list them a second time. "Final output" in the command says what else belongs into
-your answer, also when the user has already chosen what to do. The reviewer can be wrong: weigh its points
+"Final output" in the command says how to end. Normally the `say` text of the last reply stands at the end, word
+for word: it gives the result and both positions on each open point, so do not list them a second time. When the
+user has already chosen what to do, your own sentence stands there instead. The reviewer can be wrong: weigh its points
 before you act on them.
