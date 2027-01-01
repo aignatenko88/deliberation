@@ -1013,7 +1013,7 @@ and `session-annotate` (append a note to the audit trail). Full details:
 A local, read-only browser view of Deliberation runs: each `/consensus`, `/ask-all`, and
 `/ask-*` run drawn as a state graph while it runs (which state is active, what each
 provider was sent and returned, timing, tokens), plus run history, the effective config,
-provider health, usage stats, and an Analyzer (which models agree more than they add,
+provider health, usage stats, and an analysis (which models agree more than they add,
 per-project failures and latency, request size vs timeouts). Opt-in, **default off**, and it needs a browser on the
 same machine as the MCP server, so it does not work from Claude Code on the web.
 
@@ -1054,7 +1054,7 @@ Each run records the project it was called from: the git repo of the tool call's
 (or the MCP server's directory), grouped by its git remote as `org/repo`, so every clone
 and worktree of a repo lands in one group, with the checkout dir as the workspace (shown as
 `acme/app (/tmp/app-review)`). The Runs tab shows it as a column; its project filter is
-a tree where you pick a whole repo or one workspace, and the Analyzer tab uses the same
+a tree where you pick a whole repo or one workspace, and the Analysis tab uses the same
 filter.
 
 Restart or stop it:

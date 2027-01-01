@@ -1669,7 +1669,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
    * Journal what the dashboard's review panel shows. Identical facts are written again after a
    * minute, because each call renews the loop and the dashboard counts its age from the file.
    * @param {any} state @param {any} reply  its openBlockers decide what an ended run left open
-   * @param {{step:string, reviewer?:string, expectedMs?:any}} now @param {any} [args]
+   * @param {{step:string, reviewer?:string, reviewers?:number, expectedMs?:any}} now @param {any} [args]
    */
   function journalProgress(state, reply, now, args) {
     if (!state.journaled) return;
@@ -1679,12 +1679,15 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const ended = ["converged", "unresolved", "stopped"].includes(state.status);
     if (ended && left) state.progressClock.left = left.map((/** @type {any} */ b) => b.id);
     const open = new Set(ended ? state.progressClock.left : []);
+    // Points of an earlier run and the risks of a sign-off can be open, though they stand in no ledger of this run.
+    const own = new Set((state.ledger || []).map((/** @type {any} */ e) => e.id));
+    const others = ended ? (left || []).filter((/** @type {any} */ b) => !own.has(b.id)) : [];
     const fields = {
-      step: now.step, reviewer: now.reviewer, usualMs: now.expectedMs, host: state.host,
+      step: now.step, hasDropped: loop.trippedProviders(state.errorStreak).length > 0, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
       mode: full ? "signoff" : "advisory", round: state.round, maxRounds: state.maxRounds,
       stepStartedAt: Date.parse(state.progressClock.started),
       // An accepted finding stays open until the next round has seen the fix.
-      findings: (state.ledger || []).map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
+      findings: [...others, ...(state.ledger || [])].map((/** @type {any} */ e) => ({ ...e, round: e.raisedRound ?? e.round, unconfirmed: unconfirmed.has(e.id),
         open: !e.action || unconfirmed.has(e.id) || (ended ? open.has(e.id) : e.action === "accept" && e.round === state.round) })),
       waiting: full ? owedSignatures(state, reply, args) : [],
       reasons: reply?.notSignedOff ?? state.terminalReply?.notSignedOff ?? [],
@@ -1714,7 +1717,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       }
       const metrics = stepMetrics(panel ? { ...state, results: [], pinnedProviders: panel } : state);
       const expectedMs = panel ? estimateFor(panel, maxRounds).roundMs : null;
-      journalProgress(state, reply, { step, reviewer: metrics.progress.reviewer, expectedMs }, args);
+      journalProgress(state, reply, { step, reviewer: metrics.progress.reviewer, reviewers: metrics.progress.panel.length, expectedMs }, args);
       if (state.mode !== "signoff") return;
       const dir = path.join(resolveSignoffDir(), sessionId);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -2526,7 +2529,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
           ...(unavailable.length ? { unavailableProviders: unavailable } : {}),
           // Running totals of the reviewer calls: time, tokens, and price where `pricing` has the model.
           ...(stopped ? await terminateLoop(sid, next, next.stopReason) : stepMetrics(next, true)),
-          note: stopped ? "Stop rule reached. Report the open blockers. No adjudication follows." : next.closing
+          note: stopped ? "Stop rule reached. No adjudication follows." : next.closing
             ? full ? "Closing round. Adjudicate every current blocker and risk. " + KEEP_FILES + " Check signedOff on the terminal reply."
               : "closing round: adjudicate, then call submit_adjudication; it ends the run (converged or unresolved), no revision follows. Give every CONDITION blocker of a reviewer the action 'condition' with its id, or the run does not converge. A condition of your own may also be dismissed"
             : "adjudicate the opinions, then call submit_adjudication with your verdict + per-blocker decisions (pass each blocker's id)"

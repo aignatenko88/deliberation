@@ -693,7 +693,7 @@ test("dispatch describes this round's effective opinions and who decides next", 
   assert.equal(report([review("REJECT", 2)]), first + "GPT rejected the plan: 2 problems. Claude is deciding on them.");
   assert.equal(report([review("APPROVE", 1, true)], true), last + "GPT approves if 1 condition is met. Claude is deciding on it.");
   assert.equal(report([review("APPROVE", 2, true)], true), last + "GPT approves if 2 conditions are met. Claude is deciding on them.");
-  assert.equal(report([review(null)]), first + "GPT did not answer this round.");
+  assert.equal(report([review(null)]), first + "GPT did not reply this round.");
   assert.equal(report([review("APPROVE"), review("REQUEST_CHANGES", 1, false, "gemini")]),
     first + "GPT approved. Gemini asked for changes: 1 problem. Claude is deciding on it.");
 });

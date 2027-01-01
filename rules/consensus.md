@@ -42,8 +42,7 @@ and offer a consensus run. `"surface": "all"` in `~/.config/deliberation/config.
 
 ## After the run
 
-Say in a few plain sentences what the reviewer wanted and what you did about it. For each
-condition and each open point give both positions and what the user can decide. End your
-answer with the `say` text of the last reply, word for word: it tells how the run ended. When
-the user already chose what to do, end with one sentence about what you did instead. The
-reviewer can be wrong: weigh its points before you act on them.
+"Final output" in the command says how to end. Normally the `say` text of the last reply stands at the end, word
+for word: it gives the result and both positions on each open point, so do not list them a second time. When the
+user has already chosen what to do, your own sentence stands there instead. The reviewer can be wrong: weigh its points
+before you act on them.

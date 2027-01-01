@@ -508,7 +508,7 @@ These apply to every MCP host, not just Claude Code:
   run to `<XDG cache>/deliberation/runs/` (override with `DELIBERATION_RUNS`), then run
   `deliberation-mcp dashboard` (or `node server/mcp/index.js dashboard` from a checkout) and
   open the printed `http://127.0.0.1:<port>/?t=<token>` URL. It is a read-only browser view
-  of live and past runs as state graphs, with config, provider health, stats, and an Analyzer
+  of live and past runs as state graphs, with config, provider health, stats, and an analysis
   (drop candidates, per-project health, request size vs timeouts; every run records its
   calling project from the tool's `cwd`, grouped by git remote `org/repo` with each checkout
   as a workspace). `deliberation-mcp dashboard --stop` stops it. Loopback

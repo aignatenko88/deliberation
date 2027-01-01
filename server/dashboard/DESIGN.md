@@ -164,7 +164,7 @@ A warm-neutral paper and rule set, one flat semantic trio, and five channel inks
 
 ## Typography
 
-**Display Font:** none. The instrument has no display face; the largest lettering is the 15px readout.
+**Display Font:** none. The instrument has no display face. The largest lettering is the 15px readout, and the title of a review (21px, sans).
 **Body Font:** system sans (system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial) for running prose only.
 **Label/Mono Font:** system monospace (ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono) for everything else, including all numerals.
 
@@ -230,8 +230,11 @@ Instrument controls: small, outlined, uppercase, and flat.
 ### Capture scope (signature)
 An SVG face with graticule, a time ruler carrying labelled trigger triangles, one lane per channel (name, model, effort in the gutter; flat trace; decode row beneath), cursors A (dashed Bench Ink) and B (dashed ink-4) with a delta readout, a NOW line, and a small filled square growing at the right edge of a running trace. Clicking a segment opens the inspector.
 
-### Current review
-A ruled band under the header strip, for `/consensus` runs only: the step in Readout type, then round, elapsed and usual time in Data type. Elapsed turns Ceiling Amber with the words "slower than usual" past 1.5 times the usual maximum. An owed signature is the one boxed element (1px amber) with the command, a Copy key and a hint. Findings list open ones first; a settled one steps down to Legend Grey. The band's body is rebuilt only on new facts, so a text selection survives the clock.
+### Review
+First on the page, for `/consensus` runs only, and the one place that speaks in sentences: what happens now as the page title (650, 21px, sans), then round, step time and total in Data type. The words are those of the band and the chat: GPT, accepted, rejected, postponed, open. Past 1.5 times the usual maximum a line in Ceiling Amber says "Slower than usual". A reviewer that did not reply, a reply that does not count and a cause that ended the run early stand here in Fault Red, so that nothing that explains the result waits behind a click. An owed signature is the one boxed element (1px amber) with the command, a Copy key and a hint. Below the counts each finding has who and what became of it (12px), the finding (600, 15px) and the reason; open ones come first and carry Ceiling Amber. The body is rebuilt only on new facts, so a text selection survives the clock.
+
+### Run details and timing
+The header strip, the trigger sequence, the capture scope and the tables of a run, in a `details` element. Below a review it is closed until the user opens it, and the page remembers that. Without a review (`/ask-all`, older runs) it is open and has no summary line.
 
 ### Capture index
 Rows on a hairline grid: status mark, tool, workflow, run id, provider, time, counts, and a duration bar 8px tall on a Hairline track whose fill length is proportional to duration and inks by status.

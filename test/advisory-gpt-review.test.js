@@ -683,7 +683,7 @@ test("G52: Claude without structured output is a failed call, and the progress l
   await s.round();
   const end = await s.rule("APPROVE");
   assert.equal(end.stopReason, "text-only-review");
-  assert.match(end.progressLines[0], /Stopped: Grok answered in free text/);
+  assert.match(end.progressLines[0], /Stopped: Grok replied in free text/);
 });
 
 test("G53: a cut free-text answer is asked again and named in the report, and a failed text reviewer did not answer", async () => {
@@ -698,7 +698,7 @@ test("G53: a cut free-text answer is asked again and named in the report, and a 
   for (const others of [[], [voice("codex", APPROVE)]]) {
     const down = server([...others, voice("grok", null, { provider: { structuredReplies: false } })], { consensus: { quorumFloor: 1 } });
     await down.init();
-    assert.match((await down.round()).progressLines[0], /Grok did not answer this round/);
+    assert.match((await down.round()).progressLines[0], /Grok did not reply this round/);
   }
 });
 

@@ -8,7 +8,7 @@
  * Only the reviewers are counted. The host model's own tokens never reach the server.
  */
 const { effectiveVerdict, trippedProviders, VERDICTS } = require("./consensus-loop.js");
-const { formatDuration } = require("./display.js");
+const { formatDuration, voiceLabel, voiceLabels } = require("./display.js");
 
 /** Calls kept per voice and model: an estimate spans the fastest and the slowest of them. */
 const SAMPLE_CAP = 20;
@@ -293,24 +293,6 @@ function hostLabel(value) {
   return [...name].length <= 40 ? name : "Claude";
 }
 
-/** @param {string} source */
-function voiceLabel(source) {
-  if (source === "codex" || source.startsWith("codex:")) return "GPT";
-  if (source === "claude") return "Claude reviewer";
-  if (source === "gemini") return "Gemini";
-  if (source === "grok") return "Grok";
-  return source.replace(/^openrouter:/, "");
-}
-
-/** A label for each voice. Two voices with the same name keep the part of the id that tells them apart. @param {string[]} sources @returns {Map<string, string>} */
-function voiceLabels(sources) {
-  const all = [...new Set(sources)], labels = all.map(voiceLabel);
-  return new Map(all.map((source, i) => {
-    const id = source.split(":").slice(1).join(":");
-    return [source, id && labels.filter((l) => l === labels[i]).length > 1 && !labels[i].includes(id) ? `${labels[i]} ${id}` : labels[i]];
-  }));
-}
-
 /** @param {string[]} names @param {string} [group] */
 function panelLabel(names, group = "models") {
   if (!names.length) return "the reviewer";
@@ -455,15 +437,15 @@ function progressOf(state) {
 /** @param {Progress} p @param {string} reviewer */
 function opinionText({ opinions, host }, reviewer) {
   if (!opinions.length) return "";
-  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified && o.structured !== false)) return `${reviewer} did not answer this round.`;
+  if (opinions.every(o => o.verdict === null && !o.invalidReply && !o.disqualified && o.structured !== false)) return `${reviewer} did not reply this round.`;
   if (opinions.every(o => o.verdict === "APPROVE" && !o.count && o.structured !== false)) return `${reviewer} approved.`;
   const mixed = opinions.length > 1;
   const reports = opinions.map(({ name, verdict, count, structured, invalidReply, disqualified }) => {
     if (disqualified) return `${name} cannot approve because the workspace changed during its run.`;
     if (invalidReply) return `${name} returned an invalid JSON review and blocks agreement.`;
     const suffix = structured === false ? " (text)" : "";
-    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} answered in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
-    if (!verdict) return `${name} did not answer this round.`;
+    if (structured === false && (!verdict || verdict === "APPROVE")) return `${name} replied in free text, which does not count as approval${count ? ": " + quantity(count, "point") : ""}.`;
+    if (!verdict) return `${name} did not reply this round.`;
     if (verdict === "APPROVE") return count ? `${name} approves${suffix} if ${quantity(count, "condition")} ${count === 1 ? "is" : "are"} met.` : `${name} approved${suffix}.`;
     const request = verdict === "REJECT" ? "rejected the plan" : "asked for changes";
     const detail = !mixed && verdict === "REQUEST_CHANGES" ? " that must be fixed before it says yes" : "";
@@ -500,7 +482,7 @@ function stepText(p, reviewer) {
       return `Done: ${who} and ${host} agree after ${rounds}${conditions}.`;
     }
     case "stopped": return stopReason === "text-only-review"
-      ? `Stopped: ${panelLabel(p.opinions.filter(o => o.structured === false).map(o => o.name), reviewer)} answered in free text, which cannot count as approval. Read the answer and decide.`
+      ? `Stopped: ${panelLabel(p.opinions.filter(o => o.structured === false).map(o => o.name), reviewer)} replied in free text, which cannot count as approval. Read the answer and decide.`
       : "The stop rule ended the review with open blockers.";
     case "unresolved":
       switch (stopReason) {
@@ -667,4 +649,4 @@ function summarizeSpent(spent, o) {
   };
 }
 
-module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, stepText, panelLabel, voiceLabel, voiceLabels, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };
+module.exports = { SAMPLE_CAP, priceOf, tokensOf, costOf, newSamples, addSample, addSamples, estimateRun, hostLabel, formatEstimateLines, formatEstimate, progressOf, formatProgressLines, formatProgress, panelLabel, quantity, duration, timeSpan, newSpent, addRound, summarizeSpent, PRICE_MAX, TOKENS_MAX };

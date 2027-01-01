@@ -92,6 +92,7 @@ An example of the end:
 >
 > - The question was, “Is this diff safe to merge?”
 > - GPT raised 3 points in 2 rounds. I fixed 2 and postponed 1.
+> - This review is for guidance only.
 
 The flag shows the result at a glance: `⚐✓` agreed, `⚑!` you decide, `⚐?` not agreed, `⚐×` no result. Ask for the full report to see each point with its ruling, the time and the cost.
 
@@ -139,9 +140,9 @@ The plan and the files under review leave your computer: they go to the provider
 
 The dashboard is a local web page that shows a run while it happens and keeps the history. It only reads: you cannot start or change a run there.
 
-![The Live tab: GPT is reviewing in round 2 of 5, with three findings and their rulings above a timeline](../assets/guide/dashboard.png)
+![The Live tab: GPT checks the changes in round 2, with three findings and what became of each](../assets/guide/dashboard.png)
 
-The Live tab during an example run with made-up findings. "Arbiter" is Claude and "codex" is GPT.
+The Live tab during an example run with made-up findings. **Run details and timing** opens the timeline, the numbers and every event; there "arbiter" is Claude and "codex" is GPT.
 
 1. Turn on recording in `~/.config/deliberation/config.json`. Runs from before that are not shown.
 
@@ -153,11 +154,11 @@ The Live tab during an example run with made-up findings. "Arbiter" is Claude an
 
 | Tab | Shows |
 | --- | --- |
-| Live | The current step, each finding with its ruling, and a signature that you still owe |
+| Live | What happens now, each finding with what became of it and why, and a signature that you still owe |
 | Runs | Earlier runs, by project |
-| Config | The settings in use |
+| Settings | The settings in use |
 | Stats | Time, tokens and failures for each model |
-| Analyzer | Which models add little, and where timeouts happen |
+| Analysis | Which models add little, and where timeouts happen |
 
 With `"capture": "content"` the texts of your reviews are saved on your disk. Leave it out to save only times, verdicts and counts. The link holds a private token, so do not share it.
 

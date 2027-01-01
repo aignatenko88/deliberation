@@ -3622,7 +3622,7 @@ and the journal is the history.
 | `server/dashboard/runs.js` | Run index over the journal plus legacy session records; run status, abandoned detection |
 | `server/dashboard/tail.js` | Byte-offset tailer for SSE (`fs.watch` plus a 5 s stat sweep) |
 | `server/dashboard/ui/` | Static page: ES modules, CSS, inline SVG. No build step, no dependency, works offline |
-| `server/dashboard/ui/review.js` | The current review panel: step and usual time, owed signature, findings with rulings, reasons a run is not signed off |
+| `server/dashboard/ui/review.js` | The review in plain words, above the capture: step and times, who did not reply, owed signature, findings with what became of them, reasons a run is not signed off |
 | `server/dashboard/ui/telemetry.js` | Pure debate convergence trajectory and provider latency breakdown analytics |
 | `server/dashboard/analyzer.js` | Pure Analyzer report over journal runs: models that agree more than they add, per-project health, request size vs latency and timeouts (see Analyzer) |
 | `server/dashboard/stop.js` | `dashboard --stop`: signals the pidfile's pid only when it is provably the dashboard |
@@ -3662,7 +3662,7 @@ debug log, whose `ALLOWED_KEYS` whitelist is unchanged and still excludes all co
 | `call_start` | `callId`, `provider`, `model`, `role` (`peer` \| `arbiter` \| `blind` \| `single`), `round`, `timeoutMs`, `reasoningEffort`, `promptChars`, `fileCount`, `orientationFiles`, `reviewFiles`, `fileBytes`, `grantedMs`, `hostCapMs`, `ceilingSource` (`own` \| `shared` \| `outer` \| `host`), `sharedBy[]`, `sharedLimitMs` | `request` |
 | `call_end` | `callId`, `provider`, `model`, `ms`, `usage`, `isError`, `errorKind`, `errorCode`, `verdict`, `criticalIssues[].category` | `response`, `message` (the error text of a failed call), `criticalIssues[].description` |
 | `arbiter` | `action` (`record_blind` \| `submit_adjudication` \| `submit_revision`), `round`, `verdict`, `decisions[]` (`{source, category, action}`, consensus-step adjudication only) | `text`, `decisions[].description`, `decisions[].reason` |
-| `progress` | `consensus-step` only: `step`, `mode`, `round`, `maxRounds`, `host`, `reviewer`, `stepStartedAt`, `usualMs` (`{low, high}` from earlier calls), `findings[]` (`{id, source, category, action, round, open, unconfirmed}`), `waiting[]` (`{kind, signCommand?}`: signatures the user owes), `reasons[]` (`{what, next}`: why a sign-off run is not signed off) | `findings[].description`, `findings[].reason` |
+| `progress` | `consensus-step` only: `step`, `mode`, `round`, `maxRounds`, `host`, `reviewer`, `reviewers` (how many), `hasDropped` (one failed so often that the run ends), `stepStartedAt`, `usualMs` (`{low, high}` from earlier calls), `findings[]` (`{id, source, category, action, round, open, unconfirmed, condition?}`), `waiting[]` (`{kind, signCommand?}`: signatures the user owes), `reasons[]` (`{what, next}`: why a sign-off run is not signed off) | `findings[].description`, `findings[].reason` |
 | `run_end` | `status` (`converged` \| `stopped` \| `unresolved` \| `done` \| `error`), `stopReason`, `rounds`, `droppedProviders[]` | `finalReport` |
 
 Keys outside this whitelist are dropped at write. Content fields pass `scrubSecrets` and
@@ -3786,7 +3786,7 @@ more than 1 MB behind is dropped, then reconnects and resumes the same way.
 
 ### Analyzer
 
-The Analyzer tab (`server/dashboard/analyzer.js`, `/api/analyzer`) reads journal metadata
+The Analysis tab (`server/dashboard/analyzer.js`, `/api/analyzer`) reads journal metadata
 only. Its thresholds are exported as `C` and quoted in the page.
 
 **Models: agreement vs findings.** Consensus rounds only: plain `ask-all` answers are never
@@ -3820,7 +3820,7 @@ p50/p95 of successful non-cached calls, top three error kinds, and the same numb
 workspace in `workspaces[]` (`ws`, `root`). Runs without a project group under `(unknown)`.
 The page shows a group as `org/repo (path)` when it has one workspace; with more, a toggle
 expands the workspace rows. Clicking a name sets the project filter, which the Runs and
-Analyzer tabs share: a whole group or one workspace.
+Analysis tabs share: a whole group or one workspace.
 
 **Request size vs latency.** Per provider and model, split text-only (size = `promptChars`)
 from file-bearing (size = `promptChars + fileBytes`; null `fileBytes` is skipped and

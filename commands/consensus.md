@@ -314,7 +314,7 @@ saved only when `sessions.persist` is on.
   the existing `Frame:` blockers. A failed pass alone does not block agreement.
 - Announce each `droppedProviders[]` voice once, when first listed, then never report
   it as errored again. Use `Dropped from the panel: <name> (2 failed rounds running)`.
-- On `status: "stopped"` show the open blockers and go straight to Final output.
+- On `status: "stopped"` go straight to Final output.
 - On `status: "unresolved"` report `stopReason` and any `unavailableProviders[]` names
   and reasons. Go straight to Final output with `finalReport` and `spent`. No further
   call follows `all-providers-circuit-broken`, `no-providers`, `quorum-lost`, `objector-dropped` or
@@ -373,7 +373,7 @@ Switch to another voice in two cases only.
 - The run ended because it failed two rounds in a row.
 
 Take the next voice by step 4, another GPT (exclude all codex voices for missing login), then
-Gemini. Print `Switching to <name>: <first voice> did not answer.` Repeat `init` with the new
+Gemini. Print `Switching to <name>: <first voice> did not reply.` Repeat `init` with the new
 `voices`. When the old run was given a `carry`, a reviewer answered in it, or you ruled on review
 text of a failed call, pass the `carry` that it returned at its end. Otherwise omit `carry`, so that the new voice looks for every problem. Either way
 repeat every blocker of your earlier blind verdict in the new one, also one that you now think is
@@ -418,6 +418,7 @@ retracted blind issue as `dismiss`. Missing dismiss/defer reasons and stale IDs 
 - `accept` only when the bar is met and proceeding without a fix would be wrong or unsafe.
 - `dismiss` false, already handled, theoretical or out-of-frame points. Explain why.
 - `defer` real points that belong later. Name the step in the reason.
+  The user reads the reason of an open `dismiss` or `defer` below the point, so write one plain sentence.
 - `condition` keeps a reviewer's closing condition as part of the outcome (below).
 
 **Check a blocker before you rule on it.** A reviewer's blocker is a claim. Before you
@@ -542,13 +543,17 @@ note, so ask first and write last.
    is done, such as "Reject large files", and say under it what you do next. Then do what they chose.
    Skip this when the user asked only for the review.
 2. Ask for the rating when the reply has `askRating` (see Rating).
-3. Write your answer. Use short, plain sentences: for each condition and open point what it means,
-   what the reviewer wants and what you would do. Use no table, no heading and no code block for text.
-   Preserve the advisory notice in one sentence. Name the total price when `spent` has one. Leave out
+3. Write your answer, in the language of the chat and in short, plain sentences. Tell only what `say` does
+   not: what you changed, what a condition or an open point means for the next step when its own words do
+   not say it, and the total price when `spent` has one. Do not list the points a second time. Use no table,
+   no heading and no code block for text. Leave out
    the mode, times, round history, dismissed points and notes, and give them when the user asks.
 4. End with `say`, word for word, with nothing after it. When the user already chose what to do, end
    with one bold sentence of the same form about what you did, such as
    `**⚐✓ I fixed the lost rows, and the tests pass.**` Leave the flag out when `say` has none.
+   Nobody reads `say` then, so your answer before it has to tell what in it still counts: a change that nobody
+   checked, what each reviewer said and whose reply is missing or does not count, each condition and point that
+   the user was not asked about, and that the review is for guidance only.
 
 Without `AskUserQuestion`, put the question after `say` as the last line.
 
