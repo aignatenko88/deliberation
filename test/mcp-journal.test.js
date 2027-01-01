@@ -434,6 +434,33 @@ test("MJ31: an advisory run that ends without agreement keeps its accepted findi
   assert.deepEqual([last.step, last.findings.map((/** @type {any} */ f) => [f.id, f.action, f.open])], ["unresolved", [["R1-1", "accept", true]]]);
 });
 
+test("MJ31b: a point of an earlier run that a follow-up leaves open is journaled at its end, and a condition and a dropout as such", async () => {
+  const { journal, events } = setup(), blocker = { category: "correctness", condition: false, text: "Breaks the parser" }, silent = { provider: "codex", isError: true, errorKind: "timeout", message: "x", ms: 1 };
+  let isSilent = false;
+  const gpt = reviewer([{ verdict: "REQUEST_CHANGES", blockers: [blocker] }]), codex = { ...gpt, ask: (/** @type {any} */ req) => (isSilent ? Promise.resolve(silent) : gpt.ask(req)) };
+  const srv = buildServer({ providers: [/** @type {any} */ (codex)], getConfig: () => ({ ...config, consensus: { maxRounds: 3 } }), journal });
+  const step = (/** @type {string} */ action, /** @type {any} */ args = {}) => callTool(srv, "consensus-step", { action, ...args });
+  const first = (await step("init", { prompt: "plan" })).sessionId;
+  await step("record_blind", { sessionId: first, blindVerdict: "VERDICT: APPROVE" });
+  const [issue] = (await step("dispatch_peers", { sessionId: first })).opinions[0].criticalIssues;
+  await step("submit_adjudication", { sessionId: first, verdict: "REQUEST_CHANGES", decisions: [{ ...issue, source: "codex", action: "accept", reason: "It does" }] });
+  const { carry } = await step("submit_revision", { sessionId: first, revisedPlan: "plan", end: true });
+  isSilent = true;
+  const { sessionId } = await step("init", { prompt: "plan", carry });
+  for (const plan of ["plan b", "plan c"]) {
+    await step("record_blind", { sessionId, blindVerdict: "VERDICT: APPROVE" });
+    await step("dispatch_peers", { sessionId });
+    await step("submit_adjudication", { sessionId, verdict: "APPROVE", decisions: [] });
+    await step("submit_revision", { sessionId, revisedPlan: plan });
+  }
+  await step("record_blind", { sessionId, blindVerdict: "VERDICT: APPROVE" });
+  await step("dispatch_peers", { sessionId });
+  const all = events().filter((e) => e.kind === "progress" && e.runId === sessionId), last = all.at(-1);
+  assert.equal(last.step, "unresolved");
+  assert.deepEqual(last.findings.map((/** @type {any} */ f) => [f.id, f.source, f.action, f.open]), [["R1-1", "earlier run", null, true]]);
+  assert.deepEqual([all.some((e) => e.step === "await_revision" && e.round === 1 && e.hasDropped), all.some((e) => e.step === "await_revision" && e.round === 2 && e.hasDropped)], [false, true], "only after the second failure");
+});
+
 test("MJ32: identical facts are journaled once", async () => {
   const { journal, events } = setup();
   const srv = buildServer({ providers: [reviewer([{}])], getConfig: () => config, journal });
