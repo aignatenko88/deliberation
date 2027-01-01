@@ -83,7 +83,7 @@ const JOURNAL_KEYS = Object.freeze({
     content: Object.freeze(["text", "decisions[].description", "decisions[].reason"]),
   }),
   progress: Object.freeze({
-    meta: Object.freeze(["step", "mode", "round", "maxRounds", "host", "reviewer", "reviewers", "stepStartedAt", "usualMs", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].round", "findings[].open", "findings[].unconfirmed"]),
+    meta: Object.freeze(["step", "mode", "round", "maxRounds", "host", "reviewer", "reviewers", "stepStartedAt", "usualMs", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].condition", "findings[].round", "findings[].open", "findings[].unconfirmed"]),
     content: Object.freeze(["findings[].description", "findings[].reason"]),
   }),
   run_end: Object.freeze({
@@ -245,7 +245,7 @@ function progressShapes(out, src, isContent) {
   out.reasons = list(src.reasons).map((r) => ({ what: str(r.what), next: str(r.next) }));
   out.findings = list(src.findings).map((f) => ({
     id: str(f.id), source: str(f.source), category: str(f.category), action: str(f.action) || null,
-    round: Number.isInteger(f.round) ? f.round : null, open: f.open === true, unconfirmed: f.unconfirmed === true,
+    round: Number.isInteger(f.round) ? f.round : null, open: f.open === true, unconfirmed: f.unconfirmed === true, ...(f.condition === true ? { condition: true } : {}),
     ...(isContent ? { description: capText(scrubSecrets(str(f.description))), reason: capText(scrubSecrets(str(f.reason))) } : {}),
   }));
 }

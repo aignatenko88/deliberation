@@ -2,12 +2,11 @@
 
 const { panelLabel, voiceLabels } = require("./run-cost.js");
 const { trippedProviders } = require("./consensus-loop.js");
+const { CUT_SHORT } = require("./display.js");
 
 const LISTED = 5;
 /** A reviewer failed in two rounds running. */
 const DROPPED = ["all-providers-circuit-broken", "quorum-lost", "objector-dropped"];
-/** Nobody could be asked at all. */
-const NOT_ASKED = ["no-providers", "voices-unavailable"];
 const GUIDANCE = "This review is for guidance only.";
 const FLAG = { running: "⚑→", yourTurn: "⚑!", agreed: "⚐✓", failed: "⚐×", unclear: "⚐?" };
 /** @typedef {{state:keyof typeof FLAG, sentence:string, more?:string}} Step */
@@ -118,14 +117,6 @@ function running(state, p, { voices, absent = [], isMute, ruled }) {
   return null;
 }
 
-/** @type {Record<string, [string, string]>} */
-const WHY = {
-  "budget-exhausted": ["The review ran out of time.", "It reached its time limit before we agreed."],
-  "material-changed": ["The files changed during the review.", "The reply would not fit the new files, so they need a new review."],
-  "idle-expired": ["The review waited too long and ended.", "Nothing happened in it for two hours."],
-  "ledger-too-large": ["The open points no longer fit in one review.", "A smaller question would help."],
-};
-
 /** Did those who failed say nothing at all? Otherwise they sent answers without a verdict. @param {any} state */
 function isMuteOf(state) {
   const sources = trippedProviders(state.errorStreak), rounds = new Map((state.history || []).map((/** @type {any} */ h) => [h.round, h.results]));
@@ -133,11 +124,23 @@ function isMuteOf(state) {
   return [...rounds.values()].slice(-2).flat().every((v) => !sources.includes(v.source) || (v.isError && !v.invalidReply));
 }
 
-/** What was found and what happened to it. Only rounds with an answer are counted. @param {any} state @param {Progress} p @param {Point[]} ledger */
-function settled(state, p, ledger) {
+/** The rounds in which somebody replied. @param {any} state @param {Progress} p @returns {Set<number>} */
+function answeredRounds(state, p) {
   const isAnswered = (/** @type {any[]} */ results) => (results || []).some((r) => !r.isError);
   const answered = new Set((state.history || []).filter((/** @type {any} */ h) => isAnswered(h.results)).map((/** @type {any} */ h) => h.round));
   if (isAnswered(state.results)) answered.add(p.round);
+  return answered;
+}
+
+/** Did I change something that no reviewer has replied to since? @param {any} state @param {Progress} p */
+function hasUnchecked(state, p) {
+  const last = Math.max(0, ...answeredRounds(state, p));
+  return Boolean(state.isRevisedSince) && last > 0 && (state.ledger || []).some((/** @type {any} */ e) => e.action === "accept" && e.round >= last);
+}
+
+/** What was found and what happened to it. Only rounds with a reply are counted. @param {any} state @param {Progress} p @param {Point[]} ledger */
+function settled(state, p, ledger) {
+  const answered = answeredRounds(state, p);
   const found = ledger.filter((e) => e.fromPeer), rounds = answered.size > 1 ? ` in ${answered.size} rounds` : "";
   if (!found.length) return `${start(names(p.panel))} ${answered.size > 1 ? `agreed in round ${p.round}` : "found no problems"}.`;
   const did = [["accept", "fixed"], ["dismiss", "rejected"], ["defer", "postponed"]].flatMap(([action, word]) => {
@@ -148,6 +151,12 @@ function settled(state, p, ledger) {
   return `${start(names(raisedBy(state, found, p.panel)))} raised ${many(found.length, "point")}${rounds}.${list ? ` I ${list}.` : ""}`;
 }
 
+/** My reason as a sentence of its own. A first word that is a name in the code keeps its small letter. @param {unknown} reason */
+function sentenceOf(reason) {
+  const text = line(reason).replace(/^\p{Ll}[\p{Ll}'’-]*(?=[\s,;:]|$)/u, start);
+  return !text ? "" : /[.!?…。]["'”»)]*$/.test(text) ? ` ${text}` : ` ${text}.`;
+}
+
 /** Where I stand on an open point, or on several with the same answer. @param {Point} point @param {number} [n] */
 function position({ action, change, source, closedRound, reason }, n = 1) {
   if (action === "accept") {
@@ -156,7 +165,7 @@ function position({ action, change, source, closedRound, reason }, n = 1) {
     if (source === "host") return n === 1 ? "I found this myself, and it is not fixed yet." : `I found ${allOf(n)} myself, and nothing is fixed yet.`;
     return n === 1 ? "I agree, and it is not fixed yet." : `I agree with ${allOf(n)}, and nothing is fixed yet.`;
   }
-  const why = reason ? ` ${start(line(reason))}`.replace(/(?<![.!?…])$/, ".") : "";
+  const why = sentenceOf(reason);
   if (action === "dismiss") return (n === 1 ? "I'd leave this as it is." : `I'd leave ${allOf(n)} as they are.`) + why;
   return action === "defer" ? (n === 1 ? "I'd do this later." : `I'd do ${allOf(n)} later.`) + why : "";
 }
@@ -177,9 +186,9 @@ function ending(state, p, { voices, absent: dropped = [], isMute = true }, open)
     return { outcome: "agreed", sentence: `${andI(p.panel)} agree${conditions.length ? `, with ${many(conditions.length, "condition")}` : ""}.`,
       points: conditions.length ? listed(conditions, undefined, conditions.length) : [asked, settled(state, p, ledger)] };
   }
-  const isDropped = DROPPED.includes(reason), isCut = isDropped || NOT_ASKED.includes(reason), silent = who(voices, "silent"), text = who(voices, "text", "invalid");
+  const isDropped = DROPPED.includes(reason), isCut = isDropped || reason === "no-providers", silent = who(voices, "silent"), text = who(voices, "text", "invalid");
   const absent = !isCut ? [] : dropped.length ? dropped : silent.length ? silent : p.panel;
-  const cause = isDropped ? `No ${isMute ? "" : "usable "}reply from ${names(absent)} in two rounds.` : isCut ? `${start(names(absent))} could not be asked.` : WHY[reason]?.[0] ?? "";
+  const cause = isDropped ? `No ${isMute ? "" : "usable "}reply from ${names(absent)} in two rounds.` : isCut ? `${start(names(absent))} could not be asked.` : CUT_SHORT[reason]?.[0] ?? "";
   const others = voices.filter((v) => !absent.includes(v.name));
   if (open.length || p.openProblems) {
     const n = open.length || p.openProblems, isDispute = open.length > 0 && open.every((e) => e.action === "dismiss" || e.action === "defer");
@@ -187,7 +196,7 @@ function ending(state, p, { voices, absent: dropped = [], isMute = true }, open)
     return { outcome: "yourTurn", sentence: isDispute ? `${andI(raisers.length ? raisers : p.panel)} disagree on ${many(n, "point")}.` : `${many(n, "point")} ${n === 1 ? "is" : "are"} still open.`,
       points: [[cause, told(rest)].filter(Boolean).join(" "), ...listed(open, position)] };
   }
-  if (WHY[reason]) return { outcome: "failed", sentence: WHY[reason][0], points: [WHY[reason][1]] };
+  if (CUT_SHORT[reason]) return { outcome: "failed", sentence: CUT_SHORT[reason][0], points: [CUT_SHORT[reason][1]] };
   if (reason === "ended-by-host") return { outcome: "unclear", sentence: "I ended the review early.", points: [asked, told(voices)] };
   if (isCut) return { outcome: "failed", sentence: cause, points: ["The review stopped. Try again later, or name another reviewer.", told(others)] };
   if (!voices.length) return { outcome: "failed", sentence: "The review ended without a result.", points: [asked] };
@@ -216,7 +225,7 @@ function describe(state, progress, open = [], isMinimal = false) {
         ...(step ? { say: `**${mark[step.state]} ${step.sentence}**${step.more ? " " + step.more : ""}` } : {}) };
     }
     const { outcome, sentence, points } = ending(state, progress, facts, open);
-    if (state.isRevisedSince && voices.some((v) => v.said !== "silent")) points.unshift("Nobody has checked my last change. Ask for a new review before you rely on it.");
+    if (hasUnchecked(state, progress)) points.unshift("Nobody has checked my last change. Ask for a new review before you rely on it.");
     if (outcome !== "failed") points.push(GUIDANCE);
     return { ...facts, outcome, sentence, say: [`**${mark[outcome]} ${sentence}**`, "", ...points.filter(Boolean).map((text) => `- ${text}`)].join("\n").trimEnd() };
   } catch {

@@ -208,7 +208,7 @@ test("SAY16: what GPT found in its review of these texts", () => {
   assert.match(String(say({ status: "converged", results: [said("APPROVE")], ledger: seven })), /Condition 7\.\n- This review/, "every condition is listed");
   const words = run({ ...gemini, status: "unresolved", stopReason: "quorum-lost", errorStreak: { codex: 2 }, results: [said(null, [], { structured: false }), other("REJECT")] });
   assert.equal(sentenceOf(words.say), "No usable reply from GPT in two rounds.");
-  const earlier = String(last({ stopReason: "ended-by-host", isRevisedSince: true, results: [said("APPROVE")] }).say);
+  const earlier = String(last({ stopReason: "ended-by-host", isRevisedSince: true, results: [said("APPROVE")], ledger: [ruling(1, "accept", { fromPeer: false })] }).say);
   assert.match(earlier, /early\.\*\*\n\n- Nobody has checked my last change\. Ask for a new review before you rely on it\.\n/);
   assert.match(String(last({}, [{ description: "Old.", action: "accept", change: "x", closedRound: 2 }]).say), /I changed this, but it was raised again\./);
 });
@@ -221,4 +221,20 @@ test("SAY17: an open point has both positions, and a run without a result needs 
   assert.match(String(say({ status: "unresolved" }, [{ ...files, action: "accept" }])), /\n {2}I agree, and it is not fixed yet\.\n/, "a yes needs no reason");
   assert.doesNotMatch(String(say({ status: "unresolved" }, [point("a", "dismiss", "**x** <b>" + "y ".repeat(300))])), /(?<!\\)<b>|[^\n]{236}/);
   for (const stopReason of ["all-providers-circuit-broken", "no-providers", "budget-exhausted"]) assert.doesNotMatch(String(say({ status: "unresolved", stopReason })), /guidance/, stopReason);
+});
+
+test("SAY18: an unchecked change is named only when there is one", () => {
+  const round = (/** @type {number} */ n, /** @type {any[]} */ ...results) => ({ round: n, results });
+  const end = (/** @type {any} */ over) => String(say({ status: "unresolved", stopReason: "budget-exhausted", round: 3, isRevisedSince: true, results: [], ...over }));
+  const unchecked = /\*\*\n\n- Nobody has checked my last change\./;
+  assert.doesNotMatch(end({ round: 2, history: [round(1, said("REQUEST_CHANGES"))], ledger: [ruling(1, "dismiss")] }), unchecked, "a rejection changes nothing");
+  assert.doesNotMatch(end({ history: [round(1, said("REQUEST_CHANGES")), round(2, said("APPROVE"), lost("gemini"))], ledger: [ruling(1, "accept")], ...gemini }), unchecked, "GPT saw the change in round 2");
+  assert.match(end({ history: [round(1, said("REQUEST_CHANGES")), round(2, said("REQUEST_CHANGES"))], ledger: [ruling(1, "accept"), ruling(2, "accept")] }), unchecked);
+  assert.match(end({ history: [round(1, said("REQUEST_CHANGES")), round(2, lost("codex"))], ledger: [ruling(1, "accept")] }), unchecked, "nobody replied in round 2");
+});
+
+test("SAY19: my reason stays as I wrote it, apart from its first and last letter", () => {
+  const why = (/** @type {string} */ reason) => /as it is\.(.*)/.exec(String(say({ status: "unresolved" }, [{ description: "x", action: "dismiss", reason }])))?.[1];
+  for (const [reason, expected] of [["checked in the code", " Checked in the code."], ["src/app.js already checks it", " src/app.js already checks it."], ["retryCount is enough.", " retryCount is enough."], ["foo.js does it", " foo.js does it."],
+    ["Він каже «ні».", " Він каже «ні»."], ["it says \"no.\"", " It says \"no.\""], ["  ", ""], ["\u200b", ""]]) assert.equal(why(reason), expected, reason);
 });

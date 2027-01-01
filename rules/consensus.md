@@ -45,5 +45,6 @@ and offer a consensus run. `"surface": "all"` in `~/.config/deliberation/config.
 Say in a few plain sentences what you changed and what else the user has to know. The `say` text
 of the last reply gives the result and both positions on each open point, so do not list them twice. End your
 answer with the `say` text of the last reply, word for word: it tells how the run ended. When
-the user already chose what to do, end with one sentence about what you did instead. The
+the user already chose what to do, end with one sentence about what you did instead, and tell before it
+what in `say` still counts, also that the review is for guidance only. The
 reviewer can be wrong: weigh its points before you act on them.

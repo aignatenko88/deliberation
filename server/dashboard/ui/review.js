@@ -3,14 +3,21 @@
 // is not signed off. The words are those of the band and the chat. `reviewFacts` is pure, so
 // node tests import it.
 
-import { h, put, num, fmtMs, voiceLabels } from "./dom.js";
+import { h, put, num, fmtMs, midId, voiceLabel, voiceLabels, CUT_SHORT } from "./dom.js";
 
 const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const list = (v) => (Array.isArray(v) ? v : []);
 const start = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** What the reviewers look at in this round. */
-const reading = ({ round, findings }) => round > 1 && findings.some((f) => f.action === "accept" && f.round < round) ? ["check", "the changes"] : ["read", `the plan${round > 1 ? " again" : ""}`];
+/** What the reviewers look at in this round: the changes that the last one brought, or the plan. */
+const reading = ({ round, findings }) => findings.some((f) => f.action === "accept" && f.round === round - 1) ? ["check", "the changes"] : ["read", `the plan${round > 1 ? " again" : ""}`];
+
+const all = (list, is) => list.length > 0 && list.every(is);
+/** What the host still has to decide. */
+function undecided(findings) {
+  const left = findings.filter((f) => !f.action), word = all(left, (f) => f.condition) ? "condition" : left.some((f) => f.condition) ? "point" : "problem";
+  return left.length ? many(left.length, word) : "the replies";
+}
 
 /** Each step as one sentence. `who` reads, `host` decides, `verb` gets its ending from how many read. */
 const STEPS = {
@@ -21,7 +28,7 @@ const STEPS = {
   checking: () => "A required check runs",
   await_blind: ({ host }) => `${host} writes its own assessment`,
   await_peers: ({ host, who }) => `${host} sends the plan to ${who}`,
-  await_adjudication: ({ host, unruled }) => (unruled ? `${host} checks ${many(unruled, "problem")}` : `${host} checks the replies`),
+  await_adjudication: ({ host, findings }) => `${host} checks ${undecided(findings)}`,
   await_revision: ({ host, fixes, round }) => (fixes ? `${host} makes ${fixes} fix${fixes === 1 ? "" : "es"}` : `${host} prepares round ${round + 1}`),
   await_fresh: () => "A fresh review comes next",
   converged: ({ conditions }) => (conditions ? `Agreed with ${many(conditions, "condition")}` : "Agreed"),
@@ -42,19 +49,35 @@ const peersOf = (run) => Object.values(run.calls || {}).filter((c) => c.role ===
 const namesOf = (run, findings) => voiceLabels([...findings.map((f) => f.source), ...peersOf(run).map((c) => c.provider)].filter((id) => id && id !== "host").map(String));
 
 /** Who failed in the last round that was asked. A later try that worked counts. */
-function missingOf(run, names) {
+function failedOf(run, names) {
   const peers = peersOf(run), round = Math.max(0, ...peers.map((c) => c.round || 1));
   const last = new Map(peers.filter((c) => (c.round || 1) === round).map((c) => [c.provider, c]));
   return [...last.values()].filter((c) => c.isError).map((c) => `${names.get(c.provider)} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`);
 }
+
+/** Whose reply of the last round counts for nothing. */
+function uncountedOf(run) {
+  const verdicts = list(list(run.states).filter((s) => s.verdicts).at(-1)?.verdicts), names = voiceLabels(verdicts.map((v) => String(v.provider)));
+  return verdicts.filter((v) => v.invalidReply || v.structured === false)
+    .map((v) => `${names.get(v.provider)} ${v.invalidReply ? "sent a reply that does not count" : "replied in free text, which does not count as agreement"}.`);
+}
+
+/** Why a run ended before its time. Nothing for an ordinary end. */
+function causeOf(stopReason, who, host) {
+  if (stopReason === "ended-by-host") return [`${host} ended the review early.`];
+  if (stopReason === "no-providers") return [`${who} could not be asked.`];
+  return Object.hasOwn(CUT_SHORT, stopReason ?? "") ? [CUT_SHORT[stopReason].join(" ")] : [];
+}
+
+const readerOf = (p) => (p.reviewer ? start(p.reviewer) : "The reviewer");
 
 /** What happens now, or how it ended, as one sentence. */
 function stepOf(p, findings, host) {
   if (!Object.hasOwn(STEPS, p.step)) return String(p.step || "");
   const count = (is) => findings.filter(is).length;
   return STEPS[p.step]({
-    who: p.reviewer ? start(p.reviewer) : "The reviewer", verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings,
-    open: count((f) => f.open), conditions: count((f) => f.action === "condition"), unruled: count((f) => !f.action), fixes: count((f) => f.open && f.action === "accept"),
+    who: readerOf(p), verb: (word) => (p.reviewers > 1 ? word : `${word}s`), host, round: num(p.round) ?? 1, findings,
+    open: count((f) => f.open), conditions: count((f) => f.action === "condition"), fixes: count((f) => f.open && f.action === "accept"),
   });
 }
 
@@ -63,7 +86,7 @@ const since = (from, to) => (num(from) === null ? null : Math.max(0, to - from))
 
 function timesOf(run, p, now, isOver) {
   const step = isOver ? null : since(p.stepStartedAt, now), total = since(run.startedAt, isOver ? num(run.endedAt) ?? num(run.lastAt) ?? now : now);
-  return [`Round ${num(p.round) ?? 1}${p.mode === "signoff" ? ", sign-off" : ""}`, step !== null && `Step ${fmtMs(step)}`, total !== null && `Total ${fmtMs(total)}`].filter(Boolean).join(" · ");
+  return [num(p.round) !== null && `Round ${p.round}${p.mode === "signoff" ? ", sign-off" : ""}`, step !== null && `Step ${fmtMs(step)}`, total !== null && `Total ${fmtMs(total)}`].filter(Boolean).join(" · ");
 }
 
 /** Only a step that takes much longer than before is worth a word. */
@@ -78,6 +101,11 @@ function countsOf(findings) {
   if (!findings.length) return null;
   const settled = Object.entries(RULINGS).map(([action, word]) => [findings.filter((f) => !f.open && f.action === action).length, word]).filter(([n]) => n);
   return [`${findings.filter((f) => f.open).length} open`, ...settled.map(([n, word]) => (word === "condition" ? many(n, word) : `${n} ${word}`))].join(" · ");
+}
+
+function whoOf({ source }, names, host) {
+  if (source === "host") return host;
+  return String(source).startsWith("fresh:") ? `${voiceLabel(source.slice(6))}, fresh review` : names.get(source) || "A reviewer";
 }
 
 function rulingOf(f, host, ended) {
@@ -98,12 +126,12 @@ export function reviewFacts(run, now) {
   // say so: an agreed sign-off still waits for signatures, and a late finding can reopen it.
   const gone = run.live === false || run.status === "abandoned", isOver = ended || gone;
   const raw = list(p.findings), names = namesOf(run, raw), host = p.host || "Claude";
-  const findings = raw.map((f) => ({ ...f, who: f.source === "host" ? host : names.get(f.source) || "A reviewer", ruling: rulingOf(f, host, ended) }));
+  const findings = raw.map((f) => ({ ...f, who: whoOf(f, names, host), ruling: rulingOf(f, host, ended) }));
   return {
     step: gone && !ended ? "The review was interrupted" : stepOf(p, raw, host),
     times: timesOf(run, p, now, isOver),
     slow: slowOf(p, now, isOver),
-    missing: missingOf(run, names),
+    notes: [...failedOf(run, names), ...uncountedOf(run), ...(ended ? causeOf(run.stopReason, readerOf(p), host) : [])],
     waiting: gone ? [] : list(p.waiting).map((w) => ({ label: SIGNATURES[w.kind] || w.kind, command: w.signCommand || null })),
     counts: countsOf(raw),
     findings: [...findings.filter((f) => f.open), ...findings.filter((f) => !f.open)],
@@ -123,8 +151,8 @@ function copyButton(text) {
   return button;
 }
 
-/** @param {any} ctx */
-export function createReview(ctx) {
+/** @param {any} ctx @param {{isOneOfMany?: boolean}} [opts]  then each review says which run it is */
+export function createReview(ctx, { isOneOfMany = false } = {}) {
   const el = h("section", { class: "review", "aria-label": "Review", hidden: true });
   const head = h("div", { class: "review-head" });
   const body = h("div", { class: "review-body" });
@@ -140,8 +168,9 @@ export function createReview(ctx) {
       put(head,
         h("h2", { class: "review-step" }, f.step),
         h("p", { class: "review-time" }, f.times),
-        f.slow ? h("p", { class: "review-time is-slow" }, f.slow) : null);
-      const key = JSON.stringify([f.waiting, f.findings, f.reasons, f.missing, f.counts, ctx.captureMode()]);
+        f.slow ? h("p", { class: "review-time is-slow" }, f.slow) : null,
+        isOneOfMany ? h("p", { class: "review-time" }, h("a", { href: `#/runs/${encodeURIComponent(run.runId)}` }, `Run ${midId(run.runId, 22)}`)) : null);
+      const key = JSON.stringify([f.waiting, f.findings, f.reasons, f.notes, f.counts, ctx.captureMode()]);
       if (key === shown) return;
       shown = key;
       put(body,
@@ -151,7 +180,7 @@ export function createReview(ctx) {
             ? [h("pre", { class: "payload", tabindex: "0" }, w.command), copyButton(w.command)]
             : h("p", { class: "absent" }, "Copy the command from the Claude Code session. This page cannot show it exactly."),
           h("p", { class: "hint" }, "Check the request, run the command in your own terminal, then tell Claude that you signed."))),
-        f.missing.map((text) => h("p", { class: "review-missing" }, text)),
+        f.notes.map((text) => h("p", { class: "review-note" }, text)),
         f.counts ? h("div", {},
           h("p", { class: "review-counts" }, f.counts),
           h("ul", { class: "review-findings" }, f.findings.map((x) => h("li", { class: x.open ? "is-open" : "" },
