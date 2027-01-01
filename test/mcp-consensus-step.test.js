@@ -1471,7 +1471,7 @@ test("terminal dispatch and closing adjudication print the actual stop reason an
   assert.equal(end.progress.openProblems, end.openBlockers.length);
   assert.equal(end.progressLines[0], "Round 1 of 1 (last round) ■  Done without agreement after 1 round: 1 problem still open.");
   assert.match(end.say, /^\*\*⚑! 1 point is still open\.\*\*\n\n- [^\n]+ {2}\n {2}I agree, and it is not fixed yet\.\n- This review is for guidance only\.$/);
-  assert.match(stopped.say, /^\*\*⚐× No reply from the reviewer in two rounds\.\*\*/);
+  assert.match(stopped.say, /^\*\*⚐× The reviewer could not be asked\.\*\*/);
 });
 
 /** @param {{why:string}} state */
