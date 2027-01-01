@@ -34,14 +34,14 @@ function earlierRounds({ earlier }, isNarrow) {
 /** The step in which the reviewers read. Two names are long, so a narrow band says both. */
 function readingName({ reviewer, size, round, last }, isNarrow) {
   const who = isNarrow && size === 2 ? 'Both' : size ? reviewer : 'The reviewer', s = size > 1 ? '' : 's'
-  if (round > 1 && last?.totalFixes) return `${who} check${s} the changes`
+  if (last?.totalFixes) return `${who} check${s} the changes`
   return `${who} read${s} the plan${round > 1 ? ' again' : ''}`
 }
 
 function checkingName({ size, voices }) {
-  if (voices?.found) return `Claude checks ${counted(voices)}`
-  if (voices?.isYes || (voices?.silent && !voices.size)) return 'Claude ends this round'
-  return `Claude checks ${replies(voices?.size || size)}`
+  if (voices.found) return `Claude checks ${counted(voices)}`
+  if (voices.isYes || (voices.silent && !voices.size)) return 'Claude ends this round'
+  return `Claude checks ${replies(voices.size || size)}`
 }
 
 /** The step in work. */
@@ -63,7 +63,7 @@ const nextOf = (review) => (isClosing(review) ? [] : NEXT[review.step] ?? [])
 
 /** What the reviewers said. A silent one is never shown as one that answered. */
 function answerOf({ voices }, isNarrow) {
-  const { spoke, silent, finders, found, isConditional, isYes, size, isOneFinder } = voices ?? {}
+  const { spoke, silent, finders, found, isConditional, isYes, size, isOneFinder } = voices
   if (!spoke) return silent && { sign: 'failed', text: `${silent} did not reply` }
   const who = !isNarrow || isOneFinder ? finders : 'They'
   const said = found ? (isNarrow && silent ? counted(voices) : `${who} ${isConditional ? 'proposed' : 'found'} ${counted(voices)}`) : isYes ? `${spoke} agree${size === 1 ? 's' : ''}` : `${spoke} replied`
@@ -72,19 +72,18 @@ function answerOf({ voices }, isNarrow) {
 
 /** It stands below the row that names what was found. */
 function checkedOf({ voices }) {
-  const { found, size } = voices ?? {}
-  if (!found && !size) return null
+  const { found, size } = voices
+  if (!size) return null
   return { sign: 'done', text: `Claude checked ${!found ? replies(size) : found === 1 ? 'it' : found === 2 ? 'both' : `all ${found}`}` }
 }
 
 /** The steps that are over. */
 const OVER = { verdict: () => ({ sign: 'done', text: 'Claude assessed the plan' }), reading: answerOf, checking: checkedOf }
 
-const noAgreement = () => ['unclear', 'No agreement']
 const ENDED = {
   agreed: ({ conditions }, isNarrow) => ['done', conditions ? `Agreed ${isNarrow ? '·' : 'with'} ${many(conditions, 'condition')}` : 'Agreed'],
-  yourTurn: ({ open }) => (open ? ['yourTurn', `${many(open, 'point')} open`] : noAgreement()),
-  unclear: noAgreement,
+  yourTurn: ({ open }) => ['yourTurn', open ? `${many(open, 'point')} open` : 'No agreement'],
+  unclear: () => ['unclear', 'No agreement'],
   failed: ({ silent, isMute }, isNarrow) => {
     if (!silent) return ['failed', isNarrow ? 'No result' : 'The review ended without a result']
     if (isMute) return ['failed', isNarrow ? `No reply · ${silent}` : `No reply from ${silent}`]
@@ -132,7 +131,7 @@ function fitting(make, width) {
 const isOld = (review, now) => now - review.since > (review.end ? KEEP_MS : RUN_MS)
 /** Is there anything to say about this review? The clock runs as long as there is. */
 export const isVisible = (review, now) => Boolean(review && (review.end || review.step !== 'unknown') && !isOld(review, now))
-/** The title and the space between the rows take three lines. */
+/** Beside pictures the title and the space between the rows take three lines. */
 const height = ({ steps }) => 3 + steps.length
 
 /** Fewer rows, for a low window: first the steps that are over become one row, then what comes next goes. */

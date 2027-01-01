@@ -533,7 +533,9 @@ Return to `await_blind` with the new round and closing flag.
 note, so ask first and write last.
 
 1. When `progress.outcome` is `yourTurn`, the user has to decide. Use `AskUserQuestion` with one question for
-   each open point, at most four in one window, those with the worst harm first. They see only that window,
+   each open point, at most four in one window, those with the worst harm first and the rest in a second one.
+   Without an open point, such as after an answer that does not count, ask one question: what to do without it.
+   They see only that window,
    so each question stands alone: the risk, what the reviewer wants and what you would do, in two or
    three short sentences, then "What should I do?". The header names the subject in at most 12 letters, such as
    "Large files". Offer two or three choices, your recommendation first and marked as yours. Name each by what

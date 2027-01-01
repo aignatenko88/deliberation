@@ -843,7 +843,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     return !!sessionsDir && sessionsCfg().persist;
   }
 
-  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean, dir:string, text:string, day:string, plugin:string}>} */
+  /** Loop ids with a run record: a sign-off can reopen and end again, and keeps its first one. @type {Map<string, {run:string, answered:boolean, asked:boolean, named?:string, dir:string, text:string, day:string, plugin:string}>} */
   const recordedRuns = new Map();
   /** Every finished consensus-step run comes through here. A failure never reaches the run. @param {any} state @param {string} loopSid @param {any} report */
   function recordStats(state, loopSid, report) {
@@ -868,19 +868,27 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
   // The host may have read the command long ago, or never, so each reply says itself what to ask.
   const ASK = "AskUserQuestion, in the language of the chat,";
   /** @param {string} run @param {string} ended how the review ended, in one sentence @param {string} who gets the rating, or nobody */
-  const askRatingText = (run, ended, who) => `Not done yet: ask the user with ${ASK} header "Usefulness", "${ended ? ended + " " : ""}How useful was the review? `
-    + `${who ? `Your rating, any reason you pick and possibly a short summary go to ${who}. Sharing your own words is a separate question.` : "The rating stays on this computer."}" `
+  const askRatingText = (run, ended, who) => `Not done yet: ask the user with ${ASK} header "Usefulness", "${ended ? ended + " " : ""}How useful was the review?${who ? ` Your rating, any reason you pick and possibly a short summary go to ${who}. Sharing your own words is a separate question.` : ""}" `
     + "(Good: It helped me decide. Fine: It helped in part. Bad: It did not help. Skip: No rating.) before you write your last answer. "
     + "If the review is one step of a longer task, ask when you next report to the user. If you start it again, ask only after the last run. Without that tool, make the question the last line of your answer. "
     + `Then call consensus-step with action "rate", sessionId "${run}" and rating "good", "fine" or "bad". On Skip do nothing. Never choose for them.`;
-  /** The options stand in the order of the reasons. @type {Record<string, [string, string]>} */
+  /** For each rating the question, and for each reason the answer that means it. @type {Record<string, [string, Record<string, string>]>} */
   const REASON_QUESTION = {
-    fine: ["What would have helped most?", "Fewer false alarms: It named problems that were not real. Better coverage: It missed a real problem. Faster reply: I waited too long. Clearer advice: I could not tell what to change."],
-    bad: ["What was the main problem?", "False alarm: It named problems that were not real. Missed problem: It overlooked a real risk. Too slow: The answer came too late. Unclear advice: I could not follow the explanation."],
+    fine: ["What would have helped most?", {
+      "wrong-findings": "Fewer false alarms: It named problems that were not real.", "missed-something": "Better coverage: It missed a real problem.",
+      "too-slow": "Faster reply: I waited too long.", "hard-to-follow": "Clearer advice: I could not tell what to change.",
+    }],
+    bad: ["What was the main problem?", {
+      "wrong-findings": "False alarm: It named problems that were not real.", "missed-something": "Missed problem: It overlooked a real risk.",
+      "too-slow": "Too slow: The answer came too late.", "hard-to-follow": "Unclear advice: I could not follow the explanation.",
+    }],
   };
-  /** @param {string} run @param {string} rating @param {string[]} reasons */
-  const askReasonText = (run, rating, reasons) => `Ask the user now with ${ASK} header "Reason", "${REASON_QUESTION[rating][0]}" (${REASON_QUESTION[rating][1]}) `
-    + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and as reason the one in the same place: ${reasons.map((r) => `"${r}"`).join(", ")}. "other" is for when they write something else. If they write their own words, also send them unchanged as \`words\`.`;
+  /** @param {string} run @param {string} rating */
+  const askReasonText = (run, rating) => {
+    const [question, answers] = REASON_QUESTION[rating], all = Object.entries(answers);
+    return `Ask the user now with ${ASK} header "Reason", "${question}" (${all.map(([, answer]) => answer).join(" ")}) `
+      + `Then call consensus-step with action "rate", sessionId "${run}", rating "${rating}" and as reason ${all.map(([reason, answer]) => `"${reason}" for ${answer.split(":")[0]}`).join(", ")}, or "other" when they write something else. If they write their own words, also send them unchanged as \`words\`.`;
+  };
   /** @param {string} run @param {string} rating @param {string} reason @param {string} words @param {string} who */
   const askShareText = (run, rating, reason, words, who) => `The words are saved on this computer only. Ask with ${ASK} header "Your words", "May I send these exact words to ${who} to improve the plugin?" and below it, in the question, exactly the text at the end of this note `
     + `(Keep them here: They stay on this computer. Send my words: ${who} gets the text above.). `
@@ -922,7 +930,8 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const last = all.at(-1);
     // An answer belongs to the one it was first given for. Given for nobody, it stays with the user.
     const now = collector(path.dirname(statsFile));
-    const who = last && (last.to || "") !== now ? "" : now;
+    const named = last ? last.to || "" : entry?.named || now;
+    const who = named !== now ? "" : now;
     if (!who) outbox.drop(box, run);
     if (args.rating === "good") outbox.drop(box, run, ["review"]);
     if (!RATINGS.includes(args.rating)) return { error: "argument-invalid", field: "rating", note: `rating is one of ${RATINGS.join(", ")}` };
@@ -980,7 +989,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     const questions = { ...(text.ask ? { askShare: askShareText(run, args.rating, reason || "", words, who) } : {}), ...(whole.ask ? { askReview: askReviewText(run, args.rating, who, reviewFile) } : {}) };
     if (text.ask || whole.ask) return { status: "rated", ...questions, ...describe };
     if (args.rating === "good" || reason) return { status: "rated", ...describe };
-    return { status: "rated", askReason: askReasonText(run, args.rating, REASONS) };
+    return { status: "rated", askReason: askReasonText(run, args.rating) };
   }
 
   /** @param {any} obj @returns {{content:{type:string,text:string}[]}} */
@@ -2926,10 +2935,10 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       const sid = args.action === "init" ? reply.loopSessionId ?? reply.sessionId : args.sessionId;
       const recorded = reply.finalReport && recordedRuns.get(sid);
       const askRating = !!recorded?.answered && !recorded.asked && getConfig()?.stats?.askRating === true;
-      if (askRating) recorded.asked = true;
+      if (askRating) Object.assign(recorded, { asked: true, named: require("../../core/run-record.js").collector(path.dirname(/** @type {string} */ (statsFile))) });
       // A copy: a sign-off keeps its reply and sends it again.
       // What the user sees stands first, so that a reader of a cut reply still finds it.
-      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, r.progress?.sentence ?? "", require("../../core/run-record.js").collector(path.dirname(/** @type {string} */ (statsFile)))) } : {}),
+      const answer = (/** @type {any} */ r) => ({ ...(askRating ? { askRating: askRatingText(recorded.run, r.progress?.sentence ?? "", recorded.named) } : {}),
         ...(args.action === "init" && state && state.mode !== "signoff" ? { reviewers: runCost.progressOf({ ...state, spent: { rounds: 0, reviewerMs: 0, hostMs: 0 }, budgetMs: null, roundMs: null }).panel, ...(state.config?.look === "minimal" ? { look: "minimal" } : {}) } : {}),
         ...(r.say ? { status: r.status, say: r.say, progress: r.progress } : {}), ...r });
       const state = sid && loopStore.get(sid);

@@ -10,7 +10,7 @@ const COLOUR = { done: 'success', running: 'suggestion', yourTurn: 'claude', fai
 const OWL = 44
 /** Behind the step in work. Thin enough for a dark and a light program. */
 const TINT = { done: '#93bd6a26', running: '#74a7e626', yourTurn: '#ec8a5e26', failed: '#f0706a26', unclear: '#e0ac4a26' }
-const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Open', failed: 'Failed', unclear: 'Unclear', notStarted: 'Next' }
+const MEANS = { done: 'Done', running: 'Running', yourTurn: 'Open', failed: 'Failed', unclear: 'Unclear', notStarted: 'Not started' }
 
 /**
  * @param {any} elements what the surface can draw @param {string} surface @param {any} band

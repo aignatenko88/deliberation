@@ -400,6 +400,8 @@ test("BAND25: what the replies do not tell is not on the band", async () => {
   let review = finish(reading, call, { status: "await_adjudication", round: 1, progress: { voices } }, 3);
   review = finish(review, { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1, voices } }, 4);
   assert.equal(text(bandOf(review, 4)).at(-1), "[running] | Claude prepares round 2 | 0:00", "without the rulings no number of fixes");
+  const unheard = finish(finish(reading, call, { status: "await_adjudication", round: 1, progress: {} }, 3), { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1 } }, 4);
+  assert.deepEqual(text(bandOf(unheard, 4)).slice(1), ["[running] | Claude prepares round 2 | 0:00"], "no answer is known, so none was checked");
   review = finish(review, { action: "submit_revision", ...S }, { status: "await_blind", round: 2, progress: {} }, 5);
   assert.doesNotMatch(text(bandOf(review, 5)).join(), /nothing found|fixes/);
   const ruled = finish(finish(reading, call, { status: "await_adjudication", round: 1, progress: { voices } }, 3), { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1, voices, ruled: { found: 3, fixed: 3 } } }, 4);
@@ -435,7 +437,7 @@ test("BAND26: the edges of numbers, names and windows", async () => {
   let closing = finish(start(["GPT"]), { action: "submit_adjudication", ...S }, { status: "await_revision", round: 1, progress: { round: 1, absent: ["GPT"], isMute: false, voices: [], ruled: {} } }, 4);
   closing = finish(closing, { action: "submit_revision", ...S }, { status: "await_blind", round: 2, progress: {} }, 5);
   assert.equal(lines(closing).at(-1), "[running] | Claude closes the review | 0:00", "a reply that does not tell it again changes nothing");
-  assert.equal(lines(finish(start(["GPT"]), call, { status: "unresolved", round: 1, progress: { outcome: "yourTurn", openProblems: 0, voices: [] } }, 3))[0], "[unclear] | No agreement | Round 1 · Total 0:00", "no number without points");
+  assert.equal(lines(finish(start(["GPT"]), call, { status: "unresolved", round: 1, progress: { outcome: "yourTurn", openProblems: 0, voices: [] } }, 3))[0], "[yourTurn] | No agreement | Round 1 · Total 0:00", "the same sign as in the chat, and no number");
 
   const dims = [0, 999, 1000, 2000].map((later) => /** @type {any} */ (bandOf(start(["GPT"]), later)).box.steps[0].isDim);
   assert.deepEqual(dims, [false, false, true, false], "the sign in a terminal changes each second");

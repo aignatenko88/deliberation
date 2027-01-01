@@ -792,8 +792,8 @@ can change it.
 - **The band in Claude Code.** The plugin ships a hooks module (`band/`) that shows a running review
   above the message box as a list of steps: earlier rounds in one row, the steps of this round with their
   times, the step in work, and what surely comes next. Two reviewers stand in one step with one time, because
-  the engine tells of them when all have ended. A result is one line with the total time, and it asks for
-  nothing: "2 points open" stays until the next run, whatever the user answers. A
+  the engine tells of them when all have ended. A result is one line with the total time. It asks for
+  nothing, and no answer of the user changes it. A
   button folds and opens the list, and a low window gets fewer rows. Claude Code lets a long call go on in the
   background, or one during which the user writes; the step then stays in work until the report of that call comes. In the full look a small owl stands before
   the title, where the program can draw it, and tells the state of the whole review. It reads
