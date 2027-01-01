@@ -1,5 +1,5 @@
 // views/live.js - the default view: every running run as a capture. With nothing
-// running, the scope reads ARMED over the most recent run.
+// running, one line says so above the most recent run.
 
 import { h, put, providerLabel } from "../dom.js";
 import { createCapture } from "./run.js";
@@ -17,8 +17,8 @@ export function create(ctx) {
     const shown = running.length ? running : all.slice(0, 1);
     armed.hidden = running.length > 0;
     if (!running.length) {
-      put(armed, h("span", { class: "armed-mark", "aria-hidden": "true" }), "ARMED - WAITING FOR TRIGGER",
-        all.length ? h("span", { class: "armed-sub" }, "Showing the last run. A new /consensus or /ask-all appears here as it starts.") : null);
+      put(armed, h("span", { class: "armed-mark", "aria-hidden": "true" }), "Nothing runs now",
+        all.length ? h("span", { class: "armed-sub" }, "This is the last run. A new one appears here as soon as it starts.") : null);
     }
     if (!all.length) {
       put(list, h("div", { class: "empty" },

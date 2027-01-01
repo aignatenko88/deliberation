@@ -32,7 +32,7 @@ export const s = (tag, attrs, ...kids) => fill(document.createElementNS(SVG_NS, 
 export const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** Whole seconds above 1s; normalize carries by rounding total seconds. */
-export const {providerLabel,formatDuration:fmtMs}=globalThis.deliberationDisplay;
+export const {providerLabel,voiceLabels,formatDuration:fmtMs}=globalThis.deliberationDisplay;
 export function fmtClock(ms) {
   const t=Math.round(Math.max(0,num(ms)||0)/1000),sec=t%60,min=Math.floor(t/60)%60,hr=Math.floor(t/3600),p=n=>String(n).padStart(2,'0');
   return hr?`${hr}:${p(min)}:${p(sec)}`:`${p(min)}:${p(sec)}`;

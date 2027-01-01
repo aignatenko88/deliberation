@@ -304,8 +304,9 @@ export function compactRuns(runs, index, keep) {
 // ---------------------------------------------------------------------------- browser
 
 const VIEWS = { live, runs: runsView, run: runView, config: configView, stats: statsView, analyzer: analyzerView };
-const MODES = [["live", "Live", "l"], ["runs", "Runs", "r"], ["config", "Config", "c"], ["stats", "Stats", "s"], ["analyzer", "Analyzer", "a"]];
+const MODES = [["live", "Live", "l"], ["runs", "Runs", "r"], ["config", "Settings", "c"], ["stats", "Stats", "s"], ["analyzer", "Analysis", "a"]];
 const THEMES = ["auto", "light", "dark"];
+const LINK = { connecting: "Connecting", up: "Connected", retry: "Connecting again", down: "Not connected" };
 
 function boot() {
   const S = {
@@ -325,8 +326,8 @@ function boot() {
 
   // Shell: top bar with mode keys, capture badge, link state and theme key.
   const keys = MODES.map(([id, label, hot]) => h("a", { class: "mode-key", href: `#/${id}`, "data-mode": id, "aria-keyshortcuts": hot.toUpperCase() }, label));
-  const badge = h("span", { class: "badge", title: "Content capture and PII redaction, from dashboard config" }, "capture ...");
-  const link = h("span", { class: "link", role: "status" }, "link");
+  const badge = h("span", { class: "badge", title: "Whether the texts of your reviews are kept on this computer, and whether private data in them is shown. Set in the config under dashboard." }, "…");
+  const link = h("span", { class: "link", role: "status" }, LINK.connecting);
   const themeKey = h("button", { class: "key", type: "button", onclick: () => {
     theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
     store.set("theme", theme);
@@ -405,8 +406,8 @@ function boot() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      badge.textContent = `capture ${ctx.captureMode()}  pii ${S.config && S.config.dashboard && S.config.dashboard.showPII ? "shown" : "redacted"}`;
-      link.textContent = S.authError ? "link: token expired" : `link ${S.link}`;
+      badge.textContent = `${ctx.captureMode() === "content" ? "Texts kept" : "No texts kept"}${S.config && S.config.dashboard && S.config.dashboard.showPII ? " · private data shown" : ""}`;
+      link.textContent = S.authError ? "Link expired, start the dashboard again" : LINK[S.link] || S.link;
       link.dataset.link = S.authError ? "down" : S.link;
       if (view && view.update) view.update();
       if (S.selection) renderDrawer();

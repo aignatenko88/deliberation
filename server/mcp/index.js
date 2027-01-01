@@ -1669,7 +1669,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
    * Journal what the dashboard's review panel shows. Identical facts are written again after a
    * minute, because each call renews the loop and the dashboard counts its age from the file.
    * @param {any} state @param {any} reply  its openBlockers decide what an ended run left open
-   * @param {{step:string, reviewer?:string, expectedMs?:any}} now @param {any} [args]
+   * @param {{step:string, reviewer?:string, reviewers?:number, expectedMs?:any}} now @param {any} [args]
    */
   function journalProgress(state, reply, now, args) {
     if (!state.journaled) return;
@@ -1680,7 +1680,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
     if (ended && left) state.progressClock.left = left.map((/** @type {any} */ b) => b.id);
     const open = new Set(ended ? state.progressClock.left : []);
     const fields = {
-      step: now.step, reviewer: now.reviewer, usualMs: now.expectedMs, host: state.host,
+      step: now.step, reviewer: now.reviewer, reviewers: now.reviewers, usualMs: now.expectedMs, host: state.host,
       mode: full ? "signoff" : "advisory", round: state.round, maxRounds: state.maxRounds,
       stepStartedAt: Date.parse(state.progressClock.started),
       // An accepted finding stays open until the next round has seen the fix.
@@ -1714,7 +1714,7 @@ function buildServer({ providers, getConfig, getConfigError, sessionsDir, statsF
       }
       const metrics = stepMetrics(panel ? { ...state, results: [], pinnedProviders: panel } : state);
       const expectedMs = panel ? estimateFor(panel, maxRounds).roundMs : null;
-      journalProgress(state, reply, { step, reviewer: metrics.progress.reviewer, expectedMs }, args);
+      journalProgress(state, reply, { step, reviewer: metrics.progress.reviewer, reviewers: metrics.progress.panel.length, expectedMs }, args);
       if (state.mode !== "signoff") return;
       const dir = path.join(resolveSignoffDir(), sessionId);
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -538,23 +538,21 @@ test("UI20: the review panel's facts: step and usual time, owed signature, open 
   runs = reduce(runs, ev(1, progress({ findings: [finding({ id: "R1-1", action: "dismiss" }), finding({ id: "R1-2", open: true }), finding({ id: "R1-3", action: "accept", open: true, unconfirmed: true })] })));
   const at = (/** @type {number} */ now, run = /** @type {any} */ (runs)["fan-1"]) => /** @type {any} */ (reviewFacts(run, now));
   let f = at(61000);
-  assert.deepEqual([f.title, f.step, f.round, f.elapsed, f.usual, f.slow], ["Current review", "GPT is reviewing", "Round 2 of 5", 60000, "usually 31s to 3m 51s", false]);
-  assert.deepEqual(f.findings.map((/** @type {any} */ x) => [x.id, x.ruling]), [["R1-2", "waiting for a ruling"], ["R1-3", "accepted, reviewer has not confirmed"], ["R1-1", "dismissed"]]);
-  assert.equal(f.openCount, 2);
-  assert.equal(at(1000 + 231000 * 1.5 + 1).slow, true);
+  assert.deepEqual([f.step, f.times, f.slow, f.counts], ["GPT checks the changes", "Round 2 · Step 1m 00s · Total 1m 00s", null, "2 open · 1 rejected"]);
+  assert.deepEqual(f.findings.map((/** @type {any} */ x) => [x.id, x.ruling]), [["R1-2", "Waits for Claude"], ["R1-3", "Accepted, reviewer has not confirmed"], ["R1-1", "Rejected"]]);
+  assert.equal(at(1000 + 231000 * 1.5 + 1).slow, "Slower than usual (31s to 3m 51s)");
 
   runs = reduce(runs, ev(2, progress({ mode: "signoff", step: "await_blind", usualMs: undefined, waiting: [{ kind: "scope", signCommand: "node ~/sign" }, { kind: "check-run" }] })));
   f = at(61000);
-  assert.equal(f.usual, null);
-  assert.equal(f.round, "Round 2 of 5, sign-off");
+  assert.match(f.times, /^Round 2, sign-off · Step /);
   assert.deepEqual(f.waiting, [{ label: "Confirm the scope", command: "node ~/sign" }, { label: "Allow a check to run", command: null }]);
   f = at(61000, { .../** @type {any} */ (runs)["fan-1"], status: "abandoned" });
-  assert.deepEqual([f.step, f.elapsed, f.waiting.length], ["This review stopped before it ended", null, 0], "a lost run asks for no signature");
+  assert.deepEqual([f.step, /Step/.test(f.times), f.waiting.length], ["The review was interrupted", false, 0], "a lost run asks for no signature");
 
   runs = reduce(runs, ev(3, progress({ step: "unresolved", reasons: [{ what: "W.", next: "N." }] })));
   runs = reduce(runs, ev(4, { kind: "run_end", status: "unresolved" }));
   f = at(999999);
-  assert.deepEqual([f.title, f.step, f.elapsed, f.reasons], ["Review result", "Ended without agreement", null, [{ what: "W.", next: "N." }]]);
+  assert.deepEqual([f.step, /Step/.test(f.times), f.reasons], ["No agreement", false, [{ what: "W.", next: "N." }]]);
   runs = reduce(runs, ev(5, progress({ step: "converged", waiting: [{ kind: "check-run", signCommand: "c" }] })));
   assert.equal(/** @type {any} */ (runs)["fan-1"].status, "unresolved");
   assert.equal(at(1).waiting.length, 1, "a signature after the end still shows");
@@ -564,10 +562,38 @@ test("UI20: the review panel's facts: step and usual time, owed signature, open 
 
   runs = reduce(runs, ev(6, progress({ step: "await_adjudication", host: "Claude Opus 5.5", stepStartedAt: 2000, usualMs: undefined })));
   f = at(5000, { .../** @type {any} */ (runs)["fan-1"], live: true });
-  assert.deepEqual([f.title, f.step, f.elapsed], ["Current review", "Claude Opus 5.5 is ruling on the findings", 3000], "a late finding reopens an ended run");
+  assert.deepEqual([f.step, f.times.split(" · ")[1]], ["Claude Opus 5.5 checks the replies", "Step 3s"], "a late finding reopens an ended run");
   runs = reduce(runs, ev(7, progress({ step: "unresolved", findings: [finding({ id: "R1-1", action: "accept", open: true }), finding({ id: "R1-2", action: "accept" })] })));
   f = at(1);
-  assert.deepEqual([f.openCount, f.findings.map((/** @type {any} */ x) => x.ruling)], [1, ["accepted, not resolved", "accepted"]]);
+  assert.deepEqual([f.step, f.counts, f.findings.map((/** @type {any} */ x) => x.ruling)], ["1 point open", "1 open · 1 accepted", ["Accepted, still open", "Accepted"]]);
+});
+
+test("UI20b: the review speaks the words of the band, for one reviewer and for two", async () => {
+  const { reviewFacts } = await load("review.js");
+  const at = (/** @type {any} */ p, calls = {}) => /** @type {any} */ (reviewFacts({ status: "running", startedAt: 0, calls, progress: { step: "reviewing", mode: "advisory", reviewer: "GPT", reviewers: 1, host: "Claude", round: 1, ...p } }, 1000));
+  const f = (/** @type {any} */ over) => ({ id: "R1-1", source: "codex", action: null, round: 1, open: false, ...over }), step = (/** @type {any} */ p) => at(p).step;
+  const two = { reviewer: "GPT and Gemini", reviewers: 2 }, fixed = [f({ action: "accept" })];
+  assert.deepEqual([step({}), step(two), step({ round: 2, findings: fixed }), step({ ...two, round: 2, findings: fixed }), step({ reviewers: undefined })],
+    ["GPT reads the plan", "GPT and Gemini read the plan", "GPT checks the changes", "GPT and Gemini check the changes", "GPT reads the plan"]);
+  assert.deepEqual(["await_blind", "await_peers", "await_adjudication", "await_revision", "converged", "unresolved", "stopped"].map((s) => step({ step: s })),
+    ["Claude writes its own assessment", "Claude sends the plan to GPT", "Claude checks the replies", "Claude prepares round 2", "Agreed", "No agreement", "No agreement"]);
+  assert.equal(step({ step: "await_adjudication", findings: [f({ open: true }), f({ open: true })] }), "Claude checks 2 problems");
+  assert.equal(step({ step: "await_revision", findings: [f({ action: "accept", open: true })] }), "Claude makes 1 fix");
+  const agreed = at({ step: "converged", findings: [f({ action: "condition" }), f({ action: "condition" })] });
+  assert.deepEqual([agreed.step, agreed.counts], ["Agreed with 2 conditions", "0 open · 2 conditions"]);
+  assert.deepEqual(at({ findings: [f({}), f({ source: "codex:sol" }), f({ source: "host" }), f({ source: undefined })] }).findings.map((/** @type {any} */ x) => x.who), ["GPT", "GPT sol", "Claude", "A reviewer"]);
+  assert.equal(step({ step: "constructor" }), "constructor", "a step that nobody knows is named, not run");
+});
+
+test("UI20c: a reviewer that failed is named without a click, unless a later try worked", async () => {
+  const { reviewFacts } = await load("review.js");
+  const call = (/** @type {any} */ over) => ({ role: "peer", provider: "gemini", round: 1, isError: false, ...over });
+  const missing = (/** @type {any[]} */ ...calls) => /** @type {any} */ (reviewFacts({ status: "running", startedAt: 0, calls: Object.fromEntries(calls.map((c, i) => [i, c])), progress: { step: "await_adjudication", reviewer: "GPT and Gemini", round: 1 } }, 1)).missing;
+  const failed = call({ isError: true, errorKind: "timeout" });
+  assert.deepEqual(missing(call({ provider: "codex" }), failed), ["Gemini did not reply in round 1 (timeout)."]);
+  assert.deepEqual(missing(failed, call({})), [], "the second try worked");
+  assert.deepEqual(missing(failed, call({ provider: "codex", round: 2 })), [], "the round before is over");
+  assert.deepEqual(missing(), []);
 });
 
 test("UI21: an ended run is fetched again when the index knows a later progress event", async () => {

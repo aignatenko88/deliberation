@@ -102,7 +102,11 @@ export function createCapture(ctx, runId, opts = {}) {
   let sequenceSig = "";
   let lastRun = null;
   let clock = null;
-  el.append(strip, review.el, seq, scope, note, telemetry);
+  // How the run was made stands below the review, closed until somebody wants it. Without a review it is all there is.
+  const summary = h("summary", {}, "Run details and timing");
+  const details = h("details", { class: "run-details", ontoggle: () => { if (!review.el.hidden) ctx.panel("review-only", !details.open); } }, summary, strip, seq, scope, note, telemetry);
+  details.open = true;
+  el.append(review.el, details);
   // Redraw when the scope's width settles or changes (layout, scrollbar, drawer), not only on data.
   let drawnWidth = 0;
   if (typeof ResizeObserver !== "undefined") {
@@ -115,8 +119,8 @@ export function createCapture(ctx, runId, opts = {}) {
   const recent = h("div", { class: "events-recent" });
   if (opts.full) {
     events.open = ctx.panel("events");
-    el.append(events);
-  } else el.append(recent);
+    details.append(events);
+  } else details.append(recent);
 
   function draw(run, now) {
     const model = graphModel(run, { now, round: ctx.roundFor(runId), health: ctx.S.health });
@@ -174,7 +178,10 @@ export function createCapture(ctx, runId, opts = {}) {
   function update(run, now = Date.now()) {
     lastRun = run;
     if (!run) return;
+    const hadReview = !review.el.hidden;
     review.update(run, now);
+    summary.hidden = review.el.hidden;
+    if (!hadReview && !review.el.hidden) details.open = !ctx.panel("review-only");
     if (run.legacy || (run.isLegacy && !run.events.length)) {
       drawStrip(run, null, now);
       put(seq);

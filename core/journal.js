@@ -83,7 +83,7 @@ const JOURNAL_KEYS = Object.freeze({
     content: Object.freeze(["text", "decisions[].description", "decisions[].reason"]),
   }),
   progress: Object.freeze({
-    meta: Object.freeze(["step", "mode", "round", "maxRounds", "host", "reviewer", "stepStartedAt", "usualMs", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].round", "findings[].open", "findings[].unconfirmed"]),
+    meta: Object.freeze(["step", "mode", "round", "maxRounds", "host", "reviewer", "reviewers", "stepStartedAt", "usualMs", "waiting", "reasons", "findings[].id", "findings[].source", "findings[].category", "findings[].action", "findings[].round", "findings[].open", "findings[].unconfirmed"]),
     content: Object.freeze(["findings[].description", "findings[].reason"]),
   }),
   run_end: Object.freeze({

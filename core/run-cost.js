@@ -8,7 +8,7 @@
  * Only the reviewers are counted. The host model's own tokens never reach the server.
  */
 const { effectiveVerdict, trippedProviders, VERDICTS } = require("./consensus-loop.js");
-const { formatDuration } = require("./display.js");
+const { formatDuration, voiceLabel, voiceLabels } = require("./display.js");
 
 /** Calls kept per voice and model: an estimate spans the fastest and the slowest of them. */
 const SAMPLE_CAP = 20;
@@ -291,24 +291,6 @@ function hostLabel(value) {
   if (typeof value !== "string" || !validLabel(value)) return "Claude";
   const name = value.trim();
   return [...name].length <= 40 ? name : "Claude";
-}
-
-/** @param {string} source */
-function voiceLabel(source) {
-  if (source === "codex" || source.startsWith("codex:")) return "GPT";
-  if (source === "claude") return "Claude reviewer";
-  if (source === "gemini") return "Gemini";
-  if (source === "grok") return "Grok";
-  return source.replace(/^openrouter:/, "");
-}
-
-/** A label for each voice. Two voices with the same name keep the part of the id that tells them apart. @param {string[]} sources @returns {Map<string, string>} */
-function voiceLabels(sources) {
-  const all = [...new Set(sources)], labels = all.map(voiceLabel);
-  return new Map(all.map((source, i) => {
-    const id = source.split(":").slice(1).join(":");
-    return [source, id && labels.filter((l) => l === labels[i]).length > 1 && !labels[i].includes(id) ? `${labels[i]} ${id}` : labels[i]];
-  }));
 }
 
 /** @param {string[]} names @param {string} [group] */

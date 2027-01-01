@@ -1,23 +1,32 @@
-// review.js - the "current review" panel of a /consensus run: what is happening now and
-// for how long, the signature the user owes, each finding with its ruling, and why a run is
-// not signed off. `reviewFacts` is pure, so node tests import it.
+// review.js - the review itself, before the capture that shows how it ran: what happens now and
+// for how long, the signature the user owes, each finding with what became of it, and why a run
+// is not signed off. The words are those of the band and the chat. `reviewFacts` is pure, so
+// node tests import it.
 
-import { h, put, num, fmtMs, providerLabel } from "./dom.js";
+import { h, put, num, fmtMs, voiceLabels } from "./dom.js";
 
+const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const list = (v) => (Array.isArray(v) ? v : []);
+const start = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What the reviewers look at in this round. */
+const reading = ({ round, findings }) => round > 1 && findings.some((f) => f.action === "accept" && f.round < round) ? ["check", "the changes"] : ["read", `the plan${round > 1 ? " again" : ""}`];
+
+/** Each step as one sentence. `who` reads, `host` decides, `verb` gets its ending from how many read. */
 const STEPS = {
-  framing: (who) => `${who} is framing the question`,
-  reviewing: (who) => `${who} is reviewing`,
-  fresh: (who) => `${who} is doing the fresh review`,
-  processing: () => "Reading the replies",
-  checking: () => "A required check is running",
-  await_blind: (_, host) => `${host} is writing its own verdict`,
-  await_peers: () => "About to ask the reviewers",
-  await_adjudication: (_, host) => `${host} is ruling on the findings`,
-  await_revision: (_, host) => `${host} is revising`,
-  await_fresh: () => "About to start the fresh review",
-  converged: () => "Agreed",
-  unresolved: () => "Ended without agreement",
-  stopped: () => "Stopped with open objections",
+  framing: ({ who, verb }) => `${who} ${verb("frame")} the question`,
+  reviewing: (p) => { const [does, what] = reading(p); return `${p.who} ${p.verb(does)} ${what}`; },
+  fresh: ({ who, verb }) => `${who} ${verb("make")} a fresh review`,
+  processing: ({ host }) => `${host} reads the replies`,
+  checking: () => "A required check runs",
+  await_blind: ({ host }) => `${host} writes its own assessment`,
+  await_peers: ({ host, who }) => `${host} sends the plan to ${who}`,
+  await_adjudication: ({ host, unruled }) => (unruled ? `${host} checks ${many(unruled, "problem")}` : `${host} checks the replies`),
+  await_revision: ({ host, fixes, round }) => (fixes ? `${host} makes ${fixes} fix${fixes === 1 ? "" : "es"}` : `${host} prepares round ${round + 1}`),
+  await_fresh: () => "A fresh review comes next",
+  converged: ({ conditions }) => (conditions ? `Agreed with ${many(conditions, "condition")}` : "Agreed"),
+  unresolved: ({ open }) => (open ? `${many(open, "point")} open` : "No agreement"),
+  stopped: ({ open }) => (open ? `${many(open, "point")} open` : "No agreement"),
 };
 const SIGNATURES = {
   scope: "Confirm the scope",
@@ -25,8 +34,15 @@ const SIGNATURES = {
   "check-run": "Allow a check to run",
   "check-evidence": "Confirm a check that you did",
 };
-const RULINGS = { accept: "accepted", dismiss: "dismissed", defer: "deferred", condition: "condition" };
+const RULINGS = { accept: "accepted", dismiss: "rejected", defer: "postponed", condition: "condition" };
 const ENDED = new Set(["converged", "unresolved", "stopped"]);
+
+/** Who failed in the last round that was asked. A later try that worked counts. */
+function missing(run, names) {
+  const peers = Object.values(run.calls || {}).filter((c) => c.role === "peer"), round = Math.max(0, ...peers.map((c) => c.round || 1));
+  const last = new Map(peers.filter((c) => (c.round || 1) === round).map((c) => [c.provider, c]));
+  return [...last.values()].filter((c) => c.isError).map((c) => `${names.get(c.provider) || c.provider} did not reply in round ${round}${c.errorKind ? ` (${c.errorKind})` : ""}.`);
+}
 
 /**
  * The panel's content for one run, or null when the run recorded none (an older run, or not
@@ -40,27 +56,30 @@ export function reviewFacts(run, now) {
   // A run whose server is gone has no current step and can take no signature. run_end does not
   // say so: an agreed sign-off still waits for signatures, and a late finding can reopen it.
   const gone = run.live === false || run.status === "abandoned";
-  const who = p.reviewer || "The reviewer";
-  const started = num(p.stepStartedAt);
-  const elapsed = ended || gone || started === null ? null : Math.max(0, now - started);
-  const usual = p.usualMs && num(p.usualMs.low) !== null && num(p.usualMs.high) !== null ? p.usualMs : null;
-  const step = Object.hasOwn(STEPS, p.step) ? STEPS[p.step](who, p.host || "Claude") : String(p.step || "");
-  const findings = (Array.isArray(p.findings) ? p.findings : []).map((f) => ({
-    ...f,
-    ruling: !f.action ? (ended ? "no ruling" : "waiting for a ruling")
-      : (RULINGS[f.action] || f.action) + (f.unconfirmed ? ", reviewer has not confirmed" : f.open && ended ? ", not resolved" : ""),
+  const raw = list(p.findings), round = num(p.round) ?? 1, host = p.host || "Claude", isOver = ended || gone;
+  const names = voiceLabels([...raw.map((f) => String(f.source || "")), ...Object.values(run.calls || {}).map((c) => String(c.provider || ""))].filter((id) => id && id !== "host"));
+  const count = (action) => raw.filter((f) => !f.open && f.action === action).length, open = raw.filter((f) => f.open).length;
+  const words = { who: p.reviewer ? start(p.reviewer) : "The reviewer", host, round, findings: raw, open, conditions: raw.filter((f) => f.action === "condition").length,
+    verb: (word) => (p.reviewers > 1 ? word : `${word}s`), unruled: raw.filter((f) => !f.action).length, fixes: raw.filter((f) => f.open && f.action === "accept").length };
+  const step = Object.hasOwn(STEPS, p.step) ? STEPS[p.step](words) : String(p.step || "");
+  const started = num(p.stepStartedAt), elapsed = isOver || started === null ? null : Math.max(0, now - started);
+  const begun = num(run.startedAt), total = begun === null ? null : Math.max(0, (isOver ? num(run.endedAt) ?? num(run.lastAt) ?? now : now) - begun);
+  const usual = p.usualMs && num(p.usualMs.low) !== null && num(p.usualMs.high) > 0 ? p.usualMs : null;
+  const slow = elapsed !== null && !!usual && elapsed > usual.high * 1.5;
+  const findings = raw.map((f) => ({
+    ...f, who: f.source === "host" ? host : names.get(f.source) || "A reviewer",
+    ruling: !f.action ? (ended ? "No decision" : `Waits for ${host}`)
+      : start(RULINGS[f.action] || f.action) + (f.unconfirmed ? ", reviewer has not confirmed" : f.open && ended ? ", still open" : ""),
   }));
   return {
-    title: ended ? "Review result" : "Current review",
-    step: gone && !ended ? "This review stopped before it ended" : step,
-    round: num(p.round) === null ? null : `Round ${p.round}${num(p.maxRounds) === null ? "" : ` of ${p.maxRounds}`}${p.mode === "signoff" ? ", sign-off" : ""}`,
-    elapsed,
-    usual: elapsed !== null && usual ? `usually ${fmtMs(usual.low)} to ${fmtMs(usual.high)}` : null,
-    slow: elapsed !== null && !!usual && usual.high > 0 && elapsed > usual.high * 1.5,
-    waiting: gone ? [] : (p.waiting || []).map((w) => ({ label: SIGNATURES[w.kind] || w.kind, command: w.signCommand || null })),
+    isOver, step: gone && !ended ? "The review was interrupted" : step,
+    times: [`Round ${round}${p.mode === "signoff" ? ", sign-off" : ""}`, elapsed === null ? null : `Step ${fmtMs(elapsed)}`, total === null ? null : `Total ${fmtMs(total)}`].filter(Boolean).join(" · "),
+    slow: slow ? `Slower than usual (${usual.low === usual.high ? "" : `${fmtMs(usual.low)} to `}${fmtMs(usual.high)})` : null,
+    missing: missing(run, names),
+    waiting: gone ? [] : list(p.waiting).map((w) => ({ label: SIGNATURES[w.kind] || w.kind, command: w.signCommand || null })),
+    counts: raw.length ? [`${open} open`, ...Object.entries(RULINGS).map(([action, word]) => [count(action), word]).filter(([n]) => n).map(([n, word]) => (word === "condition" ? many(n, word) : `${n} ${word}`))].join(" · ") : null,
     findings: [...findings.filter((f) => f.open), ...findings.filter((f) => !f.open)],
-    openCount: findings.filter((f) => f.open).length,
-    reasons: Array.isArray(p.reasons) ? p.reasons : [],
+    reasons: list(p.reasons),
   };
 }
 
@@ -78,7 +97,7 @@ function copyButton(text) {
 
 /** @param {any} ctx */
 export function createReview(ctx) {
-  const el = h("section", { class: "review", hidden: true });
+  const el = h("section", { class: "review", "aria-label": "Review", hidden: true });
   const head = h("div", { class: "review-head" });
   const body = h("div", { class: "review-body" });
   el.append(head, body);
@@ -90,13 +109,11 @@ export function createReview(ctx) {
       const f = reviewFacts(run, now);
       el.hidden = !f;
       if (!f) return;
-      el.setAttribute("aria-label", f.title);
       put(head,
-        h("h2", {}, f.title),
-        h("p", { class: "review-step" }, f.step),
-        h("p", { class: `review-time${f.slow ? " is-slow" : ""}` },
-          [f.round, f.elapsed === null ? null : fmtMs(f.elapsed), f.slow ? `slower than usual (${f.usual})` : f.usual].filter(Boolean).join(" · ")));
-      const key = JSON.stringify([f.waiting, f.findings, f.reasons, ctx.captureMode()]);
+        h("h2", { class: "review-step" }, f.step),
+        h("p", { class: "review-time" }, f.times),
+        f.slow ? h("p", { class: "review-time is-slow" }, f.slow) : null);
+      const key = JSON.stringify([f.waiting, f.findings, f.reasons, f.missing, f.counts, ctx.captureMode()]);
       if (key === shown) return;
       shown = key;
       put(body,
@@ -106,14 +123,14 @@ export function createReview(ctx) {
             ? [h("pre", { class: "payload", tabindex: "0" }, w.command), copyButton(w.command)]
             : h("p", { class: "absent" }, "Copy the command from the Claude Code session. This page cannot show it exactly."),
           h("p", { class: "hint" }, "Check the request, run the command in your own terminal, then tell Claude that you signed."))),
-        f.findings.length ? h("div", {},
-          h("h3", {}, `Findings: ${f.openCount} open, ${f.findings.length - f.openCount} settled`),
-          h("ul", { class: "issues review-findings" }, f.findings.map((x) => h("li", { class: x.open ? "is-open" : "" },
-            h("span", { class: "kind" }, x.id), " ", h("span", { class: "kind" }, x.category || "issue"), ` ${providerLabel(x.source)}: `,
-            h("strong", {}, x.ruling),
-            x.description ? h("p", {}, x.description) : null,
-            x.reason ? h("p", { class: "review-reason" }, `Ruling: ${x.reason}`) : null))),
-          ctx.captureMode() === "content" ? null : h("p", { class: "absent" }, "Finding texts are not captured (capture: metadata). They are in the Claude Code session.")) : null,
+        f.missing.map((text) => h("p", { class: "review-missing" }, text)),
+        f.counts ? h("div", {},
+          h("p", { class: "review-counts" }, f.counts),
+          h("ul", { class: "review-findings" }, f.findings.map((x) => h("li", { class: x.open ? "is-open" : "" },
+            h("p", { class: "review-who", title: [x.id, x.category].filter(Boolean).join(" · ") }, `${x.who} · ${x.ruling}`),
+            x.description ? h("p", { class: "review-what" }, x.description) : null,
+            x.reason ? h("p", { class: "review-reason" }, x.reason) : null))),
+          ctx.captureMode() === "content" ? null : h("p", { class: "absent" }, "The texts are not kept here (capture: metadata). They are in the Claude Code session.")) : null,
         f.reasons.length ? h("div", {},
           h("h3", {}, "Not signed off because"),
           h("ul", { class: "issues" }, f.reasons.map((r) => h("li", {}, r.what, " ", h("span", { class: "review-next" }, `Next: ${r.next}`))))) : null);
