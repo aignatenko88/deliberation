@@ -2,6 +2,8 @@
 
 import { atom, read, update } from 'claude-code'
 
+import { beginChat, cardTaken, fitChat, leaveChat, registerChat, thisChat } from './chat/chat.js'
+import { live as shown } from './chat/run.js'
 import { allOf, changed, fieldsOf, HELP, hintOf, isWord, lineOf, SAMPLES, sampleOf, settingOf } from './look.js'
 import { begin, brokenOff, finish, isHandedOver, landed, replyOf, reportOf } from './review.js'
 import { viewOf } from './view.js'
@@ -63,6 +65,8 @@ async function readLook($) {
 async function applyLook($, fields) {
   live.setting = settingOf(fields)
   await update($, redrawn, (n) => n + 1)
+  shown.look = await lookNow($)
+  fitChat($)
 }
 const reloadLook = async ($) => applyLook($, (await readLook($)).fields)
 /** What the person sees now: their choice for all plugins, or the key `look` of our own config. */
@@ -103,6 +107,8 @@ async function runLook($, args) {
 }
 
 export const register = (on) => {
+  registerChat(on)
+
   on('session.start', async ($, e, next) => {
     // Not in the queue of the review: a slow disk must never hold its replies.
     await quietly(async () => {
@@ -112,6 +118,21 @@ export const register = (on) => {
       // Only the plugin that answers `/look` names it, so that one hint stands there and not one for each plugin.
       await update($, isHinted, () => live.isOurs && !live.setting.isKnown)
     })
+    void beginChat($)
+    return next(e)
+  })
+
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    if (loaded.skip === undefined) {
+      leaveChat($)
+      void beginChat($)
+    }
+    return loaded
+  })
+
+  on('session.end', ($, e, next) => {
+    leaveChat($)
     return next(e)
   })
 
@@ -136,7 +157,12 @@ export const register = (on) => {
     if (!TOOL.test(e.tool) || e.agentId !== undefined) return next(e)
     const clearSample = () => update($, sample, () => null)
     void inTurn(clearSample)
-    void inTurn(() => change($, (review, now) => begin(review, e, now)))
+    const chat = thisChat()
+    void inTurn(async () => {
+      await change($, (review, now) => begin(review, e, now))
+      shown.look = await lookNow($)
+      if (e.action === 'init') cardTaken($, chat)
+    })
     // Another session may have changed the look.
     if (e.action === 'init') void quietly(() => reloadLook($))
     let reply
